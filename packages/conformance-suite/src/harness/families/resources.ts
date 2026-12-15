@@ -81,6 +81,12 @@ export interface ResourceGrant {
   readonly issuanceCapture?: PdppResponse;
   /** Frozen grant from the target's own issuance response when it exposes one. */
   readonly issuedGrant?: unknown;
+  /** What the suite did on the product's own pages to get this grant: tasks run, the pages as shown, where the browser ended. */
+  readonly ownerPages?: {
+    readonly captures: readonly import("../browser/owner-pages.ts").PageCapture[];
+    readonly finalOrigin: string;
+    readonly ran: readonly import("../browser/owner-pages.ts").RanTask[];
+  };
   /** Bearer for exactly this grant. */
   readonly token: string;
 }

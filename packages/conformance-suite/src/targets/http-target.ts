@@ -301,7 +301,8 @@ export class HttpTargetAdapter implements TargetAdapter {
         submitRecord: undefined,
         ownerReadScope: undefined,
         fixture: undefined,
-        error: error instanceof CaseStop ? error : stop.fixture("seed", error instanceof Error ? error.message : String(error)),
+        // A stop or the product's own answer is kept as it is; anything else is the suite's own fault, said so.
+        error: error instanceof CaseStop || error instanceof ProductAnswer ? error : stop.fixture("seed", error instanceof Error ? error.message : String(error)),
       };
     }
   }

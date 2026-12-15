@@ -7,13 +7,14 @@
 // did not apply is "fixture not present", never a pass or a fail of the case that asked for it.
 
 import { isDeepStrictEqual } from "node:util";
-import { stop } from "../case-stop.ts";
+import { type CaseStop, stop } from "../case-stop.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceControls, ResourceWrite } from "../families/resources.ts";
 import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import { type PdppResponse, request } from "../http.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
-import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
+import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
+import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
+import { ProductAnswer } from "../product-answer.ts";
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -30,6 +31,18 @@ export function holds(sent: unknown, got: unknown): boolean {
   return isDeepStrictEqual(sent, got);
 }
 
+/**
+ * What a kit route's refusal is. A credential the product does not accept, on a route that names the actor whose
+ * credential it sent, is a fault in the kit's identities and session: the suite did not get to ask the product the
+ * question. Any other refusal of a well-formed request is the product's answer, kept with its exchange.
+ */
+export function routeRefusal(member: string, what: string, reply: PdppResponse): CaseStop | ProductAnswer {
+  if (reply.status === 401 || reply.status === 403) {
+    return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${reply.status}), so the product was not asked the question.`);
+  }
+  return new ProductAnswer(member, { status: reply.status, exchange: reply.evidence });
+}
+
 const EMITTED = "2026-03-01T00:00:00Z";
 
 /** The store control, and the step that puts every record a case changed back to the cast as it was seeded. */
@@ -40,19 +53,20 @@ export interface KitResourceControls {
   readonly restore: () => Promise<void>;
 }
 
-const recordKey = (stream: string, id: string) => `${stream}\u0000${id}`;
+const recordKey = (instance: string, stream: string, id: string) => `${instance}\u0000${stream}\u0000${id}`;
 
 export function kitResourceControls(options: {
   readonly queryBase: string;
   readonly run: KitRun;
   readonly session?: RouteContext["session"];
-  /** The data the seed stored for each record of the cast, by stream and id. */
+  /** The data the seed stored for each record of the cast, by instance handle, stream and id. */
   readonly originals?: ReadonlyMap<string, Record<string, unknown>>;
   /** The instances the product holds; a submission naming another has nowhere to go. */
   readonly storedInstances?: readonly string[];
 }): KitResourceControls | undefined {
   const { queryBase, run, session, originals = new Map(), storedInstances } = options;
-  const { routes = {}, sourceAliases = {}, ownerReadScope = {} } = run.parameters;
+  validateKit(run);
+  const { routes = {}, sourceAliases = {} } = run.parameters;
   const { ingest, recordRemove } = routes;
   const context = routeContext(run, session);
   const ownerToken = context.credentials.owner;
@@ -64,29 +78,35 @@ export function kitResourceControls(options: {
     source: DEFAULT_SOURCE,
     sourceAlias: sourceAliases[DEFAULT_SOURCE] ?? DEFAULT_SOURCE,
   };
-  const scope = Object.fromEntries(
-    Object.entries(ownerReadScope).map(([name, value]) => [name, String(expandTemplate(value, values, run.secrets))])
-  );
-  const ownerRead = (stream: string, id: string) =>
+  const scope = ownerReadScopeOf(run, DEFAULT_SOURCE, values.sourceAlias);
+  // A product that keeps one instance of the source is read without naming it; one that keeps two is read by handle.
+  const ownerRead = (stream: string, id: string, instanceId: string) =>
     request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
       token: ownerToken,
-      query: scope,
+      query: { ...scope, ...(run.multiInstance && { instance_id: instanceId }) },
     });
 
   const touched = new Map<string, { stream: string; id: string; instanceId: string }>();
 
   const write = async (change: ResourceWrite): Promise<void> => {
-    touched.set(recordKey(change.stream, change.id), { stream: change.stream, id: change.id, instanceId: change.instanceId });
+    touched.set(recordKey(change.instanceId, change.stream, change.id), { stream: change.stream, id: change.id, instanceId: change.instanceId });
     const caseValues = { ...values, stream: change.stream, instanceId: change.instanceId, id: change.id };
+    // A read that is neither the record nor "not found" is the product's answer to a well-formed owner read.
+    const check = (reply: PdppResponse) => {
+      if (reply.status !== 200 && reply.status !== 404) {
+        throw routeRefusal("ownerRead", "owner read of a test record", reply);
+      }
+      return reply;
+    };
     if (change.kind === "remove") {
       if (!recordRemove) {
         throw stop.control("seed.remove", "A route that removes one test record");
       }
       const sent = await callRoute(recordRemove, caseValues, context);
       if (!accepted(sent.reply.status)) {
-        throw stop.fixture("write-not-applied", `The product refused to remove a test record with HTTP ${sent.reply.status}`);
+        throw routeRefusal("recordRemove", "record removal route", sent.reply);
       }
-      const after = await ownerRead(change.stream, change.id);
+      const after = check(await ownerRead(change.stream, change.id, change.instanceId));
       if (after.status !== 404) {
         throw stop.fixture("write-not-applied", "The product still holds a test record it was asked to remove");
       }
@@ -94,17 +114,21 @@ export function kitResourceControls(options: {
     }
     let data = change.data;
     if (change.kind === "patch") {
-      const current = await ownerRead(change.stream, change.id);
+      const current = check(await ownerRead(change.stream, change.id, change.instanceId));
       if (current.status !== 200) {
         throw stop.fixture("write-not-applied", "A test record to change is not present");
       }
       data = { ...object(object(current.json).data), ...change.data };
     }
-    const sent = await callRoute(ingest, { ...caseValues, records: [{ id: change.id, key: change.id, emittedAt: EMITTED, data }] }, context);
+    const sent = await callRoute(
+      ingest,
+      { ...caseValues, records: [{ id: change.id, key: change.id, emittedAt: EMITTED, data }] },
+      context
+    );
     if (!accepted(sent.reply.status)) {
-      throw stop.fixture("write-not-applied", `The product refused a test record write with HTTP ${sent.reply.status}`);
+      throw routeRefusal("ingest", "ingest route", sent.reply);
     }
-    const stored = await ownerRead(change.stream, change.id);
+    const stored = check(await ownerRead(change.stream, change.id, change.instanceId));
     if (stored.status !== 200 || !holds(data, object(object(stored.json).data))) {
       throw stop.fixture("write-not-applied", "The product does not hold the test record as it was written");
     }
@@ -116,7 +140,7 @@ export function kitResourceControls(options: {
       throw stop.fixture("seed-not-present", "The product holds one instance of the suite's source, and this case writes to another");
     }
     const id = typeof record.data.id === "string" ? record.data.id : String(record.key);
-    touched.set(recordKey(record.stream, id), { stream: record.stream, id, instanceId });
+    touched.set(recordKey(instanceId, record.stream, id), { stream: record.stream, id, instanceId });
     const sent = await callRoute(
       ingest,
       {
@@ -135,7 +159,7 @@ export function kitResourceControls(options: {
     const pending = [...touched.values()];
     touched.clear();
     for (const { stream, id, instanceId } of pending) {
-      const original = originals.get(recordKey(stream, id));
+      const original = originals.get(recordKey(instanceId, stream, id));
       // biome-ignore lint/performance/noAwaitInLoops: one record at a time keeps the product's change order.
       await (original ? write({ kind: "upsert", stream, instanceId, id, data: original }) : write({ kind: "remove", stream, instanceId, id }));
     }

@@ -6,7 +6,7 @@
 // answer and judges. Nothing here answers a question for the product.
 
 import type { PageTask } from "../browser/owner-pages.ts";
-import type { Actor, RouteContext, RouteTemplate } from "./route-template.ts";
+import { type Actor, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
 
 export interface KitIdentity {
   /** A `${NAME}` reference to a bearer the suite sends. */
@@ -67,7 +67,96 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
       credentials[actor as Actor] = value;
     }
   }
-  return { credentials, secrets: run.secrets, ...(session && { session }) };
+  return { credentials, origins: declaredOrigins(run), secrets: run.secrets, ...(session && { session }) };
+}
+
+/** The origins of the addresses the product declared (`as`, `rs`, `app`, `peer.*`). The suite sends nothing anywhere else. */
+export function declaredOrigins(run: KitRun): ReadonlySet<string> {
+  const origins = new Set<string>();
+  for (const base of Object.values(run.bases)) {
+    try {
+      origins.add(new URL(base).origin);
+    } catch {
+      // A base that is not an address declares no origin.
+    }
+  }
+  return origins;
+}
+
+const DECLARED_START = /^\{(?:as|rs|app)\}/u;
+const PAGE_START = /^\{(?:as|rs|app|request)\}/u;
+
+/** What an authorization request always carries from the suite: the kit may not set or change any of it. */
+export const RESERVED_AUTHORIZATION_PARAMETERS: ReadonlySet<string> = new Set([
+  "authorization_details",
+  "client_id",
+  "code_challenge",
+  "code_challenge_method",
+  "redirect_uri",
+  "response_type",
+  "scope",
+  "state",
+]);
+
+/** Query members of a Core read. A kit's owner-read scope may not name one: it is added to the suite's own reads. */
+const CORE_QUERY_MEMBERS: ReadonlySet<string> = new Set([
+  "changes_since",
+  "cursor",
+  "expand",
+  "fields",
+  "filter",
+  "instance_id",
+  "limit",
+  "order",
+  "sort",
+  "view",
+]);
+
+/** The only values a scope member may take: names of what the suite itself seeded. */
+const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}"]);
+
+/**
+ * Refuse, before anything is sent, a kit that tries to steer the suite: a reserved authorization parameter, an
+ * address or page that does not start at a declared origin, a scope that is not made from what the suite seeded.
+ * Every refusal is a stop that names the kit; the product is not judged.
+ */
+export function validateKit(run: KitRun): void {
+  const { addresses = {}, authorizationEntry, pages = [], ownerReadScope = {}, routes = {} } = run.parameters;
+  for (const name of Object.keys(authorizationEntry?.parameters ?? {})) {
+    if (RESERVED_AUTHORIZATION_PARAMETERS.has(name.toLowerCase())) {
+      throw kitFault("authorizationEntry", `authorization entry sets "${name}", which every authorization request takes from the suite alone.`);
+    }
+  }
+  for (const [name, address] of Object.entries(addresses)) {
+    if (!DECLARED_START.test(address)) {
+      throw kitFault("origin", `address "${name}" does not start at {as}, {rs} or {app}.`);
+    }
+  }
+  for (const [name, route] of Object.entries(routes)) {
+    if (!DECLARED_START.test(route.url)) {
+      throw kitFault("origin", `route "${name}" does not start at {as}, {rs} or {app}.`);
+    }
+  }
+  for (const page of pages) {
+    if (!PAGE_START.test(page.match)) {
+      throw kitFault("origin", `page task "${page.task}" does not match from {as}, {rs}, {app} or {request}.`);
+    }
+  }
+  for (const [name, value] of Object.entries(ownerReadScope)) {
+    if (!/^[a-z][a-z0-9_]*$/u.test(name) || CORE_QUERY_MEMBERS.has(name) || !SCOPE_VALUES.has(value)) {
+      throw kitFault(
+        "ownerReadScope",
+        `owner-read scope "${name}" is not allowed: a scope member is a plain name that Core does not use, valued {source} or {sourceAlias}.`
+      );
+    }
+  }
+}
+
+/** The kit's owner-read scope filled from what the suite seeded. Run `validateKit` first. */
+export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: string): Readonly<Record<string, string>> {
+  return Object.fromEntries(
+    Object.entries(run.parameters.ownerReadScope ?? {}).map(([name, value]) => [name, value === "{source}" ? source : sourceAlias])
+  );
 }
 
 /** The value of every route placeholder that is not about a case: the product's own base addresses. */
