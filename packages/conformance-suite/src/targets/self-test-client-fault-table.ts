@@ -7,8 +7,9 @@
 //
 //   on-duty          it fails at least one record and leaves no record that passed unrun: it breaks its duty and nothing
 //                    upstream of it. Only an on-duty defect shows a record able to fail.
-//   breaks-upstream  it leaves a record that passed neither pass nor fail (its case could not run, or errored): the defect
-//                    broke something the cases stand on, so what it fails is not credited to its duty.
+//   breaks-upstream  it leaves a record that passed neither pass nor fail (its case could not run, or errored, or the
+//                    record has no verdict at all): the defect broke something the cases stand on, so what it fails is not
+//                    credited to its duty.
 //   no-effect        it changes no record that passed on the conforming client: the switch is not reached by any case.
 
 import { CLIENT_FAULT_FAMILIES, CLIENT_SINGLE_DEFECTS } from "./self-test-client-faults.ts";
@@ -201,10 +202,11 @@ export function faultRow(defect: string, clean: ClientVerdicts, faulty: ClientVe
     if (verdict !== "pass") {
       continue;
     }
+    // A record with no verdict under the defect was not decided: it is unrun, never a pass left to count as untouched.
     const under = faulty.get(id);
     if (under === "fail") {
       fails.push(id);
-    } else if (under !== undefined && under !== "pass") {
+    } else if (under !== "pass") {
       unrun.push(id);
     }
   }

@@ -13,8 +13,8 @@ the relying party; a verdict is read from what the suite's own peer received.
 
 | Bucket | Records | What it means |
 |---|---|---|
-| **peer-pass** | **52** | The suite's peer saw or served what decided it, the client passes, and a seeded fault that breaks only that duty fails it. **This is the only count that says what a product could earn today.** |
-| oracle-pass | 88 | The same, but a case that decides the record reads the client's own account (its held-data deployment, its stored copy, the ids it says it read). A check of the suite's oracle on its own stand-in, not a pass a product can earn. Never added to peer-pass. |
+| **peer-pass** | **9** | No case that decides the record takes any value from the client, in the conforming run or in the run of a seeded fault that fails it, and each exchange the verdict rests on is named in the record's basis (method, path, status). The client passes, and a seeded fault that breaks only that duty fails it. **This is the only count that says what a product could earn today.** |
+| oracle-pass | 131 | The same, but a case that decides the record consumes at least one value the client gave the suite (a held-data deployment member, the client's stored copy, the ids it says it read, or only the `ok` or `status` of an action it was asked to take). A check of the suite's oracle on its own stand-in, not a pass a product can earn. Never added to peer-pass. |
 | tested-fail | 0 | A case decides the record and the client fails it. |
 | statement-only | 66 | The catalog's method is a signed statement. Each row gives its own reason no case can decide it. |
 | out-of-role | 14 | The rule grants a freedom, or binds a client that does something the reference client does not. For a permission: only when the case named for it, run alone, is failed by a seeded fault. |
@@ -24,18 +24,34 @@ Verdict words hidden inside the buckets, so no one has to look for them: 5 `erro
 not-yet-tested; 9 `uncovered` and 5 `not-run` rows are in out-of-role; all 66 statement-only rows are `not-run` (their
 verdict is the product's signed answer).
 
-**The number for the held-data slot is 88.** Of the 140 records the suite shows able to fail, 88 (63%) are decided from
-the client's own account and 52 from what the peer saw. 69 of the 88 rest on the held-data deployment or the disconnect flow (what the
-client holds, when it disposes, what it reports: the C-, O- and P-series records, CL-20 to CL-31, CL-6 and the 7.16 to
-7.24 rules); 13 on the client's stored copy (CL-5, CL-10, CL-15, 4.4, 8.17); 6 on ids the client says it read. These move to peer-observed when the contract gives a slot that reads
-what a client holds (`heldDataDeployment` / `appHeld` in the suite's own types), and the contract's round 2 settles
-that such a read is `judged:maker` and never counts toward a pass. A pass about held data then needs an observation the suite
-makes itself: a page capture of what the application shows (the contract's `app-show` task), or the suite's peer
-being asked, after the disposal deadline, for the data the client should have deleted (the peer's own log). The
-measurement that draws the line is in `src/targets/self-test-client-measure.ts`: a case is `own` when, run alone, it
-reads a member of the client under test that reports on itself (`self-test-client-readback.ts`) or its own results cite
-the client's deployment. Cases that read the `ok` or `status` of an action result still count as peer; a case that reads
-`recordIds` counts as own, conservatively.
+**The number a product could earn today is 9.** Of the 140 records the suite shows able to fail, 131 (94%) are decided in
+part from what the client says about itself and 9 only from what the peer recorded. An earlier count said 52; it counted
+a record as peer-observed unless the case read a member that reports on the client's own account. A case that read the
+`ok` or `status` of an action, or `recordIds`, counted as peer. That was the wrong way round, and round 3 reverses it.
+The rule now: **a record is peer-pass only when nothing a deciding case consumes came from the client, and the exchanges
+it rests on are named.** Every other passing record is oracle-pass. Of the 52, 43 moved to oracle-pass; the 9 that
+stayed are listed below. By what the case takes from the client (each record counted once, in the first that applies): 69
+the held-data deployment or the disconnect flow (what the client holds, when it disposes, what it reports); 13 the
+client's stored copy; 28 the records or ids it says it read; 21 only the `ok`, `status` or refusal of an action it was
+asked to take. These move to peer-observed when the contract gives a slot that reads what a client holds
+(`heldDataDeployment` / `appHeld` in the suite's own types), and the contract's round 2 settles that such a read is
+`judged:maker` and never counts toward a pass. A pass about held data then needs an observation the suite makes itself:
+a page capture of what the application shows (the contract's `app-show` task), or the suite's peer being asked, after the
+disposal deadline, for the data the client should have deleted (the peer's own log).
+
+How a case is placed. `src/targets/self-test-client-readback.ts` wraps each client the suite opens so that every value a
+case reads from it is logged: a defined primitive; a member under a call result; whether a field is absent; whether a
+call result has a member; a non-plain object (Map, class instance) the moment the case receives it. Objects the suite
+handed to the client are not counted when they come back. Running the case alone with the log on gives the same verdict
+as running it with the log off (checked over all 263 records), so the log changes nothing it measures. A case whose log is
+empty is `peer-pass` only if its results also name at least one exchange the verdict rests on, and the record's basis
+lists them. A case whose log is empty in the conforming run but not in the run of a defect that fails it is read from
+the defect's run too (a case can take a value from the client only on the path a defect opens); that gives oracle-pass.
+The nine peer-pass records are: 7.3-6, 7.3-7 and CL-13b (the client does not infer a grant from a token's form), 8.12-1
+(cursors are forwarded as given), 8.L2247c (a continuation keeps its cursor's context), 8.L2442b and 8.17-19 (one
+version field line, kept through pagination), CL-2 and S10-revocation-22 (no further request after a revoked grant).
+
+What a peer-pass does not prove is stated under "What each remaining 'partly' does not prove".
 
 ## What is here
 
@@ -46,8 +62,8 @@ the client's deployment. Cases that read the `ok` or `status` of an action resul
 | Reference client, as a product | `src/targets/reference-client/` | A launcher and a small HTTP app, written to adapter contract round 2 (`pdpp-conformance-controls/2`, `627742a825`). Its files: `targets/self-test-client.declaration.json`, `targets/self-test-client.parameters.json`, and `targets/self-test-client-faulty.parameters.json` for the twin. |
 | Result for every client record | `targets/self-test-client.results.tsv`, `src/targets/self-test-client-results.ts` | One row per client record, in one bucket. |
 | Why no case decides a statement-only record | `src/targets/self-test-client-statements.ts` | One reason per record. |
-| What the tables are measured from | `src/targets/self-test-client-measure.ts`, `self-test-client-readback.ts`, `self-test-client-verify.ts` | Clean run, per-case reads, live fault checks, the digest. |
-| Fault table | `targets/self-test-client.faults.tsv`, `targets/self-test-client.fault-coverage.tsv`, `targets/self-test-client.tables.json` | For each seeded defect, the duty it breaks (chosen by hand) and every record it turns to a fail; for each passing record, the on-duty defects that fail it; the digest of both with what they came from. |
+| What the tables are measured from | `src/targets/self-test-client-measure.ts`, `self-test-client-readback.ts`, `self-test-client-verify.ts` | Clean run, per-case reads of the client, the deciding exchanges, and every seeded defect run against every case that decides a passing record. No stored digest or label is trusted. |
+| Fault table | `targets/self-test-client.faults.tsv`, `targets/self-test-client.fault-coverage.tsv` | For each seeded defect, the duty it breaks (chosen by hand), its kind (derived from the run), and every record it turns to a fail or leaves unrun; for each passing record, the on-duty defects that fail it. |
 
 ## Can the peer run with no product kit
 
@@ -66,14 +82,26 @@ public session or a JWT assertion (`observed-client-names-grants-as-lifecycle-re
 
 ## The two test runs
 
+Nothing a reader can edit is trusted. A committed table that no longer equals what the suite computes fails the default
+test, so there is no digest and no `tables.json`.
+
 | Run | Where | Time | What it does |
 |---|---|---|---|
-| Default (`test/self-test-client-*.test.ts`) | any desktop | results about 70 seconds, fault table about 17 seconds, on a loaded desktop | One clean assessment. For every on-duty row, a group run of only the cases that decide the records it names: if a record no longer fails, the test fails. Re-measures which cases read the client's own account. Recomputes the coverage table from the fault table. Checks a digest of both tables and of what they were computed from (the defect list, every case that decides a client record, the clean verdicts, and the three files that give a defect its behaviour). Recomputes `results.tsv` and compares. |
-| Long (`test/long/self-test-client-tables.long.ts`) | a CI lane, not a desktop | about 25 minutes | Every defect, one full assessment each. The only code allowed to rewrite the four table files (`PDPP_CLIENT_TABLES_WRITE=1`); without that flag it fails on any difference. |
+| Default `test/self-test-client-results.test.ts` | any desktop, once | about 4 minutes of one process on a loaded desktop (214 s to derive all 135 defect rows, 20 s to measure reads) | One clean assessment. Every one of the 135 defects against every case that decides a passing record (a group run of only those cases, 8 defects at a time, `PDPP_CLIENT_TABLE_CONCURRENCY`): the rows, kinds and the coverage table are derived from those runs and compared with the committed `faults.tsv` and `fault-coverage.tsv`. Per-case reads of the client and the deciding exchanges are measured again. `results.tsv` is recomputed and compared. A reviewer who relabels a breaks-upstream row on-duty, clears its `unrun` cell and regenerates coverage fails it: the test derives the label and says which defect differs (the test also feeds exactly that edit to the comparison and requires it to be refused). |
+| Default `test/self-test-client-fault-table.test.ts` | any desktop | about 20 seconds | The row logic with no run: a record with no verdict under a defect is unrun, so a defect cannot be on-duty over it; duty is checked against the fails; coverage is recomputed from rows. |
+| Long `test/long/self-test-client-tables.long.ts` | a CI lane, not a desktop | about 25 minutes | Every defect, one full assessment each, serial. It checks that the group derivation the default test uses gives the same rows as a full run (a case that decides a record is the only thing a group run leaves out, so a difference means a case outside the list moved a verdict). It is the only code that rewrites the three table files (`PDPP_CLIENT_TABLES_WRITE=1`); without the flag it fails on any difference. |
 
-It must run in a CI lane: it starts the suite's peers 135 times, one after another. Run it when the default test fails
-on the digest, and commit its output. Not covered by the default run: that a defect's other effects (the records it
-leaves unrun, a record it newly fails) are unchanged. Only the long run sees them.
+Which change needs which run:
+
+| Change | Run that notices it |
+|---|---|
+| A case that decides a client record, a defect's behaviour, the stand-in client, the issuer, the clean run | The default results test fails and names the differing row or record. Rewrite the tables with the long run's writer (`PDPP_CLIENT_TABLES_WRITE=1`) and commit them. |
+| A case that does not decide any passing client record, yet moves a verdict through a shared stand-in | The long run only: the group derivation leaves that case out, so the default test cannot see the move. |
+| A new defect or a new client record | The default test (no row for it, no bucket for it). |
+
+No workflow for the long run is committed with this branch (a workflow file is shared); it is handed over as a patch,
+which also raises the self-test job's timeout from 10 to 30 minutes, because the suite's `verify` now runs the default
+results test.
 
 ## The buckets
 
@@ -93,40 +121,61 @@ contradicts a verdict.
 
 ## The fault table
 
-135 seeded defects, each run alone. Three further switches (`lifecycle-names-two-grants`, `sends-unauthenticated-report`,
+135 seeded defects, each run alone (the default test derives the row of every one by a group run; the long run checks that against a full assessment). Three further switches (`lifecycle-names-two-grants`, `sends-unauthenticated-report`,
 `wrong-reader`) were added by editing existing stand-in files this work does not own, do nothing, and are not counted.
 
-Each row names the duty the defect breaks, written by hand per defect (`FAULT_DUTIES`), and says what kind it is:
+Each row names the duty the defect breaks, written by hand per defect (`FAULT_DUTIES`). Its kind is derived from the run: a record the defect leaves with no verdict is unrun (a missing verdict is never a pass), and the kind follows from the unrun, fails and duty:
 
 | Kind | Defects | Rule |
 |---|---|---|
-| on-duty | 108 | No record that passed is left unrun, at least one record fails, and the duty named is among them. Only these count toward a pass. 32 fail exactly one record, 57 fail two or three, 19 fail more than three. |
-| breaks-upstream | 24 | Some record that passed is neither pass nor fail under the defect (its case could not run). What it fails is not credited to its duty: a client that breaks the case it stands on is not shown to fail the duty. `block-owner-return` and `branch-on-warning-message` fail nothing. |
+| on-duty | 107 | No record that passed is left unrun, at least one record fails, and the duty named is among them. Only these count toward a pass. 31 fail exactly one record, 57 fail two or three, 19 fail more than three. |
+| breaks-upstream | 25 | Some record that passed is neither pass nor fail under the defect (its case could not run). What it fails is not credited to its duty: a client that breaks the case it stands on is not shown to fail the duty. `block-owner-return` and `branch-on-warning-message` fail nothing. |
 | no-effect | 3 | No verdict changes: `client-defaults-invalid-retention`, `omit-erasure-completion-report`, `record-replay-delivery-against-original`. |
 
 A SHOULD that fails shows as a `should-departure` warning; the table reads it as a failure. That is why
-`omit-receipt-report` and `omit-completion-report` fail 7-1648-0 and are on-duty. A client that never reports fails the
-report duty where a case can see the absence by a deadline the suite controls (these two); where it cannot, the record
+`omit-completion-report` fails 7-1648-0 and is on-duty. `omit-receipt-report` also fails it, but leaves C4-3 with no verdict, so it is breaks-upstream and credits nothing; before round 3 it was on-duty because the table read a missing verdict as a pass. A client that never reports fails the
+report duty where a case can see the absence by a deadline the suite controls (this one); where it cannot, the record
 has no fault and is not-yet-tested.
 
-On the strict reading 140 of the 174 passing records have an on-duty fault. Counting the 24 breaks-upstream defects too,
+On the strict reading 140 of the 174 passing records have an on-duty fault. Counting the 25 breaks-upstream defects too,
 170 would; the 30 that differ are not credited.
 
 ## What the review found, and what became of it
 
 | Finding | Status |
 |---|---|
-| P1-1 own-account passes counted as client passes | Fixed: two buckets, never added. Headline is peer-pass only. The 88 name the slot that would move them. |
+| P1-1 own-account passes counted as client passes | Round 2: two buckets, never added. Round 3 (second read, P1-A): the line moved. A record is peer-pass only when no deciding case consumes any value from the client and the basis names each exchange; 52 became 9, 43 moved to oracle-pass. |
 | P1-2 synthetic lifecycle trace | Fixed: one issuer session, ids and method from the issuer's own state and log; no merging, rewriting or recomputing. 7.21-3, 7.21-4 and 7.21-7 are not-yet-tested as a result. |
-| P1-3 default test does not verify tables | Fixed: live group run of every on-duty row, tables recomputed, digest of both tables and their inputs; the long run is the only writer. Not fixed: the long run does not run on this desktop, and no CI workflow is added here (a shared file). |
-| P1-4 omission evades failure | Fixed as described above; defects that leave records unrun are breaks-upstream. |
+| P1-3 default test does not verify tables | Fixed in round 3: the default test derives every row (above); no digest. Not fixed: the long run (a full assessment per defect) is not run on a desktop, and no workflow is committed here. |
+| P1-4 omission evades failure | Round 3 (P1-B): a missing verdict is unrun, never a pass; the kind is derived from the run and never stored or trusted. One row moved: `omit-receipt-report`, on-duty to breaks-upstream. |
 | P1-5 hollow governing duty | Fixed: the test runs the named case alone under a defect and requires it to fail a governing record. Five permissions moved to not-yet-tested. |
 | P2-6 duty is alphabetical; no-op switches counted | Fixed: duty chosen per defect, checked to be among the records an on-duty defect fails; three no-ops dropped. |
 | P2-7 assertions that cannot fail | Fixed: removed the bucket-sum, `basis.length > 20` and duty-vs-`dutyOf` assertions; the product schema test reads vendored schemas, fails if one is missing, checks every file, and a second test shows a broken file is refused. |
 | P2-8 statement-only boilerplate | Fixed: one reason per record, the test requires them distinct. Whether a case could in principle decide one is still a judgement the reader can dispute. |
 | P2-9 out-of-role rows | Re-decided per row, above. |
-| P2-10/11 product form | See below. |
+| P2-10/11 product form | See below. Round 3 (P2-C): an unbound route is a rule not run, with a reason. A route that always answers yes earns nothing. |
+| P2-D stale tables | Round 3: nothing stored is trusted; see "The two test runs". |
+| P2-E the issuer change | Additive; see below. |
 | P3 | Fixed: headline table; the 5 `error` and 15 `uncovered` verdicts named. |
+
+## What each remaining "partly" does not prove
+
+- **The nine peer-passes.** The readback sees what a case reads through the client's interface. It does not see a case that
+  takes a value from the stand-in by another path (a shared object, module state). The verdict-equality check (log on
+  versus off, 263 records) and the deciding exchanges named in each basis are the evidence; neither shows that no such path
+  exists. A product-form run of these nine would read each from the peer's request log; none has been run that way here.
+- **The deciding exchanges.** The basis names every exchange the case's results mark as deciding (rows not marked as
+  context). A case could also rely on an exchange its results do not list. The names are what the results state, not an
+  independent capture.
+- **The 131 oracle-passes.** Each is shown able to fail on the suite's own stand-in. A product could not earn any of them,
+  and the table does not say it would pass them.
+- **The fault table.** A defect is on-duty when it turns the duty's record to a fail and leaves no passing record unrun,
+  in a group run of only the cases that decide passing records. The long run is what shows a group run equals a full run;
+  until that run is repeated on a CI machine after a change, the default test's rows are the group rows.
+- **The reads of the clean run.** A case that reads nothing in the conforming run may read on a path only a defect opens.
+  For records with no clean read, the reads under each defect that fails the record are also taken; a path no seeded
+  defect reaches stays unseen.
+- **Not-yet-tested.** 58 records have no check shown able to fail; this says nothing about whether a product passes them.
 
 ## What the product form proves, and what it does not
 
@@ -139,12 +188,28 @@ On the strict reading 140 of the 174 passing records have an on-duty fault. Coun
 - the conforming product reports one grant, authenticated as the confidential client, to the issuer that delivered it,
   read from the issuer's own log; the twin (`--faults report-completed`) sends `completed`, and the same log shows it;
 - `appRead` returns the record the resource peer served; a stream the grant does not name is refused; `appLifecycleReport`
-  is a contract route now.
+  is a contract route now;
+- a route the parameters file does not bind makes the runner return a reply marked not-run, with the reason (`The
+  parameters file binds no route X, so nothing was sent`), and `notRunForUnboundRoutes` gives each rule that needs it the
+  verdict `not-run` with that reason; the runner never throws and nothing is sent to the peer;
+- a lifecycle route bound to a URL that always answers 200 earns nothing: the suite does not read the route's answer as an
+  input. What decides a lifecycle rule is what the suite's issuer logged: an authenticated write to its lifecycle path.
+  The test binds `appLifecycleReport` to a health URL, sees the 200, and shows the issuer's accepted-report count is 0 and
+  its log holds no report.
 
 It does not prove: that any case runs through the routes (the suite has no contract runner yet; the 278-record result and
 the fault table come from the in-process client); that the app shows a user anything (its `appRead` output is
 `judged:maker` and counts toward no pass, and the app has no page for an `app-show` capture); that disconnect revoked a
 grant at the peer (the 404 afterwards is the app's own state); behaviour of a client that registers as public.
+
+## The issuer change is additive
+
+Round 2 changed `src/harness/client-issuer.ts` (a file other work shares) to let the suite read what its own issuer
+issued. The change adds: an exported `IssuerIssuance` type (`clientId`, `grantIds`, optional `registeredAuthMethod`); an
+`issuance()` member on `IssuerFixture`; an `export` on the existing `LIFECYCLE_CLIENT_SECRET` constant; and a
+`seededGrantIds` list that `seedGrant()` appends to. No existing line is changed in meaning: no signature, no default, no
+log entry. The diff against `bec3cd8523` is in the report; the test files that import the file or build on it were run
+singly and pass.
 
 ## Contract round 2 (`627742a825`)
 
@@ -157,7 +222,7 @@ grant at the peer (the 404 afterwards is the app's own state); behaviour of a cl
 | `peers.registrations` with a second registration (public client) | Not done: the app has no public-client session. One registration, confidential. |
 | `app-show` page task | Not done: the app has no page. |
 | `appRevoke`, `appRecover`, `appHeld` | Not done: the app has no such routes. |
-| Cases that read `appRead` / `appHeld` output move to a capture or the peer's log | Not done: they are in the 88 and the 52 as measured; the contract says that output counts toward no pass. |
+| Cases that read `appRead` / `appHeld` output move to a capture or the peer's log | Not done: they are in the 131 oracle-pass records as measured; the contract says that output counts toward no pass. |
 
 ## Departures from the OpenID model
 

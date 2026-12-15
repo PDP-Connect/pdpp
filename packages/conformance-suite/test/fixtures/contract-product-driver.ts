@@ -70,9 +70,20 @@ function jsonPath(value: unknown, path: string): unknown {
     .reduce<unknown>((at, key) => (at && typeof at === "object" ? (at as Values)[key] : undefined), value);
 }
 
+/** A route the product does not bind is not an error of the product and not a pass: the rules that need it are not run. */
+export interface ProductReply {
+  readonly body: unknown;
+  /** Set when the parameters file binds no such route: why nothing was sent. `status` is then 0. */
+  readonly notRun?: string;
+  readonly status: number;
+}
+
 export interface ProductSession {
-  /** Send a route the parameters file binds. Returned values it names join the case values. */
-  readonly call: (route: string, extra?: Values) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /**
+   * Send a route the parameters file binds. Returned values it names join the case values. A route the file does not
+   * bind sends nothing and answers `notRun` with the reason; it never throws and is never dropped.
+   */
+  readonly call: (route: string, extra?: Values) => Promise<ProductReply>;
   /** Send a request to a path the kit exposes but the contract has no route name for. */
   readonly callPath: (method: string, path: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   readonly values: Values;
@@ -161,7 +172,7 @@ export async function withProduct<T>(
       async call(name, extra = {}) {
         const route = parameters.routes[name];
         if (!route) {
-          throw new Error(`The parameters file binds no route ${name}.`);
+          return { body: null, notRun: `The parameters file binds no route ${name}, so nothing was sent.`, status: 0 };
         }
         Object.assign(values, extra);
         const result = await send(
@@ -187,4 +198,23 @@ function assertExit(code: number, verbName: string) {
   if (code !== 0) {
     throw new Error(`Launcher verb ${verbName} exited ${code}.`);
   }
+}
+
+/**
+ * For each rule, why it is not run when a route it needs is unbound; a rule whose routes are all bound is left out. `needs`
+ * names, per rule, the routes it cannot be decided without.
+ */
+export function notRunForUnboundRoutes(
+  parametersFile: string,
+  needs: Readonly<Record<string, readonly string[]>>
+): Record<string, string> {
+  const { routes } = JSON.parse(readFileSync(parametersFile, "utf8")) as Parameters;
+  const reasons: Record<string, string> = {};
+  for (const [rule, names] of Object.entries(needs)) {
+    const missing = names.filter((name) => !(name in routes));
+    if (missing.length > 0) {
+      reasons[rule] = `Not run: the parameters file binds no route ${missing.join(", ")}, which this rule needs.`;
+    }
+  }
+  return reasons;
 }

@@ -1,11 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The fault table of the client self-test, checked without the 25 minutes it takes to write. Every defect names the duty it
-// breaks (chosen by hand in FAULT_DUTIES); the coverage table is recomputed from the fault table; the digest of both tables and of
-// what they were computed from must match, so a change to the defects, the cases, the clean verdicts or the code that
-// gives a defect its behaviour fails here until test/long/self-test-client-tables.long.ts has run and its output is committed.
-// The live check that a defect fails the records its row names is in self-test-client-results.test.ts.
+// The fault table of the client self-test, checked from the committed files alone (about 20 seconds). Every defect names the
+// duty it breaks (chosen by hand in FAULT_DUTIES); the rows agree with themselves and with the conforming client's verdicts;
+// a record with no verdict under a defect is unrun. What a defect does now, and so whether the committed rows and the
+// coverage table are still true, is run in self-test-client-results.test.ts.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,12 +14,12 @@ import {
   coverageTsv,
   FAULT_DEFECTS,
   FAULT_DUTIES,
+  faultRow,
   faultsTsv,
   parseFaultsTsv,
 } from "../src/targets/self-test-client-fault-table.ts";
 import { CLIENT_SINGLE_DEFECTS } from "../src/targets/self-test-client-faults.ts";
 import { clientVerdicts, measureCleanRun } from "../src/targets/self-test-client-measure.ts";
-import { tableDigest } from "../src/targets/self-test-client-verify.ts";
 
 const read = (name: string) => readFileSync(new URL(`../targets/${name}`, import.meta.url), "utf8");
 const rows = parseFaultsTsv(read("self-test-client.faults.tsv"));
@@ -64,6 +63,15 @@ test("the coverage table is the on-duty rows of the fault table", () => {
   assert.equal(coverageTsv(rows, verdicts), read("self-test-client.fault-coverage.tsv"));
 });
 
-test("the tables are those of the current defects, cases, verdicts and defect code", () => {
-  assert.deepEqual(tableDigest(rows, verdicts, clean.assessment), JSON.parse(read("self-test-client.tables.json")));
+test("a record with no verdict under a defect is unrun, so the defect cannot be on-duty", () => {
+  const clean = new Map([
+    ["R-1", "pass"],
+    ["R-2", "pass"],
+  ]);
+  const duty = Object.keys(FAULT_DUTIES)[0] as string;
+  // R-2 is absent: its case was not run (a deselected case, or one that never produced a record).
+  const row = faultRow(duty, clean, new Map([["R-1", "fail"]]));
+  assert.deepEqual({ fails: row.fails, kind: row.kind, unrun: row.unrun }, { fails: ["R-1"], kind: "breaks-upstream", unrun: ["R-2"] });
+  assert.equal(faultRow(duty, clean, new Map([["R-1", "fail"], ["R-2", "pass"]])).kind, "on-duty");
+  assert.equal(faultRow(duty, clean, clean).kind, "no-effect");
 });

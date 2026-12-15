@@ -69,7 +69,7 @@ omit-disconnect-consequences	disconnect	7.16-1	on-duty	7.16-1 CL-25a
 omit-erasure-completion-report	receipts-and-clocks	7-1648-0	no-effect		
 omit-http-version	http-version	8.17-15	on-duty	8.17-15 8.17-16 8.17-19 8.17-3 8.17-6 8.L2442b 8.L2488c CL-32a	
 omit-purpose-description	request-construction	6.6-1	breaks-upstream	6.6-1 6.L1091-1-m CL-27	6.6-1-y 7.22-2 7.22-2b
-omit-receipt-report	receipts-and-clocks	7-1648-0	on-duty	7-1648-0	
+omit-receipt-report	receipts-and-clocks	7-1648-0	breaks-upstream	7-1648-0	C4-3
 omit-sync-context-on-continuation	sync-state	CL-4	on-duty	8.L2247c CL-4	
 omit-version-on-continuation	http-version	8.17-19	on-duty	8.17-19 8.17-3 8.17-6 8.L2247c 8.L2442b CL-32a	
 overbroad-legal-release	disclosure	O10-1	on-duty	CL-31b O10-1 O10-2	

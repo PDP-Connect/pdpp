@@ -3,11 +3,13 @@
 //
 // What the client self-test says about every client record of the catalog: one row each, in exactly one bucket.
 //
-//   peer-pass      a case that judges the client from what the suite's own peer saw or served passes it on the reference
-//                  client, and a seeded fault fails it. This is the only count that says what a product could earn today.
-//   oracle-pass    the same, but a case that decides the record reads the client's own account (its stored copy, its
-//                  held-data model, the ids it says it read). It checks the suite's oracle against the suite's own
-//                  stand-in. A product cannot earn it until the contract can observe that account at the peer.
+//   peer-pass      the reference client passes it, a seeded fault fails it, and no case that decides it takes any value
+//                  from the client (not an `ok`, a status, an id it says it read, a stored copy), in the conforming run or
+//                  in the run that fails it; the basis names the peer exchanges the verdict rests on. This is the only
+//                  count that says what a product could earn today.
+//   oracle-pass    the same, but the verdict rests in part on a value the client returned, or the results name no peer
+//                  exchange it rests on. It checks the suite's oracle against the suite's own stand-in. A product cannot
+//                  earn it until the contract can observe that account at the peer.
 //   tested-fail    a case decides the record and the client fails it (never on the conforming reference client)
 //   statement-only the catalog's method for the record is a signed statement, so its verdict comes from the product's
 //                  signed answers and no suite case joins it; the basis says why a case cannot stand in for it
@@ -19,7 +21,7 @@
 // let a record sit in no bucket, in two, or in the wrong one (a disposition on a record that has a verdict).
 
 import type { AssessmentReport } from "../report/result.ts";
-import { casesOfRecords, type CaseReads } from "./self-test-client-measure.ts";
+import { casesOfRecords } from "./self-test-client-measure.ts";
 import { STATEMENT_REASONS } from "./self-test-client-statements.ts";
 
 export type ClientBucket =
@@ -39,10 +41,16 @@ export interface ClientDisposition {
   readonly failableBy?: string;
 }
 
-/** What the tables rest on, measured now: the records a seeded fault fails, and what each case read. */
+/** What the tables rest on, measured now: the records a seeded fault fails, and what each case read from the client. */
 export interface ClientEvidence {
-  readonly caseBasis: ReadonlyMap<string, CaseReads>;
-  readonly faultCovered: ReadonlySet<string>;
+  /** Per case, on the conforming client, run alone: every value it took from the client. */
+  readonly caseReads: ReadonlyMap<string, readonly string[]>;
+  /** Record to the on-duty faults confirmed now to fail it. */
+  readonly confirmedBy: ReadonlyMap<string, readonly string[]>;
+  /** Per `fault|case`, run alone under that fault: every value the case took from the client. */
+  readonly faultReads: ReadonlyMap<string, readonly string[]>;
+  /** Per record, the peer exchanges its verdict rests on, named; absent or empty when a deciding case names none. */
+  readonly exchanges: ReadonlyMap<string, readonly string[]>;
   /** Permissions whose named case was run alone under a seeded fault and failed a governing duty. */
   readonly governingFailed: ReadonlySet<string>;
 }
@@ -220,23 +228,57 @@ const UNFAULTED_BASIS =
 const NO_GOVERNING_CHECK =
   "Its governing duty has no case that a seeded fault fails, so nothing shows the duty it rests on is checked.";
 
-const ownAccountBasis = (reads: readonly string[]) =>
-  `A case that decides it reads the client's own account (${reads.join(", ")}). A check of the suite's oracle on its stand-in; a product cannot earn it until the contract can observe that account at the peer.`;
+/** The reads of a case, shortened to the member and result field they name, so a basis stays readable. */
+function summariseReads(reads: readonly string[]): string {
+  const heads = [...new Set(reads.map((read) => read.replace(/ \(.*\)$/u, "").split(".").slice(0, 2).join(".")))].toSorted();
+  return heads.length > 6 ? `${heads.slice(0, 6).join(", ")} and ${heads.length - 6} more` : heads.join(", ");
+}
 
-function passBasis(cases: readonly string[], evidence: ClientEvidence): { bucket: "oracle-pass" | "peer-pass"; basis: string } {
-  const reads = new Set<string>();
-  for (const caseId of cases) {
-    const measured = evidence.caseBasis.get(caseId);
-    if (!measured) {
-      throw new Error(`No measured basis for case ${caseId}.`);
+const ownValueBasis = (reads: readonly string[], when: string) =>
+  `The case takes values from the client itself ${when}: ${summariseReads(reads)}. Its verdict rests in part on the client's own word; a product cannot earn it until the contract lets the suite check that account at the peer.`;
+
+function passBasis(
+  id: string,
+  cases: readonly string[],
+  evidence: ClientEvidence
+): { bucket: "oracle-pass" | "peer-pass"; basis: string } {
+  const baseCases = [...new Set(cases.map((caseId) => caseId.split("@")[0] ?? caseId))];
+  const clean = new Set<string>();
+  for (const caseId of baseCases) {
+    const reads = evidence.caseReads.get(caseId);
+    if (!reads) {
+      throw new Error(`No measured reads for case ${caseId}.`);
     }
-    for (const read of measured.reads) {
-      reads.add(read);
+    for (const read of reads) {
+      clean.add(read);
     }
   }
-  return reads.size > 0
-    ? { bucket: "oracle-pass", basis: ownAccountBasis([...reads].toSorted()) }
-    : { bucket: "peer-pass", basis: "" };
+  if (clean.size > 0) {
+    return { bucket: "oracle-pass", basis: ownValueBasis([...clean], "in the conforming run") };
+  }
+  const defects = evidence.confirmedBy.get(id) ?? [];
+  for (const defect of defects) {
+    const under = new Set<string>();
+    for (const caseId of baseCases) {
+      for (const read of evidence.faultReads.get(`${defect}|${caseId}`) ?? []) {
+        under.add(read);
+      }
+    }
+    if (under.size > 0) {
+      return { bucket: "oracle-pass", basis: ownValueBasis([...under], `in the run that fails it (${defect})`) };
+    }
+  }
+  const exchanges = evidence.exchanges.get(id) ?? [];
+  if (exchanges.length === 0) {
+    return {
+      bucket: "oracle-pass",
+      basis: "The case takes no value from the client, but its results name no exchange of the suite's peer that the verdict rests on, so the peer's side is not shown.",
+    };
+  }
+  return {
+    bucket: "peer-pass",
+    basis: `The case takes no value from the client, in the conforming run or in the run that fails it (${defects.join(", ")}). The verdict rests on what the suite's peer recorded: ${exchanges.join("; ")}.`,
+  };
 }
 
 /**
@@ -263,8 +305,8 @@ export function classifyClientRecords(assessment: AssessmentReport, evidence: Cl
       }
       if (row.verdict === "fail") {
         rows.push({ ...base, bucket: "tested-fail", verdict, basis: "" });
-      } else if (evidence.faultCovered.has(id)) {
-        rows.push({ ...base, ...passBasis(cases, evidence), verdict });
+      } else if (evidence.confirmedBy.has(id)) {
+        rows.push({ ...base, ...passBasis(id, cases, evidence), verdict });
       } else {
         rows.push({ ...base, bucket: "not-yet-tested", verdict, basis: UNFAULTED_BASIS });
       }

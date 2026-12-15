@@ -4,8 +4,8 @@
 // The measurements the client self-test's tables rest on, each one run now rather than read from a file:
 //
 // - `measureCleanRun`: one assessment of the conforming reference client, with what each case's evidence cites;
-// - `measureCaseBasis`: for each case, whether it judged the client from what the suite's peer saw or served (`peer`) or
-//   from what the client itself reports (`own`): its stored copy, its held-data model, the ids it says it read;
+// - `measureCaseReads`: for each case, every value it took from the client itself (its `ok` and `status`, the ids it says
+//   it read, its stored copy, its held-data model ...), and `decidingExchanges`: the peer exchanges its verdict rests on;
 // - `measureFaultFailures`: for each seeded defect, the records it turns to a failure, asked of the cases that decide
 //   those records alone (a group run), so a table row can be re-checked in about a second instead of ten.
 //
@@ -16,14 +16,6 @@ import type { AssessmentReport } from "../report/result.ts";
 import { ALL_CASES, runAssessedSuite, type SuiteObservations } from "../suite.ts";
 import { SelfTestClientAdapter } from "./self-test-client.ts";
 import { ReadbackLog } from "./self-test-client-readback.ts";
-
-export type CaseBasis = "own" | "peer";
-
-/** What a case judged the client from, and the client-reported members it read to do so. */
-export interface CaseReads {
-  readonly basis: CaseBasis;
-  readonly reads: readonly string[];
-}
 
 /** The evidence sources a case's own results cite when the case itself says it read the client's deployment. */
 const OWN_SOURCES = [/held-data fixture readback/iu, /disconnect controls/iu];
@@ -70,6 +62,17 @@ export function casesOfRecords(assessment: AssessmentReport): Map<string, readon
   return cases;
 }
 
+/** The result ids that decide each client record, as the assessment names them (a family result keeps its `@record` suffix). */
+export function resultIdsOfRecords(assessment: AssessmentReport): Map<string, readonly string[]> {
+  const ids = new Map<string, readonly string[]>();
+  for (const row of assessment.records) {
+    if (row.record.role === "client" && row.state === "selected") {
+      ids.set(row.record.id, [...new Set(row.caseIds)]);
+    }
+  }
+  return ids;
+}
+
 function citesOwnAccount(clean: CleanRun, caseId: string): boolean {
   const family = clean.observations.family.find((unit) => unit.caseId === caseId);
   return (
@@ -91,18 +94,84 @@ async function groupRun(defects: readonly string[], caseIds: readonly string[], 
 }
 
 /**
- * Whether each case judged the client from the peer or from the client's own account. A case is `own` when it read the
- * client's account (the readback log) in a run of that case alone, or when its own results cite the client's deployment.
+ * What each case read from the client's own account when it ran alone against the client with `defects` seeded: every
+ * value it took from the client (self-test-client-readback.ts), and, on the conforming client, a citation of the
+ * client's deployment in its own results. An empty list means the case decided from the peer alone in that run.
  */
-export async function measureCaseBasis(clean: CleanRun, caseIds: Iterable<string>): Promise<Map<string, CaseReads>> {
-  const basis = new Map<string, CaseReads>();
-  for (const caseId of new Set(caseIds)) {
+export async function measureCaseReads(
+  clean: CleanRun,
+  caseIds: Iterable<string>,
+  defects: readonly string[] = []
+): Promise<Map<string, readonly string[]>> {
+  const ids = [...new Set(caseIds)];
+  const measured = await mapConcurrent(ids, 8, async (caseId) => {
     const log = new ReadbackLog();
-    await groupRun([], [caseId], log);
-    const reads = citesOwnAccount(clean, caseId) ? [...log.used, "cited-deployment-readback"] : log.used;
-    basis.set(caseId, { basis: reads.length > 0 ? "own" : "peer", reads });
+    await groupRun(defects, [caseId], log);
+    return [caseId, defects.length === 0 && citesOwnAccount(clean, caseId) ? [...log.used, "cited-deployment-readback"] : log.used] as const;
+  });
+  return new Map(measured);
+}
+
+interface RecordedExchange {
+  readonly appended?: boolean;
+  readonly request?: { readonly method?: string; readonly url?: string };
+  readonly response?: { readonly status?: number };
+}
+
+const exchangeName = ({ request, response }: RecordedExchange): string | undefined =>
+  request?.method && request.url && response?.status !== undefined
+    ? `${request.method} ${request.url.replace(/^<target-origin>/u, "").split("?", 1)[0]} -> ${response.status}`
+    : undefined;
+
+/**
+ * The exchanges the suite's peer recorded that a record's verdict rests on, named as method, path and status, read from
+ * the conforming run's results: the exchanges a family result marks as the ones its observations cite, and the
+ * unmarked request and response pairs of a legacy result. Empty when a case that decides the record names none.
+ */
+export function decidingExchanges(clean: CleanRun, resultCaseIds: readonly string[]): readonly string[] {
+  const counts = new Map<string, number>();
+  for (const resultCaseId of resultCaseIds) {
+    const base = resultCaseId.split("@")[0] ?? resultCaseId;
+    const rows: RecordedExchange[] = [];
+    const family = clean.observations.family.find((unit) => unit.caseId === base);
+    for (const result of family?.results ?? []) {
+      if ((result as { caseId?: string }).caseId === resultCaseId) {
+        rows.push(...((result as { exchanges?: readonly RecordedExchange[] }).exchanges ?? []));
+      }
+    }
+    const legacy = clean.observations.legacy.find((result) => result.caseId === base);
+    rows.push(...(((legacy as { evidence?: readonly RecordedExchange[] } | undefined)?.evidence ?? []).filter((row) => row.request)));
+    const named = rows.filter((row) => !row.appended).map(exchangeName);
+    if (named.every((name) => name === undefined)) {
+      return [];
+    }
+    for (const name of named) {
+      if (name) {
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+    }
   }
-  return basis;
+  return [...counts].map(([name, count]) => (count > 1 ? `${name} (x${count})` : name)).toSorted();
+}
+
+/** `fn` over every item, `limit` at a time, results in the order of `items`. The cases wait on timers, so a few at once is cheap. */
+export async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next;
+      next += 1;
+      results[at] = await fn(items[at] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/** The verdict of every client record when only `caseIds` run, under `defect`. Records of cases left out are absent. */
+export async function measureFaultVerdicts(defect: string, caseIds: Iterable<string>): Promise<Map<string, string>> {
+  return clientVerdicts(await groupRun([defect], [...new Set(caseIds)]));
 }
 
 /** What a record's verdict is under `defect`, asked of the cases that decide the records alone. */

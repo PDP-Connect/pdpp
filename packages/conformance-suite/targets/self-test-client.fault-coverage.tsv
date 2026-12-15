@@ -26,7 +26,7 @@ record	fault_count	faults
 7-1599-0	0	(no fault)
 7-1608-5	1	use-after-resume-before-query
 7-1608-8	0	(no fault)
-7-1648-0	2	omit-completion-report omit-receipt-report
+7-1648-0	1	omit-completion-report
 7-erasure-1637	0	(no fault)
 7-erasure-1638	1	ignore-retention-on-erasure
 7-reconciliation-1603	0	(no fault)

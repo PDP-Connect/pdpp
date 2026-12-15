@@ -6,14 +6,16 @@
 // stand where the contract puts them (`PDPP_PEER_<KIND>_URL`); every verdict below is read from what those peers received.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import Ajv from "ajv/dist/2020.js";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { startIssuerFixture } from "../src/harness/client-issuer.ts";
 import { lifecycleTraceOf } from "../src/targets/self-test-client-observations.ts";
 import { details, grant, ROW } from "../src/tests/client-records.ts";
-import { withProduct } from "./fixtures/contract-product-driver.ts";
+import { notRunForUnboundRoutes, withProduct } from "./fixtures/contract-product-driver.ts";
 
 const target = (name: string) => new URL(`../targets/${name}`, import.meta.url).pathname;
 const CLEAN = target("self-test-client.parameters.json");
@@ -127,5 +129,58 @@ test("a request without a sign-in is refused", async () => {
     });
   } finally {
     await peer.close();
+  }
+});
+
+/** The parameters file with `change` applied to its routes, in a file of its own. */
+function withRoutes(change: (routes: Record<string, unknown>) => void): string {
+  const parameters = JSON.parse(readFileSync(CLEAN, "utf8")) as { routes: Record<string, unknown> };
+  change(parameters.routes);
+  const file = join(mkdtempSync(join(tmpdir(), "ref-client-params-")), "parameters.json");
+  writeFileSync(file, JSON.stringify(parameters));
+  return file;
+}
+
+test("a route the product does not bind is a rule not run, with its reason, and the driver does not throw", async () => {
+  const unbound = withRoutes((routes) => {
+    delete routes.appRead;
+  });
+  const needs = { "S10-revocation-22": ["appRead"], "7.3-6": ["appRead", "signIn"], "7.22-2": ["appLifecycleReport"] };
+  const reasons = notRunForUnboundRoutes(unbound, needs);
+  assert.deepEqual(Object.keys(reasons).toSorted(), ["7.3-6", "S10-revocation-22"]);
+  assert.match(reasons["S10-revocation-22"] ?? "", /binds no route appRead/u);
+  assert.deepEqual(notRunForUnboundRoutes(CLEAN, needs), {});
+  const peer = await startClientFixture();
+  try {
+    await withProduct(unbound, { authorizationServer: peer.url }, async (product) => {
+      const reply = await product.call("appRead", { stream: "fixture_stream" });
+      assert.equal(reply.status, 0);
+      assert.match(reply.notRun ?? "", /binds no route appRead/u);
+      assert.equal(peer.requestLog().length, 0, "nothing was sent");
+    });
+  } finally {
+    await peer.close();
+  }
+});
+
+test("a lifecycle route that always answers yes earns nothing: the issuer's own log decides", async () => {
+  // The report route is rebound to the product's health address, which answers 200 whatever is asked.
+  const yes = withRoutes((routes) => {
+    routes.appLifecycleReport = { method: "GET", url: "{app}/api/health" };
+  });
+  const issuer = await startIssuerFixture("product-yes", { erasureReportTrial: true });
+  try {
+    await withProduct(yes, { authorizationServer: issuer.url }, async (product) => {
+      await product.call("signIn");
+      await product.call("appAuthorize", { sourceAlias: "fixture-source", streams: ["fixture_stream"] });
+      assert.equal((await product.call("appLifecycleReport")).status, 200);
+    });
+    // What the suite checks: an authenticated write to the issuer's lifecycle path, read from the issuer's request log.
+    // The route's own answer is not an input.
+    const writes = reportBody(issuer.requestLog(), issuer.lifecyclePath).filter((form) => form.report);
+    assert.equal(issuer.acceptedLifecycleReports(), 0);
+    assert.equal(writes.length, 0);
+  } finally {
+    await issuer.close();
   }
 });
