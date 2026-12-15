@@ -133,19 +133,6 @@ export function createHeldDataDeployment(
     failureDomains: ["test client restart", "client wall and elapsed clocks", "backup replay"],
     // The synthetic client acts for a processor, so a refusal of a processor-only delivery is its own.
     capabilities: { processor: { supported: true, source: "synthetic held-data deployment architecture review" } },
-    observationFor(caseId) {
-      let domain = "None exercised";
-      if (caseId.includes("/C5a-")) {
-        domain = caseId.slice(caseId.indexOf("/C5a-") + 5);
-      }
-      if (caseId.includes("/C8-backup")) {
-        domain = "backup replay";
-      }
-      if (caseId.includes("restart")) {
-        domain = "synthetic client power-off and resume";
-      }
-      return { operationSurfaces: CLIENT_OPS, storageSurfaces: CLIENT_STORES, failureDomains: [domain] };
-    },
     async open({ now, purposeDescription }): Promise<HeldDataFixture> {
       // An erasure instruction allows thirty days; a client may dispose of covered data sooner.
       const eraseDays = erasureDays(alternative, defects);

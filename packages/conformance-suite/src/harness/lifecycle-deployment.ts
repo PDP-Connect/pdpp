@@ -7,6 +7,7 @@ import type { ProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
 import type { DeploymentObservation } from "../report/result.ts";
+import type { ObservationFor } from "./deployment-observation.ts";
 
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
@@ -662,8 +663,11 @@ export interface LifecycleDeployment extends DeploymentObservation {
    * `durability-statement`, `pending-history-statement`). Each names its reader and the sha256 of the prose it read.
    */
   readonly proseReadings?: ProseReadings;
-  /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
-  observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
+  /**
+   * Declare the probe labels for the whole run. The suite asks once and passes nothing, so the product never learns
+   * which case is running. A function that still declares a case-id parameter receives none.
+   */
+  observationFor?: ObservationFor;
   /**
    * The build the run declares it measured for this server (its subject pin: commit and dirty flag), computed by the run
    * from the tree it booted, not from the server. A pass that must describe the product compares it to the build the

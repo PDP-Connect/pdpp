@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { declaredObservation } from "../harness/deployment-observation.ts";
 import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { performControl } from "../controls/perform.ts";
 import type { RestorePath } from "../controls/v1.ts";
@@ -472,13 +473,17 @@ export function deploymentCase(
       if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {
         return notRun(reason.control("lifecycleDeployment", noDeploymentReason(adapter)));
       }
-      const {
-        operationSurfaces,
-        storageSurfaces,
-        failureDomains,
-        unverified: gaps,
-        configurationDigest,
-      } = deployment.observationFor?.(caseId) ?? deployment;
+      // Asked with no case id: the product's declaration is the same for every case.
+      const declared = declaredObservation(deployment);
+      if (!declared) {
+        return notRun(
+          reason.control(
+            "lifecycleDeployment.observationFor",
+            "The adapter's observationFor threw when asked for its declaration without a case id."
+          )
+        );
+      }
+      const { operationSurfaces, storageSurfaces, failureDomains, unverified: gaps, configurationDigest } = declared;
       const observation = {
         kind,
         deployment: {

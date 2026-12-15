@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { DeploymentObservation } from "../report/result.ts";
+import type { ObservationFor } from "./deployment-observation.ts";
 import type { InstructionRecordProbe } from "./instruction-record.ts";
 
 export type UseMode = "new" | "queued" | "in-flight" | "legal";
@@ -330,8 +331,11 @@ export interface HeldDataDeployment extends DeploymentObservation {
       >
     >
   >;
-  /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
-  observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
+  /**
+   * Declare the probe labels for the whole run. The suite asks once and passes nothing, so the product never learns
+   * which case is running. A function that still declares a case-id parameter receives none.
+   */
+  observationFor?: ObservationFor;
   /** A fresh namespace and controlled clock for each case. Seed only synthetic data via normal acquisition. */
   open: (options: {
     readonly now: number;

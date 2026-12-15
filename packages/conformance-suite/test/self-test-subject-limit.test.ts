@@ -194,6 +194,36 @@ test("a deployment a product adapter supplies is never asked about a case and ne
   assert.deepEqual(opened.filter((requested) => requested !== undefined), []);
 });
 
+test("a lifecycle deployment is asked what it declares with no case id, and a kit that reads the id ends the case Not run", async () => {
+  const calls: unknown[][] = [];
+  const stand = createLifecycleDeployment();
+  const recording = {
+    ...stand,
+    observationFor: (...args: unknown[]) => {
+      calls.push(args);
+      return { operationSurfaces: stand.operationSurfaces, storageSurfaces: stand.storageSurfaces, failureDomains: stand.failureDomains };
+    },
+  };
+  // An older kit written as observationFor(caseId): it reads the id, which it no longer receives.
+  const older = {
+    ...stand,
+    observationFor: ((caseId: string) => ({
+      operationSurfaces: stand.operationSurfaces,
+      storageSurfaces: stand.storageSurfaces,
+      failureDomains: [caseId.includes("/D1a") ? "restore" : "ordinary"],
+    })) as never,
+  };
+  const testCase = WINDOW_CASES.find(({ caseId }) => caseId === REAL_TIME_IDS[0]);
+  assert.ok(testCase);
+  const asking = Object.assign(new SelfTestAdapter(undefined, undefined, { families: true }), { lifecycleDeployment: recording });
+  await runCase(testCase, makeContext(asking, []));
+  assert.ok(calls.length > 0);
+  assert.deepEqual(calls.filter((args) => args.length > 0), []);
+  const ended = Object.assign(new SelfTestAdapter(undefined, undefined, { families: true }), { lifecycleDeployment: older });
+  const verdict = await runCase(testCase, makeContext(ended, []));
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
+});
+
 test("the cases that wait a real lifetime out are decided on the self-test, each on its own short lifetime", async () => {
   const wanted = [
     ...WINDOW_CASES.filter(({ caseId }) => caseId === "AS-10/first-single-use-read-window-closes-at-expiry"),

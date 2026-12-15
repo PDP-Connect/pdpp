@@ -123,7 +123,6 @@ const iso = (time: number): string => new Date(time).toISOString();
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const EVENT_END = /^event:\s*\S/u;
 const RECOVERY_TYPE = "https://pdpp.dev/grant-lifecycle";
-const RESTORE_CASE = /\/D1a?-/u;
 const LIFECYCLE_OPS = ["RFC 8414 discovery", "lifecycle requests over HTTP", "owner actions", "token exchange"];
 const LIFECYCLE_STORES = ["main grant history", "independent acknowledgement position"];
 const SOURCE_VALUE = "pdpp-fixture-source-payload-sentinel";
@@ -175,66 +174,6 @@ function firstTokenResponse(grant: Grant) {
   };
 }
 
-function lifecycleObservation(caseId: string) {
-  if (caseId.includes("persisted-reader-rejects")) {
-    return {
-      operationSurfaces: ["introspection", "records", "fresh consent"],
-      storageSurfaces: ["versioned authorization records", "reader and caller counters"],
-      failureDomains: ["unsupported persisted record with no available migration"],
-    };
-  }
-  if (caseId.includes("upgrade-requires-fresh-consent")) {
-    return {
-      operationSurfaces: ["legacy issuance", "upgrade", "introspection", "records", "refresh", "fresh consent"],
-      storageSurfaces: ["versioned family and bearer records"],
-      failureDomains: ["old writer to current reader"],
-    };
-  }
-  if (caseId.includes("introspection-rechecks-history-at-takeover")) {
-    return {
-      operationSurfaces: ["AS introspection", "owner revocation", "AS serving instance"],
-      storageSurfaces: ["replica grant history", "acknowledgement position"],
-      failureDomains: ["intact and stale replica takeover with a pending AS decision"],
-    };
-  }
-  if (caseId.includes("family-delete-survives-takeover")) {
-    return {
-      operationSurfaces: ["family revocation", "AS introspection", "lifecycle", "owner erasure receipt"],
-      storageSurfaces: ["replica grant history", "durable family and instruction records"],
-      failureDomains: ["intact replica takeover and durable reopen"],
-    };
-  }
-  if (caseId.includes("partial-multi-grant-action-records-each-grant")) {
-    return {
-      operationSurfaces: ["owner disconnect", "owner status readback", "lifecycle requests", "serving instance"],
-      storageSurfaces: ["per-grant durable history", "child write interruption trace"],
-      failureDomains: ["interrupted child write between per-grant records and durable reopen"],
-    };
-  }
-  if (caseId.includes("restored-records-refuse")) {
-    return {
-      operationSurfaces: ["RS records", "owner revocation", "fixture clock"],
-      storageSurfaces: ["grant history captured before revocation"],
-      failureDomains: ["intact and stale main-store restore"],
-    };
-  }
-  if (caseId.includes("/D1a-late-")) {
-    return {
-      operationSurfaces: ["RS read", "introspection response delivery", "fixture clock"],
-      storageSurfaces: [],
-      failureDomains: ["buffered response crossing the original authorization deadline"],
-    };
-  }
-  if (caseId.includes("/D1a-clock-rollback-")) {
-    return {
-      operationSurfaces: ["RS records", "owner revocation", "RS introspection request trace"],
-      storageSurfaces: ["positive introspection cache"],
-      failureDomains: ["disposable RS wall clock with an independent elapsed clock"],
-    };
-  }
-  return null;
-}
-
 export function createLifecycleDeployment(
   defect?: LifecycleDefect,
   advertisedPermissions?: unknown,
@@ -248,38 +187,6 @@ export function createLifecycleDeployment(
     operationSurfaces: LIFECYCLE_OPS,
     storageSurfaces: LIFECYCLE_STORES,
     failureDomains: ["main grant-history snapshot excluding acknowledgement position"],
-    observationFor(caseId) {
-      const observation = lifecycleObservation(caseId);
-      if (observation) {
-        return observation;
-      }
-      let domain = "None exercised";
-      if (RESTORE_CASE.test(caseId)) {
-        domain = "main grant-history snapshot excluding acknowledgement position";
-      }
-      if (caseId.includes("/D4-")) {
-        domain = "main grant history loss with independent recovery copy";
-      }
-      if (caseId.includes("/P1a-partial-")) {
-        domain = "one child terminal write before acknowledgement";
-      }
-      if (caseId.includes("/P4-revocation-completes")) {
-        domain = "interruption after retaining the authenticated revocation request";
-      }
-      if (caseId.includes("stale-replica")) {
-        domain = "independent replica captured before a later acknowledgement";
-      }
-      if (caseId.includes("ordered-authority") || caseId.includes("latest-acknowledged-event")) {
-        domain = "request queued before its authority decision";
-      }
-      if (caseId.includes("disposable-service-reopen") || caseId.includes("currency-evidence-failure")) {
-        domain = "discarded process state or unavailable currency-evidence write";
-      }
-      if (caseId.includes("compaction-preserves")) {
-        domain = "normal history compaction with unresolved legal retention";
-      }
-      return { operationSurfaces: LIFECYCLE_OPS, storageSurfaces: LIFECYCLE_STORES, failureDomains: [domain] };
-    },
     async open(started, requested) {
       // A case that asks for short lifetimes gets them for this fixture alone, on the real clock; the rest keep the moved one.
       const lifetimes = requested ?? startedWith;

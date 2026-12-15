@@ -294,9 +294,12 @@ For client inactivity checks, `readFailureProbe` drives ordinary reads against t
 
 For assessment replay and processor erasure across a client restart, implement `observeClientIncarnation` in the deployment harness. Sample the client from outside its process before interrupt and after resume on the same persisted state. Return a stable process identity such as a PID with its start token, or a digest identifying the open store session. A missing or unchanged identity leaves the restart unverified. This evidence covers the client restart. Hardware power loss requires separate evidence.
 
-Use `observationFor(caseId)` when assertions exercise different storage failure
-domains or subsets of declared operations. The report names the exercised
-domain or states that the case exercises ordinary operations.
+`observationFor`, when supplied, is called once per case with no argument and
+returns the surfaces, storage and failure domains the deployment declares for
+the whole run. The suite never tells it which case is running, so it cannot
+answer differently for one case. An older kit written as
+`observationFor(caseId)` still runs: it receives no argument, and if it throws
+for that the case ends Not run. Declare it with no parameter.
 
 Bind `holdLifecycleRequest` to a point before the backend decides authority.
 Resolve `started` when the real request reaches that point and bound the wait
