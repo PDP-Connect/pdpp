@@ -566,6 +566,30 @@ test("AS-27d does not fail a target whose acceptance of the declaration is publi
   assert.equal(result.outcome, "not-verified");
 });
 
+/** A stand-in that defers the declaration-dependent request to the owner's review but declares its acceptance public. */
+function privateStandInDeclaredPublic(fault?: "AS-27d") {
+  const authorization = ownerStandIn();
+  if (fault) {
+    authorization.fault(fault);
+  }
+  return {
+    ...authorization,
+    declarationAcceptance: { scope: "public" as const, source: authorization.declarationAcceptance?.source ?? "stand-in" },
+  };
+}
+
+test("AS-27d judges what the review shows when a target declares public acceptance but defers to the owner", async () => {
+  const clean = await runLegacyFamilyCase(OWNER_DECLARATION, {
+    families: { authorization: privateStandInDeclaredPublic() },
+  });
+  assert.equal(clean.outcome, "pass");
+  // The declaration is no escape: the same target leaking the declaration-specific reason fails.
+  const leaking = await runLegacyFamilyCase(OWNER_DECLARATION, {
+    families: { authorization: privateStandInDeclaredPublic("AS-27d") },
+  });
+  assert.equal(leaking.outcome, "fail");
+});
+
 test("the case that judges a privately accepted declaration is the one that asks the target for it", () => {
   assert.deepEqual(
     AUTHORIZATION_CASES.filter((candidate) => candidate.ownerAcceptsDeclaration).map(({ caseId }) => caseId),
