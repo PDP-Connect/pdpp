@@ -1016,5 +1016,11 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     // cleanup keeps them so `run cleanup` can try again.
     fence.dispose();
   }
+  // One line for the person who ran it: the outcome, without opening the folder.
+  const counts = countVerdicts(rows);
+  const others = Object.entries(counts).filter(([verdict]) => !["pass", "fail", "not-run"].includes(verdict)).map(([verdict, n]) => `, ${verdict} ${n}`);
+  say(
+    `run ${String(manifest.status)}: decided ${rows.length} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")}); exit ${exit}; result folder ${outDir}\n`
+  );
   return exit;
 }

@@ -24,6 +24,8 @@ test("an `up` that ends on the suite's SIGTERM is recorded as stopped, and the r
   assert.equal(captured.exit, 0, captured.stderr.slice(0, 800));
   assert.equal(captured.manifest.status, "complete");
   assert.deepEqual(ups(captured.outDir), ["stopped"]);
+  // One summary line, so a person who ran it sees the outcome without opening the folder.
+  assert.match(captured.stderr, /^run complete: decided 1 of \d+ records \(pass 1, fail 0, not-run 0\); exit 0; result folder \S+$/mu);
 });
 
 test("broken twin: an `up` that exits 1 after the suite's SIGTERM is an error, and the run is failed, naming the step", async () => {
@@ -31,6 +33,7 @@ test("broken twin: an `up` that exits 1 after the suite's SIGTERM is an error, a
   assert.equal(captured.manifest.status, "failed");
   assert.equal(captured.exit, EXIT.refused);
   assert.deepEqual(ups(captured.outDir), ["error"]);
+  assert.match(captured.stderr, /^run failed: decided 1 of \d+ records \(pass 1, fail 0, not-run 0\); exit 70; result folder \S+$/mu);
   assert.ok((captured.manifest.notes as string[]).some((note) => /`up`.*exit 1/u.test(note)), JSON.stringify(captured.manifest.notes));
 });
 

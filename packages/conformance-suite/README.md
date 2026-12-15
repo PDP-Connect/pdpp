@@ -26,39 +26,57 @@ version named in the root `package.json` (`corepack enable` installs it). No acc
    cd packages/conformance-suite
    ```
 
-2. Run the example kit. `--out` names a result folder that must be new or empty; put it outside the checkout.
+2. Make a folder for the two results outside the checkout (a result folder inside it would make the checkout look
+   changed, and a result names the suite revision it ran from):
+
+   ```sh
+   OUT="$(mktemp -d)"
+   ```
+
+3. Run the example kit. `--out` names a result folder that must be new or empty.
 
    ```sh
    node --import tsx src/cli.ts run \
      --declaration targets/self-test-client.declaration.json \
      --parameters targets/self-test-client.parameters.json \
      --launcher-cwd src/targets/reference-client \
-     --out ~/pdpp-run-clean
+     --out "$OUT/clean"
    echo "exit $?"
    ```
 
-   It prints `exit 0`. The run starts the example product, runs its cases, stops it and confirms nothing is left
-   running. `~/pdpp-run-clean/records.json` shows record `7.3-7` as `pass`, and `run.json` shows `"status": "complete"`.
+   The run starts the example product, runs its cases, stops it and confirms nothing is left running. It ends with one
+   line, then the `echo` prints the exit status:
 
-3. Run the broken twin of the same product, which reads a stream it was not granted:
+   ```text
+   run complete: decided 1 of 1631 records (pass 1, fail 0, not-run 0); exit 0; result folder /tmp/tmp.XXXX/clean
+   exit 0
+   ```
+
+   The result folder holds `run.json` (`"status": "complete"`, the steps the launcher ran, the cleanup) and
+   `records.json`: `counts` (records per verdict) and `rows`, one per record decided, each with `role`, `id`, `verdict`
+   (`pass`, `fail` or `not-run`), `reasons` (codes such as `observed:...`) and `cases` (the cases that decided it). Here `rows` has one entry: `client`
+   `7.3-7`, `pass`.
+
+4. Run the broken twin of the same product, which reads a stream it was not granted:
 
    ```sh
    node --import tsx src/cli.ts run \
      --declaration targets/self-test-client.declaration.json \
      --parameters targets/self-test-client-ungranted.parameters.json \
      --launcher-cwd src/targets/reference-client \
-     --out ~/pdpp-run-twin
+     --out "$OUT/twin"
    echo "exit $?"
    ```
 
-   It prints `exit 1`, and `records.json` shows `7.3-7` as `fail` with the reason `observed:ungranted-stream-requested`.
+   It ends `run complete: decided 1 of 1631 records (pass 0, fail 1, not-run 0); exit 1; ...` and prints `exit 1`;
+   `records.json` shows `7.3-7` as `fail` with the reason `observed:ungranted-stream-requested`.
 
-4. Compare the two runs. They are two variants of the product, so the comparison needs `--allow-product-change`;
+5. Compare the two runs. They are two variants of the product, so the comparison needs `--allow-product-change`;
    without it, compare names what differs and exits 2. With it, it names the two differences it allowed, lists the one
    record that changed (`REGRESSION client 7.3-7: pass -> fail`) and exits 1:
 
    ```sh
-   node --import tsx src/cli.ts compare --allow-product-change ~/pdpp-run-clean ~/pdpp-run-twin
+   node --import tsx src/cli.ts compare --allow-product-change "$OUT/clean" "$OUT/twin"
    ```
 
 To run your own product, write its kit to the [adapter contract](docs/adapter-contract.md) and use
