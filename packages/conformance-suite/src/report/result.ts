@@ -263,8 +263,10 @@ export interface AssertionPlanItem {
   /**
    * An observation made alongside the record's own cases (LEGACY_RECORD_ALONGSIDE_FAMILY). It can fail the record. A pass, a
    * not-applicable, an inconclusive or a not-run result of it changes nothing: the record stands on its own cases.
-   * A full-plan report must carry the row (a missing one is an Error here and an admission blocker, admissions.ts scopeBlockers); a
-   * run restricted to selected tests leaves the item out of its plan (suite.ts restrictToGroup), so nothing is required then.
+   * A full-plan run must report the row: assessPlan turns a planned row with no result into an error result (below), which counts
+   * here because an error is a failure of the observation; readCases therefore leaves it out of its own missing list. A report
+   * that is edited after assessment to drop the row is refused at admission (admissions.ts scopeBlockers). A run restricted to
+   * selected tests leaves the item out of its plan (suite.ts restrictToGroup), so nothing is required then.
    */
   readonly failsOnly?: true;
   /** Selected only by a hosted deployment that assesses this part of a Core duty. */
@@ -518,7 +520,9 @@ interface CaseReading {
 
 function readCases(cases: readonly AssertionPlanItem[], assessed: ReadonlyMap<string, AssessedAssertion>): CaseReading {
   // A planned case with no assessed result is a suite fault, whatever it would have said. An alongside case that did not fail
-  // decides nothing: the record keeps the verdict of its own cases.
+  // decides nothing: the record keeps the verdict of its own cases. An alongside row with no result never reaches here without
+  // one: assessPlan gives every planned row, alongside or not, an error result when the run reported none, so only the plan decides
+  // whether a row is required (a restricted run drops it from its plan).
   const counts = ({ failsOnly }: AssertionPlanItem, result: AssessedAssertion) =>
     !failsOnly || result.outcome === "fail" || result.outcome === "error";
   const results = cases.flatMap((item) => {

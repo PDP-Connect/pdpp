@@ -602,6 +602,16 @@ views and stored history as adapter-observed. An unavailable or mismatched
 capture leaves the dependent records Not run. The report includes
 synthetic roster counts, stages, and dates without publishing raw views.
 
+The owner-ending case on an ordinary long-lived grant (`AS-42`,
+`owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant`)
+sees the record of the deletion, not the deletion itself: the lifecycle
+answer's held data and stop-use time, the refused read and the introspection
+answer. No outside read shows that a client's copy was deleted. It needs an
+ordinary read that reports whether its reply was a decision. A read that is
+refused with HTTP 401 and a decoded body (Core, Revocation) is the refusal. A
+404, a 5xx or an undecoded reply is Inconclusive, and so is an introspection
+answer with no `active` member.
+
 The durability probe covers an injected instruction write failure, reopen,
 and retry of the same owner action. The reporting probe sends concurrent
 duplicate receipt and completion reports after recording the first reports.

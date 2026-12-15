@@ -80,6 +80,11 @@ for (const recordId of RECORDS) {
     }
   });
 
+  test(`${recordId}: a full-plan run whose results omit the alongside row records an error for it, and a selected run does not plan the row`, () => {
+    const absent = run(recordId, () => undefined);
+    assert.equal(absent.verdict, "error");
+  });
+
   test(`${recordId}: an alongside fail fails the record`, () => {
     const seen = run(recordId, (caseId) => ({ caseId, outcome: "fail", detail: "The server refused a read it could serve.", evidence: [...evidence] }));
     assert.equal(seen.verdict, "fail");

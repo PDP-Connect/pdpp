@@ -92,6 +92,10 @@ export type LifecycleDefect =
   | "owner-ending-drops-advance-election"
   | "owner-ending-keeps-reads"
   | "owner-ending-keeps-introspection"
+  | "owner-ending-recorded-five-seconds-early"
+  | "owner-ending-read-answers-500"
+  | "owner-ending-read-answers-404"
+  | "owner-ending-introspection-answers-without-active"
   | "decide-from-arrival-state"
   | "stale-replica-promotes-election"
   | "forget-acknowledged-instruction-on-reopen"
@@ -396,6 +400,9 @@ export function createLifecycleDeployment(
         if (defect === "owner-ending-keeps-introspection" && grant && endedByOwner.has(grant.grantId)) {
           return { active: true, grant_id: grant.grantId, exp: Math.floor(grant.tokenExpiresAt / 1000) };
         }
+        if (defect === "owner-ending-introspection-answers-without-active" && grant && endedByOwner.has(grant.grantId)) {
+          return {};
+        }
         if (defect === "introspect-from-unordered-history" && grant && readState(grant) === "active") {
           return { active: true };
         }
@@ -507,6 +514,12 @@ export function createLifecycleDeployment(
           active(token)
         ) {
           return { status: 200, decision: "served" };
+        }
+        if (defect === "owner-ending-read-answers-500" && grant !== undefined && endedByOwner.has(grant.grantId)) {
+          return { status: 500 };
+        }
+        if (defect === "owner-ending-read-answers-404" && grant !== undefined && endedByOwner.has(grant.grantId)) {
+          return { status: 404, decision: "refused" };
         }
         return { status: 401, decision: "refused" };
       }
@@ -1072,6 +1085,12 @@ export function createLifecycleDeployment(
                 erase(grant, "now");
                 if (dropped && grant.erasure) {
                   grant.erasure.id = `replacement-${id}`;
+                }
+                // The fault: the ending and its erasure are recorded on a clock five seconds behind the request.
+                if (defect === "owner-ending-recorded-five-seconds-early" && grant.erasure) {
+                  grant.ended = now - 5000;
+                  grant.erasure.effective = grant.ended;
+                  grant.erasure.accepted = grant.ended;
                 }
                 if (
                   !interrupted &&

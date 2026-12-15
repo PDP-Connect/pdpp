@@ -174,6 +174,21 @@ it("the owner's ending with a new instruction identity, every effect held, is In
   assert.match(legacyDetail(result), /immediate erasure request for the same grant/u);
 });
 
+// What the case counts as a refusal after the ending, and what it leaves open (Core 2785: HTTP 401, Bearer error `invalid_token`).
+for (const [defect, reasonPattern] of [
+  ["owner-ending-read-answers-500", /read after the ending answered status 500 without a decoded decision/u],
+  ["owner-ending-read-answers-404", /read after the ending answered status 404, not the refusal Core 2785 gives/u],
+  ["owner-ending-introspection-answers-without-active", /introspection did not answer `active: false` explicitly/u],
+  ["owner-ending-recorded-five-seconds-early", /outside the ending request's window.*CLOCK_SLACK_MS/su],
+] as const) {
+  it(`the owner's ending is Inconclusive, not a pass, for a product with ${defect}`, async () => {
+    const result = await runCase(ownerEnding(), makeContext(createTarget(defect), []));
+    assert.equal(result.outcome, "inconclusive", legacyDetail(result));
+    assert.match(legacyDetail(result), reasonPattern);
+    assert.match(legacyDetail(result), /the record of the deletion .*not the deletion itself/u);
+  });
+}
+
 const D4_VARIANT_WORDS = "restored a backup taken before the grant ended; newest part of the history lost";
 
 it("the D4 history-loss record names its variant in plain words and is labelled an isolated control", async () => {
