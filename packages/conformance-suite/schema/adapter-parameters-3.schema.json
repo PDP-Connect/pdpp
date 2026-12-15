@@ -2086,7 +2086,7 @@
           "$ref": "#/$defs/reference"
         },
         "signIn": {
-          "enum": ["route", "page"]
+          "enum": ["route", "page", "signer"]
         },
         "presentation": {
           "description": "How the suite sends this actor's credential or session on later requests.",
@@ -2115,6 +2115,11 @@
           },
           "then": {
             "required": ["name"]
+          },
+          "else": {
+            "not": {
+              "required": ["name"]
+            }
           }
         }
       },
@@ -2124,14 +2129,47 @@
         },
         {
           "required": ["signIn", "login", "secret"]
+        },
+        {
+          "properties": {
+            "signIn": {
+              "const": "signer"
+            }
+          },
+          "required": ["signIn"]
         }
       ],
-      "dependentRequired": {
-        "signIn": ["login", "secret"],
-        "login": ["signIn", "secret"],
-        "secret": ["signIn", "login"]
-      },
-      "description": "An actor: a credential reference, a login with a secret reference and a sign-in binding, or both (a product may need an API credential and a browser session)."
+      "description": "An actor: a credential reference, a login with a secret reference and a sign-in binding, or both (a product may need an API credential and a browser session). An owner may instead sign in on the product's page with a signer the launcher injects (signIn: signer), with no login or secret.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "signIn": {
+                "enum": ["route", "page"]
+              }
+            },
+            "required": ["signIn"]
+          },
+          "then": {
+            "required": ["login", "secret"]
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": ["login"]
+              },
+              {
+                "required": ["secret"]
+              }
+            ]
+          },
+          "then": {
+            "required": ["signIn", "login", "secret"]
+          }
+        }
+      ]
     },
     "route": {
       "type": "object",
@@ -2467,6 +2505,11 @@
           },
           "then": {
             "required": ["name"]
+          },
+          "else": {
+            "not": {
+              "required": ["name"]
+            }
           }
         }
       }

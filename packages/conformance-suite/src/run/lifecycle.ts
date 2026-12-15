@@ -193,6 +193,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       declarationFile: options.declarationFile,
       parametersFile: options.parametersFile,
       ...(options.launcherCwd ? { launcherCwd: options.launcherCwd } : {}),
+      ...(revision.revision ? { suitePin: revision.revision } : {}),
     });
   } catch (error) {
     if (!(error instanceof IntakeRefusal)) {

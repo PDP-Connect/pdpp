@@ -99,7 +99,11 @@ export type ProducerFault =
   | "sorts-lexically"
   | "sorts-by-key"
   | "sync-orders-by-update"
-  | "sync-reveals-hidden-edit";
+  | "sync-reveals-hidden-edit"
+  /** The receipt names other members than records_accepted and records_rejected; the store is correct. */
+  | "receipt-other-names"
+  /** The receipt says the record was accepted; nothing is stored. */
+  | "acknowledges-without-storing";
 
 export type OwnerFilterFault = "intersects-client-window" | "drops-upper-bound";
 
@@ -936,7 +940,9 @@ export async function startResourceStandIn(
     const instanceId = exchange.query.get("connector_instance_id");
     const streamFixture = seeded.streamFixtures.find(({ name }) => name === stream);
     const data = object(envelope.data);
-    const rejected = () => jsonReply(200, { records_accepted: 0, records_rejected: 1 });
+    const receipt = (accepted: number, rejected: number) =>
+      jsonReply(200, producerFault === "receipt-other-names" ? { ok: accepted, refused: rejected } : { records_accepted: accepted, records_rejected: rejected });
+    const rejected = () => receipt(0, 1);
     if (
       !(instanceId && streamFixture?.instanceIds.includes(instanceId)) ||
       type !== "RECORD" ||
@@ -959,6 +965,9 @@ export async function startResourceStandIn(
         return jsonReply(409, { records_conflicted: 1 });
       }
     }
+    if (producerFault === "acknowledges-without-storing") {
+      return receipt(1, 0);
+    }
     await write(
       op === "delete"
         ? { kind: "remove", stream, instanceId, id: key }
@@ -970,7 +979,7 @@ export async function startResourceStandIn(
             data,
           }
     );
-    return jsonReply(200, { records_accepted: 1, records_rejected: 0 });
+    return receipt(1, 0);
   }
 
   function submitRecord(instanceId: string, record: Parameters<NonNullable<ResourceStandIn["submitRecord"]>>[1]) {

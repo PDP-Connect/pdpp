@@ -6,6 +6,7 @@
 // answer and judges. Nothing here answers a question for the product.
 
 import type { PageTask } from "../browser/owner-pages.ts";
+import type { OwnerSigner } from "../browser/owner-signer.ts";
 import type { SeedExtra } from "../seed/cast-seed.ts";
 import { checkRouteRules } from "./route-rules.ts";
 import { type Actor, callRoute, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
@@ -72,7 +73,8 @@ export interface KitIdentity {
   readonly presentation?: { readonly kind: "bearer" | "cookie" | "header"; readonly name?: string };
   /** A `${NAME}` reference to the secret a `sign-in` page task or the `signIn` route sends. */
   readonly secret?: string;
-  readonly signIn?: "route" | "page";
+  /** `signer`: the owner signs in on the product's page with the signer the launcher injects (`KitRun.signer`). */
+  readonly signIn?: "route" | "page" | "signer";
 }
 
 export interface KitClient {
@@ -114,6 +116,8 @@ export interface KitRun {
   readonly multiInstance: boolean;
   readonly parameters: KitParameters;
   readonly secrets: Readonly<Record<string, string>>;
+  /** The owner's signer, supplied in process by the launcher like `secrets`; never part of the parameters document. */
+  readonly signer?: OwnerSigner;
 }
 
 const REFERENCE = /^\$\{([A-Z][A-Z0-9_]*)\}$/u;
@@ -226,6 +230,22 @@ export function validateKit(run: KitRun): void {
     }
   }
   for (const [actor, identity] of Object.entries(identities)) {
+    if (identity?.signIn === "signer" && run.signer === undefined) {
+      throw kitFault("identities", `identity "${actor}" signs in with an injected signer, and the run carries none.`);
+    }
+    if (identity?.presentation?.kind === "cookie") {
+      const name = identity.presentation.name;
+      if (name === undefined || !/^[\w.-]+$/u.test(name)) {
+        throw kitFault("identities", `identity "${actor}" is presented as a cookie with no plain cookie name.`);
+      }
+      // The cookie's value is a credential reference, or the session the product's own sign-in hands back.
+      if (!(REFERENCE.test(identity.credential ?? "") || identity.signIn === "route" || identity.signIn === "page")) {
+        throw kitFault("identities", `identity "${actor}" is presented as a cookie whose value is neither a \${NAME} credential reference nor a sign-in's session.`);
+      }
+      if (identity.signIn === "signer") {
+        throw kitFault("identities", `identity "${actor}" is presented as a cookie and also signs in with a signer; the suite takes one input, not two.`);
+      }
+    }
     if (identity?.credential !== "mint") continue;
     if (!MINTABLE_ACTORS.has(actor)) {
       throw kitFault("identities", `identity "${actor}" is minted; only ${[...MINTABLE_ACTORS].join(" and ")} may be, and the suite probes each before use.`);

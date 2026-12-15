@@ -428,6 +428,13 @@ the source, and every requested stream (by name or by the title in the declarati
 before its first command, just before the decision click, and after the decision, and R10 decides whether the
 decision was the owner's act.
 
+Signed-out client entry. For a product that takes the client's push at its app and shows the owner a page for it, the
+suite pushes through `routes.pushedRequest`, opens `addresses.consentEntry` with no credential and without following a
+redirect, and reads the reply itself. A reply is recognised as the product's sign-in only when it redirects to
+`addresses.signIn` with a single `next` parameter that names the consent entry page with a query. The suite judges
+whether the reply repeats the client's callback, state, challenge or selected data outside that continuation. A push
+answered 429 is sent again after `retry-after` (at most 65 s, three times).
+
 ### 4.7 `lifecycle`
 
 Owner and operator actions on an existing grant, by route or page task, with the actor the route table allows (section

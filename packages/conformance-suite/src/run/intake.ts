@@ -5,9 +5,10 @@
 // them statically before anything starts. A refusal names every problem and exits before a process is spawned.
 
 import { createHash } from "node:crypto";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, resolve } from "node:path";
 import Ajv from "ajv/dist/2020.js";
+import { type Discovery, PROBE_ITEMS, reviewContract3 } from "./intake-3.ts";
 import { RETURN_NAMES } from "./origin.ts";
 
 const SCHEMAS = new URL("../../schema/", import.meta.url);
@@ -18,13 +19,21 @@ export interface Parameters {
   readonly instance: { readonly kind: string };
   readonly launcher?: { readonly command: readonly string[]; readonly verbs: readonly string[] };
   readonly listeners?: readonly string[];
-  readonly peers?: { readonly roles: readonly string[] };
-  readonly subject: { readonly id: string; readonly pins: Record<string, unknown> };
+  readonly peers?: { readonly roles?: readonly string[]; readonly needs?: readonly string[] };
+  readonly subject: { readonly id: string; readonly pins?: Record<string, unknown>; readonly selfTest?: boolean };
   readonly timings?: { readonly healthIntervalMs?: number; readonly lifetimes?: Record<string, number> | null; readonly startSeconds?: number; readonly waitSeconds?: number };
   readonly [key: string]: unknown;
 }
 
 export interface Contract {
+  /** The contract round the kit is written to: `/2` is still read during the port, with a warning; `/3` is the target. */
+  readonly contractVersion: 2 | 3;
+  /** The conditions every result prints for this kit (version 3, contract section 3.5). */
+  readonly conditions: readonly string[];
+  /** Required actions the kit leaves unbound or not offered (version 3, section 3.3); non-empty means `incomplete`. */
+  readonly gaps: readonly string[];
+  /** What intake noticed without refusing: a `/2` kit, read for the last time. */
+  readonly warnings: readonly string[];
   readonly declaration: Record<string, unknown>;
   readonly declarationDigest: string;
   /** The only names the launcher's `env` output may supply: the `${NAME}` placeholders the parameters use outside an origin. */
@@ -86,6 +95,30 @@ export interface IntakeInput {
   readonly declarationFile: string;
   readonly launcherCwd?: string;
   readonly parametersFile: string;
+  /** The running suite's commit; a version 3 kit's `subject.pins.suite` must name it. */
+  readonly suitePin?: string;
+  /** The product's discovery documents, when intake has them (a hosted instance); otherwise checked after start. */
+  readonly discovery?: Discovery;
+  /** Resolves a pin anchor when the run may reach the network; absent, anchors are not resolved and results print C2. */
+  readonly resolveAnchor?: (key: string) => string | undefined;
+}
+
+const V2 = "pdpp-conformance-controls/2";
+const V3 = "pdpp-conformance-controls/3";
+const PORT_WARNING =
+  "this kit is written to pdpp-conformance-controls/2, which the suite stops reading when the port ends: port it to /3 (CONTRACT-ROUND5 section 1)";
+
+/** A regular file inside the kit directory, named without a PATH lookup (version 3, section 6.7). */
+function kitFile(cwd: string) {
+  const root = realpathSync(cwd);
+  return (path: string): boolean => {
+    try {
+      const real = realpathSync(resolve(cwd, path));
+      return !isAbsolute(path) && real.startsWith(`${root}/`) && statSync(real).isFile();
+    } catch {
+      return false;
+    }
+  };
 }
 
 export function intake(input: IntakeInput): Contract {
@@ -95,23 +128,50 @@ export function intake(input: IntakeInput): Contract {
   if (!(declaration && parameters)) {
     throw new IntakeRefusal(reasons);
   }
-  validate("adapter-declaration-2.schema.json", declaration.value, "declaration", reasons);
-  validate("adapter-parameters-2.schema.json", parameters.value, "parameters", reasons);
-  const typed = parameters.value as unknown as Parameters;
+  const contract = parameters.value.contract;
+  if (contract !== V2 && contract !== V3) {
+    throw new IntakeRefusal([`parameters name contract ${JSON.stringify(contract)}; the suite reads ${V3} (and ${V2} until the port ends)`]);
+  }
+  const version = contract === V3 ? 3 : 2;
   const cwd = resolve(input.launcherCwd ?? dirname(resolve(input.parametersFile)));
-  if (reasons.length === 0) {
+  validate(`adapter-declaration-${version}.schema.json`, declaration.value, "declaration", reasons);
+  validate(`adapter-parameters-${version}.schema.json`, parameters.value, "parameters", reasons);
+  const typed = parameters.value as unknown as Parameters;
+  let conditions: readonly string[] = [];
+  let gaps: readonly string[] = [];
+  if (reasons.length === 0 && version === 2) {
     reviewStatically(typed, cwd, reasons);
+  }
+  if (reasons.length === 0 && version === 3) {
+    const review = reviewContract3(declaration.value, parameters.value, {
+      suitePin: input.suitePin ?? "",
+      ...(input.discovery && { discovery: input.discovery }),
+      ...(input.resolveAnchor && { resolveAnchor: input.resolveAnchor }),
+      isKitFile: kitFile(cwd),
+      statementList: new Set(),
+      // Departure: the suite has no registry of written probes yet; intake takes every probe of section 7.1 as written.
+      probesWritten: new Set(PROBE_ITEMS),
+    });
+    reasons.push(...review.refusals);
+    conditions = review.conditions;
+    gaps = review.gaps;
   }
   if (reasons.length > 0) {
     throw new IntakeRefusal(reasons);
   }
   const [first = "", ...rest] = typed.launcher?.command ?? [];
   const notOffered = ((declaration.value.notOffered ?? []) as { action?: string }[]).map((entry) => entry.action ?? "").filter(Boolean);
+  const envNames = version === 3 ? [...((typed.launcher as { envNames?: string[] } | undefined)?.envNames ?? [])].sort() : placeholderNames(typed);
   return {
+    contractVersion: version,
+    conditions,
+    gaps,
+    warnings: version === 2 ? [PORT_WARNING] : [],
     declaration: declaration.value,
     declarationDigest: sha(declaration.text),
-    envNames: placeholderNames(typed),
-    launcherCommand: [executable(first, cwd) ?? first, ...rest],
+    envNames,
+    // A version 3 launcher is a file inside the kit, never a PATH lookup (section 6.7).
+    launcherCommand: [version === 3 ? resolve(cwd, first) : (executable(first, cwd) ?? first), ...rest],
     launcherCwd: cwd,
     notOffered,
     parameters: typed,

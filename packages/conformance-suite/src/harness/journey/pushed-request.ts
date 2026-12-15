@@ -9,6 +9,7 @@
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, expandAddress, kitFault } from "../kit/route-template.ts";
 import { jsonObjectOf, text } from "../kit/reply-reading.ts";
+import type { PdppResponse } from "../http.ts";
 import { ProductAnswer } from "../product-answer.ts";
 
 export interface PushedRequestInput {
@@ -20,6 +21,10 @@ export interface PushedRequestInput {
   readonly redirectUri: string;
   readonly run: KitRun;
   readonly state: string;
+  /** Called with the product's answer to the push that stood (after any rate-limit wait), before the reference is read from it. */
+  readonly onPushed?: (reply: PdppResponse) => void;
+  /** Waits out a rate limit (tests pass a no-op). */
+  readonly wait?: (milliseconds: number) => Promise<void>;
 }
 
 /** Push the request and return the address the owner's browser starts at. */
@@ -41,7 +46,14 @@ export async function pushedStartUrl(input: PushedRequestInput): Promise<string>
     authorizationDetails: input.authorizationDetails,
     authorizationDetailsJson: JSON.stringify(input.authorizationDetails),
   };
-  const pushed = await callRoute(push, values, routeContext(run));
+  // A product that limits pushes per minute says how long to wait; the suite waits (at most 65 s, three times) and sends the same request again.
+  let pushed = await callRoute(push, values, routeContext(run));
+  for (let attempt = 0; attempt < 3 && pushed.reply.status === 429; attempt += 1) {
+    const seconds = Number(pushed.reply.headers.get("retry-after") ?? "5");
+    await (input.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(Math.min(Math.max(Number.isFinite(seconds) ? seconds : 5, 1), 65) * 1000);
+    pushed = await callRoute(push, values, routeContext(run));
+  }
+  input.onPushed?.(pushed.reply);
   // The reference is the product's own `request_uri` (RFC 9126), read from its reply by the suite, not a kit mapping.
   const reply = jsonObjectOf(pushed.reply, "pushedRequest");
   const requestUri = text(reply.request_uri);

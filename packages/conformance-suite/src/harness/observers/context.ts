@@ -24,6 +24,8 @@ export interface ObserverContext {
   readonly blobRead?: { readonly url: string; readonly token: string; readonly query?: Readonly<Record<string, string>> };
   /** Issue a client grant through the product's own consent journey. */
   readonly grant?: ResourcesFamily["grant"];
+  /** Where an observer says why it left a receipt out. */
+  readonly note?: (message: string) => void;
   /** The suite's own write into the seeded store. */
   readonly write?: ResourceControls["write"];
 }

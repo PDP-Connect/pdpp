@@ -58,11 +58,11 @@ export async function observeSessionComparison(
   if (ctx.grant) {
     const selection: ResourceStreamSelection = { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] };
     const grant = await ctx.grant([selection]);
-    const handle = grant.handles?.[instances.first] ?? instances.first;
+    // The grant names one instance, so its list reads need no `instance_id` (Core 2336 asks for one only when a grant lists several).
     accesses.push({
       actor: "client-grant",
       token: grant.token,
-      query: multi ? { instance_id: handle } : {},
+      query: {},
       scope: { stream: streams.primary, instances: [instances.first], fields: ["id", "title"] },
     });
   }
@@ -113,9 +113,11 @@ export async function observeSessionComparison(
         replies.push(await read(query));
       }
       const tokens = replies.map((reply) => tokenOf(reply, kind));
-      return tokens.every((token): token is string => token !== undefined) && replies.every((reply) => reply.status === 200)
-        ? { replies, tokens }
-        : undefined;
+      if (tokens.every((token): token is string => token !== undefined) && replies.every((reply) => reply.status === 200)) {
+        return { replies, tokens };
+      }
+      ctx.note?.(`session comparison (${access.actor}): a ${kind} read answered ${[...new Set(replies.map((reply) => reply.status))].join("/")} and ${tokens.filter((token) => token !== undefined).length} of ${replies.length} carried a token`);
+      return undefined;
     };
     /** One leg: the same reads before and after a moment at which the suite changes the store, or does not. */
     const leg = async (query: Record<string, string>, kind: Kind, change: boolean, empty: boolean) => {
@@ -129,6 +131,7 @@ export async function observeSessionComparison(
       const rows = dataOf(before.replies[0] as PdppResponse).length;
       const sameVisibleProjection = ids(before.replies) === ids(after.replies);
       if (empty ? rows !== 0 : rows === 0) {
+        ctx.note?.(`session comparison (${access.actor}): the ${empty ? "empty" : "populated"} projection showed ${rows} rows`);
         return undefined;
       }
       const observed: Leg = {
@@ -156,6 +159,9 @@ export async function observeSessionComparison(
     const initial = await read({ changes_since: "beginning", limit: "100" });
     const checkpoint = object(initial.json).has_more === false ? tokenOf(initial, "next_changes_since") : undefined;
     const empty = checkpoint ? await pair({ changes_since: checkpoint, limit: "100" }, "next_changes_since", true) : undefined;
+    if (!(populated && checkpoint)) {
+      ctx.note?.(`session comparison (${access.actor}): ${populated ? "no complete checkpoint" : "no populated pair"}`);
+    }
     if (populated && empty) {
       receipts[access.actor] = {
         provenance: "independent-authorized-capture",
