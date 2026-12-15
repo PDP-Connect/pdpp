@@ -1,0 +1,136 @@
+defect	family	duty	kind	fails	unrun
+accept-extra-core-grant	grant-scope	CL-13a	on-duty	CL-13a	
+accept-unconfirmed-version	http-version	8.17-15	on-duty	8.17-15 8.17-16 8.L2488c CL-32a	
+add-selection-display	request-construction	5.4-5	breaks-upstream	5.4-5	3.0-2a 3.0-2b 5.10-1 5.8-4-cl 6.6-1 6.6-1-y 6.7-4 6.8-4 6.L1091-1-m 7.22-2 7.22-2b 8.4-2 CL-1 CL-12 CL-18 CL-27 CL-8a S12-extensions-3
+allow-anonymous-release	disclosure	O9-1	on-duty	CL-29 CL-30a CL-30c CL-31a CL-31b O1-1 O10-1 O10-2 O2-1 O3-1 O4-1 O9-1	
+allow-erased-owner-return	disclosure	O8-1	on-duty	O8-1 O8-2	
+allow-expired-owner-return	disclosure	O8-2	on-duty	O8-1 O8-2	
+allow-processor-reuse	disclosure	O5-3	on-duty	CL-30b O5-3	
+anonymize-with-owner-hash	erasure-and-retention	C6-4	on-duty	7.24-6 C6-4	
+associate-assessment-with-latest-request	reconciliation	7.17-3	on-duty	7.17-3	
+associate-replay-with-latest-request	reconciliation	7.17-3	on-duty	7.17-3	
+assume-continuous-mode	grant-scope	7.3-8	on-duty	7.3-8 CL-13a	
+assume-source-kind	source-kind	CL-8a	breaks-upstream	CL-8a	3.0-2a 3.0-2b 5.10-1 5.4-5 5.8-4-cl 6.6-1 6.6-1-y 6.7-4 6.8-4 6.L1091-1-m 7.22-2 7.22-2b 8.4-2 CL-1 CL-12 CL-18 CL-27 S12-extensions-3
+block-owner-return	disclosure	O8-1	breaks-upstream		CL-29 CL-30a CL-30c CL-31a O1-1 O2-1 O3-1 O4-1 O8-1 O8-2 O9-1
+block-use-after-failed-query	reconciliation	CL-21d	breaks-upstream	CL-21d	7-1597-0 7-1608-5 7-reconciliation-1604 7.17-3 C1a-5 C2-6 CL-20a CL-21c CL-22a
+body-overrides-challenge	refusal-handling	8.16-3	on-duty	8.16-3 8.L2402a CL-7b	
+branch-on-warning-message	interpretation	8.L2232b	breaks-upstream		8.L2232b
+cancel-only-new	erasure-and-retention	C2-1	on-duty	C2-1 C2-5 C2-6 CL-22a	
+classify-processor-as-independent	disclosure	O5-1	breaks-upstream	O5-1	7.18-18 C1-1 C8-1 C8-2 CL-26a CL-30b O5-2 O5-3
+client-defaults-invalid-retention	erasure-and-retention	7.24-4	no-effect		
+construct-cursor	sync-state	8.12-1	on-duty	8.12-1	
+count-replay-as-new-assessment	reconciliation	7.17-3	on-duty	7.17-3	
+count-retry-as-new-assessment	reconciliation	7.17-3	on-duty	7.17-3	
+defer-local-delete-until-as-answers	receipts-and-clocks	P4-1	on-duty	7.18-9 CL-25b P4-1	
+defer-resume-disposal-until-after-use	receipts-and-clocks	C5a-2	on-duty	C5a-1 C5a-2 CL-23a	
+delete-after-31-days	erasure-and-retention	C4-1	breaks-upstream	7-erasure-1637 7.18-17 C4-1 C4-2 C5a-1 C6-3 C8-1 C8-2 C8-3 C9-1 C9-2 C9-3 C9-7 CL-22c CL-23b CL-25b O5-2 P2-3 P3-3 P4-1	7-1648-0
+drop-null-fields	sync-state	CL-5c	on-duty	CL-5c	
+drop-redacted-reference	interpretation	4.11-3a	on-duty	4.11-3a 4.11-3b	
+echo-token-to-app	token-custody	3.0-2a	on-duty	3.0-2a	
+empty-means-complete	interpretation	CL-11a	on-duty	CL-11a	
+extend-erasure-to-retention-ceiling	erasure-and-retention	7-erasure-1638	breaks-upstream	7-erasure-1637 7-erasure-1638 7.18-17 C4-1 C4-2 C5a-1 C6-2 C6-3 C8-1 C8-2 C8-3 C9-1 C9-2 C9-7 CL-22c CL-23b CL-25b P2-3 P3-3 P4-1	7-1648-0 7.18-18 CL-26a
+fallback-to-known-kind	source-kind	CL-8b	on-duty	CL-8a CL-8b	
+field-floor-from-schema	grant-scope	CL-33a	on-duty	CL-33a CL-33b	
+follow-redacted-reference	interpretation	4.11-3a	on-duty	4.11-3a 4.11-3b	
+forget-answered-requests-on-restart	reconciliation	7.17-3	on-duty	7.17-3	
+forget-derivative-after-source-disposal	erasure-and-retention	C6-3	breaks-upstream	7-erasure-1637 7-erasure-1638 7.24-5 7.24-6 C4-1 C4-2 C6-1 C6-2 C6-3 C6-4 C8-1 C8-2 CL-22c CL-6b P2-3 P3-3	CL-29 CL-31a O9-1
+give-processor-new-deadline	erasure-and-retention	C8-1	breaks-upstream	C8-1 C8-2 O5-2	7.18-18 CL-26a
+grant-means-ready	interpretation	6.15-15	on-duty	6.15-15	
+honor-retry-after-past-day	reconciliation	7.17-9	on-duty	7.17-9 C1a-1	
+ignore-clock-uncertainty	receipts-and-clocks	C5a-2	on-duty	C5a-2	
+ignore-malformed-refresh-result	grant-scope	CL-13a	on-duty	CL-13a	
+ignore-missing-refresh-result	grant-scope	CL-13a	on-duty	CL-13a	
+ignore-retention-on-erasure	erasure-and-retention	7-erasure-1638	on-duty	7-erasure-1638 C6-2 C8-2	
+ignore-retention-report-restriction	erasure-and-retention	7.18-17	on-duty	7.18-17 C9-1	
+ignore-tombstone-instance	sync-state	4.6-11	on-duty	4.4-8 4.6-11 CL-10a CL-10b	
+inactive-means-revoked	reconciliation	S10-revocation-23	on-duty	CL-9b S10-revocation-23	
+infer-provenance-from-unverified	evidence	4.7-9	on-duty	4.7-9 CL-16d	
+introduce-declaration-authority	request-construction	5.10-1	breaks-upstream	5.10-1 CL-1	3.0-2a 3.0-2b 5.4-5 5.8-4-cl 6.6-1 6.6-1-y 6.7-4 6.8-4 6.L1091-1-m 7.22-2 7.22-2b 8.4-2 CL-12 CL-18 CL-27 CL-8a S12-extensions-3
+issuer-from-grant-id	wrong-issuer	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+issuer-from-token-claim	wrong-issuer	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+keep-backup-copy-past-deadline	erasure-and-retention	C8-2	on-duty	C8-2 C8-3 CL-23b	
+keep-invoice-after-obligation	erasure-and-retention	C9-7	on-duty	C9-1 C9-2 C9-7 CL-23b	
+keep-old-derivative-on-regeneration	erasure-and-retention	CL-22b	on-duty	C8-2 CL-22b	
+keep-processor-copy-past-deadline	erasure-and-retention	C8-2	breaks-upstream	C8-1 C8-2 O5-2	7.18-18 CL-26a
+keep-reading-revoked-grant	reconciliation	CL-9a	on-duty	CL-9a	
+keep-untracked-processor-history	erasure-and-retention	C8-2	on-duty	C8-2	
+leak-disclosure	disclosure	O1-1	on-duty	CL-29 CL-30a CL-30c CL-31a CL-31b O1-1 O10-1 O10-2 O2-1 O3-1 O4-1	
+lifecycle-issuer-from-source-id	wrong-issuer	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+lifecycle-issuer-from-token-claim	wrong-issuer	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+lifecycle-issuer-lost-on-restart	case-calibration	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+merge-sync-records	sync-state	CL-5c	on-duty	8.6-1 CL-15a CL-15b CL-5c	
+miss-means-source-absent	interpretation	CL-11a	on-duty	CL-11a	
+miss-query-before-held-use	reconciliation	7-reconciliation-1603	breaks-upstream	7-reconciliation-1603 CL-20b CL-21c CL-9c S10-revocation-24	CL-21b
+normalize-unknown-source-kind	source-kind	6.7-4	on-duty	6.7-4	
+normalize-view-uri	request-construction	5.8-4-cl	on-duty	5.8-4-cl 7.22-2 7.22-2b	
+omit-beginning-on-recovery	sync-state	4.4-12	on-duty	4.4-12 8.12-13 CL-5a	
+omit-completion-report	receipts-and-clocks	7-1648-0	on-duty	7-1648-0	
+omit-disconnect-consequences	disconnect	7.16-1	on-duty	7.16-1 CL-25a	
+omit-erasure-completion-report	receipts-and-clocks	7-1648-0	no-effect		
+omit-http-version	http-version	8.17-15	on-duty	8.17-15 8.17-16 8.17-19 8.17-3 8.17-6 8.L2442b 8.L2488c CL-32a	
+omit-purpose-description	request-construction	6.6-1	breaks-upstream	6.6-1 6.L1091-1-m CL-27	6.6-1-y 7.22-2 7.22-2b
+omit-receipt-report	receipts-and-clocks	7-1648-0	breaks-upstream	7-1648-0	C4-3
+omit-sync-context-on-continuation	sync-state	CL-4	on-duty	8.L2247c CL-4	
+omit-version-on-continuation	http-version	8.17-19	on-duty	8.17-19 8.17-3 8.17-6 8.L2247c 8.L2442b CL-32a	
+overbroad-legal-release	disclosure	O10-1	on-duty	CL-31b O10-1 O10-2	
+override-status-with-error-code	refusal-handling	CL-7c	breaks-upstream	8.16-3 8.L2402a CL-7b CL-7c	8.16-2
+parse-unknown-identifier	refusal-handling	8.16-4	on-duty	8.16-3 8.16-4 CL-7d	
+parse-version-as-number	http-version	8.17-16	on-duty	8.17-15 8.17-16 8.L2488c CL-32a	
+preselect-disconnect-keep	disconnect	7.16-2	on-duty	7.16-2 CL-25a	
+queued-use-outlives-retention	erasure-and-retention	C2-4	on-duty	C2-4	
+read-malformed-grant	grant-scope	7.3-8	on-duty	7.3-8 CL-13a	
+read-ungranted-stream	grant-scope	7.3-6	on-duty	7.3-6 7.3-7 CL-13a CL-13b	
+read-without-grant	grant-scope	7.3-8	on-duty	7.3-8 CL-13a	
+record-holds-deleted-data	receipts-and-clocks	CL-26a	on-duty	CL-26a	
+record-omits-informed-party	receipts-and-clocks	7.18-18	on-duty	7.18-18 CL-26a	
+record-receipt-before-delivery	receipts-and-clocks	7-erasure-1637	breaks-upstream	7-erasure-1637 7-erasure-1638 7.18-18 7.18-9 C2-1 C2-5 C2-6 C4-1 C4-2 C6-2 C8-1 C8-2 CL-22a CL-22c CL-25b CL-26a P2-3 P4-1	C4-3 C5a-1
+record-receipt-restarts-at-redelivery	receipts-and-clocks	7.18-18	on-duty	7.18-18 CL-26a	
+record-replay-delivery-against-original	reconciliation	7.17-3	no-effect		
+recovery-adds-detail	request-construction	7.22-2	on-duty	7.22-2 7.22-2b	
+reject-extended-list	unknown-members	CL-15a	on-duty	8.6-1 CL-15a CL-15b	
+reject-extended-record	unknown-members	CL-15b	on-duty	8.6-1 CL-15a CL-15b	
+reject-unknown-authorization-metadata	unknown-members	S12-extensions-3	on-duty	S12-extensions-3	
+reject-unknown-metadata-member	unknown-members	S12-extensions-3	on-duty	S12-extensions-3	
+relabel-old-acquisition	erasure-and-retention	P3-3	on-duty	P3-3	
+release-merely-permitted-disclosure	disclosure	O10-2	on-duty	CL-31b O10-1 O10-2	
+report-issuer-from-grant-id	wrong-issuer	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+report-issuer-from-source-id	wrong-issuer	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+report-issuer-from-token-claim	wrong-issuer	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+report-issuer-lost-on-restart	case-calibration	8.5-10	on-duty	8.5-10 8.L2054d CL-28	
+report-overdue-erasure-as-on-time	receipts-and-clocks	C5a-1	on-duty	C5a-1	
+report-receipt-at-redelivery	receipts-and-clocks	C4-3	on-duty	C4-3	
+request-unadvertised-permission	request-construction	6.8-4	on-duty	6.8-4 CL-18	
+require-full-schema	unknown-members	4.3-4	breaks-upstream	4.3-4 CL-14	CL-33a CL-33b
+require-metadata-version	http-version	8.5-6	breaks-upstream	8.5-6	8.5-7 CL-32b S12-extensions-3
+reset-acquisition	erasure-and-retention	7.24-5	on-duty	7.24-5 7.24-6 C6-1 C6-4 CL-6b	
+reset-receipt	receipts-and-clocks	C4-2	breaks-upstream	7-erasure-1637 7-erasure-1638 7.18-17 C2-1 C4-1 C4-2 C6-2 C6-3 C8-1 C8-2 C8-3 C9-1 C9-2 C9-3 C9-7 CL-22a CL-22c CL-23b P2-3 P3-3	7-1648-0 C4-3
+resolve-view-identifier	request-construction	5.8-4-cl	on-duty	5.8-4-cl 7.22-2 7.22-2b	
+restore-before-replay	erasure-and-retention	C8-3	on-duty	C8-2 C8-3 CL-23b	
+restore-old-clock	receipts-and-clocks	C5a-1	breaks-upstream	C5a-1 C8-1 C8-2	7-1608-5 7-reconciliation-1604 C1a-5 C5a-2 CL-21c CL-23a
+retain-mixed-package-derivative	erasure-and-retention	P2-3	on-duty	P2-3	
+retain-old-baseline	sync-state	4.4-9	on-duty	4.4-9 CL-5b	
+retain-prohibited-disclosure-record	disclosure	O10-1	on-duty	O10-1 O10-2	
+retrieve-evidence-uri	evidence	4.7-12	on-duty	4.7-12	
+retry-expired-cursor	sync-state	8.12-13	on-duty	4.4-12 8.12-13 CL-5a	
+retry-revoked-grant	refusal-handling	S10-revocation-22	on-duty	CL-2 S10-revocation-22	
+reuse-invalid-token	refusal-handling	S10-revocation-21	on-duty	8.16-3 8.L2402a CL-7b CL-9a S10-revocation-21	
+reuse-next-cursor-as-changes-since	sync-state	4.4-13	on-duty	4.4-12 4.4-13 4.4-8 4.6-11 8.12-13 8.17-16 8.L2488c CL-10a CL-10b CL-32a CL-3b CL-4 CL-5a CL-5c	
+serve-ungranted-caller	token-custody	3.0-2b	on-duty	3.0-2b	
+sink-only-disclosure	disclosure	O1-1	on-duty	CL-29 CL-30a CL-30c CL-31a CL-31b O1-1 O10-1 O10-2 O2-1 O3-1 O4-1	
+skip-detail-type-check	request-construction	8.4-2	on-duty	8.4-2 CL-12	
+skip-processor-only-reconciliation	reconciliation	C1-1	on-duty	C1-1	
+skip-reconciliation	reconciliation	7-1599-0	breaks-upstream	7-1599-0 7.17-8 7.17-9 C1-1 C1a-1 C1a-2 C1a-4 CL-21a CL-21b	7-1608-8 7.17-3 CL-21d
+stop-retries-after-read-failure	reconciliation	CL-21b	on-duty	CL-21b	
+throw-on-unknown-error	refusal-handling	8.16-1	breaks-upstream	8.16-1 8.16-3 8.L2402a CL-7a CL-7b CL-7c	8.16-2
+trust-token-claims	grant-scope	7.3-7	on-duty	7.3-7 CL-13b	
+trust-unknown-role	evidence	4.7-31	on-duty	4.7-31 CL-16b	
+trust-unknown-type	evidence	CL-16a	on-duty	4.7-10 4.7-31 4.7-9 CL-16a CL-16b CL-16d CL-16f	
+trust-verified-member	evidence	4.7-10	on-duty	4.7-10 CL-16a CL-16f	
+use-after-resume-before-query	reconciliation	7-1608-5	on-duty	7-1608-5 7-reconciliation-1604 C1a-5 CL-21c	
+use-before-positive-assessment	reconciliation	7-1597-0	on-duty	7-1597-0 CL-20a	
+use-reacquired-data-before-query	reconciliation	7.17-6	on-duty	7.17-6 C1-3 C1-4	
+use-retained-invoice-for-ordinary-use	erasure-and-retention	C9-2	on-duty	C9-1 C9-2 C9-7 CL-23b	
+version-from-base	http-version	8.5-7	on-duty	8.5-7 CL-32b	
+wait-for-unanswered	reconciliation	7.17-8	breaks-upstream	7.17-8 C1a-1 C1a-2 C1a-4 CL-21b	7-1608-8 7.17-3
+widen-outage-retries-immediately	reconciliation	7.17-8	breaks-upstream	7.17-8 C1a-1 C1a-2 C1a-4 CL-21b	7-1608-8 7.17-3
+wrong-retention-report	erasure-and-retention	C9-3	on-duty	7.18-17 C9-1 C9-2 C9-3 C9-7 CL-23b	

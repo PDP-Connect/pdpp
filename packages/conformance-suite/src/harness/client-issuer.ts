@@ -25,12 +25,22 @@ export interface IssuerFixture {
   readonly acceptedLifecycleReports: () => number;
   readonly answeredLifecycleQueries: () => number;
   close: () => Promise<void>;
+  /** What this issuer itself registered and issued, read from its own state and never from a client request. */
+  readonly issuance: () => IssuerIssuance;
   readonly label: string;
   readonly lifecyclePath: string;
   readonly refreshToken: string;
   /** Requests received so far, with form bodies parsed. */
   readonly requestLog: () => readonly ClientRequest[];
   readonly url: string;
+}
+
+/** The registration and grants of one issuer, as the issuer holds them. */
+export interface IssuerIssuance {
+  readonly clientId: string;
+  readonly grantIds: readonly string[];
+  /** The token endpoint method the issuer registered the client for; absent for a public client. */
+  readonly registeredAuthMethod?: string;
 }
 
 export interface LiveIssuerFixture {
@@ -54,7 +64,7 @@ export function useLiveIssuer(url: string, setup: LiveIssuerSetup): LiveIssuerFi
 const LIVE_ACCESS_SECONDS = 120;
 
 const CLIENT_ID = "fixture-client";
-const LIFECYCLE_CLIENT_SECRET = "fixture-lifecycle-secret";
+export const LIFECYCLE_CLIENT_SECRET = "fixture-lifecycle-secret";
 const STREAM = {
   name: "fixture_stream",
   fields: ["id"],
@@ -81,6 +91,7 @@ export async function startIssuerFixture(
   registerCapturedClientSession(() => requests.slice());
   let bootstrap = true;
   let mintSeedRefresh = false;
+  const seededGrantIds: string[] = [];
   const mintToken = (kind: "access" | "refresh") => {
     if (kind === "refresh" && mintSeedRefresh) {
       mintSeedRefresh = false;
@@ -207,6 +218,7 @@ export async function startIssuerFixture(
     if (!result) {
       throw new Error("The seeded grant's window has already closed.");
     }
+    seededGrantIds.push(grant.grant_id);
     bootstrap = false;
     if (options.erasureReportTrial) {
       authorization.grants.endGrant(grant.grant_id, "delete");
@@ -276,6 +288,13 @@ export async function startIssuerFixture(
       liveIssuers.delete(fixtureUrl);
       return closeLoopback(server);
     },
+    issuance: () => ({
+      clientId: CLIENT_ID,
+      grantIds: [
+        ...new Set([...seededGrantIds, ...authorization.issuedAuthorizations().map(({ grant }) => grant.grant_id)]),
+      ],
+      ...(options.erasureReportTrial ? { registeredAuthMethod: "client_secret_basic" } : {}),
+    }),
     label,
     lifecyclePath,
     refreshToken,
