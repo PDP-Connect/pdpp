@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "languages": {
+    "ts": "c",
+    "mts": "c",
+    "mjs": "c",
+    "js": "c",
+    "sh": "sh",
+    "py": "py"
+  },
+  "testPaths": [
+    "\\.(test|spec)\\.",
+    "(^|/)tests?/",
+    "(^|/)__tests__/",
+    "(^|/)test[-_][^/]*$",
+    "[-_]tests?\\.[a-z]+$"
+  ],
+  "ignorePaths": [
+    "(^|/)node_modules/",
+    "(^|/)\\.git/",
+    "(^|/)signed/"
+  ],
+  "rules": [
+    {
+      "id": "declaration-path",
+      "category": "declaration",
+      "path": "(^|/)(statements|answers|declarations?|pics|pixit)(/|\\.)"
+    },
+    {
+      "id": "logic-verb",
+      "category": "test-logic",
+      "name": "^(submit|post|send|fetch|check|assert|verify|judge|observe|probe|compare|expect|drive|capture|replay)[A-Z_]"
+    },
+    {
+      "id": "launch-name",
+      "category": "launch",
+      "name": "^(start|stop|restart|launch|boot|spawn|shutdown|teardown|cleanup|clean_up|reset|seed|provision|wait_?for|kill|stage|prepare|build_?(instance|image))"
+    },
+    {
+      "id": "launch-body",
+      "category": "launch",
+      "body": "\\b(spawn|spawnSync|execFile|execFileSync|execSync|fork)\\s*\\(|node:child_process|\\bdocker\\s+(run|compose|rm|stop|exec|pull|build|inspect|ps)\\b|\\bsystemctl\\b|\\bnohup\\b|\\bkill\\s+-?\\w*\\s|\\.kill\\(|\\.listen\\(|\\bpg_ctl\\b|\\bgit\\s+(worktree|clone|fetch|checkout)\\b|\\bpnpm\\s+(install|build)\\b|\\bsubprocess\\.|\\bos\\.(system|kill)\\(",
+      "minMatches": 2,
+      "minDensity": 0.06
+    },
+    {
+      "id": "launch-shell",
+      "category": "launch",
+      "path": "\\.sh$",
+      "body": "\\$!|\\btrap\\b|\\bsetsid\\b|\\bnohup\\b|\\bkill\\b|\\bcurl\\b|\\bmktemp\\b|\\bchmod\\b|\\bmkdir\\b|\\bpnpm\\b|\\bnpm\\b|\\bnode\\b|\\bdocker\\b|\\bgit\\b|--port|/health",
+      "minMatches": 3,
+      "minDensity": 0.08
+    },
+    {
+      "id": "declaration-name",
+      "category": "declaration",
+      "name": "(declar|answers?\\b|answers[A-Z_]|statement|inapplicab|capabilit|attest|claims?\\b|pics\\b|pixit|deployment)"
+    },
+    {
+      "id": "configuration-env",
+      "category": "configuration",
+      "body": "process\\.env|\\benv\\[|\\$\\{[A-Z][A-Z0-9_]*(:[-=?+]|\\})|os\\.environ|\\bgetenv\\b",
+      "minMatches": 3,
+      "minDensity": 0.15
+    },
+    {
+      "id": "configuration-data",
+      "category": "configuration",
+      "dataOnly": true
+    },
+    {
+      "id": "launch-shell-default",
+      "category": "launch",
+      "path": "\\.sh$"
+    }
+  ]
+}
