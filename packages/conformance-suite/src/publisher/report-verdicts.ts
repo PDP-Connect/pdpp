@@ -96,23 +96,28 @@ function readRows(document: Record<string, unknown>): ReadReport {
   }
   const reportedRoles = Array.isArray(object(document.target).roles) ? (object(document.target).roles as unknown[]) : [];
   const scenarios = strictList(document.section9Scenarios, "section9Scenarios", formProblems);
-  return {
-    formProblems: [...new Set(formProblems)],
-    rows: scenarios.flatMap((scenario) =>
-      strictList(scenario.assertions, "assertions", formProblems).map((assertion) => ({
-        scenario: String(scenario.id),
-        assertion,
-        caseResult: cases.get(assertion.id),
-        reportedRoles,
-      }))
-    ),
-  };
+  const scenarioIds = new Set<unknown>();
+  const assertionIds = new Set<unknown>();
+  const read = scenarios.flatMap((scenario) => {
+    if (scenarioIds.has(scenario.id)) {
+      formProblems.push(`scenario-id-appears-twice: ${String(scenario.id)}`);
+    }
+    scenarioIds.add(scenario.id);
+    return strictList(scenario.assertions, "assertions", formProblems).map((assertion) => {
+      if (assertionIds.has(assertion.id)) {
+        formProblems.push(`assertion-id-appears-twice: ${String(assertion.id)}`);
+      }
+      assertionIds.add(assertion.id);
+      return { scenario: String(scenario.id), assertion, caseResult: cases.get(assertion.id), reportedRoles };
+    });
+  });
+  return { formProblems: [...new Set(formProblems)], rows: read };
 }
-
-const roleOutcomes = ({ assertion }: Row) => rows(assertion.evidenceByRole).map(({ outcome }) => outcome);
 
 const VERDICT_VOCABULARY: readonly unknown[] = [...VERDICTS, "not-applicable", "uncovered"];
 const OUTCOME_VOCABULARY: readonly unknown[] = ["tested", "reviewed", "not-applicable", "pending", "failed"];
+/** The two kinds of observation the report form defines for an assertion (`Kind` in the Section 9 scenario table). */
+const KIND_VOCABULARY: readonly unknown[] = ["protocol-visible", "adapter-observed"];
 
 /** A row whose members are of the wrong type or outside the report's vocabulary is a defect of the report's form. */
 function formBreak({ assertion }: Row): string | undefined {
@@ -121,6 +126,9 @@ function formBreak({ assertion }: Row): string | undefined {
   }
   if (!VERDICT_VOCABULARY.includes(assertion.verdict)) {
     return "verdict-is-not-in-the-report-vocabulary";
+  }
+  if (!KIND_VOCABULARY.includes(assertion.kind)) {
+    return "kind-is-not-in-the-report-vocabulary";
   }
   if (assertion.reasons !== undefined && !Array.isArray(assertion.reasons)) {
     return "reasons-is-not-a-list";
@@ -142,33 +150,70 @@ function formBreak({ assertion }: Row): string | undefined {
   return undefined;
 }
 
-/** What a pass needs: every role's evidence tested, no reason left over, and the case it rests on passed. */
-function passBreak(row: Row): string | undefined {
+type Claim = "pass" | "not-applicable";
+
+/** The roles a record's duty binds in this assertion: a procedure's own scope, or the role its registered case belongs to. */
+function boundRoles({ assertion, reportedRoles }: Row): readonly unknown[] {
+  const id = String(assertion.id);
+  const scope = section9ProcedureById(id)?.roles ?? (caseRole(id) ? [caseRole(id)] : undefined);
+  // Where the suite's tables name no role for the assertion, every claimed role is bound: stricter than Core may require.
+  return scope ? scope.filter((role) => reportedRoles.includes(role)) : reportedRoles;
+}
+
+/**
+ * THE evidence check. A pass and a not-applicable both rest on role evidence and on the report's own case result, and
+ * both are held to the same things here, so a rule added for one cannot be forgotten for the other:
+ *  - evidence is listed, for roles the report claims, with every outcome the claim needs (tested for a pass,
+ *    not-applicable for a not-applicable);
+ *  - every claimed role the assertion binds has evidence (coverage, not only subset);
+ *  - the assertion's kind is one the form defines, and equals the kind of the case observation it rests on;
+ *  - a case result exists and agrees (outcome, kind), except for a Section 9 procedure, which has no case.
+ * What only one claim needs (an open reason, a complete deployment, a Core condition and sourced absence) stays with it.
+ */
+function evidenceBreak(row: Row, claim: Claim): string | undefined {
   const { assertion, caseResult } = row;
+  const evidence = rows(assertion.evidenceByRole);
+  if (evidence.length === 0) {
+    return `${claim}-without-any-role-evidence`;
+  }
+  if (evidence.some(({ role }) => !row.reportedRoles.includes(role))) {
+    return `${claim}-evidence-names-a-role-the-report-does-not-claim`;
+  }
+  const covered = new Set(evidence.map(({ role }) => role));
+  const uncovered = boundRoles(row).filter((role) => !covered.has(role));
+  if (uncovered.length > 0) {
+    return `${claim}-has-no-evidence-for-a-claimed-role-it-binds: ${uncovered.join(", ")}`;
+  }
+  const outcome = claim === "pass" ? "tested" : "not-applicable";
+  if (!evidence.every((entry) => entry.outcome === outcome)) {
+    return claim === "pass" ? "pass-without-tested-evidence" : "not-applicable-without-role-evidence-that-agrees";
+  }
+  if (!KIND_VOCABULARY.includes(assertion.kind)) {
+    return "kind-is-not-in-the-report-vocabulary";
+  }
+  if (!caseResult) {
+    return section9ProcedureById(String(assertion.id)) ? undefined : `${claim}-without-a-case-result`;
+  }
+  if (caseResult.outcome !== (claim === "pass" ? "pass" : "not-applicable")) {
+    return claim === "pass"
+      ? `pass-over-a-${String(caseResult.outcome)}-case`
+      : "not-applicable-contradicted-by-its-case-result";
+  }
+  return object(caseResult.observation).kind === assertion.kind ? undefined : "case-observation-does-not-match-the-assertion-kind";
+}
+
+/** What only a pass needs, beyond the shared evidence: no reason left over and a complete deployment where observed. */
+function passBreak(row: Row): string | undefined {
+  const { assertion } = row;
   if (assertion.verdict !== "pass") {
     return undefined;
   }
-  // Omission is not evidence: a pass must list the role evidence it stands on, and the case result it rests on.
-  if (roleOutcomes(row).length === 0) {
-    return "pass-without-any-role-evidence";
-  }
-  if (rows(assertion.evidenceByRole).some(({ role }) => !row.reportedRoles.includes(role))) {
-    return "pass-evidence-names-a-role-the-report-does-not-claim";
-  }
-  if (!roleOutcomes(row).every((outcome) => outcome === "tested")) {
-    return "pass-without-tested-evidence";
-  }
-  if (!caseResult) {
-    return "pass-without-a-case-result";
+  const shared = evidenceBreak(row, "pass");
+  if (shared) {
+    return shared;
   }
   if (Array.isArray(assertion.reasons) && assertion.reasons.length > 0) {
     return "pass-with-an-open-reason";
-  }
-  if (caseResult.outcome !== "pass") {
-    return `pass-over-a-${String(caseResult.outcome)}-case`;
-  }
-  if (object(caseResult.observation).kind !== assertion.kind) {
-    return "case-observation-does-not-match-the-assertion-kind";
   }
   const observation = object(assertion.observation);
   if (
@@ -184,15 +229,17 @@ function passBreak(row: Row): string | undefined {
 const SHAREABLE_OMITS_EVIDENCE = "evidence-not-carried-by-the-shareable-form";
 
 /**
- * Which Core records can excuse a not-applicable verdict in a scenario: the scenario's own record, and HD-test-2 (the test
- * marks an unsupported optional capability Not applicable). The suite's record data holds each condition; free text is
- * never compared. Scenarios with no record of their own are excused only under HD-test-2.
+ * Which Core record's condition can excuse a not-applicable case in a scenario. A scenario with a record of its own is
+ * excused only by that record's condition: O9 by O9a-1, C7 by C7-2. The generic HD-test-2 condition ("an unsupported
+ * optional capability") excuses only a scenario that has no record of its own; it is never added to one that has, so it
+ * cannot be copied onto a record it does not belong to. The suite's record data holds each condition; free text is never
+ * compared.
  */
 const SCENARIO_CONDITION_RECORD: Readonly<Record<string, string>> = { O9: "O9a-1", C7: "C7-2" };
 
 function excusingRecords(scenario: string) {
   const own = SCENARIO_CONDITION_RECORD[scenario];
-  return [...(own ? [requirementRecord(own)] : []), requirementRecord("HD-test-2")];
+  return [requirementRecord(own ?? "HD-test-2")];
 }
 
 /** A case's not-applicable: the condition must be the Core condition of an excusing record, with sourced evidence. */
@@ -200,9 +247,6 @@ function caseNotApplicable(row: Row, shareable: boolean): string | undefined {
   const { assertion, caseResult, scenario } = row;
   if (!caseResult) {
     return "not-applicable-without-a-case-result";
-  }
-  if (caseResult.outcome !== "not-applicable") {
-    return "not-applicable-contradicted-by-its-case-result";
   }
   const applicability = object(caseResult.applicability);
   const condition = object(applicability.condition);
@@ -250,9 +294,9 @@ function notApplicableBreak(row: Row, shareable = false): string | undefined {
   if (assertion.verdict !== "not-applicable") {
     return caseResult?.outcome === "not-applicable" ? "not-applicable-case-reported-as-another-verdict" : undefined;
   }
-  const outcomes = roleOutcomes(row);
-  if (outcomes.length === 0 || !outcomes.every((outcome) => outcome === "not-applicable")) {
-    return "not-applicable-without-role-evidence-that-agrees";
+  const shared = evidenceBreak(row, "not-applicable");
+  if (shared) {
+    return shared;
   }
   return section9ProcedureById(String(assertion.id))
     ? procedureNotApplicable(row, shareable)
@@ -287,6 +331,13 @@ function passRule(name: string, rule: string, list: readonly Row[], formProblems
   const finding = group(name, rule, list, passBreak);
   return finding.status === "pass" && !list.some(({ assertion }) => assertion.verdict === "pass")
     ? { rule, status: "incomplete", reason: `no-assertion-in-scope-claims-a-pass: ${name}` }
+    : finding;
+}
+
+/** A report whose own form is broken (an id twice, a member of the wrong type) fails every rule that reads its rows. */
+function ruledByForm(finding: Finding, formProblems: readonly string[]): Finding {
+  return formProblems.length > 0
+    ? { rule: finding.rule, status: "fail", reason: `report-form-defect: ${formProblems.join("; ")}` }
     : finding;
 }
 
@@ -460,18 +511,24 @@ export function inspectReportVerdicts(bytes: Uint8Array, claimedRoles?: readonly
       formProblems
     ),
     failureDomainFinding(all),
-    notApplicableFinding(all, shareable),
-    group(
-      "scenario C7",
-      "C7-2",
-      all.filter(({ scenario }) => scenario === "C7"),
-      (row) => processingBreak(row, shareable)
+    ruledByForm(notApplicableFinding(all, shareable), formProblems),
+    ruledByForm(
+      group(
+        "scenario C7",
+        "C7-2",
+        all.filter(({ scenario }) => scenario === "C7"),
+        (row) => processingBreak(row, shareable)
+      ),
+      formProblems
     ),
-    group(
-      "scenario O9",
-      "O9a-1",
-      all.filter(({ scenario }) => scenario.startsWith("O9")),
-      (row) => processingBreak(row, shareable)
+    ruledByForm(
+      group(
+        "scenario O9",
+        "O9a-1",
+        all.filter(({ scenario }) => scenario.startsWith("O9")),
+        (row) => processingBreak(row, shareable)
+      ),
+      formProblems
     ),
     observedPassFinding("C2-2", all, scope, shareable),
     observedPassFinding("C2-3", all, scope, shareable),

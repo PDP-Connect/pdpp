@@ -233,6 +233,9 @@ test("the ingest probes that cannot decide stop at incomplete, never a pass (che
     assert.notEqual(byOrder["4.2-2a"], "pass");
     assert.notEqual(byOrder["4.2-2b"], "pass");
   }
+  // A read-back that is not a 200 is no baseline, even when its body holds the data.
+  const readBack = await ingestFindings("ingest-read-back-is-404-with-the-data");
+  assert.deepEqual(readBack, { "4.2-2a": "incomplete", "4.2-2b": "incomplete" });
   // The differing write is answered 404 while the owner's view gains the key: the write was not decided, so the owner duty is not credited.
   const notFound = await ingestFindings("ingest-answers-404-and-lists-the-key");
   assert.deepEqual(notFound, { "4.2-2a": "fail", "4.2-2b": "incomplete" });
@@ -296,6 +299,9 @@ test("a supplied ingest form that could not make the check fail is refused befor
       { ...REFERENCE_INGEST_FORM, ownerKeyField: " " },
       { ...REFERENCE_INGEST_FORM, readPath: "/ingest/contacts" },
       { ...REFERENCE_INGEST_FORM, writePath: REFERENCE_INGEST_FORM.ownerPath },
+      { ...REFERENCE_INGEST_FORM, writePath: REFERENCE_INGEST_FORM.readPath },
+      { ...REFERENCE_INGEST_FORM, ownerPath: "/owner/{key}/conflicts" },
+      { ...REFERENCE_INGEST_FORM, readPath: "/ingest/{key}/contacts/{key}" },
     ]) {
       assert.ok(ingestFormProblem(bad), JSON.stringify(bad));
       const { findings, exchanges } = await observeIngestConflict(running.url, bad);

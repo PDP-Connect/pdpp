@@ -292,9 +292,95 @@ function reportTargets(): { full: Target; shareable: Target } {
       },
       false
     ),
+    // N1: the not-applicable path read evidence for a role the report does not claim.
+    "not-applicable-evidence-names-a-role-the-report-does-not-claim": twin(
+      base,
+      visible ? ["HD-test-2", "O9a-1"] : ["HD-test-2", "O9a-1", "9.5-1"],
+      (d) => {
+        for (const row of assertionsOf(d, (id) => id === "O9")) {
+          row.evidenceByRole = [{ role: "resource-server", outcome: "not-applicable" }];
+        }
+      },
+      false
+    ),
+    // N2: the not-applicable path never compared the assertion's kind with its case observation's kind.
+    "not-applicable-kind-differs-from-the-case-observation": twin(
+      base,
+      visible ? ["HD-test-2", "O9a-1"] : ["HD-test-2", "O9a-1", "9.5-1"],
+      (d) => {
+        for (const row of assertionsOf(d, (id) => id === "O9")) {
+          row.kind = "protocol-visible";
+        }
+      },
+      false
+    ),
+    // N2: the generic optional-capability condition was added for every scenario; O9 has a condition of its own.
+    "not-applicable-copies-the-generic-condition-onto-a-scenario-with-its-own": twin(
+      base,
+      ["HD-test-2", "O9a-1"],
+      (d) => {
+        for (const row of allCases(d).filter(({ caseId }) => caseId === O9)) {
+          (row.applicability as { condition: { condition: string; coreLine: number } }).condition = {
+            condition: "An unsupported optional capability",
+            coreLine: 2660,
+          };
+        }
+      },
+      false
+    ),
+    // N3: a pass listed evidence for another claimed role, and none for the role its case belongs to.
+    "pass-evidence-covers-another-claimed-role-not-the-one-the-case-binds": twin(
+      base,
+      visible ? ["HD-report-2"] : ["HD-report-2", "9.4-1"],
+      (d) => {
+        mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass").evidenceByRole = [
+          { role: "authorization-server", outcome: "tested" },
+        ];
+      },
+      false
+    ),
+    // N4: a kind the form does not define, invented on both sides.
+    "assertion-kind-outside-the-form-vocabulary": twin(
+      base,
+      visible ? ["HD-report-2", "HD-test-2"] : ["HD-report-2", "HD-test-2", "9.4-1"],
+      (d) => {
+        const row = mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass");
+        row.kind = "bogus";
+        for (const result of allCases(d).filter(({ caseId }) => caseId === row.id)) {
+          (result as unknown as { observation: { kind: string } }).observation.kind = "bogus";
+        }
+      },
+      false
+    ),
+    // N5: the same assertion id twice, and the same scenario id twice.
+    "assertion-id-appears-twice": twin(
+      base,
+      visible
+        ? ["C7-2", "HD-report-2", "HD-test-2", "IR-report-2", "O9a-1"]
+        : ["C7-2", "HD-report-2", "HD-test-2", "IR-report-2", "O9a-1", "9.4-1"],
+      (d) => {
+        const scenario = mustFind(
+          d.section9Scenarios.find(({ assertions }) => assertions.some(isPass)),
+          "scenario with a pass"
+        );
+        scenario.assertions.push(structuredClone(mustFind(scenario.assertions.find(isPass), "pass")));
+      },
+      false
+    ),
+    "scenario-id-appears-twice": twin(
+      base,
+      visible
+        ? ["C7-2", "HD-report-2", "HD-test-1", "HD-test-2", "IR-report-2", "O9a-1"]
+        : ["C7-2", "HD-report-2", "HD-test-1", "HD-test-2", "IR-report-2", "O9a-1", "9.4-1", "9.5-1"],
+      (d) => {
+        d.section9Scenarios.push({ id: "P2", assertions: [] });
+      },
+      false
+    ),
     "duplicate-case-id-hides-a-failing-case": twin(
       base,
-      ["HD-report-2", "IR-report-2"],
+      // A broken form fails every rule that reads the report's rows.
+      ["C7-2", "HD-report-2", "HD-test-2", "IR-report-2", "O9a-1"],
       (d) => {
         const row = mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass");
         for (const list of [d.clauseCases, ...d.requirements.map(({ cases }) => cases)]) {
@@ -347,8 +433,8 @@ function reportTargets(): { full: Target; shareable: Target } {
     "report-drops-a-claimed-role": twin(
       base,
       visible
-        ? ["C2-2", "C2-3", "C8-4", "C8-5", "HD-report-2", "IR-report-2"]
-        : ["C2-2", "C2-3", "C8-4", "C8-5", "HD-report-2", "IR-report-2", "9.4-1", "9.5-1"],
+        ? ["C2-2", "C2-3", "C8-4", "C8-5", "HD-report-2", "HD-test-2", "IR-report-2", "O9a-1"]
+        : ["C2-2", "C2-3", "C8-4", "C8-5", "HD-report-2", "HD-test-2", "IR-report-2", "O9a-1", "9.4-1", "9.5-1"],
       (d) => {
         // The assessor's roles are an input; the report must not claim fewer roles than the run was assessed for.
         (d as unknown as { target: { roles: string[] } }).target.roles = ["authorization-server"];

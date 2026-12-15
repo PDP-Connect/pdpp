@@ -38,6 +38,8 @@ export const RUNTIME_FAULTS = [
   /** Not twins of a rule: the check cannot tell, so it must stop (incomplete), never pass. */
   "ingest-owner-view-lists-every-write",
   "ingest-answers-by-call-order",
+  /** The read-back answers 404 with the data in its body: a stored value that was not served is no baseline. */
+  "ingest-read-back-is-404-with-the-data",
 ] as const;
 export type RuntimeFault = (typeof RUNTIME_FAULTS)[number];
 
@@ -87,6 +89,9 @@ function ingestHandler(faults: ReadonlySet<RuntimeFault>) {
     }
     if (req.method === "GET" && url.startsWith(readPrefix)) {
       const value = store.get(decodeURIComponent(url.slice(readPrefix.length)));
+      if (value !== undefined && faults.has("ingest-read-back-is-404-with-the-data")) {
+        return send(res, 404, { data: value });
+      }
       return value === undefined ? send(res, 404, { error: "not-found" }) : send(res, 200, { data: value });
     }
     if (req.method !== "POST" || url !== form.writePath) {

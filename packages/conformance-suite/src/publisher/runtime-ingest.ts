@@ -77,11 +77,14 @@ export function ingestFormProblem(form: IngestConflictForm): string | undefined 
       return "a-path-is-blank-or-not-absolute";
     }
   }
-  if (!form.readPath.includes("{key}")) {
-    return "the-read-path-has-no-place-for-the-key";
+  if (form.readPath.split("{key}").length !== 2) {
+    return "the-read-path-must-have-exactly-one-place-for-the-key";
   }
-  if (form.writePath === form.ownerPath || form.readPath === form.ownerPath) {
-    return "the-owner-path-is-also-a-producer-path";
+  if (form.ownerPath.includes("{key}") || form.writePath.includes("{key}")) {
+    return "a-path-other-than-the-read-path-has-a-place-for-the-key";
+  }
+  if (form.writePath === form.ownerPath || form.writePath === form.readPath) {
+    return "two-of-the-three-paths-are-the-same";
   }
   return undefined;
 }
@@ -178,7 +181,8 @@ export async function observeIngestConflict(base: string, form: IngestConflictFo
   const after = await owner();
 
   const accepted = (reply: Captured) => reply.status >= 200 && reply.status < 300 && !reportsConflict(reply, form, keyA);
-  const baselineOk = [first, ...retries, firstB].every(accepted) && field(storedFirst.body, "data") === dataA;
+  // The read-back is baseline proof only when it is a 200 that holds the first data.
+  const baselineOk = [first, ...retries, firstB].every(accepted) && storedFirst.status === 200 && field(storedFirst.body, "data") === dataA;
   const stored = (reply: Captured) => (reply.status === 200 ? field(reply.body, "data") : undefined);
 
   let producer: Finding;
