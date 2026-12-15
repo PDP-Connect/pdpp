@@ -38,19 +38,13 @@ test("the catalogue holds 72 records of the six roles and each is in exactly one
   assert.equal(rows.length, records.length);
   assert.deepEqual(rows.map((row) => row.id).toSorted(), records.map((record) => record.id).toSorted());
   assert.equal(new Set(rows.map((row) => row.id)).size, rows.length);
-  const counts = countPublisherBuckets(rows);
-  assert.equal(
-    Object.values(counts).reduce((sum, count) => sum + count, 0),
-    rows.length
-  );
-  // The conforming references fail nothing.
-  assert.equal(counts["tested-fail"], 0);
-  assert.deepEqual(counts, {
-    "tested-pass": 32,
+  // The conforming references fail nothing (a tested-fail would be a defect of a reference, never an expectation).
+  assert.deepEqual(countPublisherBuckets(rows), {
+    "tested-pass": 31,
     "tested-fail": 0,
-    "statement-only": 26,
+    "statement-only": 19,
     "out-of-role": 3,
-    "not-yet-tested": 11,
+    "not-yet-tested": 19,
   });
 });
 
@@ -62,16 +56,35 @@ test("a record is a tested pass only when a seeded twin fails it", () => {
   }
   for (const row of rows.filter((candidate) => candidate.bucket !== "tested-pass")) {
     assert.ok(row.basis.length > 20, `${row.id} has no basis`);
+    // Every open row says which kind of open it is: nothing decides it, no form is chosen, or the input is synthetic.
+    if (row.bucket !== "out-of-role") {
+      assert.ok(row.whyOpen, `${row.id} has no why_open`);
+    }
   }
+  // A pass is credited only when no form of the record fails; an incomplete form is shown in the forms column and the basis.
+  for (const row of rows.filter((candidate) => candidate.bucket === "tested-pass")) {
+    assert.ok(row.forms.length > 0, row.id);
+    assert.ok(!row.forms.some((form) => form.endsWith(":fail")), row.id);
+    if (row.forms.some((form) => form.endsWith(":incomplete"))) {
+      assert.match(row.basis, /incomplete on/u, row.id);
+    }
+  }
+});
+
+test("no record whose pass rests on a form the suite invented is credited as tested", () => {
+  const row = rows.find((candidate) => candidate.id === "C7-6");
+  assert.equal(row?.bucket, "not-yet-tested");
+  assert.equal(row?.whyOpen, "form-not-chosen");
+  assert.equal(row?.verdict, "pass");
 });
 
 test("every twin fails exactly the records it declares, and none fails nothing", () => {
   assert.deepEqual(faultMismatches(faults), []);
   const counts = countFaults(faults);
   assert.equal(counts.failNothing, 0);
-  assert.equal(counts.faults, 42);
-  assert.equal(counts.exactlyOne, 27);
-  assert.equal(counts.moreThanOne, 15);
+  assert.equal(counts.faults, 57);
+  assert.equal(counts.exactlyOne, 35);
+  assert.equal(counts.moreThanOne, 22);
   // A twin only fails records of the roles it targets.
   for (const fault of faults) {
     for (const id of fault.fails) {
@@ -94,7 +107,7 @@ test("every conforming reference passes everything it decides, except a syntheti
         // The check caps a synthetic file at incomplete; the rows for these records say so.
         assert.equal(result.status, "incomplete", key);
       } else if (key.startsWith("report-shareable/") && check === "report-verdicts") {
-        // A shareable report omits the deployment evidence five verdict rules read.
+        // A shareable report omits the deployment and applicability evidence seven verdict rules read.
         assert.equal(result.status, "incomplete", key);
       } else {
         assert.equal(result.status, "pass", `${key} ${check}`);
@@ -104,12 +117,12 @@ test("every conforming reference passes everything it decides, except a syntheti
 });
 
 test("a permission names its governing duties and a twin that fails the bound", () => {
-  const ids = new Set(rows.map((row) => row.id));
+  const ids = new Set(CORE_RECORDS.map((record) => record.id));
   const faultNames = new Set(faults.map((fault) => fault.fault));
   for (const row of rows.filter((candidate) => candidate.governedBy.length)) {
     assert.equal(row.bucket, "out-of-role", row.id);
     for (const duty of row.governedBy) {
-      assert.ok(ids.has(duty), `${row.id} names ${duty}, which is not a record of the six roles`);
+      assert.ok(ids.has(duty), `${row.id} names ${duty}, which is not a record of the catalogue`);
     }
     if (row.failableBy) {
       assert.ok(faultNames.has(row.failableBy), `${row.id} names ${row.failableBy}, which is not a twin`);
@@ -119,9 +132,9 @@ test("a permission names its governing duties and a twin that fails the bound", 
         `${row.failableBy} fails none of ${row.governedBy.join(", ")}`
       );
     } else {
-      // The only permission with no failing twin says its governing duty is not yet tested.
-      assert.equal(row.id, "4.6-14");
-      assert.ok(row.governedBy.every((duty) => rows.find((other) => other.id === duty)?.bucket === "not-yet-tested"));
+      // A permission with no failing twin says no twin composes a binding or defines a partial update.
+      assert.ok(["4.6-14", "4.7-32"].includes(row.id), row.id);
+      assert.match(row.basis, /No twin (composes a binding|defines a partial update)/u, row.id);
     }
   }
   for (const [id, disposition] of Object.entries(PUBLISHER_DISPOSITIONS)) {

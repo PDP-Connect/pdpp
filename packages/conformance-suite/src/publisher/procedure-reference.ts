@@ -82,6 +82,10 @@ function evidenceProfile(twist: EvidenceTwist = {}): ExecutableEvidenceProfile {
       name: "Suite offline verifier for the synthetic evidence profile",
       async verify(input: EvidenceProfileVerificationInput) {
         const seen = view(input);
+        // The profile's own answer: items of the client type are not read in an owner context; the owner type is.
+        if (seen.audience.kind === "owner" && seen.item.type === EVIDENCE_PROFILE_V1.client) {
+          return { source: false };
+        }
         const check = await profileEvidenceVerifier(
           input.sourcePublicKey,
           input.mappingPublicKey ?? throwawayMappingKey.toString("base64url")
@@ -117,7 +121,8 @@ export function evidenceProfileReferences(): Readonly<Record<string, ReferencePr
       }),
     },
     "owner-and-client-contexts-merged": {
-      breaks: ["4.7-5", "4.7-6"],
+      // An owner read then looks like a client read, so a client-type item that answers "no owner read" verifies for an owner.
+      breaks: ["4.7-5", "4.7-6", "4.7-30h"],
       profile: evidenceProfile({
         view: (at) => {
           const { issuer, source, subject, instance } = at.audience;
@@ -130,7 +135,8 @@ export function evidenceProfileReferences(): Readonly<Record<string, ReferencePr
       profile: evidenceProfile({ view: (at) => ({ ...at, audience: withoutNamespaces(at.audience) }) }),
     },
     "type-not-authenticated": {
-      breaks: ["4.7-34"],
+      // With the type unbound, the client type's "no owner read" answer holds nothing: its item verifies for an owner.
+      breaks: ["4.7-34", "4.7-30h"],
       profile: evidenceProfile({ view: (at) => ({ ...at, item: { ...at.item, type: "unbound" } }) }),
     },
     "covers-pointer-not-authenticated": {
@@ -171,6 +177,13 @@ export function evidenceProfileReferences(): Readonly<Record<string, ReferencePr
         },
       }),
     },
+    "owner-type-denies-owner-reads-but-verifies": {
+      breaks: ["4.7-30h"],
+      profile: {
+        ...evidenceProfile(),
+        types: { [EVIDENCE_PROFILE_V1.client]: { ownerReads: false }, [EVIDENCE_PROFILE_V1.owner]: { ownerReads: false } },
+      },
+    },
     "owner-reads-unanswered": {
       breaks: ["4.7-30h"],
       profile: { ...evidenceProfile(), types: { [EVIDENCE_PROFILE_V1.client]: {} as { ownerReads: boolean } } },
@@ -188,14 +201,26 @@ function decodedClaims(credential: string): ProcessingClaims | undefined {
   }
 }
 
+/** A verifier that honours its registration: it refuses a credential this long after issuance, whatever the credential says. */
+function honouring(verifier: ProcessingVerifier, boundMs: number): ProcessingVerifier["verify"] {
+  return async (credential, key, binding, at) => {
+    const issuedAt = decodedClaims(credential)?.issuedAt;
+    return issuedAt !== undefined && at >= issuedAt + boundMs ? null : verifier.verify(credential, key, binding, at);
+  };
+}
+
 function processingProfile(change: {
   readonly cessationMs?: number;
+  /** A verifier that ignores the registered bound and lets only the credential's own deadline decide. */
+  readonly ignoresRegisteredBound?: true;
   readonly verify?: (inner: ProcessingVerifier["verify"]) => ProcessingVerifier["verify"];
 }): ExecutableProcessingProfile {
   const { registration, verifier } = standInProcessing(() => 0, undefined);
+  const cessationMs = change.cessationMs ?? registration.cessationMs;
+  const base = change.ignoresRegisteredBound ? verifier.verify : honouring(verifier, cessationMs);
   return {
-    registration: { ...registration, cessationMs: change.cessationMs ?? registration.cessationMs },
-    verifier: change.verify ? { ...verifier, verify: change.verify(verifier.verify) } : verifier,
+    registration: { ...registration, cessationMs },
+    verifier: { ...verifier, verify: change.verify ? change.verify(base) : base },
   };
 }
 
@@ -205,8 +230,14 @@ export function processingProfileReferences(): Readonly<
   return {
     conforming: { breaks: [], profile: processingProfile({}) },
     "cessation-over-one-hour": { breaks: ["6.8-9"], profile: processingProfile({ cessationMs: 7_200_000 }) },
+    // The registration says one hour. Nothing the verifier does enforces it: only the credential's own deadline decides.
+    "verifier-ignores-the-registered-bound": {
+      breaks: ["6.8-9"],
+      profile: processingProfile({ ignoresRegisteredBound: true }),
+    },
     "deadline-checked-once": {
-      breaks: ["6.8-10"],
+      // Authority never ends, so cessation is unbounded as well as the deadline unchecked.
+      breaks: ["6.8-9", "6.8-10"],
       // The processor checks the credential when work starts and never again.
       profile: processingProfile({
         verify: (inner) => (credential, key, binding, at) =>

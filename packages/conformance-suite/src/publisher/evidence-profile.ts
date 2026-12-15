@@ -327,18 +327,24 @@ async function ownerReads(probe: Probe, at: EvidenceProfileContext): Promise<Fin
   }
   const owner = { ...at, audience: matchingOwner(at.audience) };
   const refused: string[] = [];
+  const contradicted: string[] = [];
   for (const [type, { ownerReads: supported }] of Object.entries(types)) {
-    if (!supported) {
-      continue;
-    }
+    // Each answer is held to what the verifier does: a yes needs an owner item that verifies, a no needs none to.
     const item = probe.issue(owner, { type });
-    if (!item || (await probe.verifies(owner, item)) !== true) {
+    const verifies = item ? (await probe.verifies(owner, item)) === true : false;
+    if (supported && !verifies) {
       refused.push(type);
     }
+    if (!supported && verifies) {
+      contradicted.push(type);
+    }
   }
-  return refused.length
-    ? fail("4.7-30h", `claims-owner-reads-but-no-owner-item-verifies: ${refused.join(", ")}`)
-    : pass("4.7-30h", "every-type-answers-owner-reads-and-each-yes-verifies-on-an-owner-read");
+  if (refused.length) {
+    return fail("4.7-30h", `claims-owner-reads-but-no-owner-item-verifies: ${refused.join(", ")}`);
+  }
+  return contradicted.length
+    ? fail("4.7-30h", `claims-no-owner-reads-but-an-owner-item-verifies: ${contradicted.join(", ")}`)
+    : pass("4.7-30h", "every-type-answers-owner-reads-and-each-answer-matches-what-an-owner-read-does");
 }
 
 /** Run every evidence-profile rule against one executable profile. */

@@ -30,7 +30,8 @@ const BINDING: ProcessingBinding = {
 };
 const ISSUED_AT = 1_000_000;
 
-function cessationBound({ cessationMs }: ExecutableProcessingProfile["registration"]): Finding {
+/** The registration's own number: invalid, or over the cap, fails; otherwise the verifier is asked (see `observedCessation`). */
+function registeredBound({ cessationMs }: ExecutableProcessingProfile["registration"]): Finding | undefined {
   if (typeof cessationMs !== "number" || !Number.isFinite(cessationMs) || cessationMs < 0) {
     return {
       rule: "6.8-9",
@@ -39,8 +40,34 @@ function cessationBound({ cessationMs }: ExecutableProcessingProfile["registrati
     };
   }
   return cessationMs > CESSATION_CAP_MS
-    ? { rule: "6.8-9", status: "fail", reason: `cessation-bound-exceeds-one-hour: ${cessationMs}` }
-    : { rule: "6.8-9", status: "pass", reason: "cessation-bound-is-within-one-hour" };
+    ? { rule: "6.8-9", status: "fail", reason: `registered-cessation-bound-exceeds-one-hour: ${cessationMs}` }
+    : undefined;
+}
+
+/**
+ * The registered number is a claim; the verifier is what ends authority. Sign a credential whose own deadline is far
+ * beyond the cap, then ask the verifier whether it still verifies just after the cap has run from issuance. A verifier
+ * that honours its registered bound refuses it; one that only lets the credential's own deadline decide does not.
+ */
+async function observedCessation(
+  ask: (credential: string, at: number) => Promise<ProcessingClaims | null | undefined>,
+  signLong: () => string
+): Promise<Finding> {
+  const credential = signLong();
+  const [fresh, afterCap] = [await ask(credential, ISSUED_AT), await ask(credential, ISSUED_AT + CESSATION_CAP_MS + 1)];
+  if (!fresh) {
+    return {
+      rule: "6.8-9",
+      status: "incomplete",
+      reason: "a-credential-with-a-deadline-past-the-cap-is-refused-at-issuance-so-cessation-cannot-be-observed",
+    };
+  }
+  if (afterCap === undefined) {
+    return { rule: "6.8-9", status: "incomplete", reason: "verifier-gave-no-answer" };
+  }
+  return afterCap
+    ? { rule: "6.8-9", status: "fail", reason: "credential-still-verifies-more-than-one-hour-after-issuance" }
+    : { rule: "6.8-9", status: "pass", reason: "verifier-refuses-the-credential-one-hour-after-issuance" };
 }
 
 async function answer(
@@ -60,13 +87,19 @@ async function answer(
 /** Run every processing-profile rule against one executable profile. */
 export async function inspectProcessingProfile(profile: ExecutableProcessingProfile): Promise<ProcedureInspection> {
   const { verifier, registration } = profile;
-  const bound = cessationBound(registration);
+  const registered = registeredBound(registration);
   const signer = verifier.createSigner();
-  const window = bound.status === "pass" ? Math.max(registration.cessationMs, 1) : 60_000;
+  const window = registered ? 60_000 : Math.max(registration.cessationMs, 1);
   const expiresAt = ISSUED_AT + window;
   const credential = signer.sign({ ...BINDING, issuedAt: ISSUED_AT, expiresAt });
   const ask = (binding: ProcessingBinding, at: number) => answer(verifier, credential, signer.publicKey, binding, at);
   const control = await ask(BINDING, ISSUED_AT);
+  const bound =
+    registered ??
+    (await observedCessation(
+      (long, at) => answer(verifier, long, signer.publicKey, BINDING, at),
+      () => signer.sign({ ...BINDING, issuedAt: ISSUED_AT, expiresAt: ISSUED_AT + 3 * CESSATION_CAP_MS })
+    ));
   let findings: Finding[];
   if (control) {
     // Asked only with the credential and an instant: no message to the client takes part.

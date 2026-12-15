@@ -20,6 +20,7 @@ import {
   incompleteDeployment,
   proceduresInScope,
   roleScopeFinding,
+  strings,
 } from "./report-scope.ts";
 
 export const REPORT_VERDICT_RULES = [
@@ -69,13 +70,20 @@ function passBreak(row: Row): string | undefined {
   if (assertion.verdict !== "pass") {
     return undefined;
   }
+  // Omission is not evidence: a pass must list the role evidence it stands on, and the case result it rests on.
+  if (roleOutcomes(row).length === 0) {
+    return "pass-without-any-role-evidence";
+  }
   if (!roleOutcomes(row).every((outcome) => outcome === "tested")) {
     return "pass-without-tested-evidence";
+  }
+  if (!caseResult) {
+    return "pass-without-a-case-result";
   }
   if (Array.isArray(assertion.reasons) && assertion.reasons.length > 0) {
     return "pass-with-an-open-reason";
   }
-  if (caseResult && caseResult.outcome !== "pass") {
+  if (caseResult.outcome !== "pass") {
     return `pass-over-a-${String(caseResult.outcome)}-case`;
   }
   const observation = object(assertion.observation);
@@ -89,16 +97,24 @@ function passBreak(row: Row): string | undefined {
   return undefined;
 }
 
+const SHAREABLE_OMITS_EVIDENCE = "evidence-not-carried-by-the-shareable-form";
+
 /** Not applicable needs a Core condition and evidence the condition is absent; a pass never stands where it was. */
-function notApplicableBreak(row: Row): string | undefined {
+function notApplicableBreak(row: Row, shareable = false): string | undefined {
   const { assertion, caseResult } = row;
   if (assertion.verdict !== "not-applicable") {
     return caseResult?.outcome === "not-applicable" ? "not-applicable-case-reported-as-another-verdict" : undefined;
   }
-  const condition = object(object(caseResult?.applicability).condition);
+  const applicability = object(caseResult?.applicability);
   const sourced = object(assertion.sourcedAbsence);
-  if (!(text(condition.condition) || sourced.source || sourced.sourceSha256)) {
-    return "not-applicable-without-a-condition-or-evidence";
+  // A condition Core names, and evidence the condition is absent: an observation from a named source.
+  if (!(text(object(applicability.condition).condition) || text(assertion.applicableWhen))) {
+    return "not-applicable-without-a-condition";
+  }
+  const observed = rows(applicability.evidence).some(({ source, observation }) => text(source) && text(observation));
+  if (!(observed || text(sourced.source) || text(sourced.sourceSha256))) {
+    // The shareable form is defined without the evidence rows: absent there, the check cannot see it either way.
+    return shareable ? SHAREABLE_OMITS_EVIDENCE : "not-applicable-without-evidence-the-condition-is-absent";
   }
   return roleOutcomes(row).every((outcome) => outcome === "not-applicable")
     ? undefined
@@ -111,10 +127,14 @@ function group(name: string, rule: string, list: readonly Row[], breakOf: (row: 
   }
   const broken = list.flatMap((row) => {
     const why = breakOf(row);
-    return why ? [`${String(row.assertion.id)} ${why}`] : [];
+    return why ? [{ why, text: `${String(row.assertion.id)} ${why}` }] : [];
   });
-  return broken.length
-    ? { rule, status: "fail", reason: broken.join("; ") }
+  const real = broken.filter(({ why }) => why !== SHAREABLE_OMITS_EVIDENCE);
+  if (broken.length > 0 && real.length === 0) {
+    return { rule, status: "incomplete", reason: `${SHAREABLE_OMITS_EVIDENCE}: ${broken.map(({ text }) => text).join("; ")}` };
+  }
+  return real.length
+    ? { rule, status: "fail", reason: real.map(({ text }) => text).join("; ") }
     : { rule, status: "pass", reason: `every-assertion-in-scope-holds-to-its-evidence: ${name}` };
 }
 
@@ -130,7 +150,7 @@ function failureDomainFinding(list: readonly Row[]): Finding {
   }
   const empty = seen.filter(({ assertion }) => {
     const domains = object(object(assertion.observation).deployment).failureDomains;
-    return !(Array.isArray(domains) && domains.length > 0);
+    return !strings(domains);
   });
   return empty.length
     ? {
@@ -141,23 +161,23 @@ function failureDomainFinding(list: readonly Row[]): Finding {
     : { rule: "HD-report-3", status: "pass", reason: "every-observed-pass-names-its-failure-domains" };
 }
 
-function notApplicableFinding(list: readonly Row[]): Finding {
+function notApplicableFinding(list: readonly Row[], shareable: boolean): Finding {
   const observed = list.some(
     ({ assertion, caseResult }) => assertion.verdict === "not-applicable" || caseResult?.outcome === "not-applicable"
   );
   return observed
-    ? group("every scenario", "HD-test-2", list, notApplicableBreak)
+    ? group("every scenario", "HD-test-2", list, (row) => notApplicableBreak(row, shareable))
     : { rule: "HD-test-2", status: "incomplete", reason: "no-not-applicable-assertion-in-the-document" };
 }
 
 /** A procedure that depends on a processing profile cannot pass, and not-applicable there needs its inventory source. */
-function processingBreak(row: Row): string | undefined {
+function processingBreak(row: Row, shareable: boolean): string | undefined {
   const { assertion } = row;
   const processing = PROCESSING_CONDITIONS.includes(String(assertion.applicableWhen));
   if (processing && assertion.verdict === "pass") {
     return "processing-profile-assertion-passed";
   }
-  return passBreak(row) ?? notApplicableBreak(row);
+  return passBreak(row) ?? notApplicableBreak(row, shareable);
 }
 
 const deploymentOf = ({ assertion }: Row) => object(object(assertion.observation).deployment);
@@ -207,7 +227,7 @@ function unobservedPathFinding(list: readonly Row[], scope: ReportScope, shareab
     const { backups, unverified } = deploymentOf(row);
     return (
       row.assertion.verdict === "pass" &&
-      (Object.keys(object(backups)).length === 0 || (Array.isArray(unverified) && unverified.length > 0))
+      (!strings(object(backups).stores) || (Array.isArray(unverified) && unverified.length > 0))
     );
   });
   if (unsupported.length > 0) {
@@ -288,18 +308,18 @@ export function inspectReportVerdicts(bytes: Uint8Array, claimedRoles?: readonly
       passBreak
     ),
     failureDomainFinding(all),
-    notApplicableFinding(all),
+    notApplicableFinding(all, shareable),
     group(
       "scenario C7",
       "C7-2",
       all.filter(({ scenario }) => scenario === "C7"),
-      processingBreak
+      (row) => processingBreak(row, shareable)
     ),
     group(
       "scenario O9",
       "O9a-1",
       all.filter(({ scenario }) => scenario.startsWith("O9")),
-      processingBreak
+      (row) => processingBreak(row, shareable)
     ),
     observedPassFinding("C2-2", all, scope, shareable),
     observedPassFinding("C2-3", all, scope, shareable),

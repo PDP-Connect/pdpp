@@ -24,21 +24,41 @@ interface Envelope {
 const normalizedOnly = (stored: string, key: string) =>
   stored !== key && (stored.normalize("NFC") === key.normalize("NFC") || stored.toLowerCase() === key.toLowerCase());
 
-function envelopes(document: Record<string, unknown>): Envelope[] {
+interface Placed {
+  /** Records whose op is neither upsert nor delete: the check cannot tell whether one is a delete. */
+  readonly unknownOp: readonly number[];
+  readonly placed: Envelope[];
+  /** Records on a stream the document does not declare, or one declared with no primary key: no key to hold them to. */
+  readonly unplaced: readonly number[];
+}
+
+/** Every record is placed or named. None is dropped: a record the check cannot place fails, it is not skipped. */
+function envelopes(document: Record<string, unknown>): Placed {
   const declared = new Map(
     rows(document.streams).map((stream) => [
       stream.name,
       Array.isArray(stream.primary_key) ? stream.primary_key.map(String) : [],
     ])
   );
-  return rows(document.records).flatMap((record, index) => {
+  const result: { unknownOp: number[]; placed: Envelope[]; unplaced: number[] } = {
+    placed: [],
+    unplaced: [],
+    unknownOp: [],
+  };
+  rows(document.records).forEach((record, index) => {
     const primaryKey = declared.get(record.stream);
     if (!primaryKey?.length) {
-      return [];
+      result.unplaced.push(index);
+      return;
+    }
+    if (record.op !== undefined && record.op !== "upsert" && record.op !== "delete") {
+      result.unknownOp.push(index);
+      return;
     }
     const key = Array.isArray(record.key) ? record.key : [record.key];
-    return [{ index, key, op: record.op === "delete" ? "delete" : "upsert", data: object(record.data), primaryKey }];
+    result.placed.push({ index, key, op: record.op === "delete" ? "delete" : "upsert", data: object(record.data), primaryKey });
   });
+  return result;
 }
 
 const where = (list: readonly Envelope[], pick: (envelope: Envelope) => boolean) =>
@@ -47,7 +67,14 @@ const where = (list: readonly Envelope[], pick: (envelope: Envelope) => boolean)
     .map(({ index }) => `record ${index}`)
     .join(", ");
 
-function deleteRule(list: readonly Envelope[]): Finding {
+function deleteRule(list: readonly Envelope[], unknownOp: readonly number[]): Finding {
+  if (unknownOp.length > 0) {
+    return {
+      rule: "4.6-1a",
+      status: "fail",
+      reason: `op-is-neither-upsert-nor-delete-so-a-delete-cannot-be-told-apart: ${unknownOp.map((i) => `record ${i}`).join(", ")}`,
+    };
+  }
   const deletes = list.filter(({ op }) => op === "delete");
   if (deletes.length === 0) {
     return { rule: "4.6-1a", status: "incomplete", reason: "no-delete-record-in-the-document" };
@@ -90,7 +117,14 @@ function storedValueRule(list: readonly Envelope[]): Finding {
     : { rule: "4.6-5a", status: "pass", reason: "keys-are-non-empty-and-exactly-as-stored" };
 }
 
-function identityRule(list: readonly Envelope[]): Finding {
+function identityRule(list: readonly Envelope[], unplaced: readonly number[]): Finding {
+  if (unplaced.length > 0) {
+    return {
+      rule: "4.6-9a",
+      status: "fail",
+      reason: `record-on-an-undeclared-stream-or-one-with-no-primary-key-so-its-identity-cannot-be-shown: ${unplaced.map((i) => `record ${i}`).join(", ")}`,
+    };
+  }
   if (list.length === 0) {
     return { rule: "4.6-9a", status: "incomplete", reason: "no-record-in-the-document" };
   }
@@ -111,11 +145,11 @@ function identityRule(list: readonly Envelope[]): Finding {
 
 /** Evaluate one runtime output document. The result names the rule that each finding decides. */
 export function inspectRuntimeRecords(bytes: Uint8Array): DocumentInspection {
-  const list = envelopes(parseDocument(bytes));
+  const { placed: list, unknownOp, unplaced } = envelopes(parseDocument(bytes));
   return inspection("collection-runtime", "runtime-record-envelope", bytes, [
-    deleteRule(list),
+    deleteRule(list, unknownOp),
     keyStringRule(list),
     storedValueRule(list),
-    identityRule(list),
+    identityRule(list, unplaced),
   ]);
 }

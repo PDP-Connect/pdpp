@@ -10,8 +10,9 @@
 // What it says: a check the suite owns decides this runtime's output and ingest the way the rule reads. What it does
 // not say: anything about a product. The source is invented and the runtime is the suite's.
 
-import type { ResourcesFamily } from "../harness/families/resources.ts";
-import type { Evidence } from "../report/result.ts";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { REFERENCE_INGEST_FORM } from "./runtime-ingest.ts";
 
 /** Each departure breaks one thing and leaves the rest of the runtime as the reference. */
 export const RUNTIME_FAULTS = [
@@ -20,8 +21,14 @@ export const RUNTIME_FAULTS = [
   "emits-empty-key",
   "normalizes-key-to-nfd",
   "reverses-compound-key-order",
+  "emits-record-on-undeclared-stream",
+  "emits-unknown-op",
   "ingest-accepts-conflicting-write-silently",
+  "ingest-reports-conflict-with-a-success-status",
+  "ingest-conflict-body-names-no-conflict",
   "ingest-hides-conflict-from-owner",
+  /** Not a twin of a rule: the owner's baseline already lists the conflict, so the check must stop, not pass. */
+  "ingest-owner-view-dirty-at-baseline",
 ] as const;
 export type RuntimeFault = (typeof RUNTIME_FAULTS)[number];
 
@@ -46,39 +53,63 @@ const STREAMS = [
 export interface ReferenceRuntime {
   /** The document the runtime's output is checked as: the stream declarations it ran under and the RECORD envelopes. */
   readonly output: () => Record<string, unknown>;
-  /** The runtime's ingest interface, observed the way the resources family case reads it. */
-  readonly family: () => ResourcesFamily;
+  /** The runtime's ingest interface, served on a loopback port. The caller closes it. */
+  readonly ingest: () => Promise<RunningIngest>;
 }
 
-const exchange = (method: string, status: number): Evidence => ({
-  request: { method, url: "https://runtime.invalid/ingest", headers: {} },
-  response: { status, headers: {}, body: "{}" },
-});
-
 /** One append-only ingest: the first write of a key is kept, a differing write to it is a conflict. */
-function ingest(faults: ReadonlySet<RuntimeFault>) {
+function ingestHandler(faults: ReadonlySet<RuntimeFault>) {
   const store = new Map<string, string>();
-  const ownerConflicts = new Set<string>();
-  return {
-    write(key: string, data: string) {
+  const conflicts = new Set<string>();
+  if (faults.has("ingest-owner-view-dirty-at-baseline")) {
+    conflicts.add("sample");
+  }
+  const send = (res: ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  return (req: IncomingMessage, res: ServerResponse) => {
+    if (req.method === "GET" && req.url === REFERENCE_INGEST_FORM.ownerPath) {
+      const visible = faults.has("ingest-hides-conflict-from-owner") ? [] : [...conflicts];
+      return send(res, 200, { conflicts: visible.map((key) => ({ key })) });
+    }
+    if (req.method !== "POST" || req.url !== REFERENCE_INGEST_FORM.writePath) {
+      return send(res, 404, { error: "not-found" });
+    }
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += String(chunk);
+    });
+    req.on("end", () => {
+      const { key, data } = JSON.parse(raw) as { key: string; data: string };
       const kept = store.get(key);
       if (kept === undefined) {
         store.set(key, data);
-        return { status: 200, reported: false };
+        return send(res, 200, { status: "stored" });
       }
       if (kept === data) {
-        return { status: 200, reported: false };
+        return send(res, 200, { status: "duplicate" });
       }
-      // The duty (Core 4.2-2a, 4.2-2b): report the conflict to the producer, and make it visible to the owner.
-      if (!faults.has("ingest-hides-conflict-from-owner")) {
-        ownerConflicts.add(key);
+      conflicts.add(key);
+      // The duty (Core 4.2-2a): report the conflict to the producer. Each fault flips one thing the producer reads.
+      if (faults.has("ingest-accepts-conflicting-write-silently")) {
+        return send(res, 200, { status: "duplicate" });
       }
-      return faults.has("ingest-accepts-conflicting-write-silently")
-        ? { status: 200, reported: false }
-        : { status: 409, reported: true };
-    },
-    ownerSees: (key: string) => ownerConflicts.has(key),
+      if (faults.has("ingest-reports-conflict-with-a-success-status")) {
+        return send(res, 200, { error: "conflict", key });
+      }
+      if (faults.has("ingest-conflict-body-names-no-conflict")) {
+        return send(res, REFERENCE_INGEST_FORM.conflictStatus, { status: "rejected" });
+      }
+      return send(res, REFERENCE_INGEST_FORM.conflictStatus, { error: REFERENCE_INGEST_FORM.conflictCode, key });
+    });
   };
+}
+
+/** A running ingest on a loopback port the suite writes to and reads from; `close` stops it. */
+export interface RunningIngest {
+  readonly close: () => Promise<void>;
+  readonly url: string;
 }
 
 function keyOf(row: SourceRow, primaryKey: readonly string[], faults: ReadonlySet<RuntimeFault>): unknown {
@@ -120,28 +151,26 @@ export function referenceRuntime(faults: readonly RuntimeFault[] = []): Referenc
           emitted_at: at(index),
         };
       });
+      if (seeded.has("emits-record-on-undeclared-stream")) {
+        records.push({ stream: "ghosts", key: "g-1", data: { id: "g-1" }, emitted_at: at(records.length) });
+      }
+      if (seeded.has("emits-unknown-op")) {
+        records.push({ stream: "contacts", key: "old-2", op: "remove", data: { id: "old-2" }, emitted_at: at(records.length) });
+      }
       return { formatVersion: 1, subject: { id: "reference-runtime", version: "1" }, streams: STREAMS, records };
     },
-    family() {
-      return {
-        observeAppendOnlyConflict() {
-          const target = ingest(seeded);
-          target.write("sample", "original");
-          const ownerBefore = target.ownerSees("sample");
-          const write = target.write("sample", "replacement");
-          const ownerAfter = target.ownerSees("sample");
-          return Promise.resolve({
-            producerReportedConflict: write.reported,
-            ownerBefore,
-            ownerAfter,
-            exchanges: {
-              producer: exchange("POST", write.status),
-              ownerBefore: exchange("GET", 200),
-              ownerAfter: exchange("GET", 200),
-            },
+    ingest() {
+      const server = createServer(ingestHandler(seeded));
+      return new Promise<RunningIngest>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+          const { port } = server.address() as AddressInfo;
+          resolve({
+            url: `http://127.0.0.1:${port}`,
+            close: () => new Promise<void>((done) => server.close(() => done())),
           });
-        },
-      } as ResourcesFamily;
+        });
+      });
     },
   };
 }

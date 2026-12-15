@@ -54,7 +54,7 @@ export function roleScopeFinding(
   };
 }
 
-const strings = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every(text);
+export const strings = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every(text);
 
 /** What an adapter-observed pass in C2 or C8 must record, Core 2678 and 2683, keyed by the record it decides. */
 export const DEPLOYMENT_CONTENT: Readonly<
@@ -72,7 +72,13 @@ export const DEPLOYMENT_CONTENT: Readonly<
     (deployment) => {
       const clock = object(deployment.testClock);
       const times = [clock.receivedAt, clock.cancelledAt, clock.completedAt];
-      return text(clock.clock) && times.every((time) => text(time) && Number.isFinite(Date.parse(time)))
+      const [received, cancelled, completed] = times.map((time) => (text(time) ? Date.parse(time) : Number.NaN));
+      // A cancellation lands after the receipt it cancels, and the stop completes no earlier than the cancellation.
+      const ordered =
+        [received, cancelled, completed].every(Number.isFinite) &&
+        (received as number) <= (cancelled as number) &&
+        (cancelled as number) <= (completed as number);
+      return text(clock.clock) && ordered
         ? undefined
         : "records-no-receipt-cancellation-and-completion-times-on-a-declared-clock";
     },

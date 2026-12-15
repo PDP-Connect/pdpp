@@ -51,6 +51,8 @@ const RUNTIME_OUTPUT_FAULTS: Readonly<Record<string, { readonly fault: RuntimeFa
   "empty-key": { fault: "emits-empty-key", breaks: ["4.6-5a"] },
   "key-normalized": { fault: "normalizes-key-to-nfd", breaks: ["4.6-5a", "4.6-9a"] },
   "key-order-swapped": { fault: "reverses-compound-key-order", breaks: ["4.6-9a"] },
+  "record-on-undeclared-stream": { fault: "emits-record-on-undeclared-stream", breaks: ["4.6-9a"] },
+  "op-neither-upsert-nor-delete": { fault: "emits-unknown-op", breaks: ["4.6-1a"] },
 };
 
 function runtimeTarget(): Target {
@@ -170,6 +172,8 @@ function observedIn(document: ReportDocument, scenario: string): Loose {
   return row.observation?.deployment;
 }
 
+const isPass = (assertion: { verdict: string }) => assertion.verdict === "pass";
+
 const unproven = (assertion: { verdict: string }) =>
   assertion.verdict !== "pass" && assertion.verdict !== "not-applicable";
 
@@ -204,6 +208,35 @@ function reportTargets(): { full: Target; shareable: Target } {
       },
       false
     ),
+    "pass-with-no-role-evidence": twin(
+      base,
+      // The shareable form's classification check also reads the role evidence of each row.
+      visible ? ["HD-report-2"] : ["HD-report-2", "9.4-1"],
+      (d) => {
+        mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass").evidenceByRole = [];
+      },
+      false
+    ),
+    "disclosure-pass-with-no-role-evidence": twin(
+      base,
+      visible ? ["IR-report-2"] : ["IR-report-2", "9.5-1"],
+      (d) => {
+        mustFind(assertionsOf(d, (id) => id.startsWith("O")).find(isPass), "O pass").evidenceByRole = [];
+      },
+      false
+    ),
+    "pass-without-its-case-result": twin(
+      base,
+      ["HD-report-2"],
+      (d) => {
+        const row = mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass");
+        d.clauseCases = d.clauseCases.filter(({ caseId }) => caseId !== row.id);
+        for (const requirement of d.requirements) {
+          requirement.cases = requirement.cases.filter(({ caseId }) => caseId !== row.id);
+        }
+      },
+      false
+    ),
     "processing-assertion-reported-as-passed": twin(
       base,
       ["C7-2", "HD-report-2"],
@@ -218,6 +251,17 @@ function reportTargets(): { full: Target; shareable: Target } {
           claimPass(assertion);
           assertion.evidenceByRole = assertion.evidenceByRole.map(({ role }) => ({ role, outcome: "tested" }));
         }
+      },
+      false
+    ),
+    "report-drops-a-claimed-role": twin(
+      base,
+      visible
+        ? ["C2-2", "C2-3", "C8-4", "C8-5"]
+        : ["C2-2", "C2-3", "C8-4", "C8-5", "9.4-1", "9.5-1"],
+      (d) => {
+        // The assessor's roles are an input; the report must not claim fewer roles than the run was assessed for.
+        (d as unknown as { target: { roles: string[] } }).target.roles = ["authorization-server"];
       },
       false
     ),
@@ -236,6 +280,20 @@ function reportTargets(): { full: Target; shareable: Target } {
     ),
     ...(visible
       ? {
+          // The shareable form carries no applicability evidence, so only the full form can lose it.
+          "not-applicable-evidence-deleted": twin(
+            base,
+            ["HD-test-2", "O9a-1"],
+            (d) => {
+              for (const row of allCases(d).filter(({ caseId }) => caseId === O9)) {
+                const applicability = row.applicability as { evidence?: unknown } | undefined;
+                if (applicability) {
+                  applicability.evidence = undefined;
+                }
+              }
+            },
+            false
+          ),
           "observed-stop-names-no-cessation-point": twin(
             base,
             ["C2-2"],

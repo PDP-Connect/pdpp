@@ -17,8 +17,8 @@ import { inspectProcessingProfile } from "./processing-profile.ts";
 import { REFERENCE_REPORT_ROLES, referenceTargets } from "./reference.ts";
 import { inspectRegistryEntry } from "./registry-entry.ts";
 import { inspectReportVerdicts } from "./report-verdicts.ts";
-import { APPEND_ONLY_CONFLICT_CASE } from "../tests/resource-family-append-only-conflict.ts";
 import { RUNTIME_FAULTS, referenceRuntime } from "./reference-runtime.ts";
+import { observeIngestConflict, REFERENCE_INGEST_FORM } from "./runtime-ingest.ts";
 import { inspectRuntimeRecords } from "./runtime-records.ts";
 
 export interface CheckResult {
@@ -138,27 +138,30 @@ export async function evaluateProcedure(
   return { [bound.check]: fromInspection(await bound.inspect(executable as never)) };
 }
 
-/** What each ingest fault of the reference runtime must break (Core 4.2-2a: the producer; 4.2-2b: the owner). */
-const INGEST_BREAKS: Readonly<Record<string, readonly string[]>> = {
+/**
+ * What each ingest twin must break. Every twin flips ONE thing the producer or the owner reads: the status, the body,
+ * the idempotent retry, or the owner's view. (Core 4.2-2a: the producer; 4.2-2b: the owner.)
+ */
+export const INGEST_BREAKS: Readonly<Record<string, readonly string[]>> = {
   conforming: [],
   "ingest-accepts-conflicting-write-silently": ["4.2-2a"],
+  "ingest-reports-conflict-with-a-success-status": ["4.2-2a"],
+  "ingest-conflict-body-names-no-conflict": ["4.2-2a"],
   "ingest-hides-conflict-from-owner": ["4.2-2b"],
 };
 
-/** The suite's registered append-only conflict case, run on the reference runtime's ingest interface. */
+/** The suite's own exchanges with a running ingest, decided from the status and body each one returned. */
 export async function evaluateRuntimeIngest(fault?: (typeof RUNTIME_FAULTS)[number]): Promise<DocumentResult> {
-  const result = await APPEND_ONLY_CONFLICT_CASE.run(referenceRuntime(fault ? [fault] : []).family());
-  if (!("byRecord" in result)) {
-    throw new Error("The append-only conflict case returned no per-record outcome.");
+  const running = await referenceRuntime(fault ? [fault] : []).ingest();
+  try {
+    const { findings, exchanges } = await observeIngestConflict(running.url, REFERENCE_INGEST_FORM);
+    if (exchanges.length === 0) {
+      throw new Error("The ingest check captured no exchange.");
+    }
+    return { "runtime-ingest-conflict": fromInspection({ findings, status: rollUp(findings) }) };
+  } finally {
+    await running.close();
   }
-  const findings = Object.fromEntries(
-    Object.entries(result.byRecord)
-      .map(([rule, outcome]) => [rule, outcome.outcome === "pass" ? "pass" : outcome.outcome === "fail" ? "fail" : "incomplete"] as const)
-      .sort((a, b) => a[0].localeCompare(b[0]))
-  );
-  const statuses = Object.values(findings);
-  const status = statuses.includes("fail") ? "fail" : statuses.includes("incomplete") ? "incomplete" : "pass";
-  return { "append-only-conflict-producer-and-owner": { status, findings } };
 }
 
 /** Every reference, document or procedure, with the rules each twin must break. */
@@ -192,7 +195,7 @@ export async function observeAll(): Promise<Record<string, ExpectedDocument>> {
     }
   }
   entries.push([`runtime-ingest/conforming`, { sha256: null, results: await evaluateRuntimeIngest() }]);
-  for (const fault of RUNTIME_FAULTS.filter((name) => name.startsWith("ingest-"))) {
+  for (const fault of Object.keys(INGEST_BREAKS).filter((name) => name !== "conforming") as (typeof RUNTIME_FAULTS)[number][]) {
     entries.push([`runtime-ingest/${fault}`, { sha256: null, results: await evaluateRuntimeIngest(fault) }]);
   }
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)));

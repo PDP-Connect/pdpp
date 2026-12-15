@@ -4,40 +4,55 @@ evidence-profile/hidden-value-in-proof	profile-publisher	4.7-30b	2	4.7-30b 4.7-3
 evidence-profile/identifiers-without-namespace	profile-publisher	4.7-7	1	4.7-7
 evidence-profile/issuer-not-bound	profile-publisher	4.7-5	1	4.7-5
 evidence-profile/no-canonical-form	profile-publisher	4.7-30a	2	4.7-30a 4.7-30b
-evidence-profile/owner-and-client-contexts-merged	profile-publisher	4.7-5	2	4.7-5 4.7-6
+evidence-profile/owner-and-client-contexts-merged	profile-publisher	4.7-30h	3	4.7-30h 4.7-5 4.7-6
 evidence-profile/owner-reads-unanswered	profile-publisher	4.7-30h	1	4.7-30h
+evidence-profile/owner-type-denies-owner-reads-but-verifies	profile-publisher	4.7-30h	1	4.7-30h
 evidence-profile/shared-record-counter	profile-publisher	4.7-30c	2	4.7-30c 4.7-30d
-evidence-profile/type-not-authenticated	profile-publisher	4.7-34	1	4.7-34
+evidence-profile/type-not-authenticated	profile-publisher	4.7-30h	2	4.7-30h 4.7-34
 processing-profile/acquisition-grant-not-checked	profile-publisher	6.8-12a	1	6.8-12a
 processing-profile/cessation-over-one-hour	profile-publisher	6.8-9	1	6.8-9
-processing-profile/deadline-checked-once	profile-publisher	6.8-10	1	6.8-10
+processing-profile/deadline-checked-once	profile-publisher	6.8-10	2	6.8-10 6.8-9
+processing-profile/verifier-ignores-the-registered-bound	profile-publisher	6.8-9	1	6.8-9
 profile-7.3-11/child-dispatched-under-the-other-grant	profile-publisher	7.3-11	1	7.3-11
 profile-7.8-2/signed-url-still-allowed-at-the-deadline	profile-publisher	7.8-2	1	7.8-2
 profile-8.17-2/companion-discloses-outside-the-grant	profile-publisher	8.17-2	1	8.17-2
 registry-entry/cessation-over-one-hour	registry-maintainer	C7-6	1	C7-6
 report-full/backup-path-unobserved-reported-as-passed	conformance-report-publisher	C8-5	2	C8-5 HD-report-2
+report-full/disclosure-pass-with-no-role-evidence	conformance-report-publisher	IR-report-2	1	IR-report-2
 report-full/not-applicable-case-reported-as-passed	conformance-report-publisher	HD-test-2	3	HD-test-2 IR-report-2 O9a-1
+report-full/not-applicable-evidence-deleted	conformance-report-publisher	HD-test-2	2	HD-test-2 O9a-1
 report-full/not-applicable-without-evidence	conformance-report-publisher	HD-test-2	2	HD-test-2 O9a-1
 report-full/observed-backup-names-no-recovery-path	conformance-report-publisher	C8-4	1	C8-4
 report-full/observed-pass-names-no-failure-domain	conformance-report-publisher	HD-report-3	1	HD-report-3
 report-full/observed-stop-names-no-cessation-point	conformance-report-publisher	C2-2	1	C2-2
 report-full/observed-stop-records-no-cancellation-time	conformance-report-publisher	C2-3	1	C2-3
+report-full/pass-with-no-role-evidence	conformance-report-publisher	HD-report-2	1	HD-report-2
+report-full/pass-without-its-case-result	conformance-report-publisher	HD-report-2	1	HD-report-2
 report-full/processing-assertion-reported-as-passed	conformance-report-publisher	C7-2	2	C7-2 HD-report-2
+report-full/report-drops-a-claimed-role	conformance-report-publisher	C2-2	4	C2-2 C2-3 C8-4 C8-5
 report-full/subcase-dropped	conformance-report-publisher	HD-test-1	1	HD-test-1
 report-full/unverified-assertion-reported-as-passed	conformance-report-publisher	HD-report-2	1	HD-report-2
 report-full/unverified-disclosure-assertion-reported-as-passed	conformance-report-publisher	IR-report-2	1	IR-report-2
 report-shareable/assertion-misclassified	conformance-report-publisher	HD-report-1	1	HD-report-1
 report-shareable/disclosure-assertion-misclassified	conformance-report-publisher	IR-report-1	1	IR-report-1
+report-shareable/disclosure-pass-with-no-role-evidence	conformance-report-publisher	IR-report-1	2	IR-report-1 IR-report-2
 report-shareable/not-applicable-case-reported-as-passed	conformance-report-publisher	HD-test-2	3	HD-test-2 IR-report-2 O9a-1
 report-shareable/not-applicable-without-evidence	conformance-report-publisher	HD-test-2	2	HD-test-2 O9a-1
+report-shareable/pass-with-no-role-evidence	conformance-report-publisher	HD-report-1	2	HD-report-1 HD-report-2
+report-shareable/pass-without-its-case-result	conformance-report-publisher	HD-report-2	1	HD-report-2
 report-shareable/processing-assertion-reported-as-passed	conformance-report-publisher	C7-2	2	C7-2 HD-report-2
+report-shareable/report-drops-a-claimed-role	conformance-report-publisher	C2-2	6	C2-2 C2-3 C8-4 C8-5 HD-report-1 IR-report-1
 report-shareable/subcase-dropped	conformance-report-publisher	HD-report-1	2	HD-report-1 HD-test-1
 report-shareable/unverified-assertion-reported-as-passed	conformance-report-publisher	HD-report-2	1	HD-report-2
 report-shareable/unverified-disclosure-assertion-reported-as-passed	conformance-report-publisher	IR-report-2	1	IR-report-2
 runtime-ingest/ingest-accepts-conflicting-write-silently	collection-runtime	4.2-2a	1	4.2-2a
+runtime-ingest/ingest-conflict-body-names-no-conflict	collection-runtime	4.2-2a	1	4.2-2a
 runtime-ingest/ingest-hides-conflict-from-owner	collection-runtime	4.2-2b	1	4.2-2b
+runtime-ingest/ingest-reports-conflict-with-a-success-status	collection-runtime	4.2-2a	1	4.2-2a
 runtime-output/delete-without-key-field	collection-runtime	4.6-1a	2	4.6-1a 4.6-9a
 runtime-output/empty-key	collection-runtime	4.6-5a	1	4.6-5a
 runtime-output/key-component-not-a-string	collection-runtime	4.6-2	3	4.6-2 4.6-5a 4.6-9a
 runtime-output/key-normalized	collection-runtime	4.6-5a	2	4.6-5a 4.6-9a
 runtime-output/key-order-swapped	collection-runtime	4.6-9a	1	4.6-9a
+runtime-output/op-neither-upsert-nor-delete	collection-runtime	4.6-1a	1	4.6-1a
+runtime-output/record-on-undeclared-stream	collection-runtime	4.6-9a	1	4.6-9a
