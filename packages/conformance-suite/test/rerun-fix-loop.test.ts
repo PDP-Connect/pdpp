@@ -29,6 +29,7 @@ const adapterSource = fileURLToPath(new URL("../src/targets/self-test-adapter.ts
 const tsx = import.meta.resolve("tsx");
 const DEFECTIVE_CASE = "RS-10/unsupported-bracketed-shape-rejected";
 const DEFECTIVE_KEY = unitKey("legacy", DEFECTIVE_CASE);
+const REDACTED_RECORDS_URL = /<target-origin>\/[^"\s?]*\/records\?/gu;
 const OPEN_OUTCOMES = new Set(["fail", "inconclusive", "error"]);
 
 // The bundled self-test with its product name fixed, and a defect while PDPP_FIXTURE_DEFECT is set. Fixing the
@@ -102,7 +103,9 @@ describe("the fix loop: run with a pack, fix, --rerun-failed", () => {
     for (const name of readdirSync(join(first(), "public"))) {
       const text = readFileSync(join(first(), "public", name), "utf8");
       assert.ok(!text.includes(body), `public/${name} must not hold an answer body`);
-      assert.ok(!text.includes("/records?"), `public/${name} must not hold a request URL`);
+      // A public observation names the request only in its redacted form (placeholder origin, stream and values), so
+      // a request URL is a real one only if it is left once the redacted ones are removed.
+      assert.ok(!text.replace(REDACTED_RECORDS_URL, "").includes("/records?"), `public/${name} must not hold a request URL`);
     }
     for (const name of ["report.json", "assessment.json", "requirements.json"]) {
       const keys = keysOf(read(join(first(), "public", name)));
