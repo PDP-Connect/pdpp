@@ -107,8 +107,8 @@ that evidence or Core says the full report is the only form that decides them.
 
 ## The fault table
 
-92 twins, each run alone. Each declares the records it breaks; `faultMismatches` is empty, so each fails exactly that set.
-40 fail exactly one record, 52 fail more than one, 0 fail none. A check decides several records from one document (the
+117 twins, each run alone. Each declares the records it breaks; `faultMismatches` is empty, so each fails exactly that set.
+50 fail exactly one record, 67 fail more than one, 0 fail none. A check decides several records from one document (the
 runtime envelope check reads one document for four rules), so some twins fail a second rule they cannot avoid breaking:
 a key that is a number breaks 4.6-2, and as a consequence 4.6-5a and 4.6-9a. The table records the exact set, and
 `test/publisher-reference-results.test.ts` fails when a twin fails one record more or fewer than it declares.
@@ -141,7 +141,7 @@ deployment provenance. A product that supplies observations from its own deploym
 | 4.6-1a, 4.6-2, 4.6-5a, 4.6-9a | A document | That a runtime produced it. Same key, different data across two records is not decided. A missing `op` is an upsert. A key passes 4.6-5a only when one is present that normalization could change. |
 | 4.7-5 to 4.7-34, 4.7-30a to d, h | Suite-written executable profile | That a product's profile behaves so. 4.7-30h credits a "no" only when an owner item was refused or never issued, not when the verifier failed. |
 | 6.8-9, 6.8-10, 6.8-12a | Suite-written verifier | That a product's verifier ends authority; 6.8-9 is held to the registered bound and the cap, with random constants, and not to a verifier that recognises the suite another way. |
-| HD-report-1, IR-report-1, HD-report-2, IR-report-2, HD-test-1, C7-2 | The reference report | That the run happened. Role evidence rows carry only a role and an outcome in the report's form, so "evidence of the pass" is checked as: the evidence roles are claimed by the report, every claimed role the assertion binds is covered, the case result is present with the same kind (the kind itself a member of the form's vocabulary), and (adapter-observed) the deployment is complete. Role coverage rests on the suite's own tables (a procedure's scope, a case's role); all 140 assertions of the reference report are named by them. An assertion the tables do not name is held to evidence for every claimed role, which is stricter than Core may require. That evidence for a role is genuine, rather than written down, is not shown. C7-2 and O9a-1 are prohibitions on a claim: they hold when the report claims nothing, so a report that makes no claim passes them. |
+| HD-report-1, IR-report-1, HD-report-2, IR-report-2, HD-test-1, C7-2 | The reference report | That the run happened. Role evidence rows carry only a role and an outcome in the report's form, so "evidence of the pass" is checked against the suite's own tables (next section): the assertion is one the suite defines, its evidence names only roles the report claims and the assertion binds, each claimed role it binds is covered, the case result is present with the table's kind, and for a full report the deployment is complete. That evidence for a role is genuine, rather than written down, is not shown. C7-2 and O9a-1 are prohibitions on a claim: they hold when the report claims nothing, so a report that makes no claim passes them. |
 
 ### Not-applicable conditions in a report
 
@@ -150,14 +150,78 @@ Core for that record, taken from the suite's tables, and carry evidence rows wit
 (`inapplicabilityProblem`, `src/requirements/declared-outcomes.ts`). The suite's table of which record excuses which
 scenario is mine (`SCENARIO_CONDITION_RECORD` in `report-verdicts.ts`): scenario O9 is excused by O9a-1's Core trigger
 ("Not applicable until a supported registered profile can supply valid processing authority"), scenario C7 by C7-2's.
-A scenario with a record of its own is excused only by that record's condition; the generic HD-test-2 condition ("An unsupported
-optional capability") is not accepted for it, so it cannot be copied onto a record it does not belong to. Every other scenario
-has no record-specific Core condition in the catalogue, and is excused only by the generic one. The suite's tables do not
+A scenario with a record of its own (O9, O9a, C7) is excused only by that record's condition, and the scenario is the one the
+assertion's own id names in the suite's tables, not the container the report put it in: a row filed under another scenario
+is a form defect that fails every rule. The generic HD-test-2 condition ("An unsupported optional capability") is accepted
+only for a scenario with no record of its own, so it cannot be copied onto a record it does not belong to. The suite's tables do not
 map a case to the Core records it decides (a case id names a client requirement, not a record), so the condition is bound
-to the scenario, not to the individual record; a scenario other than O9 and C7 therefore cannot show which of its records
-the generic condition excuses. Source and observation are any non-blank text. For a Section 9
-procedure the condition is the suite's own procedure condition (`section9ProcedureById`), not a catalogue record, and the
-absence needs a source and a detail; in the shareable form the source is a digest, so it is incomplete there.
+to the scenario, not to the individual record; a scenario other than O9, O9a and C7 therefore cannot show which of its records
+the generic condition excuses. Source and observation are any non-blank text (nothing in the suite's tables names them). For a Section 9
+procedure the condition is the suite's own procedure condition (`section9ProcedureById`), not a catalogue record, the
+absence needs a source, and the detail must be the suite's own step text with that source named in it; in the shareable form
+the source is a digest, so it is incomplete there.
+
+### Every value the checks take from a submitted report or form
+
+The same defect has now been found four times: a check exists, but one input to it was believed from the report. This table
+lists every value `report-verdicts.ts` (RV) and `runtime-ingest.ts` (RI) read from the submitted document or form, what the
+suite's own tables say it must be, and where that is enforced. "Not enforced" rows are stated and kept short. Each
+enforced row is held by at least one twin in the fault table (report) or one unit test (form); a twin was run against the
+round-4 checker (`c8515de5df`) and passes there.
+
+What happens to an assertion the tables do not name: it is never credited. A pass or a not-applicable on it fails
+(`...-names-an-assertion-the-suite-does-not-define`, RV:247). Its other verdicts (fail, pending, uncovered) are carried and
+count toward no rule. The tables are `SECTION_9_SCENARIOS` (procedures: scenario, kind, roles, condition) and `ALL_CASES` (a
+registered case: its observation kind) with `caseRole`; a registered case with no single Core role is not an assertion the
+suite emits (`buildSection9ScenarioEvidence`), and none of the 140 assertions of the reference report is unnamed.
+
+**Report (`report.json`)**
+
+| Value from the report | What the suite's tables say it must be | Enforced at |
+|---|---|---|
+| `disclosure` | absent (full) or `"shareable"` | RV:155 |
+| `target.roles` members | each a Core role; none the run did not claim, when the run's roles are supplied | RV:160, RV:162 (without run roles supplied: not enforced; HD-test-1 and the scope findings are then incomplete) |
+| `section9Scenarios[].id` | one of `SECTION_9_SCENARIOS`; once | RV:174, RV:170 |
+| Container scenario of an assertion | the scenario its own id names (procedure prefix, case id, or the scenario's own summary row) | RV:184. Every rule that keys on a scenario (C7-2, O9a-1, the excusing record, C2 and C8 content) reads the container, which is equal to the id-derived scenario whenever no form defect exists, and a defect fails every rule (RV:605) |
+| Assertion `id` | non-blank; once; defined by the tables to be credited | RV:200, RV:178, RV:247 |
+| `verdict` | in the form's vocabulary | RV:203 |
+| `kind` | the table's kind: a procedure's kind, a registered case's observation kind; and in the form's vocabulary | RV:206, RV:276 |
+| `reasons` | a list; empty for a pass | RV:209, RV:311 |
+| `evidenceByRole` members | a Core role, an outcome in the vocabulary; each role once | RV:223, RV:257 |
+| Evidence roles | claimed by the report and bound by the assertion (procedure scope, case role) | RV:254, RV:260 |
+| Claimed roles an assertion binds | at least one (a claim on an assertion of roles the report does not hold is out of role: never credited); each covered | RV:264, RV:269 |
+| Evidence outcomes | `tested` for a pass, `not-applicable` for a not-applicable | RV:273 |
+| Case result for an assertion | present, same outcome; a review procedure has none | RV:279, RV:283; ids twice: RV:148 |
+| Case observation `kind` | equals the assertion `kind` | RV:286 |
+| A procedure reported as `pass` | never: a review is decided by a recorded review and the suite's own reading is fail, pending or not-applicable (`procedureReading`) | RV:304 |
+| A processing-profile procedure reported as `pass` | never (the table's condition names a registered profile) | RV:300. The check reads the table's condition, not the report's `applicableWhen` |
+| Assertion `observation` (full form) | the case result's observation, member for member | RV:315 |
+| Assertion `observation` (shareable form) | absent; the form omits it | RV:315 |
+| `observation.deployment` of an adapter-observed pass (full form) | present and complete (adapter, operation surfaces, storage surfaces, none unverified) | RV:321, RV:324. Its contents are free text; only presence and completeness are held (Core 2658) |
+| `observation.deployment` content for C2, C8 and failure domains | what Core 2678 and 2683 list | `report-scope.ts` `DEPLOYMENT_CONTENT`, RV:454 (HD-report-3), RV:499 |
+| Case-result `applicability.condition` (not-applicable case) | the Core trigger of the scenario's excusing record | RV:339, RV:361 (`inapplicabilityProblem`) |
+| Case-result `applicability.evidence` | source and observation present | RV:373. Free text; nothing in the tables names it, so only presence is held. Not enforced beyond that |
+| Procedure `applicableWhen` | equals the table's procedure condition | RV:383 |
+| Procedure `sourcedAbsence.source` and `detail` | source present; the detail is the suite's own step text naming it | RV:393, RV:396. The source string itself is free text and is not compared with anything: not enforced beyond naming it |
+| Case row `sourcedAbsence` | absent | RV:375 |
+| `claimedRoles` argument | the run's own roles (an input from the assessor, not from the report) | RV:162 (report may not claim more); scope findings in `report-scope.ts` (report may not claim fewer) |
+
+**Ingest form (`IngestConflictForm`)**
+
+| Value from the form | What it must be | Enforced at |
+|---|---|---|
+| `conflictStatus` | an integer client-error status that is not one that says nothing about a conflict | RI:62, RI:65 |
+| `conflictCode`, member names | non-blank; member names are plain names | RI:68, RI:72 |
+| `writePath`, `readPath`, `ownerPath` | a plain absolute path of the declared origin: not `//host`, no scheme, no backslash, no query or fragment, valid percent-encoding, no empty or dot segment | RI:110 |
+| The place for the key | `{key}` once, as a whole segment, in the read path only; no other brace anywhere | RI:110 |
+| Three paths | pairwise different after percent-decoding and dropping a trailing slash | RI:92, RI:140 |
+| Where each request goes | the base origin the check was pointed at; a redirect is not followed | RI:156, RI:161 |
+| Server replies | not from the form: decided from exchanges the check made; a read-back must be a 200 holding the first data | RI:245 |
+
+Declined, with the reason. A multi-role clause case: none exists among the registered Section 9 cases, and the suite emits no
+assertion for one, so it falls under "an assertion the tables do not name" and is never credited; binding it to the clause's
+role set would credit a row the suite cannot produce. Free text (`detail` on a case, evidence `source` and `observation`,
+`sourcedAbsence.source`): no table holds a value to compare it with, so presence is the most a check can hold.
 
 ### Probes that must stop, never pass
 

@@ -11,6 +11,7 @@
 
 import { caseRole } from "../report/requirements.ts";
 import { SECTION_9_SCENARIOS, section9ProcedureById, section9ScenarioId } from "../report/section9-scenarios.ts";
+import { ALL_CASES } from "../suite.ts";
 import { VERDICTS } from "../report/verdict.ts";
 import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
@@ -53,10 +54,65 @@ interface Row {
   readonly scenario: string;
 }
 
+/** What the suite's own tables say an assertion is: the scenario it belongs to, its kind, its roles, and whether a review decides it. */
+interface Defined {
+  /** The condition under which a procedure applies (the suite's text), if it has one. */
+  readonly condition?: string;
+  readonly kinds: ReadonlySet<string>;
+  readonly review: boolean;
+  readonly roles: readonly Role[];
+  readonly scenario: string;
+}
+
+const DEFINED: ReadonlyMap<string, Defined> = (() => {
+  const table = new Map<string, Defined>();
+  for (const scenario of SECTION_9_SCENARIOS) {
+    for (const [suffix, kind, , roles = scenario.roles, condition] of scenario.procedures) {
+      table.set(`${scenario.id}.${suffix}`, {
+        scenario: scenario.id,
+        kinds: new Set([kind]),
+        roles,
+        review: true,
+        ...(condition ? { condition } : {}),
+      });
+    }
+  }
+  // A registered case becomes an assertion only when it has one Core role (buildSection9ScenarioEvidence); the kind is the
+  // observation the registered case declares. A case id registered twice (a legacy and a family case) may carry both.
+  for (const { caseId, observation } of ALL_CASES) {
+    const scenario = section9ScenarioId(caseId);
+    const role = caseRole(caseId);
+    if (!(scenario && role)) {
+      continue;
+    }
+    const kinds = new Set<string>(table.get(caseId)?.kinds ?? []);
+    kinds.add(observation?.kind ?? "protocol-visible");
+    table.set(caseId, { scenario, kinds, roles: [role], review: false });
+  }
+  return table;
+})();
+
+const SCENARIO_IDS: ReadonlySet<string> = new Set(SECTION_9_SCENARIOS.map(({ id }) => id));
+
+/** The scenario an assertion id belongs to by the suite's tables; the scenario's own id names its summary row. */
+const scenarioOf = (id: string): string | undefined => DEFINED.get(id)?.scenario ?? (SCENARIO_IDS.has(id) ? id : undefined);
+
 interface ReadReport {
   /** Problems with the report's own form: a case id twice, a member of the wrong type. A form problem fails the report. */
   readonly formProblems: readonly string[];
   readonly rows: Row[];
+}
+
+/** Equal as JSON values, whatever the order of members; an absent value equals only an absent one. */
+function sameJson(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, i) => sameJson(item, right[i]));
+  }
+  if (isRecord(left) && isRecord(right)) {
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    return [...keys].every((key) => sameJson(left[key], right[key]));
+  }
+  return left === right;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -77,7 +133,7 @@ function strictList(value: unknown, what: string, problems: string[]): readonly 
   return value.filter(isRecord);
 }
 
-function readRows(document: Record<string, unknown>): ReadReport {
+function readRows(document: Record<string, unknown>, runRoles: ReadonlySet<Role> | undefined): ReadReport {
   const formProblems: string[] = [];
   const cases = new Map<unknown, Record<string, unknown>>();
   const seen = new Set<unknown>();
@@ -95,6 +151,17 @@ function readRows(document: Record<string, unknown>): ReadReport {
     cases.set(result.caseId, result);
   }
   const reportedRoles = Array.isArray(object(document.target).roles) ? (object(document.target).roles as unknown[]) : [];
+  if (document.disclosure !== undefined && document.disclosure !== "shareable") {
+    formProblems.push("disclosure-is-not-a-form-the-suite-defines");
+  }
+  // The report's own role list: each a Core role, and none the run did not claim when the run's roles are supplied.
+  for (const role of reportedRoles) {
+    if (!(CORE_ROLES as readonly unknown[]).includes(role)) {
+      formProblems.push(`target-names-a-role-that-is-not-a-core-role: ${String(role)}`);
+    } else if (runRoles && !runRoles.has(role as Role)) {
+      formProblems.push(`target-claims-a-role-the-run-does-not: ${String(role)}`);
+    }
+  }
   const scenarios = strictList(document.section9Scenarios, "section9Scenarios", formProblems);
   const scenarioIds = new Set<unknown>();
   const assertionIds = new Set<unknown>();
@@ -103,11 +170,19 @@ function readRows(document: Record<string, unknown>): ReadReport {
       formProblems.push(`scenario-id-appears-twice: ${String(scenario.id)}`);
     }
     scenarioIds.add(scenario.id);
+    if (!SCENARIO_IDS.has(String(scenario.id))) {
+      formProblems.push(`scenario-is-not-one-the-suite-defines: ${String(scenario.id)}`);
+    }
     return strictList(scenario.assertions, "assertions", formProblems).map((assertion) => {
       if (assertionIds.has(assertion.id)) {
         formProblems.push(`assertion-id-appears-twice: ${String(assertion.id)}`);
       }
       assertionIds.add(assertion.id);
+      // The suite's tables put each assertion in one scenario; the container the report chose is not evidence of it.
+      const own = scenarioOf(String(assertion.id));
+      if (own !== undefined && own !== String(scenario.id)) {
+        formProblems.push(`assertion-filed-under-another-scenario: ${String(assertion.id)} (in ${String(scenario.id)}, belongs to ${own})`);
+      }
       return { scenario: String(scenario.id), assertion, caseResult: cases.get(assertion.id), reportedRoles };
     });
   });
@@ -152,26 +227,25 @@ function formBreak({ assertion }: Row): string | undefined {
 
 type Claim = "pass" | "not-applicable";
 
-/** The roles a record's duty binds in this assertion: a procedure's own scope, or the role its registered case belongs to. */
-function boundRoles({ assertion, reportedRoles }: Row): readonly unknown[] {
-  const id = String(assertion.id);
-  const scope = section9ProcedureById(id)?.roles ?? (caseRole(id) ? [caseRole(id)] : undefined);
-  // Where the suite's tables name no role for the assertion, every claimed role is bound: stricter than Core may require.
-  return scope ? scope.filter((role) => reportedRoles.includes(role)) : reportedRoles;
-}
-
 /**
  * THE evidence check. A pass and a not-applicable both rest on role evidence and on the report's own case result, and
- * both are held to the same things here, so a rule added for one cannot be forgotten for the other:
- *  - evidence is listed, for roles the report claims, with every outcome the claim needs (tested for a pass,
- *    not-applicable for a not-applicable);
- *  - every claimed role the assertion binds has evidence (coverage, not only subset);
- *  - the assertion's kind is one the form defines, and equals the kind of the case observation it rests on;
- *  - a case result exists and agrees (outcome, kind), except for a Section 9 procedure, which has no case.
+ * both are held to the same things here, so a rule added for one cannot be forgotten for the other. Everything the report
+ * says about an assertion is checked against what the suite's tables say that assertion is:
+ *  - the assertion is one the suite defines (a procedure or a registered single-role case); any other id is never credited;
+ *  - evidence is listed, only for roles the report claims and the assertion binds, with the outcome the claim needs
+ *    (tested for a pass, not-applicable for a not-applicable);
+ *  - the assertion binds at least one claimed role (a claim about roles the report does not hold is out of role for it,
+ *    never a pass), and every such role has evidence;
+ *  - the assertion's kind is the kind the suite's table gives it, and equals the kind of the case observation it rests on;
+ *  - a case result exists and agrees (outcome, kind), except for a review procedure, which has no case.
  * What only one claim needs (an open reason, a complete deployment, a Core condition and sourced absence) stays with it.
  */
 function evidenceBreak(row: Row, claim: Claim): string | undefined {
   const { assertion, caseResult } = row;
+  const defined = DEFINED.get(String(assertion.id));
+  if (!defined) {
+    return `${claim}-names-an-assertion-the-suite-does-not-define`;
+  }
   const evidence = rows(assertion.evidenceByRole);
   if (evidence.length === 0) {
     return `${claim}-without-any-role-evidence`;
@@ -179,8 +253,18 @@ function evidenceBreak(row: Row, claim: Claim): string | undefined {
   if (evidence.some(({ role }) => !row.reportedRoles.includes(role))) {
     return `${claim}-evidence-names-a-role-the-report-does-not-claim`;
   }
+  if (new Set(evidence.map(({ role }) => role)).size !== evidence.length) {
+    return `${claim}-evidence-names-a-role-twice`;
+  }
+  if (evidence.some(({ role }) => !(defined.roles as readonly unknown[]).includes(role))) {
+    return `${claim}-evidence-names-a-role-the-assertion-does-not-bind`;
+  }
+  const bound = defined.roles.filter((role) => row.reportedRoles.includes(role));
+  if (bound.length === 0) {
+    return `${claim}-on-an-assertion-whose-roles-the-report-does-not-claim`;
+  }
   const covered = new Set(evidence.map(({ role }) => role));
-  const uncovered = boundRoles(row).filter((role) => !covered.has(role));
+  const uncovered = bound.filter((role) => !covered.has(role));
   if (uncovered.length > 0) {
     return `${claim}-has-no-evidence-for-a-claimed-role-it-binds: ${uncovered.join(", ")}`;
   }
@@ -188,11 +272,11 @@ function evidenceBreak(row: Row, claim: Claim): string | undefined {
   if (!evidence.every((entry) => entry.outcome === outcome)) {
     return claim === "pass" ? "pass-without-tested-evidence" : "not-applicable-without-role-evidence-that-agrees";
   }
-  if (!KIND_VOCABULARY.includes(assertion.kind)) {
-    return "kind-is-not-in-the-report-vocabulary";
+  if (!defined.kinds.has(String(assertion.kind))) {
+    return "kind-differs-from-the-suites-table";
   }
   if (!caseResult) {
-    return section9ProcedureById(String(assertion.id)) ? undefined : `${claim}-without-a-case-result`;
+    return defined.review ? undefined : `${claim}-without-a-case-result`;
   }
   if (caseResult.outcome !== (claim === "pass" ? "pass" : "not-applicable")) {
     return claim === "pass"
@@ -202,11 +286,22 @@ function evidenceBreak(row: Row, claim: Claim): string | undefined {
   return object(caseResult.observation).kind === assertion.kind ? undefined : "case-observation-does-not-match-the-assertion-kind";
 }
 
-/** What only a pass needs, beyond the shared evidence: no reason left over and a complete deployment where observed. */
-function passBreak(row: Row): string | undefined {
-  const { assertion } = row;
+/**
+ * What only a pass needs, beyond the shared evidence: nothing the suite's table forbids a pass for, no reason left over,
+ * an observation that is the case's own, and a complete deployment where the kind is adapter-observed.
+ */
+function passBreak(row: Row, shareable = false): string | undefined {
+  const { assertion, caseResult } = row;
   if (assertion.verdict !== "pass") {
     return undefined;
+  }
+  const defined = DEFINED.get(String(assertion.id));
+  if (defined?.condition && PROCESSING_CONDITIONS.includes(defined.condition)) {
+    return "processing-profile-assertion-passed";
+  }
+  if (defined?.review) {
+    // A review procedure is decided by a recorded review, and the suite's own reading of it is never a pass.
+    return "pass-over-a-review-procedure-the-suite-never-passes";
   }
   const shared = evidenceBreak(row, "pass");
   if (shared) {
@@ -215,13 +310,19 @@ function passBreak(row: Row): string | undefined {
   if (Array.isArray(assertion.reasons) && assertion.reasons.length > 0) {
     return "pass-with-an-open-reason";
   }
+  if (shareable ? assertion.observation !== undefined : !sameJson(assertion.observation, caseResult?.observation)) {
+    // The full report carries the case's own observation on its assertion; the shareable form carries none.
+    return shareable ? "shareable-assertion-carries-an-observation-the-form-omits" : "assertion-observation-differs-from-its-case-result";
+  }
   const observation = object(assertion.observation);
-  if (
-    assertion.kind === "adapter-observed" &&
-    "deployment" in observation &&
-    incompleteDeployment(object(observation.deployment))
-  ) {
-    return "adapter-observed-pass-without-a-complete-deployment";
+  if (assertion.kind === "adapter-observed" && !shareable) {
+    // The full report carries the deployment for an adapter-observed pass; one that is missing or incomplete is not a pass.
+    if (!isRecord(observation.deployment)) {
+      return "adapter-observed-pass-without-a-deployment";
+    }
+    if (incompleteDeployment(observation.deployment)) {
+      return "adapter-observed-pass-without-a-complete-deployment";
+    }
   }
   return undefined;
 }
@@ -235,7 +336,7 @@ const SHAREABLE_OMITS_EVIDENCE = "evidence-not-carried-by-the-shareable-form";
  * cannot be copied onto a record it does not belong to. The suite's record data holds each condition; free text is never
  * compared.
  */
-const SCENARIO_CONDITION_RECORD: Readonly<Record<string, string>> = { O9: "O9a-1", C7: "C7-2" };
+const SCENARIO_CONDITION_RECORD: Readonly<Record<string, string>> = { O9: "O9a-1", O9a: "O9a-1", C7: "C7-2" };
 
 function excusingRecords(scenario: string) {
   const own = SCENARIO_CONDITION_RECORD[scenario];
@@ -282,10 +383,19 @@ function procedureNotApplicable(row: Row, shareable: boolean): string | undefine
     return "not-applicable-names-a-condition-the-suite-does-not-define-for-this-procedure";
   }
   const sourced = object(assertion.sourcedAbsence);
+  // The suite writes the detail of a procedure from its own step text; the full form names the inventory source in it.
+  const detailIs = (source: string | undefined) =>
+    assertion.detail === (source === undefined ? procedure.steps : `The adapter declares an empty profile inventory (${source}). ${procedure.steps}`);
   if (text(sourced.source)) {
-    return text(assertion.detail) ? undefined : "not-applicable-without-an-observation";
+    if (!text(assertion.detail)) {
+      return "not-applicable-without-an-observation";
+    }
+    return detailIs(sourced.source) ? undefined : "not-applicable-detail-is-not-the-suites-procedure-text-with-its-source";
   }
-  return text(sourced.sourceSha256) && shareable ? SHAREABLE_OMITS_EVIDENCE : "not-applicable-without-a-sourced-absence";
+  if (text(sourced.sourceSha256) && shareable) {
+    return detailIs(undefined) ? SHAREABLE_OMITS_EVIDENCE : "not-applicable-detail-is-not-the-suites-procedure-text";
+  }
+  return "not-applicable-without-a-sourced-absence";
 }
 
 /** Not applicable needs a Core condition, sourced evidence the condition is absent, and role evidence that agrees. */
@@ -324,11 +434,11 @@ function group(name: string, rule: string, list: readonly Row[], breakOf: (row: 
  * A rule about what a report may call a pass. A report whose own form is broken (a case id twice, a member of the wrong
  * type) fails it, and a scope that claims no pass shows nothing: the rule is incomplete there, not passed.
  */
-function passRule(name: string, rule: string, list: readonly Row[], formProblems: readonly string[]): Finding {
+function passRule(name: string, rule: string, list: readonly Row[], formProblems: readonly string[], shareable: boolean): Finding {
   if (formProblems.length > 0) {
     return { rule, status: "fail", reason: `report-form-defect: ${formProblems.join("; ")}` };
   }
-  const finding = group(name, rule, list, passBreak);
+  const finding = group(name, rule, list, (row) => passBreak(row, shareable));
   return finding.status === "pass" && !list.some(({ assertion }) => assertion.verdict === "pass")
     ? { rule, status: "incomplete", reason: `no-assertion-in-scope-claims-a-pass: ${name}` }
     : finding;
@@ -373,14 +483,9 @@ function notApplicableFinding(list: readonly Row[], shareable: boolean): Finding
     : { rule: "HD-test-2", status: "incomplete", reason: "no-not-applicable-assertion-in-the-document" };
 }
 
-/** A procedure that depends on a processing profile cannot pass, and not-applicable there needs its inventory source. */
+/** A scenario's rule judges every claim in it: a pass (which a processing-profile assertion may never be) and a not-applicable. */
 function processingBreak(row: Row, shareable: boolean): string | undefined {
-  const { assertion } = row;
-  const processing = PROCESSING_CONDITIONS.includes(String(assertion.applicableWhen));
-  if (processing && assertion.verdict === "pass") {
-    return "processing-profile-assertion-passed";
-  }
-  return passBreak(row) ?? notApplicableBreak(row, shareable);
+  return passBreak(row, shareable) ?? notApplicableBreak(row, shareable);
 }
 
 const deploymentOf = ({ assertion }: Row) => object(object(assertion.observation).deployment);
@@ -496,45 +601,46 @@ export function inspectReportVerdicts(bytes: Uint8Array, claimedRoles?: readonly
   }
   const shareable = document.disclosure === "shareable";
   const scope = { roles, documentExcludes: (role: Role) => !reportedRoles.includes(role) };
-  const { rows: all, formProblems } = readRows(document);
+  const { rows: all, formProblems } = readRows(document, roles);
+  const ruled = (finding: Finding): Finding => ruledByForm(finding, formProblems);
   const findings: Finding[] = [
     passRule(
       "scenarios P, C and D",
       "HD-report-2",
       all.filter(({ scenario }) => !scenario.startsWith("O")),
-      formProblems
+      formProblems,
+      shareable
     ),
     passRule(
       "independent-recipient scenarios O",
       "IR-report-2",
       all.filter(({ scenario }) => scenario.startsWith("O")),
-      formProblems
+      formProblems,
+      shareable
     ),
-    failureDomainFinding(all),
-    ruledByForm(notApplicableFinding(all, shareable), formProblems),
-    ruledByForm(
+    ruled(failureDomainFinding(all)),
+    ruled(notApplicableFinding(all, shareable)),
+    ruled(
       group(
         "scenario C7",
         "C7-2",
         all.filter(({ scenario }) => scenario === "C7"),
         (row) => processingBreak(row, shareable)
-      ),
-      formProblems
+      )
     ),
-    ruledByForm(
+    ruled(
       group(
         "scenario O9",
         "O9a-1",
         all.filter(({ scenario }) => scenario.startsWith("O9")),
         (row) => processingBreak(row, shareable)
-      ),
-      formProblems
+      )
     ),
-    observedPassFinding("C2-2", all, scope, shareable),
-    observedPassFinding("C2-3", all, scope, shareable),
-    observedPassFinding("C8-4", all, scope, shareable),
-    unobservedPathFinding(all, scope, shareable),
-    subcaseFinding(document, roles),
+    ruled(observedPassFinding("C2-2", all, scope, shareable)),
+    ruled(observedPassFinding("C2-3", all, scope, shareable)),
+    ruled(observedPassFinding("C8-4", all, scope, shareable)),
+    ruled(unobservedPathFinding(all, scope, shareable)),
+    ruled(subcaseFinding(document, roles)),
   ];
   return inspection("conformance-report-publisher", "report-verdicts", bytes, findings);
 }

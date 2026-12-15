@@ -9,6 +9,7 @@
 /** biome-ignore-all lint/suspicious/noExplicitAny: the twins edit synthetic JSON documents in place. */
 
 import { caseRole } from "../report/requirements.ts";
+import { section9ScenarioId } from "../report/section9-scenarios.ts";
 import type { CaseResult } from "../report/result.ts";
 import { buildReport } from "../report/result.ts";
 import { shareableReport } from "../report/shareable.ts";
@@ -145,7 +146,7 @@ interface ReportDocument {
       verdict: string;
       reasons: unknown[];
       evidenceByRole: { role: string; outcome: string }[];
-      observation?: { deployment?: Loose };
+      observation?: { kind?: string; deployment?: Loose };
       sourcedAbsence?: unknown;
     }[];
   }[];
@@ -172,21 +173,72 @@ function mustFind<T>(value: T | undefined, what: string): T {
   return value;
 }
 
-/** The deployment of the first adapter-observed pass in one scenario. */
-function observedIn(document: ReportDocument, scenario: string): Loose {
+/**
+ * Edit the deployment of the first adapter-observed pass in one scenario. The full report carries that deployment twice
+ * (on the assertion and on its case result) and the check holds the two equal, so a fault edits both.
+ */
+function editObserved(document: ReportDocument, scenario: string, edit: (deployment: Loose) => void): void {
   const row = mustFind(
     assertionsOf(document, (id) => id === scenario).find(
       (a) => a.kind === "adapter-observed" && a.verdict === "pass" && a.observation?.deployment
     ),
     `adapter-observed ${scenario} pass with a deployment`
   );
-  return row.observation?.deployment;
+  edit(row.observation?.deployment as Loose);
+  for (const result of allCases(document).filter(({ caseId }) => caseId === row.id)) {
+    edit((result as unknown as { observation: { deployment: Loose } }).observation.deployment);
+  }
+}
+
+const observedPassOutsideC2C8 = (document: ReportDocument) =>
+  assertionsOf(document, (id) => id !== "C2" && id !== "C8" && !id.startsWith("O")).find(
+    (a) => a.kind === "adapter-observed" && a.verdict === "pass"
+  );
+
+/**
+ * Add a passed case, with its case result, to a scenario of the report, as a copy of a client pass made protocol-visible
+ * (no deployment to describe). `roles` is the evidence the row lists.
+ */
+function addClientPass(document: ReportDocument, id: string, scenario: string, roles: readonly string[]): void {
+  const source = mustFind(
+    assertionsOf(document, () => true).find((a) => isPass(a) && caseRole(a.id) === "client"),
+    "client pass"
+  );
+  const row = structuredClone(source);
+  row.id = id;
+  row.kind = "protocol-visible";
+  row.observation = { kind: "protocol-visible" } as never;
+  row.evidenceByRole = roles.map((role) => ({ role, outcome: "tested" }));
+  const home =
+    document.section9Scenarios.find((entry) => entry.id === scenario) ??
+    document.section9Scenarios[document.section9Scenarios.push({ id: scenario, assertions: [] }) - 1];
+  mustFind(home, "scenario").assertions.push(row);
+  const result = mustFind(
+    allCases(document).find(({ caseId }) => caseId === source.id),
+    "case result of the copied pass"
+  );
+  document.clauseCases.push({ ...structuredClone(result), caseId: id, observation: { kind: "protocol-visible" } } as never);
 }
 
 const isPass = (assertion: { verdict: string }) => assertion.verdict === "pass";
 
 const unproven = (assertion: { verdict: string }) =>
   assertion.verdict !== "pass" && assertion.verdict !== "not-applicable";
+
+/** A report whose own form is broken fails every rule of the report check that reads its rows. */
+const EVERY_REPORT_RULE = [
+  "C2-2",
+  "C2-3",
+  "C7-2",
+  "C8-4",
+  "C8-5",
+  "HD-report-2",
+  "HD-report-3",
+  "HD-test-1",
+  "HD-test-2",
+  "IR-report-2",
+  "O9a-1",
+];
 
 function reportTargets(): { full: Target; shareable: Target } {
   const report = referenceReport();
@@ -355,9 +407,7 @@ function reportTargets(): { full: Target; shareable: Target } {
     // N5: the same assertion id twice, and the same scenario id twice.
     "assertion-id-appears-twice": twin(
       base,
-      visible
-        ? ["C7-2", "HD-report-2", "HD-test-2", "IR-report-2", "O9a-1"]
-        : ["C7-2", "HD-report-2", "HD-test-2", "IR-report-2", "O9a-1", "9.4-1"],
+      visible ? EVERY_REPORT_RULE : [...EVERY_REPORT_RULE, "9.4-1"],
       (d) => {
         const scenario = mustFind(
           d.section9Scenarios.find(({ assertions }) => assertions.some(isPass)),
@@ -369,9 +419,7 @@ function reportTargets(): { full: Target; shareable: Target } {
     ),
     "scenario-id-appears-twice": twin(
       base,
-      visible
-        ? ["C7-2", "HD-report-2", "HD-test-1", "HD-test-2", "IR-report-2", "O9a-1"]
-        : ["C7-2", "HD-report-2", "HD-test-1", "HD-test-2", "IR-report-2", "O9a-1", "9.4-1", "9.5-1"],
+      visible ? EVERY_REPORT_RULE : [...EVERY_REPORT_RULE, "9.4-1", "9.5-1"],
       (d) => {
         d.section9Scenarios.push({ id: "P2", assertions: [] });
       },
@@ -380,7 +428,7 @@ function reportTargets(): { full: Target; shareable: Target } {
     "duplicate-case-id-hides-a-failing-case": twin(
       base,
       // A broken form fails every rule that reads the report's rows.
-      ["C7-2", "HD-report-2", "HD-test-2", "IR-report-2", "O9a-1"],
+      EVERY_REPORT_RULE,
       (d) => {
         const row = mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass");
         for (const list of [d.clauseCases, ...d.requirements.map(({ cases }) => cases)]) {
@@ -430,6 +478,143 @@ function reportTargets(): { full: Target; shareable: Target } {
       },
       false
     ),
+    // Round 5: each value the check takes from the report is held to what the suite's tables say it must be.
+    "target-names-a-role-that-is-not-a-core-role": twin(
+      base,
+      EVERY_REPORT_RULE,
+      (d) => {
+        (d as unknown as { target: { roles: string[] } }).target.roles.push("administrator");
+      },
+      false
+    ),
+    "report-claims-a-role-the-run-does-not": twin(
+      base,
+      visible ? EVERY_REPORT_RULE : [...EVERY_REPORT_RULE, "9.4-1", "9.5-1"],
+      (d) => {
+        (d as unknown as { target: { roles: string[] } }).target.roles.push("resource-server");
+      },
+      false
+    ),
+    "scenario-the-suite-does-not-define": twin(
+      base,
+      visible ? EVERY_REPORT_RULE : [...EVERY_REPORT_RULE, "9.4-1", "9.5-1"],
+      (d) => {
+        d.section9Scenarios.push({ id: "Z9", assertions: [] });
+      },
+      false
+    ),
+    "pass-on-an-assertion-the-suite-does-not-define": twin(
+      base,
+      visible ? ["HD-report-2"] : ["HD-report-2", "9.4-1"],
+      (d) => {
+        addClientPass(d, "CL-99/P4-invented-case", "P4", ["client", "authorization-server"]);
+      },
+      false
+    ),
+    "pass-on-an-assertion-of-a-role-the-report-does-not-claim": twin(
+      base,
+      visible ? ["IR-report-2"] : ["IR-report-2", "9.4-1", "9.5-1"],
+      (d) => {
+        // A resource-server case, passed with evidence for the client: the report claims no resource-server role.
+        const caseId = mustFind(
+          ALL_CASES.find(
+            ({ caseId: id, observation }) =>
+              section9ScenarioId(id) && caseRole(id) === "resource-server" && (observation?.kind ?? "protocol-visible") === "protocol-visible"
+          ),
+          "resource-server Section 9 case"
+        ).caseId;
+        addClientPass(d, caseId, mustFind(section9ScenarioId(caseId), "scenario"), ["client"]);
+      },
+      false
+    ),
+    "pass-evidence-names-a-claimed-role-the-assertion-does-not-bind": twin(
+      base,
+      visible ? ["HD-report-2"] : ["HD-report-2", "9.4-1"],
+      (d) => {
+        const row = mustFind(
+          assertionsOf(d, (id) => !id.startsWith("O")).find((a) => isPass(a) && a.id !== "C2" && caseRole(a.id) === "client"),
+          "client-case pass"
+        );
+        row.evidenceByRole = [
+          { role: "client", outcome: "tested" },
+          { role: "authorization-server", outcome: "tested" },
+        ];
+      },
+      false
+    ),
+    "pass-evidence-lists-a-role-twice": twin(
+      base,
+      visible ? ["HD-report-2"] : ["HD-report-2", "9.4-1"],
+      (d) => {
+        const row = mustFind(
+          assertionsOf(d, (id) => !id.startsWith("O")).find((a) => isPass(a) && caseRole(a.id) === "client"),
+          "client-case pass"
+        );
+        row.evidenceByRole = [...row.evidenceByRole, ...row.evidenceByRole];
+      },
+      false
+    ),
+    "review-procedure-reported-as-passed": twin(
+      base,
+      ["HD-report-2"],
+      (d) => {
+        const row = mustFind(
+          d.section9Scenarios.flatMap(({ assertions }) => assertions).find(({ id }) => id === "P3.owner-disposition-terms"),
+          "P3 owner-disposition-terms procedure"
+        );
+        claimPass(row);
+        row.evidenceByRole = [{ role: "authorization-server", outcome: "tested" }];
+      },
+      false
+    ),
+    "processing-procedure-passed-under-another-scenario": twin(
+      base,
+      visible ? EVERY_REPORT_RULE : [...EVERY_REPORT_RULE, "9.4-1"],
+      (d) => {
+        const from = mustFind(
+          d.section9Scenarios.find(({ id }) => id === "C7"),
+          "C7 scenario"
+        );
+        const row = mustFind(
+          from.assertions.find(({ id }) => id === "C7.each-supported-profile"),
+          "C7 each-supported-profile procedure"
+        );
+        from.assertions = from.assertions.filter((entry) => entry !== row);
+        claimPass(row);
+        row.evidenceByRole = row.evidenceByRole.map(({ role }) => ({ role, outcome: "tested" }));
+        mustFind(
+          d.section9Scenarios.find(({ id }) => id === "P1"),
+          "P1 scenario"
+        ).assertions.push(row);
+      },
+      false
+    ),
+    "not-applicable-case-filed-under-a-scenario-that-takes-the-generic-condition": twin(
+      base,
+      visible ? EVERY_REPORT_RULE : [...EVERY_REPORT_RULE, "9.5-1"],
+      (d) => {
+        const from = mustFind(
+          d.section9Scenarios.find(({ id }) => id === "O9"),
+          "O9 scenario"
+        );
+        const row = mustFind(
+          from.assertions.find(({ id }) => id === O9),
+          "O9 case row"
+        );
+        from.assertions = from.assertions.filter((entry) => entry !== row);
+        mustFind(
+          d.section9Scenarios.find(({ id }) => id === "O9a"),
+          "O9a scenario"
+        ).assertions.push(row);
+        for (const result of allCases(d).filter(({ caseId }) => caseId === O9)) {
+          (result.applicability as { condition: unknown }).condition = {
+            condition: "An unsupported optional capability",
+            coreLine: 2660,
+          };
+        }
+      },
+      false
+    ),
     "report-drops-a-claimed-role": twin(
       base,
       visible
@@ -470,11 +655,55 @@ function reportTargets(): { full: Target; shareable: Target } {
             },
             false
           ),
+          "report-names-a-disclosure-form-the-suite-does-not-define": twin(
+            base,
+            EVERY_REPORT_RULE,
+            (d) => {
+              (d as unknown as { disclosure: string }).disclosure = "private";
+            },
+            false
+          ),
+          "adapter-observed-pass-carries-no-deployment": twin(
+            base,
+            ["HD-report-2"],
+            (d) => {
+              const row = mustFind(observedPassOutsideC2C8(d), "adapter-observed pass outside C2 and C8");
+              row.observation = { kind: "adapter-observed" };
+              for (const result of allCases(d).filter(({ caseId }) => caseId === row.id)) {
+                (result as unknown as { observation: unknown }).observation = { kind: "adapter-observed" };
+              }
+            },
+            false
+          ),
+          "case-kind-disagrees-with-the-suites-table": twin(
+            base,
+            ["HD-report-2"],
+            (d) => {
+              const row = mustFind(observedPassOutsideC2C8(d), "adapter-observed pass outside C2 and C8");
+              row.kind = "protocol-visible";
+              row.observation = { kind: "protocol-visible" };
+              for (const result of allCases(d).filter(({ caseId }) => caseId === row.id)) {
+                (result as unknown as { observation: unknown }).observation = { kind: "protocol-visible" };
+              }
+            },
+            false
+          ),
+          "assertion-deployment-differs-from-its-case-result": twin(
+            base,
+            ["HD-report-2"],
+            (d) => {
+              const row = mustFind(observedPassOutsideC2C8(d), "adapter-observed pass outside C2 and C8");
+              (row.observation?.deployment as { adapterId: string }).adapterId = "another-adapter";
+            },
+            false
+          ),
           "observed-stop-names-no-cessation-point": twin(
             base,
             ["C2-2"],
             (d) => {
-              observedIn(d, "C2").cessationPoint = undefined;
+              editObserved(d, "C2", (deployment) => {
+                deployment.cessationPoint = undefined;
+              });
             },
             false
           ),
@@ -482,7 +711,9 @@ function reportTargets(): { full: Target; shareable: Target } {
             base,
             ["C2-3"],
             (d) => {
-              observedIn(d, "C2").testClock.cancelledAt = undefined;
+              editObserved(d, "C2", (deployment) => {
+                deployment.testClock.cancelledAt = undefined;
+              });
             },
             false
           ),
@@ -490,7 +721,9 @@ function reportTargets(): { full: Target; shareable: Target } {
             base,
             ["C8-4"],
             (d) => {
-              observedIn(d, "C8").backups.recoveryPaths = [];
+              editObserved(d, "C8", (deployment) => {
+                deployment.backups.recoveryPaths = [];
+              });
             },
             false
           ),
@@ -498,7 +731,9 @@ function reportTargets(): { full: Target; shareable: Target } {
             base,
             ["C8-5", "HD-report-2"],
             (d) => {
-              observedIn(d, "C8").unverified = ["offsite key escrow"];
+              editObserved(d, "C8", (deployment) => {
+                deployment.unverified = ["offsite key escrow"];
+              });
             },
             false
           ),
@@ -511,11 +746,24 @@ function reportTargets(): { full: Target; shareable: Target } {
                 "adapter-observed pass with a deployment"
               );
               (observed.observation?.deployment as { failureDomains: string[] }).failureDomains = [];
+              for (const result of allCases(d).filter(({ caseId }) => caseId === observed.id)) {
+                (result as unknown as { observation: { deployment: { failureDomains: string[] } } }).observation.deployment.failureDomains = [];
+              }
             },
             false
           ),
         }
       : {
+          "shareable-assertion-carries-an-observation-the-form-omits": twin(
+            base,
+            ["HD-report-2"],
+            (d) => {
+              mustFind(observedPassOutsideC2C8(d), "adapter-observed pass outside C2 and C8").observation = {
+                deployment: DEPLOYMENT,
+              };
+            },
+            false
+          ),
           "assertion-misclassified": twin(
             base,
             ["9.4-1"],

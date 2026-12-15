@@ -88,9 +88,9 @@ test("every twin fails exactly the records it declares, and none fails nothing",
   assert.deepEqual(faultMismatches(faults), []);
   const counts = countFaults(faults);
   assert.equal(counts.failNothing, 0);
-  assert.equal(counts.faults, 92);
-  assert.equal(counts.exactlyOne, 40);
-  assert.equal(counts.moreThanOne, 52);
+  assert.equal(counts.faults, 117);
+  assert.equal(counts.exactlyOne, 50);
+  assert.equal(counts.moreThanOne, 67);
   // A twin only fails records of the roles it targets.
   for (const fault of faults) {
     for (const id of fault.fails) {

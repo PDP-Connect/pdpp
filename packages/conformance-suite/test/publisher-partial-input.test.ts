@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProcessingBinding } from "../src/harness/processing-lifecycle.ts";
+import { section9ProcedureById } from "../src/report/section9-scenarios.ts";
 import { evaluateDocument } from "../src/publisher/run.ts";
 import { referenceTargets } from "../src/publisher/reference.ts";
 
@@ -302,6 +303,20 @@ test("a supplied ingest form that could not make the check fail is refused befor
       { ...REFERENCE_INGEST_FORM, writePath: REFERENCE_INGEST_FORM.readPath },
       { ...REFERENCE_INGEST_FORM, ownerPath: "/owner/{key}/conflicts" },
       { ...REFERENCE_INGEST_FORM, readPath: "/ingest/{key}/contacts/{key}" },
+      // Round 5: a path that leaves the declared origin, or reaches the same route by another spelling.
+      { ...REFERENCE_INGEST_FORM, writePath: "//other.example/ingest/contacts" },
+      { ...REFERENCE_INGEST_FORM, readPath: "//other.example/ingest/contacts/{key}" },
+      { ...REFERENCE_INGEST_FORM, ownerPath: "//other.example/owner/conflicts" },
+      { ...REFERENCE_INGEST_FORM, ownerPath: `${REFERENCE_INGEST_FORM.writePath}/` },
+      { ...REFERENCE_INGEST_FORM, ownerPath: "/ingest/%63ontacts" },
+      { ...REFERENCE_INGEST_FORM, ownerPath: "/ingest/../owner/conflicts" },
+      { ...REFERENCE_INGEST_FORM, ownerPath: "/owner/conflicts?view=all" },
+      { ...REFERENCE_INGEST_FORM, ownerPath: "/owner/conflicts#top" },
+      { ...REFERENCE_INGEST_FORM, readPath: "/ingest/contacts?key={key}" },
+      { ...REFERENCE_INGEST_FORM, readPath: "/ingest/contacts/%7Bkey%7D" },
+      { ...REFERENCE_INGEST_FORM, readPath: "/ingest/contacts/x{key}" },
+      { ...REFERENCE_INGEST_FORM, writePath: "/ingest/%7Bkey%7D" },
+      { ...REFERENCE_INGEST_FORM, writePath: "http://other.example/ingest/contacts" },
     ]) {
       assert.ok(ingestFormProblem(bad), JSON.stringify(bad));
       const { findings, exchanges } = await observeIngestConflict(running.url, bad);
@@ -456,6 +471,10 @@ test("a scope with no passing row is never a pass: every verdict failed, or ever
   }
 });
 
+/** The detail the suite writes for a procedure whose profile inventory is empty (`procedureAssertions`). */
+const detailFor = (source: string) =>
+  `The adapter declares an empty profile inventory (${source}). ${section9ProcedureById("O9a.supported-profile")?.steps}`;
+
 test("a procedure marked not-applicable needs the suite's own condition, a source and a detail: free text decides nothing", () => {
   const withClaim = (claim: Record<string, unknown>) => {
     const document = conformingDocument("report-full");
@@ -479,7 +498,7 @@ test("a procedure marked not-applicable needs the suite's own condition, a sourc
     withClaim({
       applicableWhen: "The deployment supports a registered training profile.",
       sourcedAbsence: { source: "adapter declaration" },
-      detail: "The fixture declares no registered training profile.",
+      detail: detailFor("adapter declaration"),
     })["HD-test-2"],
     "pass"
   );
@@ -487,7 +506,64 @@ test("a procedure marked not-applicable needs the suite's own condition, a sourc
     { applicableWhen: "whatever the report says", sourcedAbsence: { source: "me" }, detail: "none" },
     { applicableWhen: "The deployment supports a registered training profile.", sourcedAbsence: { sourceSha256: "ab".repeat(32) } },
     { applicableWhen: "The deployment supports a registered training profile." },
+    // Round 5: the detail is the suite's own step text with the source named in it, not any non-blank text.
+    {
+      applicableWhen: "The deployment supports a registered training profile.",
+      sourcedAbsence: { source: "adapter declaration" },
+      detail: "The fixture declares no registered training profile.",
+    },
+    {
+      applicableWhen: "The deployment supports a registered training profile.",
+      sourcedAbsence: { source: "adapter declaration" },
+      detail: detailFor("another source"),
+    },
   ]) {
     assert.notEqual(withClaim(claim)["HD-test-2"], "pass", JSON.stringify(claim));
   }
+});
+
+test("a not-applicable claim is held to the suite's tables as a pass is: the assertion must be defined, bind a claimed role and take evidence for it", () => {
+  const withClaim = (claim: Record<string, unknown>, id = "O9a.supported-profile") => {
+    const document = conformingDocument("report-full");
+    for (const scenario of document.section9Scenarios) {
+      for (const assertion of scenario.assertions) {
+        if (assertion.id === "O9a.supported-profile") {
+          Object.assign(assertion, {
+            id,
+            verdict: "not-applicable",
+            applicableWhen: "The deployment supports a registered training profile.",
+            sourcedAbsence: { source: "adapter declaration" },
+            detail: detailFor("adapter declaration"),
+            evidenceByRole: [{ role: "client", outcome: "not-applicable" }],
+            ...claim,
+          });
+        }
+      }
+    }
+    return verdictsOf("report-full", document);
+  };
+  assert.equal(withClaim({})["HD-test-2"], "pass");
+  // The procedure binds the client; evidence for the authorization server alone covers no role it binds.
+  assert.notEqual(withClaim({ evidenceByRole: [{ role: "authorization-server", outcome: "not-applicable" }] })["HD-test-2"], "pass");
+  // The same, with evidence for the role it binds and one it does not.
+  assert.notEqual(
+    withClaim({
+      evidenceByRole: [
+        { role: "client", outcome: "not-applicable" },
+        { role: "authorization-server", outcome: "not-applicable" },
+      ],
+    })["HD-test-2"],
+    "pass"
+  );
+  // An id the suite does not define is never credited, whatever the row says.
+  assert.notEqual(withClaim({}, "O9a.invented-procedure")["HD-test-2"], "pass");
+});
+
+test("a report that claims fewer roles than its rows bind reads a pass for those rows as out of role, never as a pass", () => {
+  const document = conformingDocument("report-full");
+  // The report claims only the authorization server; every client row's evidence names a role the report does not claim.
+  document.target.roles = ["authorization-server"];
+  const verdicts = verdictsOf("report-full", document);
+  assert.notEqual(verdicts["HD-report-2"], "pass");
+  assert.notEqual(verdicts["IR-report-2"], "pass");
 });

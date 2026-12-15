@@ -72,21 +72,74 @@ export function ingestFormProblem(form: IngestConflictForm): string | undefined 
       return "a-member-name-is-blank-or-not-a-name";
     }
   }
-  for (const path of [form.writePath, form.readPath, form.ownerPath]) {
-    if (!(text(path) && path.startsWith("/"))) {
-      return "a-path-is-blank-or-not-absolute";
+  const normalised: string[] = [];
+  for (const [path, template] of [
+    [form.writePath, false],
+    [form.readPath, true],
+    [form.ownerPath, false],
+  ] as const) {
+    if (!text(path)) {
+      return "a-path-is-blank";
     }
+    const problem = pathProblem(path, template);
+    if (problem) {
+      return problem;
+    }
+    normalised.push(normalisedPath(path));
   }
-  if (form.readPath.split("{key}").length !== 2) {
-    return "the-read-path-must-have-exactly-one-place-for-the-key";
-  }
-  if (form.ownerPath.includes("{key}") || form.writePath.includes("{key}")) {
-    return "a-path-other-than-the-read-path-has-a-place-for-the-key";
-  }
-  if (form.writePath === form.ownerPath || form.writePath === form.readPath) {
+  const [write, read, owner] = normalised;
+  if (write === owner || write === read || read === owner) {
     return "two-of-the-three-paths-are-the-same";
   }
   return undefined;
+}
+
+/** The origin a form's paths are resolved against while they are read; a path that resolves elsewhere has left it. */
+const DECLARED_ORIGIN = "http://declared-origin.invalid";
+
+/** A path's decoded segments, or undefined when it is not valid percent-encoding. */
+function decodedSegments(path: string): string[] | undefined {
+  try {
+    return decodeURIComponent(path).split("/").slice(1);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The path a request goes to: no dot segments, no empty segment, no query or fragment, no `{`, `}` outside the one place for the key. */
+function pathProblem(path: string, template: boolean): string | undefined {
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\") || /[?#\s]/u.test(path)) {
+    return "a-path-is-not-a-plain-absolute-path-of-the-declared-origin";
+  }
+  let resolved: URL;
+  try {
+    resolved = new URL(path, DECLARED_ORIGIN);
+  } catch {
+    return "a-path-is-not-a-plain-absolute-path-of-the-declared-origin";
+  }
+  const segments = decodedSegments(path);
+  if (resolved.origin !== DECLARED_ORIGIN || resolved.search !== "" || resolved.hash !== "" || !segments) {
+    return "a-path-is-not-a-plain-absolute-path-of-the-declared-origin";
+  }
+  const body = segments.at(-1) === "" ? segments.slice(0, -1) : segments;
+  if (body.length === 0 || body.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    return "a-path-has-an-empty-or-dot-segment";
+  }
+  const places = body.filter((segment) => segment === "{key}").length;
+  const braces = body.join("/").replaceAll("{key}", "").match(/[{}]/gu);
+  // The place for the key must be written plainly, once, as a whole segment, and exactly where it is replaced.
+  if (template ? places !== 1 || path.split("{key}").length !== 2 : places !== 0) {
+    return template
+      ? "the-read-path-must-have-exactly-one-place-for-the-key"
+      : "a-path-other-than-the-read-path-has-a-place-for-the-key";
+  }
+  return braces ? "a-path-has-a-brace-that-is-not-the-place-for-the-key" : undefined;
+}
+
+/** Two paths that reach the same route compare equal: percent-encoding decoded, a trailing slash dropped. */
+function normalisedPath(path: string): string {
+  const segments = decodedSegments(path) ?? [];
+  return (segments.at(-1) === "" ? segments.slice(0, -1) : segments).join("/");
 }
 
 export interface Captured {
@@ -98,7 +151,14 @@ export interface Captured {
 
 async function capture(base: string, method: string, path: string, payload?: unknown): Promise<Captured> {
   try {
-    const response = await fetch(new URL(path, base), {
+    const url = new URL(path, base);
+    // Every exchange goes to the origin the check was pointed at; a path that resolves elsewhere sends nothing.
+    if (url.origin !== new URL(base).origin) {
+      return { method, path, status: 0, body: undefined };
+    }
+    const response = await fetch(url, {
+      // A redirect is not followed: an answer that sends the write on to another host decides nothing.
+      redirect: "manual",
       method,
       headers: { "content-type": "application/json" },
       ...(payload !== undefined && { body: JSON.stringify(payload) }),
