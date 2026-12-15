@@ -61,7 +61,7 @@ const SHAREABLE_DIGEST = /^sha256:[a-f0-9]{64}$/u;
 
 function rerunObject(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("Choose a valid shareable Core report for the rerun.");
+    throw new SuitePublicationIdentityError("Choose a valid shareable Core report for the rerun.");
   }
   return value as Record<string, unknown>;
 }
@@ -73,14 +73,14 @@ export function assertRerunTarget(
 ): { fixturePinned: boolean } {
   const original = rerunObject(report);
   if (original.disclosure !== "shareable" || original.reportVersion !== "3") {
-    throw new Error("Choose a supported shareable Core report for the rerun.");
+    throw new SuitePublicationIdentityError("Choose a supported shareable Core report for the rerun.");
   }
   if (
     !(SHA256.test(expected.suiteSha256) && SHA256.test(expected.specSha256)) ||
     rerunObject(original.suite).sha256 !== expected.suiteSha256 ||
     rerunObject(original.spec).sha256 !== expected.specSha256
   ) {
-    throw new Error("The report uses a different suite or Core revision.");
+    throw new SuitePublicationIdentityError("The report uses a different suite or Core revision.");
   }
 
   const target = rerunObject(original.target);
@@ -88,12 +88,12 @@ export function assertRerunTarget(
   const originalRoles = validateTargetRoles(target.roles as ConformanceReport["target"]["roles"]);
   const roles = validateTargetRoles(expected.target.roles);
   if (originalRoles.length !== roles.length || originalRoles.some((role) => !roles.includes(role))) {
-    throw new Error("The rerun and report do not identify the same complete role scope.");
+    throw new SuitePublicationIdentityError("The rerun and report do not identify the same complete role scope.");
   }
 
   const { id, version, baseUrl } = expected.target;
   if (![id, version, baseUrl].every((value) => typeof value === "string" && value.trim())) {
-    throw new Error("The rerun target identity is incomplete.");
+    throw new SuitePublicationIdentityError("The rerun target identity is incomplete.");
   }
   const local = shareableTarget(expected.target);
   const clientOnly = roles.length === 1 && roles[0] === "client";
@@ -104,7 +104,7 @@ export function assertRerunTarget(
     !SHAREABLE_DIGEST.test(target.baseUrl) ||
     (!clientOnly && target.baseUrl !== local.baseUrl)
   ) {
-    throw new Error("The rerun and report do not identify the same target.");
+    throw new SuitePublicationIdentityError("The rerun and report do not identify the same target.");
   }
 
   const originalIdentity = readTargetReviewIdentity(target.reviewIdentity);
@@ -117,7 +117,7 @@ export function assertRerunTarget(
     originalIdentity.deploymentSha256 !== localIdentity.deploymentSha256 ||
     originalIdentity.adapterFixtureSha256 !== localIdentity.adapterFixtureSha256
   ) {
-    throw new Error("The rerun does not match the report's deployment and adapter fixture pins.");
+    throw new SuitePublicationIdentityError("The rerun does not match the report's deployment and adapter fixture pins.");
   }
   return { fixturePinned: true };
 }

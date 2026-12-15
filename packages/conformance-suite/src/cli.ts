@@ -595,11 +595,14 @@ function verifyRerunTarget(original: unknown, target: ConformanceReport["target"
       process.stderr.write("This client-only rerun did not verify the peer endpoint.\n");
     }
   } catch (cause) {
-    // The message of an earlier report's mismatch can hold values the target reported; only the private file keeps it.
-    throw new CliError("The rerun target did not match the earlier report. Rerun with --private-diagnostics <new file> for detail.", {
-      cause,
-      privateCause: true,
-    });
+    // The mismatch messages are fixed suite sentences (SuitePublicationIdentityError). Anything else, a message from a
+    // parser or a runtime, goes to the private file.
+    throw new CliError(
+      cause instanceof SuitePublicationIdentityError
+        ? cause.message
+        : "The rerun target did not match the earlier report. Rerun with --private-diagnostics <new file> for detail.",
+      { cause, privateCause: !(cause instanceof SuitePublicationIdentityError) }
+    );
   }
 }
 
