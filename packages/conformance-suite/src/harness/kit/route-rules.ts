@@ -50,6 +50,54 @@ const FLOW_ROUTES: Readonly<Record<string, readonly string[]>> = {
 /** A value reaches the product only if the template carries it as a required placeholder (`{name}`, not `{name?}`). */
 const carries = (route: RouteTemplate, name: string) => JSON.stringify(route).includes(`{${name}}`);
 
+/**
+ * The OAuth request fields the suite governs, by the name a request carries them under, and the case value each must hold.
+ * A template that carries the placeholder in some other field but writes one of these fields itself has put the placeholder
+ * out of the product's reach: the field the product reads would hold a value of the kit's own.
+ */
+const GOVERNED_FIELDS: Readonly<Record<string, string>> = {
+  client_id: "clientId",
+  code: "code",
+  code_challenge: "codeChallenge",
+  code_challenge_method: "codeChallengeMethod",
+  code_verifier: "codeVerifier",
+  redirect_uri: "redirectUri",
+  response_type: "responseType",
+  state: "state",
+};
+
+/** Every name and value a route sends as a header, a query or form field, or a member of a JSON object, at any depth. */
+function sentFields(route: RouteTemplate): [string, string][] {
+  const found: [string, string][] = [];
+  const text = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+    } else if (value !== null && typeof value === "object") {
+      for (const [key, member] of Object.entries(value)) {
+        found.push([key, text(member)]);
+        walk(member);
+      }
+    }
+  };
+  const pairs = (encoded: string): void => {
+    for (const pair of encoded.split("&")) {
+      const [key = "", ...rest] = pair.split("=");
+      found.push([decodeURIComponent(key.replace(/\+/gu, " ")), rest.join("=")]);
+    }
+  };
+  walk(route.headers);
+  walk(route.body);
+  const query = route.url.split("?")[1];
+  if (query !== undefined) {
+    pairs(query.split("#")[0] ?? "");
+  }
+  if (typeof route.body === "string") {
+    pairs(route.body);
+  }
+  return found;
+}
+
 /** Refuse a kit whose route breaks a rule, before anything is sent. */
 export function checkRouteRules(parameters: KitParameters): void {
   const { routes = {}, addresses = {}, authorizationEntry } = parameters;
@@ -68,6 +116,17 @@ export function checkRouteRules(parameters: KitParameters): void {
     for (const alternatives of rule.requires) {
       if (!alternatives.some((placeholder) => carries(route, placeholder))) {
         throw kitFault("routes", `route "${name}" does not carry {${alternatives.join("} or {")}}, a value the suite must be able to send and judge. Place it in the template; do not drop or hardcode it.`);
+      }
+    }
+  }
+  for (const [name, rule] of Object.entries(ROUTE_RULES)) {
+    const route = routes[name];
+    if (!route) continue;
+    const required = new Set(rule.requires.flat());
+    for (const [field, value] of sentFields(route)) {
+      const placeholder = GOVERNED_FIELDS[field];
+      if (placeholder !== undefined && required.has(placeholder) && !value.includes(`{${placeholder}}`)) {
+        throw kitFault("routes", `route "${name}" sends "${field}" without {${placeholder}}: the suite's value must be the one the product reads there, not a value of the kit's own.`);
       }
     }
   }
