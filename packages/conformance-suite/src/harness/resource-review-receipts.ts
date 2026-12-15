@@ -8,6 +8,7 @@ import type { BlobRangeReceipt, SeparatedSignedBlobDeadlineReceipt } from "./cap
 import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts";
 import type { FieldLookupCapture } from "./field-lookup-trace.ts";
 import type { LookupOrderCapture } from "./first-resource-lookup.ts";
+import type { LookupWireReceipt } from "./lookup-order-wire.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import type { ResourceReadProvenance } from "./resource-read-provenance.ts";
@@ -126,6 +127,8 @@ export interface ResourceReviewReceipts {
   readonly evidenceProjection?: readonly EvidenceProjectionReceipt[];
   readonly fieldLookupOrder?: FieldLookupCapture;
   readonly firstLookupOrder?: LookupOrderCapture;
+  /** What the suite saw on the wire of one record read; the internal order is not part of it. */
+  readonly lookupWire?: LookupWireReceipt;
   readonly contractInventory?: ReleaseContractReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
   readonly ownerRemoval?: OwnerRemovalReceipt;

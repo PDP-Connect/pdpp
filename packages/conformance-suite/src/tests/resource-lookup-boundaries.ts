@@ -20,7 +20,7 @@ export const LOOKUP_BOUNDARY_CASES: readonly FamilyCase<"resources">[] = [
   },
   {
     ...defineCase("captured-first-lookup-order", FIRST_LOOKUP_ORDER, async ({ reviewReceipts }) => ({
-      byRecord: reviewFirstLookupOrder(reviewReceipts?.firstLookupOrder),
+      byRecord: reviewFirstLookupOrder(reviewReceipts?.firstLookupOrder, reviewReceipts?.lookupWire),
     })),
     receiptOnly: true,
     verdict: "per-record",
