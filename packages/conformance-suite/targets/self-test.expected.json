@@ -360,6 +360,7 @@
     "AS-42/C9-retained-until-accepts-only-three-forms": "pass",
     "AS-42/immediate-erasure-deadlines-hold-when-the-system-clock-goes-back": "pass",
     "AS-42/immediate-erasure-preserves-advance-election-and-cannot-be-postponed": "pass",
+    "AS-42/owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant": "pass",
     "AS-42/P1-keep-permits-held-data": "pass",
     "AS-42/P1-keep-then-owner-erasure": "pass",
     "AS-42/P6-advance-election-effective-at-expiry": "pass",

@@ -260,6 +260,11 @@ export interface AssertionPlanItem {
   /** The observed part of a shared requirement. */
   readonly assessedPart?: string;
   readonly caseId: string;
+  /**
+   * An observation made alongside the record's own cases (LEGACY_RECORD_ALONGSIDE_FAMILY). It can fail the record. A pass, a
+   * not-applicable, an inconclusive or a not-run result of it changes nothing: the record stands on its own cases.
+   */
+  readonly failsOnly?: true;
   /** Selected only by a hosted deployment that assesses this part of a Core duty. */
   readonly hostedClientOnly?: true;
   /**
@@ -510,9 +515,15 @@ interface CaseReading {
 }
 
 function readCases(cases: readonly AssertionPlanItem[], assessed: ReadonlyMap<string, AssessedAssertion>): CaseReading {
-  // A planned case with no assessed result is a suite fault, whatever it would have said.
-  const results = cases.flatMap(({ caseId }) => assessed.get(caseId) ?? []);
-  const missing = cases.filter(({ caseId }) => !assessed.has(caseId));
+  // A planned case with no assessed result is a suite fault, whatever it would have said. An alongside case that did not fail
+  // decides nothing: the record keeps the verdict of its own cases.
+  const counts = ({ failsOnly }: AssertionPlanItem, result: AssessedAssertion) =>
+    !failsOnly || result.outcome === "fail" || result.outcome === "error";
+  const results = cases.flatMap((item) => {
+    const result = assessed.get(item.caseId);
+    return result && counts(item, result) ? result : [];
+  });
+  const missing = cases.filter(({ caseId, failsOnly }) => !(failsOnly || assessed.has(caseId)));
   return {
     caseIds: cases.map(({ caseId }) => caseId),
     results,

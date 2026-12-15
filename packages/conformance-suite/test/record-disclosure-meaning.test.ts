@@ -37,12 +37,17 @@ const list = (data: Record<string, unknown>) => ({
   data: [{ object: "record", id: "row", instance_id: INSTANCE, data }],
 });
 const refusal = (error: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ error, ...extra });
+const METADATA = { object: "stream_metadata", name: STREAM };
 const NAMED = { type: "permission_error", code: "disclosure_unavailable", message: "The projection cannot be served." };
 
 /** Run the case against a loopback RS: the whole grant sees amount and unit, the restricted grant gets `restricted(reply)`. */
 interface Options {
-  /** What the whole grant is answered once the declaration revision has been applied. Omitted: no `declare` control is offered. */
+  /** What the whole grant's read that names the dropped member is answered once the declaration revision has been applied. Omitted: no `declare` control is offered. */
   readonly afterRevision?: (reply: Reply) => unknown;
+  /** What the whole grant's read that leaves the dropped member out is answered in the revised state (default: the record without it). */
+  readonly outsideRead?: (reply: Reply) => unknown;
+  /** What the grant's stream metadata is answered in the revised state (default: the metadata). */
+  readonly metadataRead?: (reply: Reply) => unknown;
   /** The control accepts the revision but not the restoring one. */
   readonly restoreFails?: boolean;
 }
@@ -67,7 +72,15 @@ async function run(
     };
     let body: unknown;
     if (incoming.headers.authorization === "Bearer client-whole") {
-      body = revised && options.afterRevision ? options.afterRevision(reply) : list({ id: "row", amount: 12, unit: UNIT });
+      if (!(revised && options.afterRevision)) {
+        body = url.pathname.endsWith("/records") ? list({ id: "row", amount: 12, unit: UNIT }) : METADATA;
+      } else if (!url.pathname.endsWith("/records")) {
+        body = options.metadataRead ? options.metadataRead(reply) : METADATA;
+      } else if (url.searchParams.get("fields") === "amount,unit") {
+        body = options.afterRevision(reply);
+      } else {
+        body = options.outsideRead ? options.outsideRead(reply) : list({ id: "row", amount: 12 });
+      }
     } else if (url.searchParams.get("fields") === "id") {
       body = list({ id: "row" });
     } else {
@@ -137,6 +150,11 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
       "RS-26b": "not-run",
     });
     assert.match(result.byRecord?.["4.3-7"]?.reason?.code ?? "", /^control:declare/u);
+    // The over-broad probes need the same state, so they are Not run naming the same control.
+    for (const id of ["8.L1969a", "8.L2110g", "RS-15c"]) {
+      assert.equal(result.byRecord?.[id]?.outcome, "not-run");
+      assert.match(result.byRecord?.[id]?.reason?.code ?? "", /^control:declare/u);
+    }
     assert.deepEqual(declareCalls, []);
   });
 
@@ -210,9 +228,62 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
       assert.equal(result.outcome, "inconclusive");
     });
 
-    it("does not revise anything when the unrevised read is already refused", async () => {
-      await run((reply) => reply(403, refusal(NAMED)), FIXTURE, { afterRevision: (reply) => reply(403, refusal(NAMED)) });
-      assert.deepEqual(declareCalls, []);
+    const probes = (result: Awaited<ReturnType<typeof run>>) =>
+      Object.fromEntries(["8.L1969a", "8.L2110g", "RS-15c"].map((id) => [id, result.byRecord?.[id]?.outcome ?? "absent"]));
+    const refuse = (reply: Reply) => reply(403, refusal(NAMED));
+
+    it("passes the over-broad probes for a refusal confined to the read that names the dropped member", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: refuse });
+      assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "pass", "RS-15c": "pass" });
+      assert.equal(result.outcome, "pass");
+    });
+
+    it("passes the over-broad probes for a server that keeps serving everything", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: () => list({ id: "row", amount: 12, unit: UNIT }) });
+      assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "pass", "RS-15c": "pass" });
+    });
+
+    it("fails 8.L1969a for a refusal of a read that leaves the dropped member out, and only that record", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: refuse, outsideRead: refuse });
+      assert.deepEqual(probes(result), { "8.L1969a": "fail", "8.L2110g": "pass", "RS-15c": "pass" });
+      assert.match(result.byRecord?.["8.L1969a"]?.detail ?? "", /1969/u);
+      assert.equal(result.outcome, "fail");
+      // The refusal of the read that names the member is still judged on its own: the shape conforms.
+      assert.equal(result.byRecord?.["4.3-7"]?.outcome, "pass");
+    });
+
+    it("fails 8.L2110g and RS-15c for a refusal of the stream metadata, and only those", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: refuse, metadataRead: refuse });
+      assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "fail", "RS-15c": "fail" });
+      assert.match(result.byRecord?.["8.L2110g"]?.detail ?? "", /2110/u);
+      assert.equal(result.outcome, "fail");
+    });
+
+    it("fails all three for the over-broad twin that refuses every read of the stream", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: refuse, outsideRead: refuse, metadataRead: refuse });
+      assert.deepEqual(probes(result), { "8.L1969a": "fail", "8.L2110g": "fail", "RS-15c": "fail" });
+    });
+
+    it("fails the probes for any 403, not only the named code", async () => {
+      const other = (reply: Reply) => reply(403, refusal({ type: "permission_error", code: "forbidden" }));
+      const result = await run(alone, FIXTURE, { afterRevision: refuse, outsideRead: other, metadataRead: other });
+      assert.deepEqual(probes(result), { "8.L1969a": "fail", "8.L2110g": "fail", "RS-15c": "fail" });
+    });
+
+    it("decides nothing from a server error on a probe", async () => {
+      const broken = (reply: Reply) => reply(500, refusal({ type: "api_error", code: "internal_error" }));
+      const result = await run(alone, FIXTURE, { afterRevision: refuse, outsideRead: broken, metadataRead: broken });
+      assert.deepEqual(probes(result), { "8.L1969a": "inconclusive", "8.L2110g": "inconclusive", "RS-15c": "inconclusive" });
+    });
+
+    it("judges the refusal the unrevised read already gave, and still revises once for the probes", async () => {
+      const result = await run(refuse, FIXTURE, { afterRevision: refuse, outsideRead: refuse });
+      assert.deepEqual(outcomes(result), { "4.3-7": "pass", "4.3-8": "pass", "8.L2427a": "pass", "RS-26b": "pass" });
+      assert.deepEqual(probes(result), { "8.L1969a": "fail", "8.L2110g": "pass", "RS-15c": "pass" });
+      assert.deepEqual(declareCalls, [
+        { declared: false, field: "unit", stream: STREAM },
+        { declared: true, field: "unit", stream: STREAM },
+      ]);
     });
   });
 

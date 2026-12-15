@@ -89,6 +89,7 @@ export type LifecycleDefect =
   | "recovery-creates-data-grant"
   | "lose-advance-election-on-restore"
   | "reaccept-advance-election"
+  | "owner-ending-drops-advance-election"
   | "decide-from-arrival-state"
   | "stale-replica-promotes-election"
   | "forget-acknowledged-instruction-on-reopen"
@@ -1053,7 +1054,15 @@ export function createLifecycleDeployment(
                 (disposition[id] === "delete" && defect !== "one-disposition-overrides-other") ||
                 defect === "withdrawal-erases"
               ) {
+                // The fault: the owner's ending forgets the advance election and records a new instruction.
+                const dropped = defect === "owner-ending-drops-advance-election" && grant.erasure !== undefined;
+                if (dropped) {
+                  delete grant.erasure;
+                }
                 erase(grant, "now");
+                if (dropped && grant.erasure) {
+                  grant.erasure.id = `replacement-${id}`;
+                }
                 if (
                   !interrupted &&
                   defect === "replace-interrupted-instruction-on-retry" &&

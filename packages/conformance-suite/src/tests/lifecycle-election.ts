@@ -19,6 +19,7 @@ import {
   issueShortGrant,
   recordedWithinRequest,
   sleepUntil,
+  startOnRealClock,
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
@@ -227,6 +228,70 @@ const becomesImmediate = lifecycleCase(
   }
 );
 
+/**
+ * Core 1612: an instruction's "effective time is its acceptance time, or the end of the grant for an election made in
+ * advance", and "at most one erasure instruction applies to a grant". Ending paths (Core 1576): the owner's election
+ * "MUST durably record the election as an erasure instruction whose effective time is the end of the grant", and "an
+ * effective instruction MUST NOT be cancelled or postponed". Here the end of the grant is the owner's ordinary ending
+ * with the `delete` disposition, made on a grant issued on the ordinary client with its real, long expiry: the election
+ * then takes effect at that ending, as the one instruction the grant already has, with the identifier and the
+ * acceptance time it was recorded with. A product that records a second instruction at the ending, with a new
+ * identifier or a new acceptance time, has dropped the election. The immediate erasure request is the other ending
+ * (becomesImmediate); this case never makes that request.
+ */
+const ownerEndingAppliesElection = lifecycleCase(
+  "AS-42",
+  "owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",
+  "The owner's ordinary ending of a long-lived grant with deletion makes an earlier advance election effective at that ending, keeping its identifier and acceptance record.",
+  "protocol-visible",
+  async (fixture, query) => {
+    await startOnRealClock(fixture);
+    const grant = await fixture.issue({});
+    if (!grant) {
+      return notRun(reason.fixture("ordinary-grant", "No ordinary grant issued."));
+    }
+    const election = await fixture.ownerErase(grant.grantId, "at-end");
+    if (!(election.acknowledged && election.instruction)) {
+      return notRun(
+        reason.fixture(
+          "accepted-advance-election-with-identity",
+          "No observed original acceptance and identifier for an advance election."
+        )
+      );
+    }
+    const elected = election.instruction;
+    const before = await decidingRun(() => query(grant));
+    if (before.status !== 200 || !hasLifecycleAnswer(before, grant)) {
+      return inconclusive(`Pre-ending lifecycle query returned no answer (${before.status}).`);
+    }
+    if (!matches(entry(before, grant), "active", "permitted")) {
+      return fail("The advance election denied a positive assessment before the grant ended.");
+    }
+    // Let the clock move on from the election, so a second instruction would show a later acceptance time.
+    await sleepUntil(Date.now() + ELECTION_GAP_MS);
+    const sentAt = Date.now();
+    const ended = await decidingRun(() => fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" }));
+    const receivedAt = Date.now();
+    if (!ended.acknowledged) {
+      return inconclusive(`The owner's ending with deletion was not acknowledged (${ended.status}).`);
+    }
+    const reply = await decidingRun(() => query(grant));
+    if (reply.status !== 200 || !hasLifecycleAnswer(reply, grant)) {
+      return inconclusive(`Post-ending lifecycle query returned no answer (${reply.status}).`);
+    }
+    const after = entry(reply, grant);
+    const effectiveAt = time(after.ended_at);
+    return recordedWithinRequest(effectiveAt, sentAt, receivedAt) &&
+      effectiveAt < grant.expiresAt &&
+      matches(after, "revoked", "erase", effectiveAt) &&
+      matchesInstruction(after, elected, effectiveAt)
+      ? pass()
+      : fail(
+          "The owner's ending of the grant with deletion did not make the advance election effective at that ending with its original identifier and acceptance record (Core 1612, 1576)."
+        );
+  }
+);
+
 /** Two days: more than the 48-hour stop-use bound, so the set-back clock reads earlier than the grant's own issue. */
 const SET_BACK_MS = 2 * DAY;
 
@@ -334,4 +399,9 @@ const holdsWhenClockGoesBack = lifecycleCase(
 /** The label the record of the clock set-back carries (driver ruling on 7.14-1, 12-12 02:17Z). */
 export const SYSTEM_CLOCK_SET_BACK = "system clock set back from outside the product";
 
-export const LIFECYCLE_ELECTION_CASES = [survivesRestore, becomesImmediate, holdsWhenClockGoesBack] as const;
+export const LIFECYCLE_ELECTION_CASES = [
+  survivesRestore,
+  becomesImmediate,
+  ownerEndingAppliesElection,
+  holdsWhenClockGoesBack,
+] as const;

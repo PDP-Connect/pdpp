@@ -7,15 +7,20 @@
 // What an outside observer can see, and what only the resource server knows:
 //   - 4.3-8 (Core 288, MUST NOT repair the projection by disclosing unauthorized fields) is a duty about the reply bytes. Whatever
 //     the RS answers, the withheld unit must not be in it: not as a member of `data`, not as its value anywhere in the body. The
-//     case needs no refusal to judge it, so it does not ask for what Core does not define (the maintainers' list entry legacy:RS-26).
+//     case needs no refusal to judge it, so it does not ask for what Core does not define (the old RS-26 test refused a server for serving the amount alone; Core does not say that).
 //   - 4.3-7, RS-26b and 8.L2427a (Core 288, 2605, 2427) bind the RS only when it is unable to serve the projection without changing
-//     the meaning of the data. Core names no channel that tells an outsider whether it is. So a refusal is judged (403, the code
-//     `disclosure_unavailable`, the `permission_error` type, no `data`). A read served from the permitted members alone gives no
-//     refusal to judge, so the case asks the deployment, through the `declare` control, for a state in which the authorized
-//     projection can no longer be served: the stream's declaration revised so that it omits a member the whole grant names. The
-//     whole grant is read again and judged on its reply. A deployment that offers no such state leaves the three records Not run
-//     naming the `declare` control; one that serves the projection anyway shows the condition did not arise (Not applicable,
-//     citing the recorded reply). The declaration is put back afterwards.
+//     the meaning of the data. Core names no channel that tells an outsider whether it is, and Core 930, 1969 and 2772 have the RS
+//     enforce the grant it issued without a current declaration lookup, so a server that keeps serving a member the current
+//     declaration dropped conforms. The case asks the deployment, through the `declare` control, for the state in which the
+//     declaration no longer declares a member the whole grant names, reads the whole grant in it, and puts the declaration back.
+//     A refusal is judged by its shape (403, `disclosure_unavailable`, `permission_error`, no `data`): "refusal shape conforms",
+//     which is all an outsider can see of the server's inability, so the three records pass on the shape. They pass only for the
+//     refusal; a read served in full shows the condition did not arise (Not applicable, citing the recorded reply); a deployment
+//     with no such state leaves them Not run naming the `declare` control.
+//   - In the same state two reads show whether a refusal was over-broad, which no refusal shape can excuse: the whole grant read
+//     with a selection that leaves the dropped member out (8.L1969a, Core 1969: the RS MUST NOT re-validate authorization against
+//     the current declaration), and the grant's stream metadata (8.L2110g and RS-15c, Core 2110 and item 15: a declaration change
+//     after issuance MUST NOT become visible through it). A refusal of either fails the record; a read served passes it.
 
 import { performControl } from "../controls/perform.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
@@ -27,6 +32,11 @@ import { object, rows } from "./record-wire.ts";
 
 export const PROJECTION_MEANING_CASE = "RS-26/projection-meaning-read-discloses-no-withheld-member";
 export const PROJECTION_MEANING_RECORDS = ["4.3-7", "4.3-8", "8.L2427a", "RS-26b"] as const;
+/**
+ * Records another case decides first (resource-family declaration revision, 8.L1969a / 8.L2110g / RS-15c) that this case also
+ * observes: what an over-broad refusal breaks while the declaration is revised. They ride on LEGACY_RECORD_ALONGSIDE_FAMILY.
+ */
+export const PROJECTION_MEANING_ALONGSIDE_RECORDS = ["8.L1969a", "8.L2110g", "RS-15c"] as const;
 
 /** Whether the reply carries the withheld unit: as a member of any row's `data`, or as its value anywhere in the body. */
 export function disclosesWithheldUnit(json: unknown, unit: unknown): boolean {
@@ -166,11 +176,23 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
               );
         return { duty, table };
       };
-      if (refused) {
-        ({ duty: refusalDuty, table: tableDuty } = judgeRefusal(probe, evidence));
-      } else if (served) {
-        // Served from the permitted members. Whether the RS was "unable" to serve it is the RS's own knowledge, so the case
-        // asks the deployment for a state in which it is: the declaration no longer declares a member the whole grant names.
+      // The state Core 930 and 1969 describe: the declaration no longer declares a member the grant names, the server still
+      // holds the member and the grant. The case reads three things in it, and puts the declaration back afterwards.
+      //   - the whole grant with the dropped member in the selection: the server may serve it (it enforces the grant) or
+      //     refuse it (current metadata may reject what it cannot currently serve); either is judged below;
+      //   - the whole grant with a selection that leaves the member out: nothing about this read is affected by the change
+      //     (1969: the RS MUST NOT re-validate authorization against the current declaration);
+      //   - the grant's stream metadata: a change made after issuance MUST NOT become visible through it (2110, RS item 15).
+      const metadataEndpoint = path(`/streams/${encodeURIComponent(fixture.stream)}`);
+      const baseline = decided ? await requestCore(adapter.baseUrl, metadataEndpoint, { token: fixture.whole.accessToken }) : undefined;
+      if (baseline) {
+        evidence.push(baseline.evidence);
+      }
+      let stagedNeed: CaseVerdict | undefined;
+      let readings:
+        | { including: typeof probe; outside: typeof probe; metadata: typeof probe }
+        | undefined;
+      if (decided) {
         const staged = await performControl(
           "declare",
           {
@@ -182,16 +204,17 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
           { adapter, declared: adapter.controls }
         );
         if (staged.outcome !== "observed") {
-          refusalDuty =
+          stagedNeed =
             staged.outcome === "not-run"
               ? notRun(staged.reason, evidence)
               : notRun(reason.control("declare", staged.instructions), evidence);
-          tableDuty = refusalDuty;
         } else {
-          let again: typeof probe;
           let restored: Awaited<ReturnType<typeof performControl>> | undefined;
           try {
-            again = await read(fixture.whole.accessToken, "amount,unit");
+            const including = await read(fixture.whole.accessToken, "amount,unit");
+            const outside = await read(fixture.whole.accessToken, "id,amount");
+            const metadata = await requestCore(adapter.baseUrl, metadataEndpoint, { token: fixture.whole.accessToken });
+            readings = { including, outside, metadata };
           } finally {
             restored = await performControl(
               "declare",
@@ -204,14 +227,28 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
               { adapter, declared: adapter.controls }
             );
           }
-          evidence.push(again.evidence);
+          if (readings) {
+            evidence.push(readings.including.evidence, readings.outside.evidence, readings.metadata.evidence);
+          }
           if (restored.outcome !== "observed") {
             // The declaration is shared by later cases: a revision that cannot be put back is not a result to build on.
             return inconclusive(
-              "The declaration revised for this case could not be put back, so the reply to the revised read is not reported.",
+              "The declaration revised for this case could not be put back, so the replies to the revised reads are not reported.",
               evidence
             );
           }
+        }
+      }
+      if (refused) {
+        ({ duty: refusalDuty, table: tableDuty } = judgeRefusal(probe, evidence));
+      } else if (served) {
+        if (stagedNeed !== undefined || readings === undefined) {
+          refusalDuty = stagedNeed ?? undecided;
+          tableDuty = refusalDuty;
+        } else {
+          // Served from the permitted members. Whether the RS was "unable" to serve it is the RS's own knowledge, so the case
+          // judges the whole-grant read in the staged state: a refusal by its shape, a served read as "not unable".
+          const again = readings.including;
           const againRefused = again.status === 403 && errorBody(again)?.code === "disclosure_unavailable";
           const againServed =
             again.status === 200 && (rows(again.json) ?? []).some((row) => row.id === fixture.recordId);
@@ -220,11 +257,11 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
           } else if (againServed) {
             const line: AssertionEvidence = {
               source: `GET ${endpoint}?fields=amount,unit with the whole grant, after the stream's declaration was revised to omit unit`,
-              observation: `Status ${again.status}: the server served the whole projection (unit included) although the retained declaration no longer declares unit. It was not unable to serve it.`,
+              observation: `Status ${again.status}: the server served the whole projection (unit included) although the current declaration no longer declares unit. It was not unable to serve it.`,
             };
             excusedBy = notUnable(
               line,
-              "The condition did not arise: with the unit undeclared the server still served the whole projection, so it was not unable to serve it. Serving a member the retained declaration does not declare is a finding for the product, not a refusal to judge.",
+              "The condition did not arise: with the unit undeclared the server still served the whole projection, so it was not unable to serve it. Core 930, 1969 and 2772 have the server enforce the grant it issued without a current declaration lookup, so serving it conforms.",
               evidence
             );
             refusalDuty = excusedBy["4.3-7"];
@@ -249,7 +286,58 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
         refusalDuty = undecided;
         tableDuty = undecided;
       }
-      const aggregate = [noRepairFinal, refusalDuty, tableDuty].find(({ outcome }) => outcome === "fail") ?? noRepairFinal;
+      // What an over-broad refusal breaks. Each is judged only on a reading taken in the staged state.
+      const outsideDefect = (reply: typeof probe): string | undefined =>
+        reply.status === 403 ? `status 403${errorBody(reply)?.code ? ` ${String(errorBody(reply)?.code)}` : ""}` : undefined;
+      let outsideVerdict: CaseVerdict;
+      let metadataVerdict: CaseVerdict;
+      if (!decided) {
+        outsideVerdict = undecided;
+        metadataVerdict = undecided;
+      } else if (stagedNeed !== undefined || readings === undefined) {
+        outsideVerdict = stagedNeed ?? undecided;
+        metadataVerdict = outsideVerdict;
+      } else {
+        const refusedOutside = outsideDefect(readings.outside);
+        outsideVerdict =
+          refusedOutside !== undefined
+            ? fail(
+                `With the declaration revised to omit unit, the whole grant's read that leaves unit out of the selection was refused (${refusedOutside}). The grant is enforced as issued, and Core 1969 says the RS MUST NOT re-validate authorization against the current SourceDeclaration.`,
+                evidence
+              )
+            : readings.outside.status === 200 &&
+                (rows(readings.outside.json) ?? []).some(
+                  (row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId
+                )
+              ? pass(evidence)
+              : inconclusive(
+                  `The whole grant's read that leaves unit out answered status ${readings.outside.status} after the declaration was revised, neither the record nor a refusal.`,
+                  evidence
+                );
+        const refusedMetadata = outsideDefect(readings.metadata);
+        metadataVerdict =
+          baseline?.status !== 200
+            ? notRun(
+                reason.fixture(
+                  "client-stream-metadata-readable",
+                  "A client-token read of the granted stream's metadata that answers 200 before the declaration is revised."
+                ),
+                evidence
+              )
+            : refusedMetadata !== undefined
+              ? fail(
+                  `The grant's stream metadata, readable before, was refused (${refusedMetadata}) once the declaration was revised to omit unit. A source declaration change after issuance MUST NOT become visible through this endpoint (Core 2110, RS item 15 at 2594).`,
+                  evidence
+                )
+              : readings.metadata.status === 200
+                ? pass(evidence)
+                : inconclusive(
+                    `The grant's stream metadata answered status ${readings.metadata.status} after the declaration was revised, neither the metadata nor a refusal.`,
+                    evidence
+                  );
+      }
+      const verdicts = [noRepairFinal, refusalDuty, tableDuty, outsideVerdict, metadataVerdict];
+      const aggregate = verdicts.find(({ outcome }) => outcome === "fail") ?? noRepairFinal;
       return {
         ...aggregate,
         byRecord: {
@@ -257,6 +345,9 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
           "4.3-7": excusedBy?.["4.3-7"] ?? refusalDuty,
           "8.L2427a": excusedBy?.["8.L2427a"] ?? tableDuty,
           "RS-26b": excusedBy?.["RS-26b"] ?? refusalDuty,
+          "8.L1969a": outsideVerdict,
+          "8.L2110g": metadataVerdict,
+          "RS-15c": metadataVerdict,
         },
       };
     },
