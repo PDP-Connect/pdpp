@@ -123,7 +123,7 @@ export async function seedSelectionSource(options: {
     sourceAlias: alias,
     streams: streams.map((stream) => ({ ...stream, views: stream.views.length > 0 ? stream.views : undefined })),
     presets,
-    declaration: { source: { id: sourceId, name: "Conformance selection fixture" }, streams },
+    declaration: { source: { id: sourceId, name: "Conformance selection fixture", version: SELECTION_FIXTURE.revision }, streams },
   };
   const declared = await callRoute(declare, values, context);
   if (!accepted(declared.reply.status)) {
