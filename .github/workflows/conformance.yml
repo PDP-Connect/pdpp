@@ -81,7 +81,7 @@ jobs:
     # The suite's own unit tests, split across runners: one runner cannot finish them inside its time limit.
     name: suite tests (${{ matrix.shard }} of 24)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -110,7 +110,7 @@ jobs:
         working-directory: packages/conformance-suite
         run: >-
           node --import tsx ../../scripts/test-scratch/run-command.ts --
-          node ../../scripts/run-node-tests.mjs --test --test-shard=${{ matrix.shard }}/24 --test-concurrency=2
+          node ../../scripts/run-node-tests.mjs --test --test-shard=${{ matrix.shard }}/24 --test-concurrency=2 --test-timeout=420000
           --import tsx "test/*.test.ts"
 
   self-test:
