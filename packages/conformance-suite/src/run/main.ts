@@ -5,7 +5,7 @@
 //   pdpp-conformance compare A B [--json] [--regressions-only]
 //   pdpp-conformance run cleanup --ledger FILE   (the ledger.json named in run.json under `fence`)
 
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compareFolders, renderComparison } from "./compare.ts";
@@ -15,6 +15,7 @@ import { collectExecutorFor } from "./flip-collect-executor.ts";
 import { readGroupFile, hintsFrom, NO_HINTS } from "./flip-runtool-group.ts";
 import { writeMeasure } from "./flip-runtool-measure.ts";
 import { runInstances } from "./flip-runtool-parallel.ts";
+import { assembleForRun, assembleParameters } from "./flip-zero-assemble.ts";
 import { EXIT, run } from "./lifecycle.ts";
 import { printErr, printOut } from "./output.ts";
 import { sessionExecutor } from "./session-executor.ts";
@@ -169,9 +170,11 @@ async function runCommand(argv: string[]): Promise<number> {
   const runTimeoutMs = toMs(values["run-timeout"]);
   const prepareTimeoutMs = toMs(values["prepare-timeout"]);
   const waitFloorSeconds = seconds(values["wait-floor"]);
+  // flip:zero — a --product folder holding parameters.base.json is assembled with its parts/*.json; the run reads the assembled file.
+  const assembled = values.parameters ? undefined : product ? assembleForRun(product) : undefined;
   const exit = await run({
     declarationFile: resolve(declarationFile),
-    parametersFile: resolve(parametersFile),
+    parametersFile: assembled?.file ?? resolve(parametersFile),
     ...(values["launcher-cwd"] ? { launcherCwd: resolve(values["launcher-cwd"]) } : product ? { launcherCwd: product } : {}),
     outDir: values.out,
     executor,
@@ -185,7 +188,7 @@ async function runCommand(argv: string[]): Promise<number> {
     ...(values["accept-unoffered"] ? { acceptUnoffered: true } : {}),
     ...(values["keep-state"] ? { keepState: true } : {}),
     ...(values["pass-env"] ? { passEnv: values["pass-env"] } : {}),
-  });
+  }).finally(() => assembled?.dispose());
   if ((values.group || values.before) && existsSync(join(values.out, "run.json"))) {
     writeMeasure({ folders: [values.out], ids: [...list(values.select), ...groupIds], ...(values.before ? { before: resolve(values.before) } : {}), out: values.out, exit });
   }
@@ -208,6 +211,22 @@ function compareCommand(argv: string[]): number {
   return result.exit;
 }
 
+// flip:zero — print (or write to --out) the parameters a folder's parameters.base.json and parts/*.json assemble to.
+function assembleCommand(argv: string[]): number {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { help: { type: "boolean", short: "h" }, out: { type: "string" } } });
+  if (values.help || positionals.length !== 1) {
+    printOut("pdpp-conformance assemble DIR [--out FILE] — assemble DIR/parameters.base.json and DIR/parts/*.json into one parameters document (stdout, or FILE).\n");
+    return values.help ? 0 : EXIT.usage;
+  }
+  const text = assembleParameters(resolve(positionals[0] as string));
+  if (values.out) {
+    writeFileSync(resolve(values.out), text);
+  } else {
+    printOut(text);
+  }
+  return 0;
+}
+
 export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   try {
@@ -216,6 +235,10 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (command === "compare") {
       return compareCommand(rest);
+    }
+    // flip:zero
+    if (command === "assemble") {
+      return assembleCommand(rest);
     }
   } catch (error) {
     printErr(`${(error as Error).message}\n`);
