@@ -95,6 +95,8 @@ const CASE_VALUES = new Set([
   "stream.views?",
   // flip:pages — the grant an owner ends or erases on a page, and the disposition and timing the case chose.
   "decision.grantId", "decision.disposition", "decision.timing",
+  // flip:life — an erasure's timing in a grantErase body: the case's word (`now`, `at-end`) or the same choice as a boolean.
+  "timing", "advance",
 ]);
 // Round 5 (CONTRACT-ROUND5 sections 1.10, 2 and 3): the flow routes' and controls' values.
 const ROUND5_VALUES = new Set([
@@ -174,6 +176,9 @@ function pointer(document: unknown, path: string): unknown {
 function allowedAt(name: string, route: string, position: "url-start" | "url" | "body" | "header"): boolean {
   const app = route.startsWith("app");
   if (FLOW_ROUTES.has(route) && ROUND5_VALUES.has(name)) return position !== "url-start";
+  // One member of the authorization details by its path (`authorizationDetails.0.source.id`), where the whole goes.
+  if (name.startsWith("authorizationDetails.")) return FLOW_ROUTES.has(route) && position !== "url-start";
+  if (name === "timing" || name === "advance") return position === "body" && route === "grantErase";
   // The declaration version the suite sends travels with the declaration it versions.
   if (name === "version" || name === "declaration.source.version") return position === "body" && (route === "declarationSubmit" || route === "declarationWithdraw");
   // Any other parameter of the client's own request, carried on the played entry route (journey/api-approval-entry.ts).
@@ -305,7 +310,7 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   }
   for (const part of ["routes", "pages", "authorizationEntry", "addresses"]) {
     for (const value of caseNames(parameters[part] ?? {})) {
-      if (!(CASE_VALUES.has(value) || ROUND5_VALUES.has(value) || value.startsWith("listener.") || value.startsWith("peer.") || value.startsWith("request."))) {
+      if (!(CASE_VALUES.has(value) || ROUND5_VALUES.has(value) || value.startsWith("listener.") || value.startsWith("peer.") || value.startsWith("request.") || /^authorizationDetails\.\d+(\.[A-Za-z_][A-Za-z0-9_]*)+$/u.test(value))) {
         bad.push(`unknown case value {${value}} (section 6.3)`);
       }
     }

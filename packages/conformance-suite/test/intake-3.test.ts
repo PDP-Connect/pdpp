@@ -158,6 +158,18 @@ describe("version 3 intake of the owner-history and ending routes", () => {
     assert.match(reviewOf({ signIn: { method: "POST", url: "{as}/login/{instanceId}", as: "none", body: { login: "{actor.login}" } } }), /\{instanceId\} not allowed in the URL of route signIn/u);
   });
 
+  it("accepts the erase timing in the body of grantErase only, as {timing} or {advance}", () => {
+    const erase = { method: "POST", url: "{as}/api/grants/{grantId}/erase", as: "owner", body: { advance: "{advance}", timing: "{timing}" } };
+    assert.doesNotMatch(reviewOf({ grantErase: erase }), /advance|timing/u);
+    assert.match(reviewOf({ grantEnd: { ...erase, url: "{as}/api/grants/{grantId}/end" } }), /\{advance\} not allowed in the body of route grantEnd/u);
+  });
+
+  it("accepts a member of the authorization details by its path, where the whole value goes", () => {
+    const pushed = { method: "POST", url: "{as}/oauth/par", as: "none", body: { requests: [{ source_id: "{authorizationDetails.0.source.id}" }] } };
+    assert.doesNotMatch(reviewOf({ pushedRequest: pushed }), /authorizationDetails/u);
+    assert.match(reviewOf({ grantEnd: { method: "POST", url: "{as}/api/grants/{grantId}/end", as: "owner", body: { s: "{authorizationDetails.0.source.id}" } } }), /authorizationDetails\.0\.source\.id/u);
+  });
+
   it("names the record a blob belongs to by {record.key} in the blob upload, and refuses the record's other values there", () => {
     const blobUpload = (body: Record<string, string>) => ({ method: "PUT", url: "{as}/api/streams/{stream}/records/{record.key}/blob", as: "owner", body });
     assert.doesNotMatch(reviewOf({ blobUpload: blobUpload({ path: "{blob.path}", text: "{blob.text}" }) }), /record\.key/u);
