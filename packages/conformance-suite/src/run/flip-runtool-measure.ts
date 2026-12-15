@@ -151,7 +151,9 @@ export function foldRows(rows: readonly RecordRow[]): RecordRow {
   if (rows.length === 1) {
     return first;
   }
-  const worst = [...rows].sort((a, b) => WORST_FIRST.indexOf(a.verdict) - WORST_FIRST.indexOf(b.verdict))[0] as RecordRow;
+  // A word the fold does not know ranks just after `fail`: it never hides a failure, and is never read as decided.
+  const rank = (verdict: string) => (WORST_FIRST.includes(verdict) ? WORST_FIRST.indexOf(verdict) : 0.5);
+  const worst = [...rows].sort((a, b) => rank(a.verdict) - rank(b.verdict))[0] as RecordRow;
   return {
     id: first.id,
     role: first.role,
