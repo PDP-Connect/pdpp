@@ -18,6 +18,7 @@
 //   POST /api/v1/connections/{id}/lifecycle-query
 //   POST /api/v1/connections/{id}/lifecycle-report
 
+import { writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { IssuerBoundClient } from "../../harness/client-issuer.ts";
 import type { IsolatedRecordReader } from "../../harness/client-record-reader.ts";
@@ -114,4 +115,10 @@ async function route(request: IncomingMessage, response: ServerResponse) {
 
 createServer((request, response) => {
   route(request, response).catch((error: unknown) => send(response, 500, { error: String(error) }));
-}).listen(port, "127.0.0.1");
+}).listen(port, "127.0.0.1", () => {
+  // Tell the launcher the app is taking requests, so it need not poll the network for the same fact.
+  const readyFile = process.env.PDPP_READY_FILE;
+  if (readyFile) {
+    writeFileSync(readyFile, "ready", { mode: 0o600 });
+  }
+});

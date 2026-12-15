@@ -7,6 +7,7 @@ import type { Executor } from "../../src/run/executor.ts";
 import { run } from "../../src/run/lifecycle.ts";
 import { CORE_RECORDS } from "../../src/requirements/records/index.ts";
 import { Root } from "../../src/run/safe-remove.ts";
+import { allowLoopbackPort } from "./loopback-grant.ts";
 
 const HERE = new URL(".", import.meta.url).pathname;
 const SUITE = join(HERE, "..", "..");
@@ -81,6 +82,7 @@ export async function runCaptured(product: FixtureProduct, executor: Executor, e
       select: [],
       skip: [],
       waitFloorSeconds: 1,
+      portChosen: allowLoopbackPort,
       ...extra,
     });
   } finally {

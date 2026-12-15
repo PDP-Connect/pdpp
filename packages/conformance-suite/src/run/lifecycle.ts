@@ -70,6 +70,8 @@ export interface RunOptions {
   readonly keepState?: boolean;
   readonly launcherCwd?: string;
   readonly outDir: string;
+  /** Called with each loopback port the run picks for a product listener, before the product starts. Lets a host that restricts outbound requests allow that one address. */
+  readonly portChosen?: (port: number) => void;
   readonly parametersFile: string;
   /** Names of the runner's environment to pass on to the launcher and the executor's child (`--pass-env`). Default: none. */
   readonly passEnv?: readonly string[];
@@ -414,6 +416,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       const ports: Record<string, number> = {};
       for (const name of parameters.listeners ?? []) {
         ports[name] = await freePort();
+        options.portChosen?.(ports[name]);
       }
       pendingPeers ??= await options.executor.peers?.(parameters);
       if (pendingPeers) {

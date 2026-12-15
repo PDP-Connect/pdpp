@@ -7,13 +7,13 @@
 //
 // Exit 0 is done; exit 3 is not offered. The suite sets PDPP_STATE_DIR, PDPP_ENV_FILE, PDPP_LISTEN_APP and
 // PDPP_PEER_<KIND>_URL for every verb. `up` runs in the foreground: it starts the app, writes the JSON object of the
-// values the instance exposes (the sign-in code, the client secret) to `$PDPP_ENV_FILE` once the app answers its health
-// address, and stays until the suite sends SIGTERM to its process group. `prepare`, `down` and `release` have nothing to
+// values the instance exposes (the sign-in code, the client secret) to `$PDPP_ENV_FILE` once the app says it is
+// taking requests, and stays until the suite sends SIGTERM to its process group. `prepare`, `down` and `release` have nothing to
 // do: the app keeps no state outside its process.
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LIFECYCLE_CLIENT_SECRET } from "../../harness/client-issuer.ts";
 
@@ -23,10 +23,6 @@ const flags = process.argv.slice(2);
 const verb = flags.find((argument) => VERBS.includes(argument)) ?? "";
 const flag = (name: string) => flags[flags.indexOf(name) + 1];
 
-async function healthy(url: string): Promise<boolean> {
-  return (await fetch(url).catch(() => undefined))?.ok === true;
-}
-
 async function up() {
   const envFile = process.env.PDPP_ENV_FILE;
   const port = process.env.PDPP_LISTEN_APP;
@@ -34,6 +30,9 @@ async function up() {
     console.error("PDPP_ENV_FILE and PDPP_LISTEN_APP are required");
     process.exit(1);
   }
+  const readyFile = `${envFile}.ready`;
+  // A restart reuses the folder: only the app that is about to start may say it is ready.
+  rmSync(readyFile, { force: true });
   const signInCode = randomBytes(12).toString("hex");
   const child = spawn(process.execPath, ["--import", "tsx", join(import.meta.dirname, "app.ts")], {
     env: {
@@ -41,6 +40,7 @@ async function up() {
       APP_CLIENT_SECRET: LIFECYCLE_CLIENT_SECRET,
       APP_TEST_SIGNIN_CODE: signInCode,
       PDPP_FAULTS: flag("--faults") ?? "",
+      PDPP_READY_FILE: readyFile,
     },
     stdio: "inherit",
   });
@@ -48,8 +48,7 @@ async function up() {
   process.on("SIGTERM", () => {
     child.kill("SIGTERM");
   });
-  const health = `http://127.0.0.1:${port}/api/health`;
-  while (!(await healthy(health))) {
+  while (!existsSync(readyFile)) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   writeFileSync(envFile, JSON.stringify({ APP_CLIENT_SECRET: LIFECYCLE_CLIENT_SECRET, APP_TEST_SIGNIN_CODE: signInCode }), {

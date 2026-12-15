@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { Root } from "../src/run/safe-remove.ts";
+import { withoutNetworkGuard } from "./fixtures/loopback-grant.ts";
 
 const SUITE = new URL("../", import.meta.url).pathname;
 const MAIN = join(SUITE, "src/run/main.ts");
@@ -14,7 +15,7 @@ const sandbox = Root.make("pdpp-test-");
 const scratch = sandbox.path;
 after(() => sandbox.dispose());
 
-const node = (args: string[]) => spawnSync(process.execPath, ["--import", "tsx", MAIN, ...args], { cwd: SUITE, encoding: "utf8", timeout: 100_000 });
+const node = (args: string[]) => spawnSync(process.execPath, ["--import", "tsx", MAIN, ...args], { cwd: SUITE, encoding: "utf8", env: withoutNetworkGuard(process.env), timeout: 100_000 });
 
 function runClient(parameters: string, out: string) {
   return node([
