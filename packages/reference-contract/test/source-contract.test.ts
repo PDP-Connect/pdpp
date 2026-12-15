@@ -424,6 +424,39 @@ test("selection requests keep convenience forms request-only and never imply fan
   );
 });
 
+test("a time bound is a date-time or a plain date, and nothing else", () => {
+  const validate = compile(SelectionRequestSchema);
+  const base = {
+    access_mode: "continuous",
+    purpose_code: "https://pdpp.dev/purpose/research",
+    source,
+    type: "https://pdpp.dev/data-access",
+  };
+  const withRange = (time_range: unknown) => ({ ...base, streams: [{ name: "issues", time_range }] });
+  assertValid(validate, withRange({ since: "2026-03-01T00:00:00Z", until: "2026-03-03T00:00:00Z" }));
+  assertValid(validate, withRange({ since: "2026-03-01", until: "2026-03-03" }));
+  assertValid(validate, withRange({ since: "2026-03-01" }));
+  assertInvalid(validate, withRange({ since: "2026-03-01T00:00" }));
+  assertInvalid(validate, withRange({ since: "March 1" }));
+  assertInvalid(validate, withRange({}));
+
+  const grantValidate = compile(ResolvedGrantSchema);
+  const grantWithConstraint = (time_constraint: unknown) => ({
+    access_mode: "continuous",
+    client: { client_id: "app-1" },
+    grant_id: "grant-1",
+    issued_at: "2026-01-01T00:00:00Z",
+    purpose_code: "https://pdpp.dev/purpose/research",
+    source,
+    source_declaration: { version: "release:opaque-v7" },
+    streams: [{ fields: ["id"], instance_ids: ["account-a"], name: "issues", time_constraint }],
+    subject: { id: "owner-1" },
+    version: "0.1.0",
+  });
+  assertValid(grantValidate, grantWithConstraint({ field: "day", since: "2026-03-01", until: "2026-03-03" }));
+  assertInvalid(grantValidate, grantWithConstraint({ field: "day", since: "03/01/2026" }));
+});
+
 test("resolved grants require explicit frozen stream authorization facts", () => {
   const validate = compile(ResolvedGrantSchema);
   const grant = {

@@ -133,6 +133,10 @@ const NonEmptyUniqueStringsSchema = {
   uniqueItems: true,
 } satisfies JsonSchema;
 const DateTimeSchema = { format: "date-time", type: "string" } satisfies JsonSchema;
+/** A time bound is an RFC 3339 `full-date` or `date-time`; the stream's `consent_time_field` says which. */
+const TimeBoundSchema = {
+  anyOf: [{ format: "date-time", type: "string" }, { format: "date", type: "string" }],
+} satisfies JsonSchema;
 const UriSchema = { format: "uri", type: "string" } satisfies JsonSchema;
 const FieldNameArraySchema = {
   items: NonEmptyStringSchema,
@@ -795,7 +799,7 @@ const RetentionSchema = {
 const TimeRangeSchema = {
   additionalProperties: false,
   anyOf: [{ required: ["since"] }, { required: ["until"] }],
-  properties: { since: DateTimeSchema, until: DateTimeSchema },
+  properties: { since: TimeBoundSchema, until: TimeBoundSchema },
   type: "object",
 } satisfies JsonSchema;
 
@@ -850,7 +854,7 @@ export const SelectionRequestSchema = {
 const TimeConstraintSchema = {
   additionalProperties: false,
   anyOf: [{ required: ["since"] }, { required: ["until"] }],
-  properties: { field: NonEmptyStringSchema, since: DateTimeSchema, until: DateTimeSchema },
+  properties: { field: NonEmptyStringSchema, since: TimeBoundSchema, until: TimeBoundSchema },
   required: ["field"],
   type: "object",
 } satisfies JsonSchema;
