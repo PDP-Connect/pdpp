@@ -605,18 +605,26 @@ async function endBySecurity(fixture: OwnerHistoryFixture) {
 async function ownerSeesEnding(fixture: OwnerHistoryFixture, grant: Awaited<ReturnType<typeof issue>>, ended: PdppResponse) {
   const offered = await fixture.ownerHistory.view("security");
   const row = ownerRow(offered, grant.grantId);
+  // A deployment may show the ending and its reason on one surface and offer the choice on the disposition review the
+  // ending leads to (as for 7.15-4b below). When the ending's own display carries no choices, the review is read as
+  // well; a display that does carry them is judged on its own, with its stage required.
+  const separateReview = row.choices === undefined;
+  const review = separateReview ? await fixture.ownerHistory.view("offer", grant.grantId) : undefined;
+  const choiceRow = review ? ownerRow(review, grant.grantId) : row;
+  // The text the owner is shown for why: the reason, plus any free text the deployment keeps apart from a reason code.
+  const shownReason = [row.reason, row.reasonDetail].filter((part): part is string => typeof part === "string").join(" ");
   return {
     offered,
     outcome: observed(
       row.readState === "revoked" &&
-        typeof row.reason === "string" &&
-        COMPROMISED.test(row.reason) &&
-        !NOT_COMPROMISED.test(row.reason) &&
-        hasChoices(row) &&
-        stage(row.stage) === "offered",
+        shownReason !== "" &&
+        COMPROMISED.test(shownReason) &&
+        !NOT_COMPROMISED.test(shownReason) &&
+        hasChoices(choiceRow) &&
+        (separateReview ? row.stage === undefined || stage(row.stage) === "offered" : stage(row.stage) === "offered"),
       "The owner sees the security ending and supplied reason with choices available until a disposition",
-      [ended, offered],
-      available(ended) && decodedOwner(offered)
+      review ? [ended, offered, review] : [ended, offered],
+      available(ended) && decodedOwner(offered) && (review === undefined || decodedOwner(review))
     ),
   };
 }
