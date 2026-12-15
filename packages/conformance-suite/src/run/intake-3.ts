@@ -189,7 +189,10 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (SCOPE.has(name)) {
     return route !== "signIn" && route !== "revealKey" && (position === "url" || position === "body" || (position === "header" && name !== "stream" && name !== "streams"));
   }
-  if (name === "records" || name.startsWith("record.")) return (position === "url" || position === "body") && (route === "ingest" || route === "ingestDelete");
+  if (name === "records" || name.startsWith("record.")) {
+    // A blob upload names the record the blob belongs to by its key, and carries none of the record's other values.
+    return (position === "url" || position === "body") && (route === "ingest" || route === "ingestDelete" || (route === "blobUpload" && name === "record.key"));
+  }
   if (name === "declaration" || name === "declaration.source.name" || name.startsWith("stream.")) return position === "body" && DECLARATION_ROUTES.has(route);
   if (name.startsWith("blob.")) return (position === "url" || position === "body" || (position === "header" && name === "blob.contentType")) && route === "blobUpload";
   if (name === "grantId") return (position === "url" || position === "body") && LIFECYCLE_GRANT.has(route);

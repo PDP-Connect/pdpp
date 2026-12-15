@@ -270,7 +270,7 @@ export async function seedResourceCast(options: {
     const sent = await callRoute(
       upload,
       // flip:res: the octets for a `bodyBytes` route, and the instance the record belongs to.
-      { ...caseValues, stream: blobbed.stream, id: blobbed.id, instance: blobbed.instance_id, instanceId: blobbed.instance_id, blob: { text, bytes: blob.bytes, contentType: blob.contentType, path: "/blob_ref" } },
+      { ...caseValues, stream: blobbed.stream, id: blobbed.id, instance: blobbed.instance_id, instanceId: blobbed.instance_id, record: { key: blobbed.id }, blob: { text, bytes: blob.bytes, contentType: blob.contentType, path: "/blob_ref" } },
       context
     );
     if (!accepted(sent.reply.status)) {

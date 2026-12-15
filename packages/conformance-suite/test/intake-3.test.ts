@@ -158,6 +158,12 @@ describe("version 3 intake of the owner-history and ending routes", () => {
     assert.match(reviewOf({ signIn: { method: "POST", url: "{as}/login/{instanceId}", as: "none", body: { login: "{actor.login}" } } }), /\{instanceId\} not allowed in the URL of route signIn/u);
   });
 
+  it("names the record a blob belongs to by {record.key} in the blob upload, and refuses the record's other values there", () => {
+    const blobUpload = (body: Record<string, string>) => ({ method: "PUT", url: "{as}/api/streams/{stream}/records/{record.key}/blob", as: "owner", body });
+    assert.doesNotMatch(reviewOf({ blobUpload: blobUpload({ path: "{blob.path}", text: "{blob.text}" }) }), /record\.key/u);
+    assert.match(reviewOf({ blobUpload: blobUpload({ data: "{record.data}" }) }), /\{record\.data\} not allowed in the body of route blobUpload/u);
+  });
+
   it("accepts the grant in the retained approval read and the client in an owner's client-wide ending, and nowhere else", () => {
     const refusals = reviewOf({
       grantConsent: { method: "GET", url: "{as}/api/grants/{grantId}/consent", as: "owner" },
