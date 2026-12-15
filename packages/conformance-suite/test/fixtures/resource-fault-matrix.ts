@@ -155,8 +155,14 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   // The composite stand-in fault also permits expansion under Core 2600.
   // It also honors another grant's cursor, which the 8.16-8 refusals send as well.
   "RS-21a": ["RS-21b", "8.L2255a", "8.16-8"],
-  // Ignoring request filters also lets a cursor issued for one owner filter be read under another.
-  "RS-5b": ["8.16-8"],
+  // Ignoring request filters also lets a cursor issued for one owner filter be read under another. Serving a
+  // declared-field filter also breaks RS-9a, whose case probes filter[title] for the same invalid_request refusal.
+  "RS-5b": ["8.16-8", "RS-9a"],
+  // Answering an undeclared-field filter with unknown_field breaks RS-5b's before-declaration leg, which requires
+  // the same invalid_request refusal as for a declared field.
+  "RS-9a": ["RS-5b"],
+  // Serving the companion token kind on the records list breaks the companion-kind leg joined into 8.1-4.
+  "8.L1958a-list": ["8.1-4"],
   // Replaying a full snapshot can expose the write on a continuation page.
   "RS-7b": ["8.L2255b", "8.L2255a"],
   // Suppressing the newly visible row hides the late insertion from the next session.
@@ -177,7 +183,8 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
   // The matched unfiltered read the predicate case now takes (8.L1967a) is widened with them.
-  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7", "8.L1967a"],
+  // Widening the grant scope also puts rows outside the authorized instance in the unrestricted listing 7-1403-6 judges.
+  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7", "8.L1967a", "7-1403-6"],
   "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b", "8.L1967a"],
   "RS-30c": ["8.L2212a"],
   "RS-20c": ["8.L2255a"],
