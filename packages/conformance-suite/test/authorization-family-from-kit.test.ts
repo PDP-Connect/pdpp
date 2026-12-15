@@ -125,7 +125,7 @@ describe("the suite's authorization fixture source", () => {
   it("is declared with its views, presets and consent-time fields as the cases ask for them", () => {
     const { document, streams } = selectionDescriptors();
     const main = streams.find(({ name }) => name === SELECTION_FIXTURE.stream);
-    assert.deepEqual(main?.views, [{ id: "summary", fields: [SELECTION_FIXTURE.minimum] }]);
+    assert.deepEqual(main?.views, [{ id: "summary", label: "Fixture view summary", fields: [SELECTION_FIXTURE.minimum] }]);
     assert.equal(main?.consentTimeField, SELECTION_FIXTURE.timeField);
     assert.deepEqual((main?.properties[SELECTION_FIXTURE.timeField] as { format?: string }).format, SELECTION_FIXTURE.timeFieldFormat);
     assert.deepEqual((document.selection_presets as { id: string }[]).map(({ id }) => id), ["basic"]);

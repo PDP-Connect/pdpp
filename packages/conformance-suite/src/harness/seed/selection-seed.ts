@@ -38,7 +38,7 @@ interface Stream {
   readonly primaryKey: readonly string[];
   readonly properties: Readonly<Record<string, unknown>>;
   readonly required: readonly string[];
-  readonly views: readonly { readonly fields: readonly string[]; readonly id: string }[];
+  readonly views: readonly { readonly fields: readonly string[]; readonly id: string; readonly label: string }[];
 }
 
 /** The suite's fixture source as descriptors a route template can use, and as the Core document the cases read. */
@@ -56,7 +56,7 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
       ),
       ...(stream.cursorField && { cursorField: stream.cursorField }),
       ...(stream.consentTime && { consentTimeField: stream.consentTime.field }),
-      views: Object.entries(stream.views ?? {}).map(([id, fields]) => ({ id, fields: [...fields] })),
+      views: Object.entries(stream.views ?? {}).map(([id, fields]) => ({ id, label: `Fixture view ${id}`, fields: [...fields] })),
     };
   });
   const presets = Object.entries(SELECTION_SOURCE.presets ?? {}).map(([id, members]) => ({ id, streams: members }));
