@@ -523,6 +523,11 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   /** The source the suite seeded into the product: every grant a member asks for names it. */
+  /** The seeded source a subclass's members list grants under (kit-target.ts, flip:pages). */
+  protected async seededSourceIdFor(kit: KitRun): Promise<string> {
+    return await this.seededSourceId(kit);
+  }
+
   private async seededSourceId(kit: KitRun): Promise<string> {
     if (!(this.queryBase && isQueryBasePath(this.queryBase))) {
       throw stop.control("queryBase", "The product's query base, under which the suite seeds the source its grants name");

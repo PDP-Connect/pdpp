@@ -46,6 +46,34 @@ export type BrowserScript = readonly PageTask[];
 /** The decisions an owner can take on a pending request. Other task names are not decisions. */
 export type OwnerDecision = "approve" | "deny";
 
+/**
+ * The decision tasks a page may run for a pending request: approve or deny, or approve with a choice taken from the
+ * case's `decision.*` values (the stream to drop, the expiry, the language, the identifier, the grantor).
+ */
+export type PageDecision = OwnerDecision | "narrow" | "set-expiry" | "set-language" | "elect-identifier" | "approve-as-grantor";
+
+/** A case value a selector may carry: an id or word the product gave, never quotes, brackets or spaces that change the selector. */
+const SELECTOR_VALUE = /^[A-Za-z0-9_.:@/+-]{1,200}$/u;
+
+/**
+ * Fill a case value in a selector, so a task can point at one grant's, one source's or one stream's control: a
+ * `{decision.name}` value, or a scope value of section 6.3 (`{source}`, `{stream}`, `{instance}`, ...). Only values that
+ * cannot change the selector's shape are filled; any other placeholder is left as written.
+ */
+export function fillSelector(selector: string, values: Readonly<Record<string, string>>): string {
+  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|stream|streams|instance|instanceId)\}/gu, (whole, name: string) => {
+    const value = values[name];
+    if (value === undefined) return whole;
+    if (!SELECTOR_VALUE.test(value)) {
+      throw new Error(`The case value for {${name}} cannot go in a selector: it holds characters that would change the selector.`);
+    }
+    return value;
+  });
+}
+
+/** A text command a decision task may carry: it types the owner's own choice, a `{decision.*}` value, and nothing else. */
+const typesChoice = (command: PageCommand) => command[0] === "text" && /^\{decision\.[A-Za-z][A-Za-z0-9]*\}$/u.test(String(command[3]));
+
 /** What the suite saw of the owner's pages: each page as shown just before a task ran on it, and after a decision. */
 export interface PageCapture {
   readonly html: string;
@@ -180,11 +208,11 @@ async function runCommand(
   captured: Record<string, CapturedRegion>
 ): Promise<void> {
   if (command[0] === "capture") {
-    captured[command[1]] = await captureRegion(page, command[2], command[3]);
+    captured[command[1]] = await captureRegion(page, fillSelector(command[2], values), command[3]);
     return;
   }
   const [action, by, selector] = command;
-  const find = finder(by, selector);
+  const find = finder(by, fillSelector(selector, values));
   const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : WAIT_MS;
   const deadline = Date.now() + limit;
   const exists = () => page.evaluate<boolean>(`${find} !== null`);
@@ -210,7 +238,7 @@ async function runCommand(
  * Run a task's commands in order, checking before each one that the browser is still on an origin the product
  * declared. A click may take the owner to another origin; the next command, a typed secret above all, is not run there.
  */
-async function runCommands(
+export async function runCommands(
   page: BrowserPage,
   commands: readonly PageCommand[],
   origins: ReadonlySet<string>,
@@ -244,7 +272,7 @@ async function said(page: BrowserPage): Promise<string> {
  */
 export async function playOwner(options: {
   /** `none`: sign in and open the review, then stop before the decision. */
-  readonly decision: OwnerDecision | "none";
+  readonly decision: PageDecision | "none";
   /** The origins the product declared. A page on any other origin gets no command and no secret. */
   readonly origins: ReadonlySet<string>;
   readonly page: BrowserPage;
@@ -294,9 +322,10 @@ export async function playOwner(options: {
       return stuck(url, "Every task for this page ran and the page did not move on.");
     }
     // The consent page is captured before the task runs. A task that types into it could change what is approved
-    // after the capture, so only the sign-in task may type; the decision tasks click.
-    if (task.task !== "sign-in" && task.commands.some(([action]) => action === "text")) {
-      return stuck(url, `The "${task.task}" task types into a page. Only the sign-in task may; a page the owner decides on is clicked, never edited.`);
+    // after the capture, so only the sign-in task may type a value of its own; a decision task may type only the
+    // owner's choice the case asked for (`{decision.*}`), which is the decision itself.
+    if (task.task !== "sign-in" && task.commands.some((command) => command[0] === "text" && !typesChoice(command))) {
+      return stuck(url, `The "${task.task}" task types into a page. Only the sign-in task may; a page the owner decides on is clicked, or given the owner's own choice, never edited.`);
     }
     if (!DISPLAY_TASKS.has(task.task) && task.commands.some(([action]) => action === "capture")) {
       return stuck(url, `The "${task.task}" task carries a capture. Only a display task (${[...DISPLAY_TASKS].join(", ")}) may read a region; a task that decides or signs in does not.`);

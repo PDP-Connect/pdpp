@@ -13,6 +13,9 @@ import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
 import { lifecycleMembersFromRoutes } from "../harness/families/flip-life-members.ts";
+// flip:pages
+import { OwnerPages, ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
+import { withOwnerPages } from "../harness/families/flip-pages-owner-members.ts";
 import type { ProductLifecycleMembers } from "../harness/run-lifecycle-deployment.ts";
 
 type Json = Record<string, unknown>;
@@ -79,6 +82,8 @@ export function kitTargetConfig(kit: KitHandoff, context: RunContext): HttpTarge
     multiInstance: answered(declaration, "multi-instance"),
     parameters,
     secrets: { ...context.env },
+    // flip:pages — the owner's signer from identities.owner.signerKey (flip-pages-owner-browser.ts), before the lists are checked.
+    ...ownerSignerEntry(parameters, context.env),
   };
   // The closed lists again, before anything is sent: a name outside them is something the suite would silently not do.
   validateKit(run);
@@ -117,16 +122,37 @@ export default function kitTarget(): HttpTargetAdapter {
 }
 
 // flip:life
-/** The generic target with the lifecycle members the kit's routes give (issue, end, erase a grant); the run gives the rest. */
+/**
+ * The generic target with the lifecycle members the kit's routes give (issue, end, erase a grant); the run gives the rest.
+ * flip:pages puts the owner's page tasks in front of them, with a browser of their own opened on first use and closed at
+ * teardown.
+ */
 class LifecycleKitTarget extends HttpTargetAdapter {
   readonly #kit: KitRun | undefined;
+  readonly #pages: OwnerPages | undefined;
+
   constructor(config: HttpTargetConfig) {
     super(config);
     this.#kit = config.kit;
+    // flip:pages
+    this.#pages = config.kit && (config.kit.parameters.pages ?? []).length > 0 ? new OwnerPages(config.kit) : undefined;
   }
-  protected override lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
+
+  protected override async lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
     const run = this.#kit;
-    return Promise.resolve(run ? lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted) }) : {});
+    const product: ProductLifecycleMembers = run ? lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted) }) : {};
+    // flip:pages
+    if (this.#pages === undefined || run === undefined) return product;
+    const scope = async () => {
+      const source = await this.seededSourceIdFor(run);
+      return { source, sourceAlias: run.parameters.sourceAliases?.[source] ?? source };
+    };
+    return withOwnerPages(product, { pages: this.#pages, scope });
+  }
+
+  // flip:pages
+  override async teardown(): Promise<void> {
+    await this.#pages?.close();
+    await super.teardown();
   }
 }
-
