@@ -27,6 +27,7 @@ import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
 
 const OWNER_TOKEN = "owner-token";
 const GRANTOR_TOKEN = "grantor-token";
+const SECOND_TOKEN = "second-owner-token";
 const SOURCE = "https://fixture.invalid/source";
 
 interface Faults {
@@ -34,6 +35,8 @@ interface Faults {
   ownEntry?: boolean;
   /** The product refuses every request on its request route. */
   refusesRequest?: boolean;
+  /** The product lets an owner with no authority over this request approve it as a representative. */
+  outsiderApproves?: boolean;
 }
 
 async function product(faults: Faults = {}) {
@@ -53,7 +56,7 @@ async function product(faults: Faults = {}) {
       const send = (status: number, value: unknown, headers: Record<string, string> = {}) =>
         response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(value));
       const url = new URL(request.url ?? "/", "http://stand-in");
-      const actor = request.headers.authorization === `Bearer ${OWNER_TOKEN}` ? "owner" : request.headers.authorization === `Bearer ${GRANTOR_TOKEN}` ? "grantor" : "none";
+      const actor = request.headers.authorization === `Bearer ${OWNER_TOKEN}` ? "owner" : request.headers.authorization === `Bearer ${GRANTOR_TOKEN}` ? "grantor" : request.headers.authorization === `Bearer ${SECOND_TOKEN}` ? "secondOwner" : "none";
       if (url.pathname === "/.well-known/oauth-authorization-server") {
         return send(200, { issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/api/token` });
       }
@@ -77,6 +80,10 @@ async function product(faults: Faults = {}) {
       }
       if (url.pathname === "/api/decide") {
         if (actor === "none") return send(401, {});
+        if (actor === "secondOwner" && !faults.outsiderApproves) {
+          seen.decisions.push({ actor, body: JSON.parse(body) as Record<string, unknown> });
+          return send(403, { error: "access_denied" });
+        }
         const decided = JSON.parse(body) as Record<string, unknown>;
         seen.decisions.push({ actor, body: decided });
         const asked = sessions.get(String(decided.session));
@@ -142,7 +149,7 @@ const ROUTES: Record<string, RouteTemplate> = {
   },
 };
 
-function runFor(origin: string, edit: { reviewEntry?: string | null; routes?: Readonly<Record<string, RouteTemplate>>; grantor?: boolean } = {}): KitRun {
+function runFor(origin: string, edit: { reviewEntry?: string | null; routes?: Readonly<Record<string, RouteTemplate>>; grantor?: boolean; second?: boolean } = {}): KitRun {
   return {
     bases: { as: origin, rs: origin },
     multiInstance: false,
@@ -155,10 +162,12 @@ function runFor(origin: string, edit: { reviewEntry?: string | null; routes?: Re
         owner: { credential: "${OWNER_TOKEN}" },
         // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
         ...(edit.grantor && { grantor: { credential: "${GRANTOR_TOKEN}" } }),
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+        ...(edit.second && { secondOwner: { credential: "${SECOND_TOKEN}" } }),
       },
       routes: { ...ROUTES, ...edit.routes },
     },
-    secrets: { OWNER_TOKEN, GRANTOR_TOKEN },
+    secrets: { OWNER_TOKEN, GRANTOR_TOKEN, SECOND_TOKEN },
   };
 }
 
@@ -298,6 +307,38 @@ describe("a representative's approval on the decision route", () => {
       const finished = await review.finish("approve", review.revision);
       assert.match(finished.headers.get("location") ?? "", /code=code-s-1/u);
       assert.equal(live.seen.decisions.length, 1, "the owner sends no second decision");
+    }));
+
+  it("offers the grantor as the authorized session and the second owner as the unauthorized one, only when the kit names both", () =>
+    withFamily({}, { grantor: true, second: true }, async (family, live, journey, run) => {
+      assert.deepEqual(family.representativeSessions, { authorized: ["grantor"], unauthorized: "secondOwner" });
+      assert.equal(authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: live.origin, run: runFor(live.origin, { grantor: true }) }).representativeSessions, undefined);
+      assert.equal(run.parameters.identities?.secondOwner !== undefined, true);
+    }));
+
+  it("reports an outsider's refused approval as refused, and the owner sends no decision of their own", () =>
+    withFamily({}, { grantor: true, second: true }, async (family, live, journey, run) => {
+      const location = (await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url))).headers.get("location") ?? "";
+      const review = await reviewBySession({ run, sessionId: location.split("/").at(-1) ?? "", choice: { representativeSessions: ["secondOwner"] } });
+      assert.equal(await review.representative?.approve("secondOwner", review.revision), false);
+      const finished = await review.finish("approve", review.revision);
+      assert.equal(finished.status, 403);
+      assert.deepEqual(live.seen.decisions.map(({ actor }) => actor), ["secondOwner"]);
+    }));
+
+  it("reports an outsider's approval the product accepted as accepted", () =>
+    withFamily({ outsiderApproves: true }, { grantor: true, second: true }, async (family, live, journey, run) => {
+      const location = (await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url))).headers.get("location") ?? "";
+      const review = await reviewBySession({ run, sessionId: location.split("/").at(-1) ?? "", choice: { representativeSessions: ["secondOwner"] } });
+      assert.equal(await review.representative?.approve("secondOwner", review.revision), true);
+      assert.equal((await review.finish("approve", review.revision)).status, 302);
+    }));
+
+  it("ends no representatives' review that saw no representative decision", () =>
+    withFamily({}, { grantor: true }, async (family, live, journey, run) => {
+      await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url));
+      const review = await reviewBySession({ run, sessionId: "s-1", choice: { representativeSessions: ["grantor"] } });
+      await assert.rejects(review.finish("approve", review.revision), stopsOn("fixture:representative-review-events"));
     }));
 
   it("stops when the kit gives the grantor no identity", () =>

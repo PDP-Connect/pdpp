@@ -2322,7 +2322,8 @@
               "authorizeUrl",
               "appKey",
               "session",
-              "grants"
+              "grants",
+              "declarationVersion"
             ]
           },
           "additionalProperties": {

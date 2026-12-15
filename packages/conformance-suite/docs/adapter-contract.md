@@ -393,6 +393,11 @@ equal the revision, and the suite checks that existing grants and records surviv
 withdraws the source's declaration; Core must then read it as withdrawn. `eligibility` sets an owner's eligibility for
 a source.
 
+`submitDeclaration` offers a case's candidate declaration on the same route, with the case's version and presets in
+`{declaration}`; a template that writes the streams by descriptor instead carries neither, and such a case is not run.
+Where the reply names the version the product admitted, the kit maps it as `returns.declarationVersion`; the suite reads
+that as the product's decoded admission decision, and otherwise judges only the status and the reply's error code.
+
 ### 4.5 `seed`
 
 `ingest` sends the suite's records for one stream; `ingestDelete` removes some; `blobUpload` stores one blob a record
@@ -533,7 +538,8 @@ and carries `{sessionId}` exactly once (section 6.8).
 Route names are a closed list. A route has `method`, `url` (starting with `{as}`, `{rs}` or `{app}`, with no `//` and
 no backslash), `as` (whose credential the suite sends), an optional JSON `body` template, `headers`, and `returns`:
 plain paths (`$`, `.name`, `[n]`, and `[*]` only as the last step) for at most these keys: `grantId`, `grantIds`,
-`clientId`, `clientSecret`, `connectionId`, `authorizeUrl`, `appKey`, `session` (R5). The suite sets authentication
+`clientId`, `clientSecret`, `connectionId`, `authorizeUrl`, `appKey`, `session` (R5), `grants` (`ownerGrants`, section
+6.8) and `declarationVersion` (`declarationSubmit`, section 4.4). The flow routes read the names of section 6.8. The suite sets authentication
 itself; a kit header may not be `Host`, `Authorization`, `Cookie`, `Content-Length` or `Transfer-Encoding`, and no
 value may hold CR or LF. Each name allows only these actors and methods (`owner` means the owning actor the case uses):
 
