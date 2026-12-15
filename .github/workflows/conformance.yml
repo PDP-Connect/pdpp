@@ -47,8 +47,8 @@ permissions:
   contents: read
 
 jobs:
-  self-test:
-    name: suite self-test
+  checks:
+    name: suite type check and lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -71,8 +71,71 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
         run: pnpm install --frozen-lockfile
 
+      - name: Type check
+        run: pnpm --filter @pdpp/conformance-suite typecheck
+
+      - name: Lint
+        run: pnpm --filter @pdpp/conformance-suite check
+
+  tests:
+    # The suite's own unit tests, split across runners: one runner cannot finish them inside its time limit.
+    name: suite tests (${{ matrix.shard }} of 8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        env:
+          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+
       - name: Suite tests
-        run: pnpm --filter @pdpp/conformance-suite verify
+        working-directory: packages/conformance-suite
+        run: >-
+          node --import tsx ../../scripts/test-scratch/run-command.ts --
+          node ../../scripts/run-node-tests.mjs --test --test-shard=${{ matrix.shard }}/8
+          --import tsx "test/*.test.ts"
+
+  self-test:
+    name: suite self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        env:
+          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
 
       - name: Run the self-test
         # Exit 2 (no failures, incomplete evidence) and exit 1 (known failures)
