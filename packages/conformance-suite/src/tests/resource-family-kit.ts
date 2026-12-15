@@ -55,8 +55,12 @@ export class Observation {
   ): Promise<PdppResponse> {
     const { observeVersion, ...requestOptions } = options;
     const send = family.requireCoreVersion && !observeVersion ? requestCore : request;
+    const scoped =
+      family.ownerReadScope && options.token !== undefined && options.token === family.ownerToken
+        ? { ...requestOptions, query: { ...family.ownerReadScope, ...requestOptions.query } }
+        : requestOptions;
     const response = await send(family.queryBase, `${family.queryBase}${path}`, {
-      ...requestOptions,
+      ...scoped,
       advertisedEvidenceQueryBase: family.queryBase,
     });
     if (!isNonDecision(response.status)) {

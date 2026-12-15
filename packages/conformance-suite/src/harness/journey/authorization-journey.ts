@@ -12,13 +12,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
-import { type OwnerDecision, type OwnerOutcome, playOwner, signInOwner } from "../browser/owner-pages.ts";
+import { type OwnerDecision, type OwnerOutcome, type PageCapture, playOwner, signInOwner } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
 import { request } from "../http.ts";
-import { baseValues, type KitRun, routeContext, secretOf } from "../kit/kit-config.ts";
-import { callRoute } from "../kit/route-template.ts";
+import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
+import { callRoute, declaredAddress, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -38,28 +38,28 @@ export class AuthorizationJourney {
   private readonly arrivals: Map<string, URLSearchParams>;
   /** Every arrival at the suite's callback, in order: a case that cannot know the request's state reads the newest. */
   private readonly arrivalLog: URLSearchParams[];
+  private signedIn: Promise<{ readonly cookie: string; readonly origin: string } | undefined> | undefined;
   private readonly listener: Server;
   private readonly run: KitRun;
   private readonly clientId: string;
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
   private readonly discoveryUrl: string;
-  private signedIn: Promise<{ readonly cookie: string; readonly origin: string } | undefined> | undefined;
 
   private constructor(init: {
     arrivalLog: URLSearchParams[];
     arrivals: Map<string, URLSearchParams>;
     authorizeUrl: string;
+    discoveryUrl: string;
     clientId: string;
     listener: Server;
-    discoveryUrl: string;
     run: KitRun;
     tokenUrl: string;
   }) {
-    this.discoveryUrl = init.discoveryUrl;
     this.run = init.run;
     this.arrivals = init.arrivals;
     this.arrivalLog = init.arrivalLog;
+    this.discoveryUrl = init.discoveryUrl;
     this.clientId = init.clientId;
     this.listener = init.listener;
     this.authorizeUrl = init.authorizeUrl;
@@ -68,6 +68,7 @@ export class AuthorizationJourney {
 
   /** Open the suite's loopback listener, read the authorization server's metadata and register the suite's client. */
   static async open(run: KitRun): Promise<AuthorizationJourney> {
+    validateKit(run);
     const arrivals = new Map<string, URLSearchParams>();
     const arrivalLog: URLSearchParams[] = [];
     const authorizationServer = run.bases.as;
@@ -87,7 +88,7 @@ export class AuthorizationJourney {
       if (url.pathname === "/callback") {
         arrivalLog.push(url.searchParams);
       }
-      outgoing.writeHead(200, { "content-type": "text/plain" }).end("PDPP conformance client: authorization received.");
+      outgoing.writeHead(200, { "content-type": "text/plain" }).end("Conformance suite client: authorization received.");
     });
     await new Promise<void>((resolve, reject) => {
       listener.once("error", reject);
@@ -95,8 +96,13 @@ export class AuthorizationJourney {
     });
     const origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
     try {
-      const discovery = addresses.authorizationServerDiscovery?.replace("{as}", authorizationServer) ??
-        `${authorizationServer.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`;
+      const origins = declaredOrigins(run);
+      const discovery = declaredAddress(
+        addresses.authorizationServerDiscovery?.replace("{as}", authorizationServer) ??
+          `${authorizationServer.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`,
+        origins,
+        "authorization server discovery address"
+      );
       const metadata = await request(discovery, "");
       const document = object(metadata.json);
       const authorizeUrl = text(document.authorization_endpoint);
@@ -104,6 +110,10 @@ export class AuthorizationJourney {
       if (metadata.status !== 200 || !authorizeUrl || !tokenUrl) {
         throw new ProductAnswer("authorizationServerMetadata", { status: metadata.status });
       }
+      // The product's discovery document is the product's own, but the suite sends the owner and the client's code
+      // only to origins the kit declared for this product.
+      declaredAddress(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
+      declaredAddress(tokenUrl, origins, "token endpoint named by the product's discovery document");
       const client = clients.find(({ name }) => name === "client");
       let clientId = client?.clientId;
       if (client?.registration === "route") {
@@ -113,7 +123,7 @@ export class AuthorizationJourney {
         }
         const registered = await callRoute(
           register,
-          { ...baseValues(run), client: { name: "PDPP conformance client" }, peer: { client: origin } },
+          { ...baseValues(run), client: { name: "Conformance suite client" }, peer: { client: origin } },
           routeContext(run)
         );
         if (registered.reply.status < 200 || registered.reply.status >= 300) {
@@ -136,6 +146,7 @@ export class AuthorizationJourney {
    * Undefined when the product's owner routes take the bearer alone.
    */
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
+    // Once per run: a second sign-in finds the browser already signed in and its sign-in page with nothing left to ask.
     this.signedIn ??= this.signInOwnerPage();
     return this.signedIn;
   }
@@ -148,10 +159,12 @@ export class AuthorizationJourney {
       return;
     }
     const owner = run.parameters.identities?.owner;
-    const startUrl = entry.replace("{as}", authorizationServer);
+    const origins = declaredOrigins(run);
+    const startUrl = declaredAddress(entry.replace("{as}", authorizationServer), origins, "owner sign-in address");
     const signIn = this.queue.then(async () => {
       const page = await this.page();
       const outcome = await signInOwner({
+        origins,
         page,
         script: run.parameters.pages ?? [],
         secrets: run.secrets,
@@ -159,7 +172,10 @@ export class AuthorizationJourney {
         values: { ...run.bases, "actor.login": owner?.login ?? "", "actor.secret": secretOf(owner?.secret, run.secrets) ?? "" },
       });
       if (!outcome.signedIn) {
-        throw stop.control("identities.owner", `The owner could not sign in on the product's own page: ${outcome.reason ?? "the page did not move on"}`);
+        throw kitFault(
+          "pages",
+          `sign-in task did not sign the owner in on the product's own page: ${outcome.reason ?? "the page did not move on"} (browser ended on ${outcome.finalOrigin}).`
+        );
       }
       return { cookie: await page.cookieHeader(startUrl), origin: new URL(startUrl).origin };
     });
@@ -194,7 +210,7 @@ export class AuthorizationJourney {
   openReview(location: string): Promise<{ readonly outcome: OwnerOutcome; readonly arrivedBefore: number }> {
     const next = this.queue.then(async () => {
       const arrivedBefore = this.arrivalLog.length;
-      const outcome = await this.playOwnerOn(location, "none", arrivedBefore);
+      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", arrivedBefore);
       return { outcome, arrivedBefore };
     });
     this.queue = next.catch(() => undefined);
@@ -202,7 +218,7 @@ export class AuthorizationJourney {
   }
 
   /** Decide on the page `openReview` stopped at. The product's redirect to the client is what the suite's listener received. */
-  decide(decision: OwnerDecision, arrivedBefore: number): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
+  decideOpenReview(decision: OwnerDecision, arrivedBefore: number): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
     const next = this.queue.then(async () => {
       const outcome = await this.playOwnerOn(undefined, decision, arrivedBefore);
       return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.arrivalLog[this.arrivalLog.length - 1] as URLSearchParams }) };
@@ -215,6 +231,7 @@ export class AuthorizationJourney {
     const owner = this.run.parameters.identities?.owner;
     return playOwner({
       decision,
+      origins: declaredOrigins(this.run),
       page: await this.page(),
       returned: () => this.arrivalLog.length > arrivedBefore,
       script: this.run.parameters.pages ?? [],
@@ -222,6 +239,7 @@ export class AuthorizationJourney {
       ...(startUrl !== undefined && { startUrl }),
       values: {
         ...this.run.bases,
+        request: new URL(this.authorizeUrl).origin,
         "actor.login": owner?.login ?? "",
         "actor.secret": secretOf(owner?.secret, this.run.secrets) ?? "",
       },
@@ -233,16 +251,38 @@ export class AuthorizationJourney {
     return this.arrivalLog.at(-1);
   }
 
-  /** The OAuth error the product's page is showing in the browser, when it shows one (see `refusalShown`). */
+  /** The OAuth error the product's page is showing in the browser, when it shows one. */
   async shownRefusal(): Promise<Record<string, unknown> | undefined> {
     return this.refusalShown();
   }
 
-  /** Get one grant by ordinary authorization: the owner approves on the product's own pages. */
-  grant(
+  /**
+   * Get one grant by ordinary authorization: the owner approves on the product's own pages. A product that answers the
+   * approved request with an error is a product answer (`issueGrant`), never a missing grant of the suite's own making.
+   */
+  async grant(
+    selection: readonly ResourceStreamSelection[],
+    options: { readonly sourceId: string }
+  ): Promise<ResourceGrant> {
+    const decided = await this.decide(selection, { ...options, decision: "approve" });
+    if (decided.kind === "refused") {
+      throw new ProductAnswer("issueGrant", {
+        status: 302,
+        body: { error: decided.error, ...(decided.description && { error_description: decided.description }) },
+      });
+    }
+    return decided.grant;
+  }
+
+  /**
+   * Take one decision on one request. A deny that ends in an error redirect is the owner's decision taking effect; an
+   * approve that ends in an error redirect is the product refusing a request the owner approved. Both come back as
+   * `refused` with the error the product sent, and the caller says which one it expected.
+   */
+  decide(
     selection: readonly ResourceStreamSelection[],
     options: { readonly decision?: OwnerDecision; readonly sourceId: string }
-  ): Promise<ResourceGrant> {
+  ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | { readonly kind: "refused"; readonly error: string; readonly description?: string }> {
     // One browser, one owner at a time: requests are played in order.
     const next = this.queue.then(() => this.authorize(selection, options));
     this.queue = next.catch(() => undefined);
@@ -257,7 +297,7 @@ export class AuthorizationJourney {
   private async authorize(
     selection: readonly ResourceStreamSelection[],
     options: { readonly decision?: OwnerDecision; readonly sourceId: string }
-  ): Promise<ResourceGrant> {
+  ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | { readonly kind: "refused"; readonly error: string; readonly description?: string }> {
     const { run } = this;
     const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
     const state = randomBytes(12).toString("base64url");
@@ -277,7 +317,10 @@ export class AuthorizationJourney {
         })),
       },
     ];
+    // The kit's own entry parameters go first and the suite's go last: the request the owner is asked about is the one
+    // the case set. `validateKit` already refused a kit that names a reserved parameter.
     const parameters = new URLSearchParams({
+      ...run.parameters.authorizationEntry?.parameters,
       client_id: this.clientId,
       redirect_uri: `${origin}/callback`,
       response_type: "code",
@@ -285,11 +328,12 @@ export class AuthorizationJourney {
       code_challenge_method: "S256",
       state,
       authorization_details: JSON.stringify(details),
-      ...run.parameters.authorizationEntry?.parameters,
     });
     const owner = run.parameters.identities?.owner;
+    const decision = options.decision ?? "approve";
     const outcome = await playOwner({
-      decision: options.decision ?? "approve",
+      decision,
+      origins: declaredOrigins(run),
       page: await this.page(),
       returned: () => this.arrivals.has(state),
       script: run.parameters.pages ?? [],
@@ -297,6 +341,7 @@ export class AuthorizationJourney {
       startUrl: `${this.authorizeUrl}?${parameters}`,
       values: {
         ...run.bases,
+        request: new URL(this.authorizeUrl).origin,
         "actor.login": owner?.login ?? "",
         "actor.secret": secretOf(owner?.secret, run.secrets) ?? "",
       },
@@ -310,15 +355,20 @@ export class AuthorizationJourney {
       if (refusal !== undefined) {
         throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
       }
+      // Otherwise the kit's page tasks did not take the decision on the product's own pages: an arrangement fault.
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
-      throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);
+      throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason} (browser ended on ${outcome.finalOrigin}).`);
     }
+    const error = arrival.get("error");
     const code = arrival.get("code");
-    if (code === null) {
-      throw stop.control(
-        "owner-review",
-        `The product sent the owner back with ${arrival.get("error") ?? "no code"}, not an authorization code`
-      );
+    if (error !== null || code === null) {
+      // The product sent the owner back with an error. After a deny that is the decision taking effect; after an
+      // approve it is the product refusing. The caller knows which it asked for.
+      return { kind: "refused", error: error ?? "no_code", ...(arrival.get("error_description") && { description: arrival.get("error_description") as string }) };
+    }
+    const shown = this.consentShows(outcome.captures, selection, options.sourceId);
+    if (shown !== undefined) {
+      throw kitFault("pages", `page tasks approved a page that does not show what the case asked for: ${shown}`);
     }
     const issued = await request(this.tokenUrl, "", {
       method: "POST",
@@ -341,7 +391,34 @@ export class AuthorizationJourney {
     // something else leaves no issued grant, and the cases that read it say so.
     const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
     const issuedGrant = issuedDetails.map((detail) => object(detail).grant).find((grant) => Object.keys(object(grant)).length > 0);
-    return { grantId, token, issuanceCapture: issued, ...(issuedGrant !== undefined && { issuedGrant }) };
+    return {
+      kind: "granted",
+      grant: {
+        grantId,
+        token,
+        issuanceCapture: issued,
+        ...(issuedGrant !== undefined && { issuedGrant }),
+        ownerPages: { captures: outcome.captures, finalOrigin: outcome.finalOrigin, ran: outcome.ran },
+      },
+    };
+  }
+
+  /**
+   * The consent page the owner decided on must show each stream the case asked for. A page that does not is one the
+   * suite cannot tell the decision on, so the approval is not used. Returns what was missing, or undefined.
+   */
+  private consentShows(captures: readonly PageCapture[], selection: readonly ResourceStreamSelection[], sourceId: string): string | undefined {
+    const decided = captures.find(({ phase, task }) => phase === "before" && (task === "approve" || task === "deny"));
+    if (decided === undefined) {
+      return "no capture of the consent page was taken";
+    }
+    const page = decided.html.toLowerCase();
+    const missing = selection.map(({ name }) => name).filter((name) => !page.includes(name.toLowerCase()));
+    const alias = this.run.parameters.sourceAliases?.[sourceId] ?? sourceId;
+    if (missing.length > 0) {
+      return `the page does not name the stream${missing.length > 1 ? "s" : ""} ${missing.join(", ")}`;
+    }
+    return page.includes(sourceId.toLowerCase()) || page.includes(alias.toLowerCase()) ? undefined : `the page names neither the source ${alias} nor its id`;
   }
 
   /** The OAuth error the product's authorization endpoint is showing in the browser, when it shows one. */

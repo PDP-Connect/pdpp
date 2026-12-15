@@ -27,20 +27,62 @@ export type BrowserScript = readonly PageTask[];
 /** The decisions an owner can take on a pending request. Other task names are not decisions. */
 export type OwnerDecision = "approve" | "deny";
 
-/** What the suite saw of the owner's pages: each page as shown just before a task ran on it. */
+/** What the suite saw of the owner's pages: each page as shown just before a task ran on it, and after a decision. */
 export interface PageCapture {
   readonly html: string;
+  readonly phase: "before" | "after";
   readonly task: string;
   readonly url: string;
 }
 
+/** One task the suite ran: where (address without its query), which task, and the commands as the kit wrote them. */
+export interface RanTask {
+  readonly address: string;
+  readonly commands: readonly PageCommand[];
+  readonly task: string;
+}
+
+interface OwnerRecord {
+  readonly captures: readonly PageCapture[];
+  /** The origin the browser ended on. */
+  readonly finalOrigin: string;
+  readonly ran: readonly RanTask[];
+}
+
 export type OwnerOutcome =
   /** The product sent the owner back to the address the client registered. */
-  | { readonly kind: "returned"; readonly captures: readonly PageCapture[] }
+  | ({ readonly kind: "returned" } & OwnerRecord)
   /** Only with `decision: "none"`: the owner is on the page that asks for the decision, and nothing was decided. */
-  | { readonly kind: "awaiting-decision"; readonly captures: readonly PageCapture[]; readonly url: string }
+  | ({ readonly kind: "awaiting-decision"; readonly url: string } & OwnerRecord)
   /** No page in the script matched, or the page stayed put after its tasks: the product's page did not take the decision. */
-  | { readonly kind: "stuck"; readonly captures: readonly PageCapture[]; readonly url: string; readonly reason: string };
+  | ({ readonly kind: "stuck"; readonly url: string; readonly reason: string } & OwnerRecord);
+
+/** An address without its query: where the browser was, with nothing in it that the product put in the query. */
+const addressOf = (url: string) => {
+  try {
+    const { origin, pathname } = new URL(url);
+    return `${origin}${pathname}`;
+  } catch {
+    return "(not an address)";
+  }
+};
+
+const originOf = (url: string) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "(not an address)";
+  }
+};
+
+/** Whether the browser is on an origin the product declared. The suite types and clicks nowhere else. */
+function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
+  try {
+    return origins.has(new URL(url).origin);
+  } catch {
+    return false;
+  }
+}
 
 const WAIT_MS = 10_000;
 const MAX_TASKS = 12;
@@ -119,11 +161,14 @@ async function said(page: BrowserPage): Promise<string> {
 
 /**
  * Take the owner through the product's pages, starting at `startUrl`, until the product sends the owner to the
- * client's address (`returned()` becomes true) or the pages stop making progress.
+ * client's address (`returned()` becomes true) or the pages stop making progress. The suite runs a task only on a page
+ * of a declared origin, and records which tasks ran, with which commands, and where the browser ended.
  */
 export async function playOwner(options: {
   /** `none`: sign in and open the review, then stop before the decision. */
   readonly decision: OwnerDecision | "none";
+  /** The origins the product declared. A page on any other origin gets no command and no secret. */
+  readonly origins: ReadonlySet<string>;
   readonly page: BrowserPage;
   readonly returned: () => boolean;
   readonly script: BrowserScript;
@@ -133,40 +178,49 @@ export async function playOwner(options: {
   /** Case values a task may name: `actor.login`, `actor.secret`, and the addresses the task `match` patterns use. */
   readonly values: Readonly<Record<string, string>>;
 }): Promise<OwnerOutcome> {
-  const { decision, page, returned, script, secrets, startUrl, values } = options;
+  const { decision, origins, page, returned, script, secrets, startUrl, values } = options;
   const captures: PageCapture[] = [];
   const ran = new Map<string, number>();
+  const tasksRun: RanTask[] = [];
+  const record = async (): Promise<OwnerRecord> => ({
+    captures,
+    finalOrigin: originOf(await page.url().catch(() => "")),
+    ran: tasksRun,
+  });
+  const stuck = async (url: string, reason: string): Promise<OwnerOutcome> => ({ kind: "stuck", url, reason, ...(await record()) });
   if (startUrl !== undefined) {
     await page.navigate(startUrl);
   }
   for (let step = 0; step < MAX_TASKS; step++) {
     if (returned()) {
-      return { kind: "returned", captures };
+      return { kind: "returned", ...(await record()) };
     }
     const url = await page.url();
+    if (!onDeclared(url, origins)) {
+      return stuck(
+        addressOf(url),
+        `The browser is on ${originOf(url)}, which is not one of the origins the product declared. No command ran and no secret was typed there.`
+      );
+    }
     const here = script.filter(({ match }) => addressMatches(fill(match, secrets, values), url));
     if (here.length === 0) {
-      return {
-        kind: "stuck",
-        captures,
-        url,
-        reason: `No page of the browser script matches the page the owner is on.${await said(page)}`,
-      };
+      return stuck(url, `No page of the browser script matches the page the owner is on.${await said(page)}`);
     }
     const task = (decision === "none" ? ["sign-in", "show"] : ["sign-in", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))
       .find((candidate) => candidate !== undefined && (ran.get(`${url}\n${candidate.task}`) ?? 0) === 0);
     if (!task) {
       if (decision === "none") {
-        return { kind: "awaiting-decision", captures, url };
+        return { kind: "awaiting-decision", url, ...(await record()) };
       }
-      return { kind: "stuck", captures, url, reason: "Every task for this page ran and the page did not move on." };
+      return stuck(url, "Every task for this page ran and the page did not move on.");
     }
     ran.set(`${url}\n${task.task}`, 1);
+    tasksRun.push({ address: addressOf(url), task: task.task, commands: task.commands });
     // biome-ignore lint/performance/noAwaitInLoops: the owner's steps are sequential by nature.
     const html = await page.html().catch(() => "");
     if (task.task !== "sign-in") {
-      captures.push({ url, task: task.task, html });
+      captures.push({ url, task: task.task, phase: "before", html });
     }
     try {
       for (const command of task.commands) {
@@ -174,51 +228,72 @@ export async function playOwner(options: {
         await runCommand(page, command, secrets, values);
       }
     } catch (error) {
-      return {
-        kind: "stuck",
-        captures,
-        url,
-        reason: `${error instanceof Error ? error.message : String(error)}${await said(page)}`,
-      };
+      return stuck(url, `${error instanceof Error ? error.message : String(error)}${await said(page)}`);
     }
     await page.waitForLoad();
     const deadline = Date.now() + 2000;
     while (!returned() && (await page.url().catch(() => url)) === url && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    if (task.task === decision) {
+      // The page the owner is left on after the decision, so a later reader sees what the product showed in answer.
+      captures.push({ url: await page.url().catch(() => url), task: task.task, phase: "after", html: await page.html().catch(() => "") });
+    }
   }
-  return { kind: returned() ? "returned" : "stuck", captures, url: await page.url(), reason: "The pages used up the task limit." } as OwnerOutcome;
+  return returned()
+    ? { kind: "returned", ...(await record()) }
+    : stuck(await page.url().catch(() => ""), "The pages used up the task limit.");
 }
 
 /**
  * Sign the owner in on the product's own sign-in page and stop there. A product whose owner routes need the owner's
  * signed-in session as well as a bearer is then reached with that session (see `AuthorizationJourney.ownerSession`).
+ * The owner is signed in only when the product put a new session on the browser; a page that merely lost its sign-in
+ * control (an error page, a redirect to somewhere else) is not a sign-in.
  */
 export async function signInOwner(options: {
+  readonly origins: ReadonlySet<string>;
   readonly page: BrowserPage;
   readonly script: BrowserScript;
   readonly secrets: Readonly<Record<string, string>>;
   readonly startUrl: string;
   readonly values: Readonly<Record<string, string>>;
-}): Promise<{ readonly signedIn: boolean; readonly reason?: string }> {
-  const { page, script, secrets, startUrl, values } = options;
+}): Promise<{ readonly signedIn: boolean; readonly reason?: string; readonly ran: readonly RanTask[]; readonly finalOrigin: string }> {
+  const { origins, page, script, secrets, startUrl, values } = options;
+  const ran: RanTask[] = [];
+  const result = async (signedIn: boolean, reason?: string) => ({
+    signedIn,
+    ...(reason !== undefined && { reason }),
+    ran,
+    finalOrigin: originOf(await page.url().catch(() => "")),
+  });
   await page.navigate(startUrl);
   const url = await page.url();
+  if (!onDeclared(url, origins)) {
+    return result(false, `The browser is on ${originOf(url)}, which is not one of the origins the product declared. No command ran and no secret was typed there.`);
+  }
   const task = script.find(({ task: name, match }) => name === "sign-in" && addressMatches(fill(match, secrets, values), url));
   if (!task) {
-    return { signedIn: false, reason: "No sign-in page task matches the page the owner is on." };
+    return result(false, "No sign-in page task matches the page the owner is on.");
   }
+  const before = await page.cookieHeader(url).catch(() => "");
+  ran.push({ address: addressOf(url), task: task.task, commands: task.commands });
   try {
     for (const command of task.commands) {
       // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
       await runCommand(page, command, secrets, values);
     }
   } catch (error) {
-    return { signedIn: false, reason: error instanceof Error ? error.message : String(error) };
+    return result(false, error instanceof Error ? error.message : String(error));
   }
   await page.waitForLoad();
-  // Signed in when the page no longer offers the control the sign-in task started with.
   const [, by, selector] = task.commands[0] as PageCommand;
   const stillAsking = await page.evaluate<boolean>(`${finder(by, selector)} !== null`).catch(() => false);
-  return stillAsking ? { signedIn: false, reason: "The sign-in page still asks for the owner's sign-in." } : { signedIn: true };
+  if (stillAsking) {
+    return result(false, "The sign-in page still asks for the owner's sign-in.");
+  }
+  const after = await page.cookieHeader(url).catch(() => "");
+  return after !== "" && after !== before
+    ? result(true)
+    : result(false, "The page moved on, but the product set no session on the browser, so nothing shows the owner signed in.");
 }

@@ -8,14 +8,14 @@
 // passes or fails on records that are not there.
 
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { stop } from "../case-stop.ts";
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceCast, ResourceStreamFixture, ResourcesFamily } from "../families/resources.ts";
-import { request } from "../http.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
-import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
+import { request, requestBytes } from "../http.ts";
+import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
+import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
+import { holds, routeRefusal } from "./record-writes.ts";
 import { DEFAULT_NAMES, resourceData } from "../standins/resources-data.ts";
 
 type Fixture = ResourcesFamily["fixture"];
@@ -42,9 +42,14 @@ export interface SeededResources {
   readonly readback: SeedReadback;
   /** The product's own handle for the first instance. */
   readonly handle: string;
+  /** The data the seed stored for each record the product held, by `instance\0stream\0id` (the product's own instance handle). */
+  readonly originals: ReadonlyMap<string, Record<string, unknown>>;
+  /** What the product needs on an owner-token read, expanded from the kit's `ownerReadScope`. */
+  readonly ownerReadScope: Readonly<Record<string, string>>;
 }
 
 const itemKey = (role: Role, stream: string, id: string) => `${role}/${stream}/${id}`;
+const originalKey = (instance: string, stream: string, id: string) => `${instance}\u0000${stream}\u0000${id}`;
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -120,7 +125,8 @@ async function listStream(
     });
     const body = object(reply.json);
     if (reply.status !== 200 || !Array.isArray(body.data)) {
-      return rows;
+      // A broken owner read is the product's answer to a well-formed read. It is not "the records are missing".
+      throw routeRefusal("ownerRead", `owner read of stream ${stream}`, reply);
     }
     rows.push(...body.data.map(object));
     cursor = typeof body.next_cursor === "string" && body.has_more !== false ? body.next_cursor : undefined;
@@ -128,16 +134,6 @@ async function listStream(
   }
   return rows;
 }
-
-/** Every member the suite sent is held as sent. A product may add members of its own (a blob reference's `fetch_url`). */
-function holds(sent: unknown, got: unknown): boolean {
-  if (typeof sent === "object" && sent !== null && !Array.isArray(sent)) {
-    const held = object(got);
-    return Object.entries(sent).every(([field, value]) => holds(value, held[field]));
-  }
-  return isDeepStrictEqual(sent, got);
-}
-const sameValues = (sent: Record<string, unknown>, got: Record<string, unknown>) => holds(sent, got);
 
 const accepted = (status: number) => status >= 200 && status < 300;
 
@@ -151,7 +147,8 @@ export async function seedResourceCast(options: {
   readonly session?: RouteContext["session"];
 }): Promise<SeededResources> {
   const { queryBase, run, session } = options;
-  const { routes = {}, sourceAliases = {}, ownerReadScope = {} } = run.parameters;
+  validateKit(run);
+  const { routes = {}, sourceAliases = {} } = run.parameters;
   const { declarationSubmit: declare, ingest } = routes;
   const context = routeContext(run, session);
   const ownerToken = context.credentials.owner;
@@ -164,24 +161,28 @@ export async function seedResourceCast(options: {
   const sourceId = DEFAULT_SOURCE;
   const planned = resourceData(DEFAULT_NAMES, sourceId);
   const first = DEFAULT_NAMES.instances.first;
+  const second = DEFAULT_NAMES.instances.second;
   const roleOf = (instance: string): Role => (instance === first ? "first" : "second");
   const records = planned.initialRecords().filter((record) => run.multiInstance || record.instance_id === first);
   const cursors = Object.fromEntries(
     planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))
   );
   const streams = describeStreams(planned.streamFixtures, records, cursors);
+  // The product's own name for the source in its routes (`parameters.sourceAliases`).
+  const sourceAlias = sourceAliases[sourceId] ?? sourceId;
   const caseValues = {
     ...baseValues(run),
     source: sourceId,
-    // The product's own name for the source in its routes (`parameters.sourceAliases`).
-    sourceAlias: sourceAliases[sourceId] ?? sourceId,
+    sourceAlias,
     streams,
-    declaration: { source: { id: sourceId, name: "PDPP conformance fixture" }, streams },
+    declaration: { source: { id: sourceId, name: "Conformance suite fixture" }, streams },
   };
 
+  // A refusal of a well-formed request is the product's answer (`ProductAnswer`); a credential the product does not
+  // accept, or a reply the kit's route cannot be read for, is a fault in what the kit arranged (a stop naming the kit).
   const declared = await callRoute(declare, caseValues, context);
   if (!accepted(declared.reply.status)) {
-    throw stop.fixture("seed-declaration", `The product refused the suite's source declaration with HTTP ${declared.reply.status}`);
+    throw routeRefusal("declarationSubmit", "declaration route", declared.reply);
   }
   // The suite's blob goes up first, because the product names it: the record that refers to it carries that name.
   const blob = planned.blob;
@@ -195,68 +196,114 @@ export async function seedResourceCast(options: {
       { ...caseValues, stream: blobbed.stream, id: blobbed.id, blob: { text, contentType: blob.contentType, path: "/blob_ref" } },
       context
     );
-    const answer = object(sent.reply.json);
-    if (accepted(sent.reply.status) && typeof answer.blob_id === "string") {
-      storedBlob = {
-        id: answer.blob_id,
-        reference: {
-          blob_id: answer.blob_id,
-          mime_type: blob.contentType,
-          size_bytes: blob.bytes.length,
-          sha256: createHash("sha256").update(blob.bytes).digest("hex"),
-        },
-      };
+    if (!accepted(sent.reply.status)) {
+      // A declared upload route that refuses is the product's answer. The suite does not go on without the file.
+      throw routeRefusal("blobUpload", "blob upload route", sent.reply);
     }
+    const answer = object(sent.reply.json);
+    if (typeof answer.blob_id !== "string") {
+      throw kitFault("routes", "blob upload route was accepted, but its reply does not carry a blob_id the suite can use.");
+    }
+    storedBlob = {
+      id: answer.blob_id,
+      reference: {
+        blob_id: answer.blob_id,
+        mime_type: blob.contentType,
+        size_bytes: blob.bytes.length,
+        sha256: createHash("sha256").update(blob.bytes).digest("hex"),
+      },
+    };
   }
   const sendable = records.map((record) =>
     storedBlob && record === blobbed ? { ...record, data: { ...record.data, blob_ref: storedBlob.reference } } : record
   );
   const sentData = new Map(sendable.map((record) => [itemKey(roleOf(record.instance_id), record.stream, record.id), record.data]));
+  // Each instance's records go in under that instance's own name, so a product that keeps two instances of the
+  // source can tell them apart.
   for (const stream of streams) {
-    const rows = sendable.filter((record) => record.stream === stream.name).map(({ id, data }) => ({ id, data }));
-    // biome-ignore lint/performance/noAwaitInLoops: one stream's records, then the next.
-    const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, records: rows }, context);
-    if (!accepted(sent.reply.status)) {
-      throw stop.fixture("seed-records", `The product refused the suite's records for one stream with HTTP ${sent.reply.status}`);
+    for (const instance of run.multiInstance ? [first, second] : [first]) {
+      const rows = sendable
+        .filter((record) => record.stream === stream.name && record.instance_id === instance)
+        .map(({ id, data }) => ({ id, key: id, emittedAt: "2026-03-01T00:00:00Z", data }));
+      if (rows.length === 0) continue;
+      // biome-ignore lint/performance/noAwaitInLoops: one instance's records for one stream, then the next.
+      const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, instanceId: instance, records: rows }, context);
+      if (!accepted(sent.reply.status)) {
+        throw routeRefusal("ingest", `ingest route (stream ${stream.name})`, sent.reply);
+      }
     }
   }
 
-  const scope = Object.fromEntries(
-    Object.entries(ownerReadScope).map(([name, value]) => [name, String(expandTemplate(value, caseValues, run.secrets))])
-  );
+  const scope = ownerReadScopeOf(run, sourceId, sourceAlias);
   const readBack = new Map<string, readonly Record<string, unknown>[]>();
   for (const stream of streams) {
     // biome-ignore lint/performance/noAwaitInLoops: one stream's read, then the next.
     readBack.set(stream.name, await listStream(queryBase, ownerToken, stream.name, scope));
   }
-  const handles = new Set(
-    [...readBack.values()].flat().map((row) => row.instance_id).filter((id): id is string => typeof id === "string")
-  );
-  const [handle] = [...handles];
-  if (handle === undefined || handles.size > 1) {
-    throw stop.fixture(
-      "seed-not-present",
-      handle === undefined
-        ? "None of the suite's test records can be read back through the owner read"
-        : "The suite's test records are stored under more than one instance, so the cast cannot be mapped"
-    );
+  const handles = [
+    ...new Set(
+      [...readBack.values()].flat().map((row) => row.instance_id).filter((id): id is string => typeof id === "string")
+    ),
+  ];
+  // The product's handle for each instance of the cast: the one read back, or, for a product that keeps two, the
+  // handle whose copy of the shared record carries each instance's own title.
+  const handleOf = new Map<Role, string>();
+  if (run.multiInstance) {
+    const primary = planned.cast.streams.primary;
+    for (const handle of handles) {
+      const row = (readBack.get(primary) ?? []).find((candidate) => candidate.instance_id === handle && candidate.id === DEFAULT_NAMES.records.shared);
+      const title = object(row?.data).title;
+      if (title === DEFAULT_NAMES.titles.sharedFirst) handleOf.set("first", handle);
+      else if (title === DEFAULT_NAMES.titles.sharedSecond) handleOf.set("second", handle);
+    }
+    if (handles.length !== 2 || !handleOf.has("first") || !handleOf.has("second")) {
+      throw stop.fixture(
+        "seed-not-present",
+        "The product keeps more than one instance of the suite's source, but the suite cannot tell which stored instance is which from what it read back"
+      );
+    }
+  } else {
+    const [only] = handles;
+    if (only === undefined || handles.length > 1) {
+      throw stop.fixture(
+        "seed-not-present",
+        only === undefined
+          ? "None of the suite's test records can be read back through the owner read"
+          : "The suite's test records are stored under more than one instance, so the cast cannot be mapped"
+      );
+    }
+    handleOf.set("first", only);
   }
+  const handle = handleOf.get("first") as string;
+  const roleOfHandle = new Map([...handleOf].map(([role, id]) => [id, role] as const));
 
   const present = new Set<string>();
   const missing = new Set<string>();
   const altered = new Set<string>();
   for (const record of planned.initialRecords()) {
-    const key = itemKey(roleOf(record.instance_id), record.stream, record.id);
+    const role = roleOf(record.instance_id);
+    const key = itemKey(role, record.stream, record.id);
     const stored = run.multiInstance || record.instance_id === first;
-    const got = stored ? (readBack.get(record.stream) ?? []).find((row) => row.id === record.id) : undefined;
+    // A record is matched by its instance, its stream and its id: the same id in the other instance is another record.
+    const got = stored
+      ? (readBack.get(record.stream) ?? []).find((row) => row.id === record.id && roleOfHandle.get(String(row.instance_id)) === role)
+      : undefined;
     if (!got) missing.add(key);
-    else if (sameValues(sentData.get(key) ?? record.data, object(got.data))) present.add(key);
+    else if (holds(sentData.get(key) ?? record.data, object(got.data))) present.add(key);
     else altered.add(key);
   }
 
-  const names = { ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first: handle } };
+  const names = { ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first: handle, second: handleOf.get("second") ?? DEFAULT_NAMES.instances.second } };
   const seeded = resourceData(names, sourceId);
   const readback = { present, missing, altered };
+  if (storedBlob && blobbed && present.has(itemKey("first", blobbed.stream, blobbed.id))) {
+    // The kit's upload route named the blob; the product is asked for the bytes under that name before any case relies on it.
+    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(storedBlob.id)}`, { token: ownerToken, query: scope });
+    const held = fetched.status === 200 && createHash("sha256").update(fetched.body).digest("hex") === storedBlob.reference.sha256;
+    if (!held) {
+      throw stop.fixture("seed-blob", "The product does not serve the suite's blob under the name its upload route returned, so a case that reads the blob cannot be judged");
+    }
+  }
   const fixture: Fixture = {
     blobs: storedBlob
       ? [
@@ -274,7 +321,12 @@ export async function seedResourceCast(options: {
     streams: seeded.streamFixtures,
     ...(run.multiInstance ? {} : { storedInstances: [handle] }),
   };
-  return { fixture, readback, handle };
+  const originals = new Map<string, Record<string, unknown>>(
+    sendable
+      .filter((record) => present.has(itemKey(roleOf(record.instance_id), record.stream, record.id)))
+      .map((record) => [originalKey(handleOf.get(roleOf(record.instance_id)) as string, record.stream, record.id), record.data])
+  );
+  return { fixture, readback, handle, originals, ownerReadScope: scope };
 }
 
 /**

@@ -49,7 +49,7 @@ function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "dec
       Promise.resolve(
         behaviour.openReview ?? { outcome: { kind: "awaiting-decision", captures: [{ html: "<p>review</p>", task: "show", url: "u" }], url: "u" }, arrivedBefore: 0 }
       ),
-    decide: (decision: string) => {
+    decideOpenReview: (decision: string) => {
       asked.decision = decision;
       return Promise.resolve(behaviour.decide ?? { outcome: { kind: "returned", captures: [] }, arrival: new URLSearchParams({ error: "access_denied", state: "s" }) });
     },

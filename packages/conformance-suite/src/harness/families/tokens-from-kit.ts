@@ -52,7 +52,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       }
       throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
     }
-    const decided = await journey.decide("approve", opened.arrivedBefore);
+    const decided = await journey.decideOpenReview("approve", opened.arrivedBefore);
     return decided.arrival === undefined ? null : callbackOf(decided.arrival, client.redirectUri);
   };
   return {

@@ -104,7 +104,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       ...(shown !== undefined && { renderedHtml: shown }),
       retained: () => Promise.resolve(null),
       finish: async (decision) => {
-        const decided = await journey.decide(decision === "approve" ? "approve" : "deny", opened.arrivedBefore);
+        const decided = await journey.decideOpenReview(decision === "approve" ? "approve" : "deny", opened.arrivedBefore);
         if (decided.arrival === undefined) {
           const reason = decided.outcome.kind === "stuck" ? decided.outcome.reason : "The owner was never sent back to the client";
           throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);

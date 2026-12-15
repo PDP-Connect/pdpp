@@ -33,10 +33,37 @@ describe("route template filling", () => {
     assert.deepEqual(filled, { keep: 1 });
   });
 
-  it("fails on a value the suite does not supply and on a credential the run does not hold", () => {
-    assert.throws(() => expandTemplate("{missing}", {}, {}), /does not supply/u);
+  it("stops, naming the kit, on a value the suite does not supply and on a credential the run does not hold", () => {
+    const names = (error: unknown) => error instanceof CaseStop && /control:kit\.template/u.test(JSON.stringify(error.outcome));
+    assert.throws(() => expandTemplate("{missing}", {}, {}), names);
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
-    assert.throws(() => expandTemplate("${NOPE}", {}, {}), /does not supply/u);
+    assert.throws(() => expandTemplate("${NOPE}", {}, {}), names);
+  });
+
+  it("allows an optional value only as a whole value, and says which members it left out", () => {
+    const dropped: string[] = [];
+    assert.deepEqual(expandTemplate({ a: "{x?}", nested: { b: "{y?}" }, kept: "{z?}" }, { z: 1 }, {}, dropped), { nested: {}, kept: 1 });
+    assert.deepEqual(dropped, ["$.a", "$.nested.b"]);
+    assert.throws(
+      () => expandTemplate({ a: "id-{x?}" }, { x: "1" }, {}),
+      (error: unknown) => error instanceof CaseStop && /whole value/u.test(JSON.stringify(error.outcome))
+    );
+    assert.throws(() => expandAddress("{rs}/a/{x?}", { rs: "http://h", x: "1" }, {}), (error: unknown) => error instanceof CaseStop);
+  });
+
+  it("does not let a repeat name shadow a value the suite supplies", () => {
+    const refused = (error: unknown) => error instanceof CaseStop && /not a free name/u.test(JSON.stringify(error.outcome));
+    const values = { records: [{ id: "a" }], as: "http://h", rows: [{ id: "b" }] };
+    assert.throws(() => expandTemplate({ $each: "rows", as: "records", body: "{records.id}" }, values, {}), refused);
+    assert.throws(() => expandTemplate({ $each: "rows", as: "as", body: "x" }, values, {}), refused);
+    assert.throws(() => expandTemplate({ $each: "rows", as: "a.b", body: "x" }, values, {}), refused);
+  });
+
+  it("fills a credential once and never reads the filled text as a placeholder, and encodes it in an address", () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+    assert.equal(expandTemplate("t=${S}", { as: "http://real" }, { S: "{as}" }), "t={as}");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+    assert.equal(expandAddress("{rs}/x?t=${S}", { rs: "http://h", as: "http://real" }, { S: "a&b={as}" }), "http://h/x?t=a%26b%3D%7Bas%7D");
   });
 
   it("repeats a body per item, as a list and as newline-delimited JSON", () => {
@@ -96,6 +123,7 @@ describe("sending a templated route", () => {
       };
       const context = {
         credentials: { owner: "owner-secret" },
+        origins: new Set([product.origin]),
         secrets: SECRETS,
         session: { cookie: "s=1", origin: product.origin },
       };
@@ -104,8 +132,12 @@ describe("sending a templated route", () => {
       assert.deepEqual(sent.returned, { clientId: "c-1" });
       assert.deepEqual(product.seen[0], { cookie: "s=1", authorization: "Bearer owner-secret", body: '{"name":"app"}' });
 
-      await callRoute({ ...route, url: `${other.origin}/register` }, { client: { name: "app" } }, context);
-      assert.equal(other.seen[0]?.cookie, undefined, "the session never leaves its own origin");
+      // An address on an origin the product did not declare gets nothing: no credential, no session, no request.
+      await assert.rejects(
+        callRoute({ ...route, url: `${other.origin}/register` }, { client: { name: "app" } }, context),
+        (error: unknown) => error instanceof CaseStop && /kit\.origin/u.test(JSON.stringify(error.outcome))
+      );
+      assert.equal(other.seen.length, 0, "the credential and the session never leave the declared origins");
     } finally {
       await product.close();
       await other.close();
@@ -119,11 +151,51 @@ describe("sending a templated route", () => {
         callRoute(
           { method: "POST", url: `${product.origin}/x`, as: "operator" },
           {},
-          { credentials: { owner: "owner-secret" }, secrets: SECRETS }
+          { credentials: { owner: "owner-secret" }, origins: new Set([product.origin]), secrets: SECRETS }
         ),
         (error: unknown) => error instanceof CaseStop
       );
       assert.equal(product.seen.length, 0);
+    } finally {
+      await product.close();
+    }
+  });
+});
+
+describe("what a kit may put in a route's headers", () => {
+  it("sets a content type, and refuses a credential, a cookie, a framing header or a line break", async () => {
+    const product = await listening();
+    try {
+      const context = { credentials: { owner: "owner-secret" }, origins: new Set([product.origin]), secrets: SECRETS };
+      const route = (headers: Record<string, string>) => ({ method: "POST", url: `${product.origin}/x`, as: "owner" as const, headers, body: "{}" });
+      await callRoute(route({ "content-type": "application/x-ndjson" }), {}, context);
+      assert.equal(product.seen.length, 1);
+      for (const headers of [
+        { authorization: "Bearer other" },
+        { Cookie: "a=b" },
+        { host: "elsewhere" },
+        { "content-length": "1" },
+        { "x-note": "a\r\nx-injected: 1" },
+        { "bad name": "x" },
+      ]) {
+        await assert.rejects(
+          callRoute(route(headers), {}, context),
+          (error: unknown) => error instanceof CaseStop && /kit\.headers/u.test(JSON.stringify(error.outcome)),
+          JSON.stringify(headers)
+        );
+      }
+      assert.equal(product.seen.length, 1, "none of the refused routes was sent");
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("says in the reply which members were left out of what it sent", async () => {
+    const product = await listening();
+    try {
+      const context = { credentials: {}, origins: new Set([product.origin]), secrets: SECRETS };
+      const sent = await callRoute({ method: "POST", url: `${product.origin}/x`, as: "none", body: { a: "{x?}", b: 1 } }, {}, context);
+      assert.deepEqual(sent.dropped, ["$.a"]);
     } finally {
       await product.close();
     }
