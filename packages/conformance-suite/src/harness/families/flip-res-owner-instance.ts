@@ -1,0 +1,73 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The owner ending one of their connections, from the product's own owner routes (package res, plan row 36). The suite
+// sends the kit's `instanceDisconnect` route and hands the product's reply to the case; the case reads Core before and
+// after (the owner's list, the stream metadata) and decides from those reads, never from this reply. The throwaway
+// instance is the suite's to change, so the suite puts the connection back afterwards: the kit's `instanceRegister`
+// route, then the instance's seeded records through `ingest`, so the next case starts from the cast as seeded.
+
+import type { PdppResponse } from "../http.ts";
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import { routeRefusal } from "../seed/record-writes.ts";
+import type { ResourcesFamily } from "./resources.ts";
+
+const accepted = (status: number) => status >= 200 && status < 300;
+const EMITTED = "2026-03-01T00:00:00Z";
+
+export interface OwnerInstanceControl {
+  readonly disconnectOwnerInstance: NonNullable<ResourcesFamily["disconnectOwnerInstance"]>;
+  /** Put every connection a case ended back, with the records the seed gave it. A no-op when none was ended. */
+  readonly restore: () => Promise<void>;
+}
+
+/** Undefined unless the kit declares both routes: an ending the suite cannot undo is not offered (the member's own rule). */
+export function ownerInstanceControl(options: {
+  /** The data the seed stored for each record, by `instance\0stream\0id`. */
+  readonly originals: ReadonlyMap<string, Record<string, unknown>>;
+  readonly run: KitRun;
+  readonly session?: RouteContext["session"];
+  readonly sourceAlias: string;
+  readonly sourceId: string;
+}): OwnerInstanceControl | undefined {
+  const { originals, run, session, sourceAlias, sourceId } = options;
+  const { ingest, instanceDisconnect, instanceRegister } = run.parameters.routes ?? {};
+  if (!(instanceDisconnect && instanceRegister && ingest && run.multiInstance)) return undefined;
+  const context = routeContext(run, session);
+  const valuesFor = (instanceId: string) => ({ ...baseValues(run), source: sourceId, sourceAlias, instance: instanceId, instanceId });
+  const ended = new Set<string>();
+
+  const disconnectOwnerInstance = async (instanceId: string): Promise<PdppResponse> => {
+    const sent = await callRoute(instanceDisconnect, valuesFor(instanceId), context);
+    // Marked even when the product refused: a restore of a connection that is still there answers 409, which is allowed.
+    ended.add(instanceId);
+    return sent.reply;
+  };
+
+  const restore = async (): Promise<void> => {
+    for (const instanceId of [...ended]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one connection at a time, in the order it was ended.
+      const registered = await callRoute(instanceRegister, valuesFor(instanceId), context);
+      if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
+        throw routeRefusal("instanceRegister", "instance registration route", registered.reply, instanceRegister.as !== "none");
+      }
+      const byStream = new Map<string, { id: string; key: string; emittedAt: string; data: Record<string, unknown> }[]>();
+      for (const [key, data] of originals) {
+        const [instance, stream, id] = key.split("\u0000") as [string, string, string];
+        if (instance !== instanceId) continue;
+        byStream.set(stream, [...(byStream.get(stream) ?? []), { id, key: id, emittedAt: EMITTED, data }]);
+      }
+      for (const [stream, records] of byStream) {
+        // biome-ignore lint/performance/noAwaitInLoops: one stream's records, then the next.
+        const sent = await callRoute(ingest, { ...valuesFor(instanceId), stream, records }, context);
+        if (!accepted(sent.reply.status)) {
+          throw routeRefusal("ingest", `ingest route (stream ${stream}, after the connection was put back)`, sent.reply, ingest.as !== "none");
+        }
+      }
+      ended.delete(instanceId);
+    }
+  };
+
+  return { disconnectOwnerInstance, restore };
+}

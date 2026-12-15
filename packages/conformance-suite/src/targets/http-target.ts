@@ -57,6 +57,9 @@ import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
+// flip:res
+import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
+import { withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
@@ -413,6 +416,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               },
               grant: grantFor,
               ...(receipts && { reviewReceipts: receipts }),
+              ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
             }
         ),
       };
@@ -582,7 +586,10 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }),
       });
       // BEGIN owner scopes: credentials limited to one instance each, minted again before every case (they expire).
-      const scopes = ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
+      // flip:res: the credential limited to another source and the cross-source reference, from the kit's `seed.foreign`.
+      const scopes = withForeignSource(ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId }), { cast: cast.fixture.cast, queryBase, run: kit, session });
+      // flip:res: the owner ending a connection through the kit's routes, and putting it back before the next case.
+      const ownerInstance = ownerInstanceControl({ originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
       await scopes?.refresh();
       let loggedReason = scopes?.reason();
       if (loggedReason) process.stderr.write(`owner scopes not supplied: ${loggedReason}\n`);
@@ -623,16 +630,18 @@ export class HttpTargetAdapter implements TargetAdapter {
         await restoreDeclaration();
         await legacy.restore();
         await store?.restore();
+        await ownerInstance?.restore();
       };
       const restore = scopes && store ? async () => { await restoreStore?.(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : restoreStore;
       // END owner scopes
-      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined };
+      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined, disconnectOwnerInstance: ownerInstance?.disconnectOwnerInstance };
     } catch (error) {
       return {
         controls: undefined,
         declarationControls: undefined,
         restore: undefined,
         submitRecord: undefined,
+        disconnectOwnerInstance: undefined,
         ownerReadScope: undefined,
         fixture: undefined,
         // A stop or the product's own answer is kept as it is; anything else is the suite's own fault, said so.

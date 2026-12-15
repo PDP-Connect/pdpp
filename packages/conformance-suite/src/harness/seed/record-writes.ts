@@ -150,7 +150,7 @@ export function kitResourceControls(options: {
         throw stop.control("seed.remove", "A route that removes one test record");
       }
       // Adapter contract /3 section 6: the suite calls ingestDelete once per record, with that record in scope.
-      const record = { id: change.id, key: change.id };
+      const record = { id: change.id, key: change.id, emittedAt: EMITTED };
       const sent = await callRoute(ingestDelete, { ...caseValues, record, records: [record] }, context);
       if (!accepted(sent.reply.status)) {
         throw routeRefusal("ingestDelete", "record removal route", sent.reply, ingestDelete.as !== "none");

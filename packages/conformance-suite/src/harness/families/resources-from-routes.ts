@@ -78,13 +78,20 @@ export function declarationControlsFromRoutes(options: {
   const { declaration, ownerReadScope, ownerToken, primary, queryBase, run, session, sourceAlias, view } = options;
   const { declarationSubmit, declarationWithdraw, viewChange } = run.parameters.routes ?? {};
   const context = routeContext(run, session);
+  // flip:res. A product that keeps the current revision when it is sent a version it already holds ignores a second submission
+  // under one version, so each submission of this function is under a version of its own.
+  let counter = 0;
+  const fresh = (sent: SentDeclaration): SentDeclaration => ({ ...sent, source: { ...sent.source, version: `${sent.source.version ?? "1"}.${(counter += 1)}` } });
   const valuesFor = (sent: SentDeclaration) => ({
     ...baseValues(run),
     source: sent.source.id,
     sourceAlias,
     streams: sent.streams,
     declaration: sent,
+    ...(sent.source.version !== undefined && { version: sent.source.version }),
   });
+  /** A route that writes the whole declaration (`$each` over `streams`) cannot also be given `stream`: the loop's own name. */
+  const writesStreams = (route: { readonly body?: unknown }) => JSON.stringify(route.body ?? null).includes('"$each":"streams"');
   let changed = false;
 
   const ownerRead = (path: string) => request(queryBase, `${queryBase}${path}`, { token: ownerToken, query: { ...ownerReadScope } });
@@ -125,12 +132,15 @@ export function declarationControlsFromRoutes(options: {
   const withdrawStream: DeclarationControls["withdrawStream"] = declarationWithdraw
     ? async (stream, withdrawn) => {
         if (!withdrawn) {
-          await submit(declaration);
+          await submit(fresh(declaration));
           changed = false;
           return roster();
         }
         changed = true;
-        const sent = await callRoute(declarationWithdraw, { ...valuesFor(declaration), stream }, context);
+        // The declaration the product is to hold afterwards, for a route that writes the whole declaration.
+        const without = fresh({ ...declaration, streams: declaration.streams.filter((entry) => object(entry).name !== stream) });
+        const values = { ...valuesFor(without), ...(!writesStreams(declarationWithdraw) && { stream }) };
+        const sent = await callRoute(declarationWithdraw, values, context);
         if (!accepted(sent.reply.status)) {
           throw routeRefusal("declarationWithdraw", "declaration withdrawal route", sent.reply, declarationWithdraw.as !== "none");
         }
@@ -138,11 +148,29 @@ export function declarationControlsFromRoutes(options: {
       }
     : undefined;
 
+  /** The declaration with one view's fields replaced, on the stream that publishes it. */
+  const withViewFields = (base: SentDeclaration, target: { readonly id: string; readonly stream: string }, fields: readonly unknown[]): SentDeclaration =>
+    fresh({
+      ...base,
+      streams: base.streams.map((entry) => {
+        const stream = object(entry);
+        if (stream.name !== target.stream) return entry;
+        const views = (Array.isArray(stream.views) ? stream.views : []).map((raw) => (object(raw).id === target.id ? { ...object(raw), fields: [...fields] } : raw));
+        return { ...stream, views } as unknown as (typeof base.streams)[number];
+      }),
+    });
+  const viewValues = (sent: SentDeclaration, target: { readonly id: string; readonly stream: string }, fields: readonly unknown[]) => ({
+    ...valuesFor(sent),
+    view: target.id,
+    fields: [...fields],
+    ...(!writesStreams(viewChange ?? {}) && { stream: target.stream }),
+  });
+
   const changeView: DeclarationControls["changeView"] =
     viewChange && view
       ? async (fields) => {
           changed = true;
-          const sent = await callRoute(viewChange, { ...valuesFor(declaration), stream: view.stream, view: view.id, fields: [...fields] }, context);
+          const sent = await callRoute(viewChange, viewValues(withViewFields(declaration, view, fields), view, fields), context);
           if (!accepted(sent.reply.status)) {
             throw routeRefusal("viewChange", "view change route", sent.reply, viewChange.as !== "none");
           }
@@ -158,13 +186,13 @@ export function declarationControlsFromRoutes(options: {
         return;
       }
       changed = false;
-      await submit(declaration);
+      await submit(fresh(declaration));
       if (viewChange && view) {
         // The view goes back to the fields the seed declared for it.
         const first = declaration.streams.map(object).find(({ name }) => name === view.stream);
         const declared = (Array.isArray(first?.views) ? first.views : []).map(object).find(({ id }) => id === view.id);
         if (Array.isArray(declared?.fields)) {
-          await callRoute(viewChange, { ...valuesFor(declaration), stream: view.stream, view: view.id, fields: declared.fields }, context);
+          await callRoute(viewChange, viewValues(withViewFields(declaration, view, declared.fields), view, declared.fields), context);
         }
       }
     },

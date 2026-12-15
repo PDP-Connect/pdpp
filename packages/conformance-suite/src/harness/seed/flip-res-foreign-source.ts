@@ -1,0 +1,151 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The owner credential limited to another source (`identities.ownerForeign`), and the record of that other source the
+// cross-source reference case points at (package res, plan row 10). The product serves a second source of its own; the
+// kit names one stream of it and one record (`seed.foreign`) and maps the suite's name for that source to the product's
+// (`sourceAliases`). The suite then, through the kit's routes only:
+//   1. registers one connection of that source (`instanceRegister`),
+//   2. mints an owner credential limited to that source and connection (`ownerTokenMint`),
+//   3. writes the record with that credential (`ingest`) and reads it back with it,
+//   4. proves the credential does not read the seeded cast, so it is the scope its label says.
+// A step the product refuses leaves the credential out with the reason recorded; only the cases that need it stay
+// "not run". Nothing here answers for the product. Owner credentials expire, so `refresh` repeats the mint and the probes.
+
+import type { OwnerQueryFixture, ResourceCast } from "../families/resources.ts";
+import { request } from "../http.ts";
+import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
+import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import type { OwnerScopes } from "./owner-scopes.ts";
+
+/** The suite's name for the second source; `sourceAliases` maps it to the product's own. */
+export const FOREIGN_SOURCE = "https://fixture.invalid/owner-alternate-source";
+/** The connection the suite registers for it. */
+const FOREIGN_INSTANCE = "suite-alternate-source-connection";
+const EMITTED = "2026-03-01T00:00:00Z";
+
+interface ForeignRecord {
+  readonly data: Record<string, unknown>;
+  readonly id: string;
+  readonly stream: string;
+}
+
+type Current = Pick<OwnerQueryFixture, "blobScope" | "crossSourceReference" | "scope">;
+export interface OwnerScopesWithForeign extends OwnerScopes {
+  current(): Current;
+}
+
+const accepted = (status: number) => status >= 200 && status < 300;
+const object = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
+/**
+ * The scopes the seed built, with the other-source restriction and the cross-source reference added when the kit gives
+ * what they need. Unchanged (and the same object) when it does not.
+ */
+export function withForeignSource(
+  inner: OwnerScopes | undefined,
+  options: {
+    readonly cast: ResourceCast;
+    readonly queryBase: string;
+    readonly run: KitRun;
+    readonly session?: RouteContext["session"];
+  }
+): OwnerScopesWithForeign | OwnerScopes | undefined {
+  const { cast, queryBase, run, session } = options;
+  const { ingest, instanceRegister, ownerTokenMint } = run.parameters.routes ?? {};
+  const record = (run.parameters.seed as { readonly foreign?: ForeignRecord } | undefined)?.foreign;
+  const alias = run.parameters.sourceAliases?.[FOREIGN_SOURCE];
+  if (!(inner && record && alias && ingest && instanceRegister && ownerTokenMint)) return inner;
+  const context = routeContext(run, session);
+  const scope = ownerReadScopeOf(run, FOREIGN_SOURCE, alias);
+  const values = { ...baseValues(run), source: FOREIGN_SOURCE, sourceAlias: alias, instance: FOREIGN_INSTANCE, instanceId: FOREIGN_INSTANCE };
+  let foreign: { readonly restriction: NonNullable<NonNullable<Current["blobScope"]>["restrictions"]>[number]; readonly reference: NonNullable<Current["crossSourceReference"]> } | undefined;
+  let why: string | undefined;
+
+  const attempt = async (): Promise<void> => {
+    const registered = await callRoute(instanceRegister, values, context);
+    // The connection may already be there from an earlier refresh: the product says so with 409.
+    if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
+      why = "the product's instance registration route did not take the connection of the other source";
+      return;
+    }
+    const minted = await callRoute(ownerTokenMint, values, context);
+    const token = minted.returned.token;
+    if (!(accepted(minted.reply.status) && typeof token === "string" && token !== "")) {
+      why = "the product's owner token route did not mint a credential limited to the other source";
+      return;
+    }
+    // The record goes in under the credential limited to that source: the owner's own credential names the cast's source.
+    const writer: RouteContext = { ...context, credentials: { ...context.credentials, owner: token } };
+    const sent = await callRoute(
+      ingest,
+      { ...values, stream: record.stream, records: [{ id: record.id, key: record.id, emittedAt: EMITTED, data: record.data }] },
+      writer
+    );
+    if (!accepted(sent.reply.status)) {
+      why = "the product's ingest route did not take the record of the other source";
+      return;
+    }
+    const read = async (stream: string, id: string, instanceId: string) => {
+      const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
+        token,
+        query: { ...scope, instance_id: instanceId },
+      });
+      return reply.status === 200 && object(reply.json).id === id;
+    };
+    if (!(await read(record.stream, record.id, FOREIGN_INSTANCE))) {
+      why = "the credential limited to the other source cannot read the record written there";
+      return;
+    }
+    // The label says "another source": a credential that also reads the cast is not that scope.
+    if (await read(cast.streams.primary, cast.records.shared, cast.instances.first)) {
+      why = "a credential the kit minted for the other source also reads the suite's own source, so it is not the scope the case needs; the product's scope handling is not judged with it";
+      return;
+    }
+    const identity = { subject: "owner", source: FOREIGN_SOURCE, connection: FOREIGN_INSTANCE };
+    foreign = {
+      restriction: {
+        dimension: "source",
+        token,
+        identity,
+        operations: ["record", "blob"],
+        control: { stream: record.stream, id: record.id, instanceId: FOREIGN_INSTANCE },
+      },
+      reference: {
+        ownerToken: token,
+        source: FOREIGN_SOURCE,
+        stream: record.stream,
+        id: record.id,
+        instanceId: FOREIGN_INSTANCE,
+        // The suite's own record the reference is compared with: a related-stream record of the first instance.
+        localTarget: { stream: cast.streams.related, id: "f1" },
+      },
+    };
+  };
+
+  return {
+    reason: () => inner.reason() ?? why,
+    refresh: async () => {
+      await inner.refresh();
+      foreign = undefined;
+      why = undefined;
+      // Nothing is added to scopes the seed could not build: the other-source credential is one more of the same set.
+      if (inner.reason() !== undefined) return;
+      try {
+        await attempt();
+      } catch (error) {
+        foreign = undefined;
+        why = `minting or probing the other-source credential failed (${error instanceof Error ? error.constructor.name : "error"}); only the cases that need it are not run`;
+      }
+    },
+    current: (): Current => {
+      const base = inner.current();
+      if (!foreign) return base;
+      return {
+        ...base,
+        ...(base.blobScope && { blobScope: { ...base.blobScope, restrictions: [...base.blobScope.restrictions, foreign.restriction] } }),
+        crossSourceReference: foreign.reference,
+      };
+    },
+  };
+}

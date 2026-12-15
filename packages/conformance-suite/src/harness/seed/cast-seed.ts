@@ -29,6 +29,8 @@ export interface StreamDescriptor {
   readonly query?: Readonly<Record<string, unknown>>;
   readonly relationships?: readonly unknown[];
   readonly views?: readonly unknown[];
+  /** flip:res. What a client may select in the stream: its fields, and single records on the primary stream. */
+  readonly selection?: { readonly fields: boolean; readonly resources: boolean };
   readonly primaryKey: readonly string[];
   readonly properties: Readonly<Record<string, unknown>>;
   readonly required: readonly string[];
@@ -133,7 +135,8 @@ function describeStreams(
   streams: readonly ResourceStreamFixture[],
   records: readonly ClientFixtureRecord[],
   cursorFields: Readonly<Record<string, string | undefined>>,
-  declared: Readonly<Record<string, DeclaredCapabilities>>
+  declared: Readonly<Record<string, DeclaredCapabilities>>,
+  primary?: string
 ): StreamDescriptor[] {
   return streams.map((stream) => {
     const seen = new Map<string, Record<string, unknown>[]>(stream.fields.map((field) => [field, []]));
@@ -158,6 +161,7 @@ function describeStreams(
       properties,
       required: stream.requiredFields,
       primaryKey: ["id"],
+      ...(primary !== undefined && { selection: { fields: true, resources: stream.name === primary } }),
       ...(cursorField && { cursorField }),
       ...(stream.consentTime && { consentTimeField: stream.consentTime.field }),
       ...(Object.keys(query).length > 0 && { query }),
@@ -238,7 +242,7 @@ export async function seedResourceCast(options: {
     ...Object.fromEntries(planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))),
     ...Object.fromEntries((extra?.streams ?? []).map(({ cursorField, name }) => [name, cursorField] as const)),
   };
-  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, planned.declared);
+  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, planned.declared, planned.cast.streams.primary);
   // The product's own name for the source in its routes (`parameters.sourceAliases`).
   const sourceAlias = sourceAliases[sourceId] ?? sourceId;
   const caseValues = {
@@ -246,7 +250,8 @@ export async function seedResourceCast(options: {
     source: sourceId,
     sourceAlias,
     streams,
-    declaration: { source: { id: sourceId, name: "Conformance suite fixture" }, streams },
+    // flip:res: a version for each submission, so a product that keeps the current revision on a repeated version is not asked twice with one.
+    declaration: { source: { id: sourceId, name: "Conformance suite fixture", version: "1" }, streams },
   };
 
   // A refusal of a well-formed request is the product's answer (`ProductAnswer`); a credential the product does not
@@ -264,7 +269,8 @@ export async function seedResourceCast(options: {
     const text = Buffer.from(blob.bytes).toString("utf8");
     const sent = await callRoute(
       upload,
-      { ...caseValues, stream: blobbed.stream, id: blobbed.id, blob: { text, contentType: blob.contentType, path: "/blob_ref" } },
+      // flip:res: the octets for a `bodyBytes` route, and the instance the record belongs to.
+      { ...caseValues, stream: blobbed.stream, id: blobbed.id, instance: blobbed.instance_id, instanceId: blobbed.instance_id, blob: { text, bytes: blob.bytes, contentType: blob.contentType, path: "/blob_ref" } },
       context
     );
     if (!accepted(sent.reply.status)) {
@@ -293,7 +299,7 @@ export async function seedResourceCast(options: {
     const record = records.find((candidate) => candidate.stream === spec.stream && candidate.id === spec.id && candidate.instance_id === owner);
     if (!record) continue;
     const bytes = Buffer.from(spec.text, "utf8");
-    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, blob: { text: spec.text, contentType: spec.contentType, path: `/${spec.field}` } }, context);
+    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, blob: { text: spec.text, bytes, contentType: spec.contentType, path: `/${spec.field}` } }, context);
     const blobId = object(sent.reply.json).blob_id;
     if (!accepted(sent.reply.status) || typeof blobId !== "string") continue;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
