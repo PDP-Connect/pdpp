@@ -35,6 +35,8 @@ export interface ExecContext {
   readonly parameters: Parameters;
   /** The declaration as intake read and checked it. */
   readonly declaration?: Readonly<Record<string, unknown>>;
+  /** The published subjects the suite fetched before intake, by subject name (`subject-fetch.ts`); an executor never fetches one itself. */
+  readonly subjects?: ReadonlyMap<string, import("./subject-fetch.ts").FetchedSubject>;
   /** The kit's folder (the launcher's working folder); the product's files at its pin are the checkout around it. */
   readonly kitDir?: string;
   /** Names of the runner's environment the operator passed on (`--pass-env`). An executor's child gets these and nothing more. */

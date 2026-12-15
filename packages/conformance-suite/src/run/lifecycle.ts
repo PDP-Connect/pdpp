@@ -33,6 +33,7 @@ import {
 import { fill, unresolved, type Values } from "./fill.ts";
 import { resolveAnchors } from "./flip-decl-anchors.ts";
 import { type Contract, IntakeRefusal, intake } from "./intake.ts";
+import { fetchSubjects } from "./subject-fetch.ts";
 import { type ForegroundVerb, launcherEnv, runVerb, startForeground, type VerbResult } from "./launcher.ts";
 import { guardedFetch } from "./origin.ts";
 import { MIN_SECRET, Redactor, ResultFolder, writePrivate } from "./output.ts";
@@ -202,10 +203,13 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   const revision = readSuiteRevision();
   // flip:decl — the kit's release anchors, read before intake; a kit with no anchor leaves intake's C2 condition.
   const resolveAnchor = await resolveAnchors(parametersJson(options.parametersFile));
+  // The published documents the suite reads, fetched once here; intake and the executor read these bytes, never their own.
+  const subjects = await fetchSubjects(parametersJson(options.parametersFile));
   let contract: Contract;
   try {
     contract = intake({
       ...(resolveAnchor && { resolveAnchor }),
+      subjects,
       declarationFile: options.declarationFile,
       parametersFile: options.parametersFile,
       ...(options.launcherCwd ? { launcherCwd: options.launcherCwd } : {}),
@@ -853,6 +857,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       parameters,
       declaration: contract.declaration,
       kitDir: contract.launcherCwd,
+      subjects,
       verb: (name, options) => verb(name, options.env, options.timeoutMs, options.flags ?? [], undefined, options.stdoutFile),
       peerEnv,
       put: (name, text) => folder.put(join("executor", name), text),

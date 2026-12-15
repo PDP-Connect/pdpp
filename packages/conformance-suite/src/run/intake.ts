@@ -11,6 +11,7 @@ import Ajv from "ajv/dist/2020.js";
 import { PROBES_WRITTEN } from "./absence-3.ts";
 import { type Discovery, reviewContract3 } from "./intake-3.ts";
 import { RETURN_NAMES } from "./origin.ts";
+import type { FetchedSubject } from "./subject-fetch.ts";
 
 const SCHEMAS = new URL("../../schema/", import.meta.url);
 
@@ -102,6 +103,8 @@ export interface IntakeInput {
   readonly discovery?: Discovery;
   /** Resolves a pin anchor when the run may reach the network; absent, anchors are not resolved and results print C2. */
   readonly resolveAnchor?: (key: string) => string | undefined;
+  /** The published subjects the suite fetched (`subject-fetch.ts`); the ones that parse as JSON reach the version 3 review. */
+  readonly subjects?: ReadonlyMap<string, FetchedSubject>;
 }
 
 const V2 = "pdpp-conformance-controls/2";
@@ -120,6 +123,20 @@ function kitFile(cwd: string) {
       return false;
     }
   };
+}
+
+/** The fetched subjects whose bytes parse as JSON; one that does not parse is left to its reader, which names the problem. */
+function parsedSubjects(subjects: ReadonlyMap<string, FetchedSubject> | undefined): Record<string, unknown> {
+  const parsed: Record<string, unknown> = {};
+  for (const [name, subject] of subjects ?? []) {
+    if (!("bytes" in subject)) continue;
+    try {
+      parsed[name] = JSON.parse(subject.bytes.toString("utf8"));
+    } catch {
+      // Not JSON: no review reads it as a document.
+    }
+  }
+  return parsed;
 }
 
 export function intake(input: IntakeInput): Contract {
@@ -148,6 +165,7 @@ export function intake(input: IntakeInput): Contract {
       suitePin: input.suitePin ?? "",
       ...(input.discovery && { discovery: input.discovery }),
       ...(input.resolveAnchor && { resolveAnchor: input.resolveAnchor }),
+      fetched: parsedSubjects(input.subjects),
       isKitFile: kitFile(cwd),
       statementList: new Set(),
       probesWritten: PROBES_WRITTEN,

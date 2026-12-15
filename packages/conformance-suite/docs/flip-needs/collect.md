@@ -26,6 +26,7 @@ declaration), `flip-collect-compare.ts` (printed RECORD messages, provenance, co
    The executor fetches the `source-declaration` itself (https only, anonymous registry token, digest check, 10 s,
    10 MiB, each hop checked). When intake fetches, pass the bytes in `ExecContext` and delete
    `flip-collect-declaration.ts` `fetchSourceDeclaration` (keep `declaredStreams`).
+   Done on the trunk: `subject-fetch.ts` fetches before intake; `ExecContext.subjects` carries the bytes.
 6. **Rows for the other roles.** This executor decides the nine `collection-runtime` records and returns only those, so
    the run prints "decided 9 of 1631 records: a slice". If the report should carry the whole catalogue, the trunk adds
    the `not-applicable` rows for roles the declaration does not claim (what the suite executor's assessment does).

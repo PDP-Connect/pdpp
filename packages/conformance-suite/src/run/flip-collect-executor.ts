@@ -23,7 +23,7 @@ import { CORE_RECORDS } from "../requirements/records/index.ts";
 import type { Finding } from "../publisher/finding.ts";
 import type { ExecContext, ExecResult, Executor } from "./executor.ts";
 import { NOT_OFFERED } from "./launcher.ts";
-import { type FetchedDeclaration, fetchSourceDeclaration } from "./flip-collect-declaration.ts";
+import { declarationFrom, type FetchedDeclaration } from "./flip-collect-declaration.ts";
 import { coverage as measureCoverage, inspectEnvelopes, type Printed, provenance as measureProvenance, readPrinted } from "./flip-collect-compare.ts";
 import { FAULT_TEXT, FAULTS, type Fault, loadInputs, startUpstreamPeer, type Served } from "./flip-collect-peer.ts";
 import { writePrivate } from "./output.ts";
@@ -191,10 +191,9 @@ export function collectExecutor(): Executor {
         const reason = "the kit binds no `collect` verb or no collect run, so there is nothing to collect";
         return { exit: 2, rows: [], notes: [reason], failed: reason };
       }
-      const subjects = new Map(list(parameters.subjects).map(obj).map((subject) => [str(subject.name), subject]));
       const declarations = new Map<string, FetchedDeclaration | { readonly problem: string }>();
       for (const name of new Set(plans.map((plan) => plan.declaration))) {
-        declarations.set(name, await fetchSourceDeclaration(subjects.get(name) ?? {}));
+        declarations.set(name, declarationFrom(context.subjects?.get(name)));
       }
 
       const decisions = new Map<string, Decision>(ENVELOPE_RULES.map((id) => [id, { verdict: "pass", reasons: new Set<string>(), cases: new Set<string>() }]));

@@ -1772,6 +1772,9 @@ Departures recorded on the trunk:
   `internal-fault` for that family.
 - Owner's client-wide ending: `ownerClientEnd` is its own route (`{client.id}`, owner only), not a disposition of
   `grantEnd`, because products end one client's grants through a separate call.
+- Subjects fetched once (section 8.2): the suite fetches, before intake, only the published kinds a reader exists for
+  (`source-declaration` for collection, `conformance-report` for intake) and hands the same bytes to intake and the
+  executor. A subject that does not fetch or match its digest is not yet a refusal: its reader names the problem.
 - Loopback query base (local throwaway runs only): an advertised `pdpp_core_query_base` that names the resource server
   by another loopback name (`localhost`, `127.0.0.1`, `[::1]`) with the same scheme and port is taken as the same
   server, and the run notes it. Issuer, redirect and audience checks stay exact.
