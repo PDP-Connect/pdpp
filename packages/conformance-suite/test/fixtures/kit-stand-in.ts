@@ -58,6 +58,8 @@ export interface StandIn {
     duplicateRows?: boolean;
     /** The consent page names the stream and source only in a script, a comment and an attribute, never in text. */
     consentHidesNames?: boolean;
+    /** The consent page shows the source by a display name and binds the decision to the source in a data attribute. */
+    consentBindsSourceInMarkup?: boolean;
     /** The sign-in page carries a link to this address (another origin). */
     signInLinksTo?: string;
     /** A successful sign-in sends the owner to this address instead of back. */
@@ -245,7 +247,7 @@ export async function standIn(): Promise<StandIn> {
         return html(
           response,
           200,
-          `${hidden}<p>Share ${state.flags.consentHidesNames ? "something" : asked}?</p><form method="post" action="/decide?to=${encodeURIComponent(state.flags.decideError ? denied : target)}"><input type="checkbox" id="confirm"><button id="approve" type="submit">Approve</button><button id="deny" type="submit" formaction="/decide?to=${encodeURIComponent(denied)}">Deny</button></form>`
+          `${hidden}<p>Share ${state.flags.consentHidesNames ? "something" : state.flags.consentBindsSourceInMarkup ? `Notes from <b>Fixture display name</b><div data-source-id="${SOURCE}"></div>` : asked}?</p><form method="post" action="/decide?to=${encodeURIComponent(state.flags.decideError ? denied : target)}"><input type="checkbox" id="confirm"><button id="approve" type="submit">Approve</button><button id="deny" type="submit" formaction="/decide?to=${encodeURIComponent(denied)}">Deny</button></form>`
         );
       }
       if (path === "/decide") {

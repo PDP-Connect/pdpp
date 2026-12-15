@@ -483,6 +483,19 @@ describe("the owner's decision, and what the suite kept of it", () => {
     }
   });
 
+  it("takes the source a consent page binds the decision to in its own markup, shown by a display name", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    product.flags.consentBindsSourceInMarkup = true;
+    const journey = await AuthorizationJourney.open(runFor(product.origin));
+    try {
+      const outcome = await journey.grant(select, { sourceId: SOURCE });
+      assert.ok(outcome.grantId);
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
   it("reads a page the way its owner does: no markup, scripts, comments or partial words", () => {
     const page = `<head><title>notes</title></head><!-- notes --><script>notes</script><style>.notes{}</style><p title="notes">Share <b>footnotes</b> and notes_archive</p>`;
     assert.equal(namesWord(visibleText(page).toLowerCase(), "notes"), false);

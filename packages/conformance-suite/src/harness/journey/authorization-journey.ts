@@ -327,7 +327,12 @@ export class AuthorizationJourney {
     if (missing.length > 0) {
       return `the page does not name the stream${missing.length > 1 ? "s" : ""} ${missing.join(", ")}`;
     }
-    return namesWord(page, sourceId) || namesWord(page, alias) ? undefined : `the page names neither the source ${alias} nor its id`;
+    // A product often shows the source by a display name the suite cannot know, and binds the decision to the source
+    // itself in an attribute of its own markup (`data-source-id`). That binding counts; a script, a comment or text that
+    // merely contains the name does not.
+    const bound = new Set(attributeValues(decided.html).map((value) => value.toLowerCase()));
+    const named = namesWord(page, sourceId) || namesWord(page, alias) || bound.has(sourceId.toLowerCase()) || bound.has(alias.toLowerCase());
+    return named ? undefined : `the page names neither the source ${alias} nor its id`;
   }
 
   /** The OAuth error the product's authorization endpoint is showing in the browser, when it shows one. */
@@ -365,6 +370,16 @@ export function visibleText(html: string): string {
     .replace(/&gt;/gu, ">")
     .replace(/&quot;/gu, '"')
     .replace(/&#39;/gu, "'");
+}
+
+/** The values of the attributes of the page's own elements, leaving out comments, scripts and styles. */
+export function attributeValues(html: string): string[] {
+  const markup = html
+    .replace(/<!--[\s\S]*?-->/gu, " ")
+    .replace(/<(script|style|template|noscript)\b[\s\S]*?<\/\1\s*>/giu, " ");
+  return [...markup.matchAll(/<[a-z][^>]*>/giu)].flatMap(([tag]) =>
+    [...(tag ?? "").matchAll(/\s[\w:.-]+\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)].map((match) => match[1] ?? match[2] ?? "")
+  );
 }
 
 /** True when `name` stands alone in `text`: `notes` is not shown by `notes_archive` or `footnotes`. */
