@@ -163,7 +163,8 @@ export async function standIn(): Promise<StandIn> {
     redirects: [] as string[],
   };
   const handleFor = (instance: string | null) =>
-    state.flags.multi && !state.flags.foldsInstances ? (handles[instance ?? ""] ?? "cin_a") : state.flags.multi ? "cin_a" : "cin_1";
+    // A write names an instance by the suite's own name (the seed) or by the product's handle (a later write control).
+    state.flags.multi && !state.flags.foldsInstances ? (handles[instance ?? ""] ?? (Object.values(handles).includes(instance ?? "") ? (instance as string) : "cin_a")) : state.flags.multi ? "cin_a" : "cin_1";
   const rowsOf = (stream: string) => stored.filter((row) => row.id.startsWith(`${stream}\u0000`));
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
