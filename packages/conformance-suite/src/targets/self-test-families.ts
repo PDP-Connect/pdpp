@@ -12,6 +12,7 @@
 // running end to end and states the result it reached. Each case gets a fresh stand-in, as the
 // calibration tests do, so no case sees another's grants or writes.
 
+import type { FamilyCaseNeeds } from "../harness/adapter.ts";
 import { startClientFixture } from "../harness/client-adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import type { ResourceStandIn, ResourcesFamily } from "../harness/families/resources.ts";
@@ -29,7 +30,7 @@ export const SELF_TEST_LIMIT =
 
 /** The synthetic start time the authorization stand-in also uses; the token stand-in advances from it on request. */
 const SYNTHETIC_START = Date.parse("2026-12-01T00:00:00Z");
-/** A registered client that authenticates at the token endpoint, as a deployment's own client would. */
+/** A registered client that authenticates at the token endpoint, as a deployment's own client would; a case that needs one says so. */
 const CONFIDENTIAL_CLIENT = { clientId: "fixture-client", clientSecret: "synthetic + secret" };
 
 type Supplied = {
@@ -63,7 +64,7 @@ export class SelfTestFamilies {
   }
 
   /** Replace the stand-in for `kind` with a fresh one. Other families keep theirs. */
-  async begin(kind: keyof FamilyAdapters, options: { readonly realTime?: boolean } = {}): Promise<void> {
+  async begin(kind: keyof FamilyAdapters, options: FamilyCaseNeeds = {}): Promise<void> {
     if (!(kind === "authorization" || kind === "resources" || kind === "tokens")) {
       return;
     }
@@ -83,7 +84,7 @@ export class SelfTestFamilies {
       // grant lifetime or a cache lapse they read is the same on every run.
       const peer = await startClientFixture(
         undefined,
-        CONFIDENTIAL_CLIENT,
+        options.confidentialClient ? CONFIDENTIAL_CLIENT : undefined,
         undefined,
         undefined,
         options.realTime ? {} : { clock: () => SYNTHETIC_START }

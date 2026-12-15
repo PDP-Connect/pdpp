@@ -83,6 +83,12 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    * one instant never reaches the ending. The runner tells the target before the case begins.
    */
   readonly realTime?: true;
+  /**
+   * The case reads a client that authenticates at the token endpoint with a secret; every other token case reads a public
+   * client. The runner tells the target before the case begins so a target that registers clients can register the one
+   * the case needs.
+   */
+  readonly confidentialClient?: true;
   /** This case reads previously captured evidence; never open or arrange a target for it. */
   readonly receiptOnly?: true;
   /** This case may read a selection fixture only from its matched disposable target. */

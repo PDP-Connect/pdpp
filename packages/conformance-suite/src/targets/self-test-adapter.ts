@@ -27,6 +27,7 @@ import type {
   SelectionRequest,
   SourceDeclarationStream,
   SourceDeclarationSubmission,
+  FamilyCaseNeeds,
   StagedApproval,
   TargetAdapter,
   TargetCapabilities,
@@ -607,7 +608,7 @@ export class SelfTestAdapter implements TargetAdapter {
     return this.familySupply?.families ?? {};
   }
 
-  async beginFamilyCase(family: keyof FamilyAdapters, options?: { readonly realTime?: boolean }): Promise<void> {
+  async beginFamilyCase(family: keyof FamilyAdapters, options?: FamilyCaseNeeds): Promise<void> {
     await this.familySupply?.begin(family, options);
   }
 

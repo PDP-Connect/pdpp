@@ -2964,6 +2964,12 @@ const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-to
 });
 const endedByExpiry: FamilyCase<"tokens"> = { ...endedByExpiryBase, realTime: true };
 
+/**
+ * Cases that authenticate as a client with a secret, named by their first record. Every other case reads a public client,
+ * the one a target that registers a single client registers by default.
+ */
+const CONFIDENTIAL_CLIENT_RECORDS = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0", "7-1746-3"]);
+
 const bindingsKept = defineCase(
   "AS-44i",
   "token-family-ended-grant-bindings-kept-while-erasure-is-owed",
@@ -5339,6 +5345,13 @@ const changedRetry = defineCase(
   async (family) => {
     // Core 2781-2783: a disposition is recorded only under current client authentication (for a public client, its
     // current refresh token), and a retry with that now-revoked credential MUST NOT authorize a new disposition.
+    // A confidential client authenticates with its own secret, which a revoked refresh token does not revoke: Core 2670
+    // has such a client record `delete` even when the target token is superseded, so a retry that carries it is a new,
+    // authenticated request and no violation. Only a public client's credential is the token the retry presents.
+    established(
+      family.client.authentication === "public",
+      reason.fixture("public-client-retry-credential", "Public client whose revoked refresh token is the retry's credential")
+    );
     const as = await oauth(family);
     const first = await issue(family, as);
     const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
@@ -5484,9 +5497,12 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   historyCompaction,
 ].map((testCase) => {
   const assessed = judged(testCase);
-  return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
-    ? { ...assessed, verdict: "per-record" as const }
+  const flagged = CONFIDENTIAL_CLIENT_RECORDS.has(assessed.requirements[0].id)
+    ? { ...assessed, confidentialClient: true as const }
     : assessed;
+  return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
+    ? { ...flagged, verdict: "per-record" as const }
+    : flagged;
 });
 
 /** Duties the token stand-in cannot express, each Not run with the control it lacks. */
