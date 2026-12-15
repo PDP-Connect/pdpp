@@ -123,12 +123,14 @@ export async function observeSessionComparison(
       const landed = change ? await hide() : true;
       const after = await draw(query, kind);
       if (!(before && after)) {
+        ctx.note?.(`session comparison (${access.actor}): a read did not return a ${kind} on every draw (statuses ${[...(before?.replies ?? []), ...(after?.replies ?? [])].map((reply) => reply.status).join(",") || "none"})`);
         return undefined;
       }
       const ids = (replies: readonly PdppResponse[]) => JSON.stringify(replies.map((reply) => dataOf(reply).map(({ id, data }) => [id, data])));
       const rows = dataOf(before.replies[0] as PdppResponse).length;
       const sameVisibleProjection = ids(before.replies) === ids(after.replies);
       if (empty ? rows !== 0 : rows === 0) {
+        ctx.note?.(`session comparison (${access.actor}): the ${empty ? "empty" : "populated"} projection showed ${rows} rows`);
         return undefined;
       }
       const observed: Leg = {
@@ -156,6 +158,9 @@ export async function observeSessionComparison(
     const initial = await read({ changes_since: "beginning", limit: "100" });
     const checkpoint = object(initial.json).has_more === false ? tokenOf(initial, "next_changes_since") : undefined;
     const empty = checkpoint ? await pair({ changes_since: checkpoint, limit: "100" }, "next_changes_since", true) : undefined;
+    if (!(populated && checkpoint)) {
+      ctx.note?.(`session comparison (${access.actor}): ${populated ? "no complete checkpoint" : "no populated pair"}`);
+    }
     if (populated && empty) {
       receipts[access.actor] = {
         provenance: "independent-authorized-capture",
