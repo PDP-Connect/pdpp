@@ -52,6 +52,15 @@ describe("the suite's ranged blob read", () => {
     assert.equal(outcome.outcome, "not-run");
   });
 
+  it("reads the address and credential the product gave for the blob when it is told them, instead of the owner's path", async () => {
+    const { receipt, outcome } = await observe("clean", (base) => ({
+      ownerToken: undefined as unknown as string,
+      blobRead: { url: `${base.queryBase}/blobs/${base.fixture.blobs[0]?.id}`, token: "owner-full" },
+    }));
+    assert.equal(outcome.outcome, "pass");
+    assert.equal(receipt?.full.status, 200);
+  });
+
   it("builds nothing without the owner's credential or without a seeded blob, and the old reason stays", async () => {
     const changes: Array<(base: ObserverContext) => Partial<ObserverContext>> = [
       () => ({ ownerToken: undefined as unknown as string }),
