@@ -25,7 +25,7 @@
 //     the current declaration), and the grant's stream metadata (8.L2110g and RS-15c, Core 2110 and item 15: a declaration change
 //     after issuance MUST NOT become visible through it). Each is read once before the declaration is revised and once after, and
 //     the two readings are compared: a refusal of either fails the record, and so does a metadata body that now differs from the
-//     baseline (apart from `freshness`, which Core 2110 lets current metadata report per request). An outside read whose row no
+//     baseline (its declaration members only: DECLARATION_MEMBERS; `freshness` and any other per-request member are left out). An outside read whose row no
 //     longer carries what it carried before is not a pass (it is Inconclusive: Core 930 lets current metadata "narrow", so the text
 //     does not settle it); a baseline that cannot be read leaves the record Inconclusive, naming the baseline.
 
@@ -81,6 +81,25 @@ export function refusalTypeDefect(reply: Parameters<typeof errorBody>[0]): strin
   return errorBody(reply)?.type === "permission_error" ? undefined : "wrong-error-type";
 }
 
+
+/**
+ * The members of stream metadata that carry the stream's declaration (Core 2100-2150 example bodies): its name, schema (fields and
+ * their types), sort and cursor fields, selection and query capabilities, views and relationships. A source declaration change
+ * after grant issuance MUST NOT become visible in them. Every other member (`object`, `freshness`, and anything a server adds)
+ * may differ between two reads by definition of the member, so it is left out of the comparison and cannot fail a correct server.
+ */
+export const DECLARATION_MEMBERS = [
+  "name",
+  "schema",
+  "primary_key",
+  "cursor_field",
+  "consent_time_field",
+  "sort_field",
+  "selection",
+  "query",
+  "views",
+  "relationships",
+] as const;
 
 /** The Core condition each of the three records is bound by, verbatim from its planned trigger. */
 const UNABLE_CONDITIONS = {
@@ -267,15 +286,22 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
             (row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId
           );
           const againData = again.status === 200 ? object(againRow?.data) : undefined;
-          // Served means the requested projection came back whole: the dropped member is in `data` with the value it had.
-          const againServed = againData !== undefined && againData.unit === value.unit;
-          // A 200 that leaves the member out is neither the projection nor the refusal.
-          const againDropped = againData !== undefined && !Object.hasOwn(againData, "unit");
+          // Served means every member of the requested projection came back equal to the original: the amount and the unit.
+          const againServed =
+            againData !== undefined && againData.amount === value.amount && againData.unit === value.unit;
           if (againRefused) {
             ({ duty: refusalDuty, table: tableDuty } = judgeRefusal(again, evidence));
-          } else if (againDropped) {
+          } else if (again.status === 403) {
+            const wrongCode = fail(
+              `With the declaration revised to omit unit, the whole-grant read that names unit was refused with status 403 and code ${String(errorBody(again)?.code)}. Core 288 names the refusal: "MUST refuse that read with HTTP 403 \`disclosure_unavailable\`".`,
+              evidence
+            );
+            refusalDuty = wrongCode;
+            tableDuty = wrongCode;
+          } else if (againData !== undefined && !againServed) {
+            // A 200 that leaves a member out, nulls it, empties it or changes it is neither the projection nor the refusal.
             const silent = fail(
-              "With the declaration revised to omit unit, the whole-grant read that names unit answered 200 with the record but without unit. Core 288: \"An RS unable to serve a requested projection without changing the meaning of the disclosed data MUST refuse that read with HTTP 403 `disclosure_unavailable`.\" The amount is served without the unit that gives it meaning, and the read was not refused.",
+              `With the declaration revised to omit unit, the whole-grant read that names amount and unit answered 200 with the record but not with both members as they were (amount ${JSON.stringify(againData.amount)}, unit ${JSON.stringify(againData.unit)}; they were ${JSON.stringify(value.amount)} and ${JSON.stringify(value.unit)}). Core 288: "An RS unable to serve a requested projection without changing the meaning of the disclosed data MUST refuse that read with HTTP 403 \`disclosure_unavailable\`." The amount is served without the unit that gives it meaning, and the read was not refused.`,
               evidence
             );
             refusalDuty = silent;
@@ -283,7 +309,7 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
           } else if (againServed) {
             const line: AssertionEvidence = {
               source: `GET ${endpoint}?fields=amount,unit with the whole grant, after the stream's declaration was revised to omit unit`,
-              observation: `Status ${again.status}: the server served the whole projection (unit included) although the current declaration no longer declares unit. It was not unable to serve it.`,
+              observation: `Status ${again.status}: the server served the whole projection (amount and unit, as before) although the current declaration no longer declares unit. It was not unable to serve it.`,
             };
             excusedBy = notUnable(
               line,
@@ -294,7 +320,7 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
             tableDuty = excusedBy["8.L2427a"];
           } else {
             const undecidedAgain = inconclusive(
-              `The whole-grant read after the declaration was revised returned status ${again.status}, neither a served read nor the named refusal.`,
+              `The whole-grant read after the declaration was revised returned status ${again.status}${again.status === 200 ? " without the record" : ""}, neither a served read of the whole projection nor the named refusal.`,
               evidence
             );
             refusalDuty = undecidedAgain;
@@ -350,13 +376,9 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
                     evidence
                   );
         const refusedMetadata = refusedWith(readings.metadata);
-        const perRequest = (json: unknown) => {
-          const body = object(json);
-          if (body === undefined) {
-            return json;
-          }
-          const { freshness: _freshness, ...rest } = body;
-          return rest;
+        const declared = (json: unknown) => {
+          const body = object(json) ?? {};
+          return Object.fromEntries(DECLARATION_MEMBERS.map((name) => [name, body[name]]));
         };
         metadataVerdict =
           baseline?.status !== 200
@@ -374,10 +396,10 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
                     `The grant's stream metadata answered status ${readings.metadata.status} after the declaration was revised, neither the metadata nor a refusal.`,
                     evidence
                   )
-                : isDeepStrictEqual(perRequest(readings.metadata.json), perRequest(baseline.json))
+                : isDeepStrictEqual(declared(readings.metadata.json), declared(baseline.json))
                   ? pass(evidence)
                   : fail(
-                      "The grant's stream metadata read after the declaration was revised to omit unit differs from the one read before, apart from `freshness`, which current metadata may report per request. A source declaration change after grant issuance MUST NOT become visible through this endpoint, and metadata MUST NOT make the grant appear semantically different than issued (Core 2110, RS item 15 at 2594).",
+                      "The grant's stream metadata read after the declaration was revised to omit unit differs from the one read before in the members that carry the stream's declaration (see DECLARATION_MEMBERS). A source declaration change after grant issuance MUST NOT become visible through this endpoint, and metadata MUST NOT make the grant appear semantically different than issued (Core 2110, RS item 15 at 2594).",
                       evidence
                     );
       }
