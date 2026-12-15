@@ -766,7 +766,25 @@ function scopeBlockers(report: AssessmentReport, plan: AssessmentPlan, byCase: R
     }
     seenIds.add(record.id);
   }
+  // An alongside row (AssertionPlanItem.failsOnly) decides nothing unless it fails, so a report that omits one could hide the
+  // failure. A full plan therefore requires it. A run restricted to selected tests (suite.ts restrictToGroup) has no such item
+  // in its plan, so nothing is required of it there.
+  const omittedAlongside = plan.entries.flatMap((entry) =>
+    entry.kind === "cases"
+      ? entry.cases.filter(({ failsOnly, caseId }) => failsOnly && !byCase.has(`${entry.record.id}/${caseId}`))
+          .map(({ caseId }) => `${entry.record.id}/${caseId}`)
+      : []
+  );
   return [
+    ...(omittedAlongside.length
+      ? [
+          blocker(
+            "6a",
+            `The report omits ${omittedAlongside.length} planned alongside rows, which can only fail a record: ${omittedAlongside.join(", ")}.`,
+            [...new Set(omittedAlongside.map((id) => id.slice(0, id.indexOf("/"))))]
+          ),
+        ]
+      : []),
     ...(invalidAssertionCount
       ? [
           blocker(
