@@ -40,6 +40,40 @@ test("the token stand-in holds its clock, except for a case that waits for a gra
   assert.equal(tokenClockOptions(true).clock, undefined);
 });
 
+// The wiring, not the helper: a token the stand-in issues for a case is stamped on the clock `begin` gave it.
+test("the token stand-in `begin` builds issues tokens at the held instant, or on the running clock for a real-time case", async () => {
+  const issuedAt = async (options?: { readonly realTime?: boolean }) => {
+    const finite = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("AS-35/"));
+    assert.ok(finite);
+    const families = new SelfTestFamilies();
+    try {
+      await families.begin("tokens", options);
+      const tokens = families.families.tokens;
+      assert.ok(tokens?.observeTokenIssuedAt);
+      const seen: (number | undefined)[] = [];
+      const observe = tokens.observeTokenIssuedAt;
+      await finite.run({
+        ...tokens,
+        observeTokenIssuedAt: async (token: string) => {
+          const at = await observe(token);
+          seen.push(at);
+          return at;
+        },
+      });
+      return seen;
+    } finally {
+      await families.close();
+    }
+  };
+  const held = tokenClockOptions().clock?.();
+  const ordinary = await issuedAt();
+  assert.ok(ordinary.length > 0);
+  assert.deepEqual([...new Set(ordinary)], [held]);
+  const running = await issuedAt({ realTime: true });
+  assert.ok(running.length > 0);
+  assert.ok(running.every((at) => at !== undefined && Math.abs(at - Date.now()) < 60_000));
+});
+
 test("the case that waits for a grant to expire asks for the running clock", () => {
   const waiting = TOKEN_LIFECYCLE_CASES.filter((testCase) => testCase.realTime).map(({ caseId }) => caseId);
   assert.deepEqual(waiting, ["AS-44c/token-family-expiry-yields-no-token"]);
