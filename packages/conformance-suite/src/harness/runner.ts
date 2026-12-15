@@ -78,6 +78,11 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    */
   readonly timeLimitMs?: number;
   readonly family: Kind;
+  /**
+   * The case waits for a grant to end in real time, so the target's own clock must run: a stand-in whose clock is held at
+   * one instant never reaches the ending. The runner tells the target before the case begins.
+   */
+  readonly realTime?: true;
   /** This case reads previously captured evidence; never open or arrange a target for it. */
   readonly receiptOnly?: true;
   /** This case may read a selection fixture only from its matched disposable target. */

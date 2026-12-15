@@ -63,7 +63,7 @@ export class SelfTestFamilies {
   }
 
   /** Replace the stand-in for `kind` with a fresh one. Other families keep theirs. */
-  async begin(kind: keyof FamilyAdapters): Promise<void> {
+  async begin(kind: keyof FamilyAdapters, options: { readonly realTime?: boolean } = {}): Promise<void> {
     if (!(kind === "authorization" || kind === "resources" || kind === "tokens")) {
       return;
     }
@@ -79,9 +79,15 @@ export class SelfTestFamilies {
       this.closers.resources = () => standIn.close();
       this.current.resources = withLimit<ResourcesFamily>(standIn);
     } else {
-      const peer = await startClientFixture(undefined, CONFIDENTIAL_CLIENT, undefined, undefined, {
-        clock: () => SYNTHETIC_START,
-      });
+      // A case that waits for a grant to end by the clock gets the real one; the others keep a held instant so a
+      // grant lifetime or a cache lapse they read is the same on every run.
+      const peer = await startClientFixture(
+        undefined,
+        CONFIDENTIAL_CLIENT,
+        undefined,
+        undefined,
+        options.realTime ? {} : { clock: () => SYNTHETIC_START }
+      );
       this.closers.tokens = () => peer.close();
       this.current.tokens = withLimit<TokenLifecycleFamily>(peer.tokenLifecycle);
     }

@@ -1339,9 +1339,10 @@ export interface TargetAdapter {
   /**
    * Called before each family case, with the family it reads. A target whose families hold
    * per-case state (a fresh store, a fresh grant history) resets it here, so no case sees another's
-   * writes. Absent means the families are shared across cases as they are.
+   * writes. Absent means the families are shared across cases as they are. `realTime` is set for a case that waits for a
+   * grant to end by the clock, so a target that holds its clock still must let it run for that case.
    */
-  beginFamilyCase?: (family: keyof FamilyAdapters) => Promise<void>;
+  beginFamilyCase?: (family: keyof FamilyAdapters, options?: { readonly realTime?: boolean }) => Promise<void>;
 
   /**
    * A known, already-seeded blob plus the grant needed to reach it, for RS-1's

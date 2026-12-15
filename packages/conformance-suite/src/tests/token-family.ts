@@ -2909,7 +2909,7 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
   );
 });
 
-const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
+const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
   needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   // A target that registers a client with a short real grant lifetime has the owner approve an ordinary request on it
   // and the case waits for the ending the product answers; no expiry is requested, so no owner control for one is needed.
@@ -2962,6 +2962,7 @@ const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token"
     ].join(", ")}.`
   );
 });
+const endedByExpiry: FamilyCase<"tokens"> = { ...endedByExpiryBase, realTime: true };
 
 const bindingsKept = defineCase(
   "AS-44i",

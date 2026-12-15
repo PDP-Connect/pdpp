@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assessFamilies } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
-import { SELF_TEST_LIMIT } from "../src/targets/self-test-families.ts";
+import { SELF_TEST_LIMIT, SelfTestFamilies } from "../src/targets/self-test-families.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 test("the self-test states its limit on the whole subject", () => {
   assert.deepEqual(new SelfTestAdapter().limits, [SELF_TEST_LIMIT]);
@@ -20,4 +21,31 @@ test("the assessment subject carries a target's own limits with no family suppli
     ["resource-server"]
   );
   assert.deepEqual(report.subject.limits, ["Subject limit."]);
+});
+
+// The token stand-in's clock is held at one instant, which a grant that has to end by the clock never reaches. The
+// fixture refuses to move its clock back, so asking it for the held instant tells the two clocks apart.
+const HELD_INSTANT = Date.parse("2026-12-01T00:00:00Z");
+
+async function tokenClockIsHeld(options?: { readonly realTime?: boolean }): Promise<boolean> {
+  const families = new SelfTestFamilies();
+  try {
+    await families.begin("tokens", options);
+    await families.families.tokens?.controls?.advanceTo?.(HELD_INSTANT);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await families.close();
+  }
+}
+
+test("the token stand-in holds its clock, except for a case that waits for a grant to end by the clock", async () => {
+  assert.equal(await tokenClockIsHeld(), true);
+  assert.equal(await tokenClockIsHeld({ realTime: true }), false);
+});
+
+test("the case that waits for a grant to expire asks for the running clock", () => {
+  const waiting = TOKEN_LIFECYCLE_CASES.filter((testCase) => testCase.realTime).map(({ caseId }) => caseId);
+  assert.deepEqual(waiting, ["AS-44c/token-family-expiry-yields-no-token"]);
 });

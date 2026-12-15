@@ -607,8 +607,8 @@ export class SelfTestAdapter implements TargetAdapter {
     return this.familySupply?.families ?? {};
   }
 
-  async beginFamilyCase(family: keyof FamilyAdapters): Promise<void> {
-    await this.familySupply?.begin(family);
+  async beginFamilyCase(family: keyof FamilyAdapters, options?: { readonly realTime?: boolean }): Promise<void> {
+    await this.familySupply?.begin(family, options);
   }
 
   async declaredViews(): Promise<
