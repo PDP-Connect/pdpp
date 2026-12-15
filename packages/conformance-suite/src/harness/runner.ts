@@ -585,6 +585,8 @@ export interface CaseContext {
  */
 export type CaseVerdict = {
   readonly observation?: CaseObservation;
+  /** What a case threw that was not a stop: kept in the private results only (see `thrownCause`). */
+  readonly thrown?: ThrownCause;
   /** Per-record verdicts. `runCase` redacts their reasons for the report. */
   readonly byRecord?: Readonly<Record<string, TypedCaseVerdict | CaseVerdictForRecord>>;
 } & (
@@ -910,7 +912,7 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
         ? { clauseId: conformanceCase.clauseId }
         : { requirementId: conformanceCase.requirementId }),
       assertion: conformanceCase.assertion,
-      ...resultOf(verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId)),
+      ...thrownResult(verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId)),
       durationMs: Date.now() - startedAt,
     };
   };
@@ -989,15 +991,30 @@ async function runCaseOn(
   const observed = { ...base, ...(verdict.observation && { observation: verdict.observation }) };
   return {
     ...observed,
-    ...resultOf(verdict),
+    ...thrownResult(verdict),
     ...(verdict.byRecord && { byRecord: resultByRecord(verdict.byRecord) }),
     durationMs,
   };
 }
 
+/** A verdict as result fields, with the private cause of a thrown error beside it. */
+function thrownResult(verdict: CaseVerdict) {
+  return { ...resultOf(verdict), ...(verdict.thrown && { thrown: verdict.thrown }) };
+}
+
 function resultByRecord(byRecord: NonNullable<CaseVerdict["byRecord"]>): NonNullable<CaseResult["byRecord"]> {
   return Object.fromEntries(Object.entries(byRecord).map(([id, verdict]) => [id, redactedVerdict(verdict)]));
 }
+
+/** An error a case threw that is not a stop, as kept in the private results. */
+export interface ThrownCause {
+  readonly message: string;
+  readonly name: string;
+  readonly stack: string;
+}
+
+const THROWN_TEXT_LIMIT = 2000;
+const THROWN_STACK_LINES = 6;
 
 /**
  * What a case's thrown error means. A stop carries its own typed outcome. Any other error is a harness error: it says
@@ -1024,7 +1041,24 @@ function verdictOfThrown(error: unknown, recordId?: string): CaseVerdict {
   if (error instanceof CaseStop || error instanceof ProductAnswer) {
     return verdictOfStop(error);
   }
-  return suiteError("Harness error: the suite could not decode or complete this probe.");
+  return { ...suiteError("Harness error: the suite could not decode or complete this probe."), thrown: thrownCause(error) };
+}
+
+/**
+ * What an error that is not a stop carried: its class, message and first stack lines, with credentials removed. The public
+ * reason text above stays fixed; this goes to the private results only (the shareable projection lists its fields, and
+ * this is not one of them).
+ */
+function thrownCause(error: unknown): ThrownCause {
+  const text = (value: unknown): string => redactCredentials(String(value)).slice(0, THROWN_TEXT_LIMIT);
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: text(error.message),
+      stack: (error.stack ?? "").split("\n").slice(0, THROWN_STACK_LINES).map(text).join("\n"),
+    };
+  }
+  return { name: typeof error, message: text(error), stack: "" };
 }
 
 /** A stopped outcome as the verdict a legacy case returns, with the HTTP exchanges it kept. */

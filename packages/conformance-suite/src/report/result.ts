@@ -1469,6 +1469,8 @@ export type CaseResult = CaseScope & {
   /** The violated precondition duty of a Not run that is blocked by another record's Fail. */
   readonly violation?: BlockingViolation;
   readonly evidence?: readonly Evidence[];
+  /** The class, message and first stack lines of an error the case threw that was not a stop. Private results only. */
+  readonly thrown?: { readonly message: string; readonly name: string; readonly stack: string };
   /** The shareable projection retains HTTP statuses without retaining any HTTP text. */
   readonly httpStatuses?: readonly number[];
   readonly durationMs?: number;
