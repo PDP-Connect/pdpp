@@ -687,6 +687,18 @@ export function createLifecycleDeployment(
         }
         const report = fields.get("report");
         const disposition = fields.get("pdpp_disposition");
+        // Core 1709: a malformed request is refused 400 invalid_request before any credential is looked at.
+        const hint = fields.get("token_type_hint");
+        if (
+          !id ||
+          (hint !== null && hint !== "access_token" && hint !== "refresh_token") ||
+          (report !== null && !["received", "completed", "retained"].includes(report)) ||
+          (disposition !== null && disposition !== "delete") ||
+          (report !== null && disposition !== null)
+        ) {
+          answer(400, { error: "invalid_request" });
+          return;
+        }
         const operation = report || disposition ? "write" : "query";
         if (held?.operation === operation && history.get(id)?.accessToken === token) {
           const waiting = held;

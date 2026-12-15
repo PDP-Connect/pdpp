@@ -1444,6 +1444,16 @@ it("passes D2d when each malformed lifecycle request is refused with 400 invalid
   assert.equal(verdict.evidence?.length, 7);
 });
 
+it("passes D2d on the bundled self-test deployment, which refuses each malformed request before any token is read", async (t) => {
+  const client = await createPdppClientUnderTest([]);
+  t.after(() => client.fixture.close());
+  const verdict = await runCase(D2D_CASE(), {
+    ...makeContext(new SelfTestAdapter(undefined, undefined, { families: true }), []),
+    client,
+  });
+  assert.equal(legacyOutcomeName(verdict.outcome), "pass", legacyDetail(verdict));
+});
+
 it("fails D2d at the first malformed request the AS accepts, citing that exchange", async () => {
   const verdict = await withAnswerer(
     () => ({ status: 200, body: { grants: [] } }),
