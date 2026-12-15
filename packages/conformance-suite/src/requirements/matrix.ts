@@ -7178,7 +7178,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "sample",
         reason:
-          "An election accepted before a declared restore, applied at natural expiry, and one applied at the owner's ordinary ending with deletion are judged; other endings are more instances.",
+          "An election accepted before a declared restore, applied at natural expiry, and one applied at the owner's ordinary ending with deletion (grant revoked, its read refused, erasure effective at the ending) are judged; other endings are more instances.",
       },
     },
     caseIds: [
@@ -7186,7 +7186,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "AS-42/owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",
     ],
     gapNote:
-      "One case covers an election accepted before a declared restore and applies it at natural expiry. Another elects on a long-lived grant and applies it at the owner's ordinary ending with deletion, with the identifier and acceptance record unchanged. Other grant endings and recovery paths remain unverified.",
+      "One case covers an election accepted before a declared restore and applies it at natural expiry. Another elects on a long-lived grant and applies it at the owner's ordinary ending with deletion: the grant is revoked, its token no longer reads, and erasure is effective at the ending. A changed instruction identifier or acceptance time is Inconclusive, because Core 1576 names the retention only for an immediate erasure request. Other grant endings and recovery paths remain unverified.",
   },
   {
     clauseId: "7.15-14",

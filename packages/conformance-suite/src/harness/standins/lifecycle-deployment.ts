@@ -90,6 +90,8 @@ export type LifecycleDefect =
   | "lose-advance-election-on-restore"
   | "reaccept-advance-election"
   | "owner-ending-drops-advance-election"
+  | "owner-ending-keeps-reads"
+  | "owner-ending-keeps-introspection"
   | "decide-from-arrival-state"
   | "stale-replica-promotes-election"
   | "forget-acknowledged-instruction-on-reopen"
@@ -281,6 +283,9 @@ export function createLifecycleDeployment(
       let snapshotRedemptions: Set<string>;
       let authoritativeHistory: Map<string, Grant> | undefined;
       const pending = new Set<string>();
+      // The faults "owner-ending-keeps-reads" and "owner-ending-keeps-introspection": the owner's ending is recorded, with its
+      // election and erasure instruction, but the ended grant's token still reads, or still introspects as active.
+      const endedByOwner = new Set<string>();
       const recovered = new Map<string, readonly string[]>();
       const disabled = new Set<string>();
       const refreshOwners = new Map<string, string>();
@@ -387,6 +392,9 @@ export function createLifecycleDeployment(
         const grant = grantWithToken(token);
         if (grant && persistedReader && !persistedReader.load(grant.grantId, "introspection")) {
           return { active: false };
+        }
+        if (defect === "owner-ending-keeps-introspection" && grant && endedByOwner.has(grant.grantId)) {
+          return { active: true, grant_id: grant.grantId, exp: Math.floor(grant.tokenExpiresAt / 1000) };
         }
         if (defect === "introspect-from-unordered-history" && grant && readState(grant) === "active") {
           return { active: true };
@@ -495,6 +503,7 @@ export function createLifecycleDeployment(
         if (
           (defect === "single-use-readable-after-window" && grant?.accessMode === "single_use") ||
           (defect === "recovery-token-reads" && recovered.has(token)) ||
+          (defect === "owner-ending-keeps-reads" && grant !== undefined && endedByOwner.has(grant.grantId)) ||
           active(token)
         ) {
           return { status: 200, decision: "served" };
@@ -1050,6 +1059,7 @@ export function createLifecycleDeployment(
             const grant = history.get(id);
             if (grant) {
               grant.ended ??= now;
+              endedByOwner.add(id);
               if (
                 (disposition[id] === "delete" && defect !== "one-disposition-overrides-other") ||
                 defect === "withdrawal-erases"
