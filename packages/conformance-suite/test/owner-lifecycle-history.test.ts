@@ -294,14 +294,18 @@ test("a partial ending-interface inventory cannot pass the every-interface claus
   assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
 });
 
-test("a deployment that serves no ending-interface inventory is judged on the interfaces it exercised", async () => {
+test("a deployment that serves no ending-interface inventory cannot pass the every-interface clause", async () => {
   const outcomes = await runWithOwnerFixture("AS-41a", (fixture) => {
     const history = fixture.ownerHistory;
     assert.ok(history);
     const { endingInventory: _served, ...captures } = history.captures ?? { endpoints: {} };
     return { ...fixture, ownerHistory: { ...history, captures } };
   });
-  assert.equal(outcomes["AS-41a"]?.outcome, "pass");
+  assert.equal(outcomes["AS-41a"]?.outcome, "not-verified");
+  assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
+  assert.equal(outcomes["7.15-9b"]?.outcome, "not-verified");
+  // The programmatic interface was exercised and judged on its own; only the "every interface" clauses wait.
+  assert.equal(outcomes["P1-2"]?.outcome, "pass");
 });
 
 test("a deployment that cannot wait out a single-use window still gets its affected-set verdict", async () => {
@@ -361,6 +365,11 @@ test("without a stored-instruction readback, a retained report shown as complete
   assert.equal(outcomes["C9-4"]?.outcome, "fail");
   assert.equal(outcomes["AS-42e"]?.outcome, "fail");
   assert.equal(outcomes["C9-6"]?.outcome, "pass");
+});
+
+test("without a stored-instruction readback, a correction that overwrites the earlier retained report fails 7-1748-3", async () => {
+  const outcomes = await runWithOwnerFixture("C9-4", withoutLedger, "overwrite-retained");
+  assert.equal(outcomes["7-1748-3"]?.outcome, "fail");
 });
 
 test("without a stored-instruction readback, a deletion date shown after redelivery fails C4-4", async () => {
