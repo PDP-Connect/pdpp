@@ -54,6 +54,12 @@ export interface StandIn {
     consentOn?: string;
     /** The consent page names nothing the owner is being asked about. */
     consentOmits?: boolean;
+    /** The list answers every stored record whatever instance the query names. */
+    listIgnoresInstance?: boolean;
+    /** The consent page names the requesting client (a name, and a logo image from the product's own origin). */
+    consentClient?: string;
+    /** The client's name is written into the consent page as markup, not as text. */
+    consentClientRaw?: boolean;
     /** The list answers every record twice. */
     duplicateRows?: boolean;
     /** The consent page names the stream and source only in a script, a comment and an attribute, never in text. */
@@ -276,7 +282,10 @@ export async function standIn(): Promise<StandIn> {
         state.listQueries.push(url.searchParams);
         if (state.flags.listStatus) return json(response, state.flags.listStatus, { error: "broken" });
         const stream = decodeURIComponent(path.split("/")[3] ?? "");
-        const data = rowsOf(stream).map((row) => ({ id: row.id.split("\u0000")[1], data: row.data, instance_id: row.handle }));
+        const named = url.searchParams.get("instance_id");
+        const data = rowsOf(stream)
+          .filter((row) => named === null || state.flags.listIgnoresInstance || row.handle === named)
+          .map((row) => ({ id: row.id.split("\u0000")[1], data: row.data, instance_id: row.handle }));
         return json(response, 200, { object: "list", data: state.flags.duplicateRows ? [...data, ...data] : data, has_more: false });
       }
       if (path === "/signin") {
@@ -311,15 +320,21 @@ export async function standIn(): Promise<StandIn> {
         const hidden = state.flags.consentHidesNames
           ? `<!-- notes from fixture-source --><script>var shown = "notes fixture-source";</script><span title="notes fixture-source"></span>`
           : "";
+        const clientBlock = state.flags.consentClient
+          ? `<div id="client">${state.flags.consentClientRaw ? state.flags.consentClient : state.flags.consentClient.replace(/</gu, "&lt;")}</div><img id="logo" alt="" src="/logo.png" width="32" height="32">`
+          : "";
         return html(
           response,
           200,
-          `${hidden}<p>Share ${state.flags.consentHidesNames ? "something" : state.flags.consentBindsSourceInMarkup ? `Notes from <b>Fixture display name</b><div data-source-id="${SOURCE}"></div>` : asked}?</p><form method="post" action="/decide?to=${encodeURIComponent(state.flags.decideError ? denied : target)}"><input type="checkbox" id="confirm"><button id="approve" type="submit">Approve</button><button id="deny" type="submit" formaction="/decide?to=${encodeURIComponent(denied)}">Deny</button></form>`
+          `${clientBlock}${hidden}<p>Share ${state.flags.consentHidesNames ? "something" : state.flags.consentBindsSourceInMarkup ? `Notes from <b>Fixture display name</b><div data-source-id="${SOURCE}"></div>` : asked}?</p><form method="post" action="/decide?to=${encodeURIComponent(state.flags.decideError ? denied : target)}"><input type="checkbox" id="confirm"><button id="approve" type="submit">Approve</button><button id="deny" type="submit" formaction="/decide?to=${encodeURIComponent(denied)}">Deny</button></form>`
         );
       }
       if (path === "/decide") {
         state.redirects.push(url.searchParams.get("to") ?? "");
         return response.writeHead(302, { location: url.searchParams.get("to") ?? "/" }).end();
+      }
+      if (path === "/logo.png") {
+        return response.writeHead(200, { "content-type": "image/png" }).end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"));
       }
       if (path === "/token") return json(response, 200, { access_token: "client-token", grant_id: "grt_1" });
       return json(response, 404, {});

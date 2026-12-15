@@ -16,7 +16,7 @@ import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
-import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -47,17 +47,23 @@ function reviewDifference(
   reviewed: readonly Record<string, unknown>[],
   reviewedSource: string,
   selection: readonly ResourceStreamSelection[],
-  source: { readonly id: string; readonly alias: string }
-): string | undefined {
-  if (reviewedSource !== source.id && reviewedSource !== source.alias) return "the source";
-  if (!sameSet(reviewed.map(({ name }) => String(name)), selection.map(({ name }) => name))) return "the set of streams";
+  sourceId: string
+): { readonly differs?: string; readonly unreadable?: string } {
+  // The source is judged against the id the suite asked for. The kit's alias says what to send, so it cannot also say what
+  // the review may call the source: a kit could then match any source it likes.
+  if (reviewedSource !== sourceId) return { differs: "the source" };
+  if (!sameSet(reviewed.map(({ name }) => String(name)), selection.map(({ name }) => name))) return { differs: "the set of streams" };
   for (const asked of selection) {
     const shown = reviewed.find(({ name }) => name === asked.name) as Record<string, unknown>;
-    if (Array.isArray(shown.fields) && !sameSet(shown.fields.map(String), asked.fields)) return `the fields of ${asked.name}`;
-    if (Array.isArray(shown.resources) && !sameSet(shown.resources.map(String), asked.resources ?? [])) return `the resources of ${asked.name}`;
-    if ("time_range" in shown && JSON.stringify(plainObject(shown.time_range)) !== JSON.stringify(asked.timeRange ?? {})) return `the time range of ${asked.name}`;
+    // What the request narrows must be shown: a review that leaves it out could hide a wider grant.
+    if (asked.fields.length > 0 && !Array.isArray(shown.fields)) return { unreadable: `the fields of ${asked.name}` };
+    if (Array.isArray(shown.fields) && !sameSet(shown.fields.map(String), asked.fields)) return { differs: `the fields of ${asked.name}` };
+    if (asked.resources && !Array.isArray(shown.resources)) return { unreadable: `the resources of ${asked.name}` };
+    if (Array.isArray(shown.resources) && !sameSet(shown.resources.map(String), asked.resources ?? [])) return { differs: `the resources of ${asked.name}` };
+    if (asked.timeRange && !("time_range" in shown)) return { unreadable: `the time range of ${asked.name}` };
+    if ("time_range" in shown && JSON.stringify(plainObject(shown.time_range)) !== JSON.stringify(asked.timeRange ?? {})) return { differs: `the time range of ${asked.name}` };
   }
-  return undefined;
+  return {};
 }
 
 export async function approveByApi(selection: readonly ResourceStreamSelection[], options: ApiApprovalOptions): Promise<ApiApprovalResult> {
@@ -108,21 +114,30 @@ export async function approveByApi(selection: readonly ResourceStreamSelection[]
   const started = await callRoute(authorizeRequest, base, context);
   const startedBody = jsonObjectOf(started.reply, "authorizeRequest");
   const sessionId = mappedText(started.returned, "sessionId", "authorizeRequest");
-  // Where the product answers with a state, it is the one the suite sent.
-  const echoed = text(started.returned.state) ?? text(startedBody.state);
-  if (echoed !== undefined && echoed !== state) {
-    throw new ProductAnswer("authorizationState", { status: started.reply.status, body: { stateEchoed: false } });
-  }
+  // The product must hand the suite's own state back, in this reply, the review or the decision. A kit that sends a state of
+  // its own, or a product that drops it, leaves nothing to show the value reached the product.
+  const echoes: string[] = [];
+  const noteState = (reply: { readonly status: number }, value: string | undefined) => {
+    if (value === undefined) return;
+    if (value !== state) throw new ProductAnswer("authorizationState", { status: reply.status, body: { stateEchoed: false } });
+    echoes.push(value);
+  };
+  noteState(started.reply, text(started.returned.state) ?? text(startedBody.state));
 
   const read = await callRoute(reviewRead, { ...base, sessionId }, context);
   jsonObjectOf(read.reply, "reviewRead");
   const listed = read.returned.streams;
   const reviewedSource = text(read.returned.source);
   const reviewed = Array.isArray(listed) && listed.length > 0 && listed.every((item) => text(plainObject(item).name) !== undefined) ? listed.map(plainObject) : undefined;
+  // A mapping that finds no streams or no source in a well-formed reply is the kit's fault, as for every other mapping.
   if (reviewed === undefined || reviewedSource === undefined) {
-    throw stop.control("owner-review", "a review the suite can read: reviewRead must return a non-empty list of streams, each with a name, and the source");
+    throw kitFault("returns", "mapping for route reviewRead found no non-empty list of named streams, or no source, in the product's well-formed reply. Fix the JSON paths; the suite does not guess.");
   }
-  const differs = reviewDifference(reviewed, reviewedSource, selection, { id: sourceId, alias: sourceAlias });
+  noteState(read.reply, text(read.returned.state));
+  const { differs, unreadable } = reviewDifference(reviewed, reviewedSource, selection, sourceId);
+  if (unreadable !== undefined) {
+    throw stop.control("owner-review", `a review that shows ${unreadable}, as the request names it`);
+  }
   if (differs !== undefined) {
     // The review the owner would approve is not the request: the product's answer. No decision is sent.
     throw new ProductAnswer("reviewMismatch", { status: read.reply.status, body: { differs } });
@@ -130,6 +145,10 @@ export async function approveByApi(selection: readonly ResourceStreamSelection[]
   const reviewDigest = text(read.returned.reviewDigest);
 
   const decided = await callRoute(reviewDecision, { ...base, sessionId, decision: options.decision, ...(reviewDigest !== undefined && { reviewDigest }) }, context);
+  noteState(decided.reply, text(decided.returned.state) ?? text(plainObject(decided.reply.json).state));
+  if (echoes.length === 0) {
+    throw new ProductAnswer("authorizationState", { status: decided.reply.status, body: { stateEchoed: "absent" } });
+  }
   if (options.decision === "deny") {
     // A denial counts only as the product answered it: a success status and its own error.
     const body = plainObject(decided.reply.json);
@@ -143,11 +162,28 @@ export async function approveByApi(selection: readonly ResourceStreamSelection[]
   jsonObjectOf(decided.reply, "issueGrant");
   const code = mappedText(decided.returned, "code", "reviewDecision");
 
+  // The suite proves for itself that the product holds the challenge it sent and that the kit sends the verifier it is given:
+  // a redemption with another verifier must be refused. A product that took it enforces no PKCE, and a kit that wrote its own
+  // verifier would have redeemed the code here. A product that spends the code on a refused attempt leaves nothing to redeem.
+  const wrong = await callRoute(tokenExchange, { ...base, code, codeVerifier: randomBytes(32).toString("base64url") }, context);
+  const wrongBody = plainObject(wrong.reply.json);
+  if (wrong.reply.status >= 200 && wrong.reply.status < 300 && text(wrongBody.access_token) !== undefined) {
+    throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: { redeemedWithAnotherVerifier: true } });
+  }
+  if (wrong.reply.status < 400 || wrong.reply.status >= 500) {
+    throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: wrong.reply.json });
+  }
+
   const exchanged = await callRoute(tokenExchange, { ...base, code, codeVerifier: verifier }, context);
   // The token reply carries the token and the grant id itself, as the page flow requires.
   const body = plainObject(exchanged.reply.json);
   const token = text(body.access_token);
   const grantId = text(body.grant_id);
+  if (exchanged.reply.status >= 400 && exchanged.reply.status < 500) {
+    // The code was refused after the suite's own refused attempt: the suite cannot tell a product that spends a code on a
+    // refused attempt from one that refuses the right verifier, so it decides nothing.
+    throw stop.control("owner-review", "a code that survives one refused redemption, so the suite can redeem it with the right verifier");
+  }
   if (exchanged.reply.status !== 200 || !(token && grantId)) {
     throw new ProductAnswer("issueGrant", { status: exchanged.reply.status, body: exchanged.reply.json });
   }

@@ -410,6 +410,14 @@ through Core is unchanged. In the same case the suite sends the conflicting writ
 with a malformed body; when either answer also matches the stated form, the form cannot tell a conflict from a
 refusal, and the case ends `error`. The stored value is read back through Core, never through a kit route.
 
+The seed also reads back, per stream, which instances the owner may read: each instance handle the owner's list showed is
+read again alone (`instance_id`) with the suite's own credential, and is named only when every row of that read is its
+own. A product that answers one instance's read with another's confirms none, and no member is supplied.
+
+Departure: a product's own target may pass extra streams and rows to the seed (`seedResourceCast` option `extra`); the
+suite declares the streams, sends the rows under the named instance and reads each back. The parameters have no
+`seed` member for this yet; a kit that uses the generic target cannot declare extras until the trunk adds one.
+
 ### 4.6 `owner-review`
 
 Page tasks only (Q2, settled as OpenID settles it: consent is always in the browser). The suite's browser follows the
@@ -633,8 +641,12 @@ Tasks: `sign-in`, `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-langua
 `app-disconnect`, at most one each. Each has `match` (R6; a trailing `*` matches any rest of the path and query) and
 `commands`: `["text", by, selector, value]`, `["click", by, selector]`, `["wait", by, selector, seconds?]` (seconds 1
 to 60, default 10), where `by` is `id`, `css` or `xpath`. A `text` value is exactly one case value, never kit-written
-text. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait: the kit
-cannot type, click or navigate before the capture. After the commands the suite checks the final URL against the
+text. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
+cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)
+reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
+(markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the
+page lacks is recorded as not found, never as empty text. Any other task that carries a `capture` ends the owner's
+steps (the suite reads nothing there and decides nothing); the selector says where, never what counts. After the commands the suite checks the final URL against the
 task's allowed origins (section 3.2) and captures the whole page; a selector only says when the page is ready, never
 what counts as shown. Decision tasks follow R10.
 
@@ -794,14 +806,20 @@ closed record counts toward readiness is in section 3.3.
 ### 8.2 Published documents
 
 `subjects` lists documents the product publishes. Kinds: `source-declaration`, `client-metadata`, `evidence-profile`,
-`processing-profile`, `profile-observation`, `feature-inventory`, `runtime-output`, `registry-entry`,
+`processing-profile`, `profile-observation`, `feature-inventory`, `release-inventory`, `runtime-output`, `registry-entry`,
 `conformance-report`, `conformance-report-shareable`, `assessment`, `specification`. Each has a unique name, a version,
 URL, digest, `about` (the product name and version it is about; intake refuses one that is not this product) and
 `origin`. `published` means fetched from its `https://` URL: the publisher's word, which decides only records about the
 document itself. `served` means read from a throwaway instance the suite started, at one of its declared listeners
 (`{listener.<NAME>}`): it shows that the running pinned product produced the document, not that its content is true
 (D13). A hosted or document-only kit has no `served` subject. `inventory` links a profile to its feature inventory.
-The suite fetches each document and checks its digest before it reads it. A `conformance-report` subject must carry a
+The suite fetches each document and checks its digest before it reads it. A `release-inventory` subject is the
+release owner's approval of the contracts a release serves (departure A23). Its fields are signed with a key the
+product team registered in the suite's trust root, never one the kit holds, with the same checks as a statement: the
+signer is registered, the signature verifies for the exact fields, `subjectSha256` is this subject's, the release
+digest is the one the suite observed, and the document is not expired or older than a year. The suite compares it with
+the inventory it observed itself (`src/harness/release-inventory.ts`); with none, or a refused one, the release
+contract records are `not-run`, reason "no release-owner-approved inventory". A `conformance-report` subject must carry a
 `resultSummary` (section 3.5) with every bucket; intake refuses one that does not. Pins and `about` are the
 publisher's word unless anchored (C2).
 

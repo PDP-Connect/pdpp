@@ -140,7 +140,7 @@ function decodedBindings(answer: Json): Bindings {
   });
 }
 
-function capturedContext(
+export function capturedContext(
   answer: Json,
   sampleExtensions: readonly string[]
 ): NonNullable<ResourceIntrospectionCall["context"]> {
@@ -218,6 +218,46 @@ function responseShape(
     active: status === 200 && answer.active === true,
     kind: kind === "client" || kind === "owner" ? kind : classified,
     ...(typeof answer.exp === "number" ? { expiresIn: Math.round(answer.exp - at) } : {}),
+  };
+}
+
+/** What a call to the introspection endpoint looked like, from the side that received it or the side that sent it. */
+export interface IntrospectionCallObservation {
+  /** The decoded answer, when it was JSON. */
+  readonly answer: unknown;
+  readonly at: number;
+  readonly authenticated?: boolean | undefined;
+  readonly heldAnswer?: string | null | undefined;
+  readonly inbound: number;
+  /** Method, configured endpoint without its query, header names. */
+  readonly request: ResourceIntrospectionCall["request"];
+  readonly requestMedia?: string | undefined;
+  readonly receivedAt?: number;
+  /** The extension URIs whose values a case may compare, from the fixture's own record of what it presented. */
+  readonly sampleExtensions: readonly string[];
+  readonly status: number;
+  /** The answer's text, for its shape. */
+  readonly text: string;
+  readonly tokenMatched?: boolean | undefined;
+}
+
+/** The one shape every case reads, whichever wire the call was seen on: the stand-in's own boundary or the suite's peer. */
+export function introspectionCallShape(seen: IntrospectionCallObservation): ResourceIntrospectionCall {
+  const json = seen.answer;
+  return {
+    at: seen.at,
+    ...(seen.authenticated === undefined ? {} : { authenticated: seen.authenticated }),
+    ...(seen.tokenMatched === undefined ? {} : { tokenMatched: seen.tokenMatched }),
+    ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
+    ...(seen.receivedAt === undefined ? {} : { receivedAt: seen.receivedAt }),
+    // The decoded answer, for local comparisons only: the subject-identifier cases need it in either topology.
+    context: capturedContext(object(json), seen.sampleExtensions),
+    inbound: seen.inbound,
+    ...(seen.heldAnswer && { heldAnswer: seen.heldAnswer }),
+    request: seen.request,
+    ...(seen.requestMedia === undefined ? {} : { requestMedia: seen.requestMedia }),
+    status: seen.status,
+    ...responseShape(json, seen.text, seen.status, seen.at),
   };
 }
 
@@ -617,22 +657,23 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const captured: Partial<Record<string, string>> = captureHeaders(headers);
     const media = captured["content-type"];
     const heldAnswer = response.headers.get("x-pdpp-fixture-held-answer");
-    calls.push({
-      at,
-      ...(boundary.authenticated === undefined ? {} : { authenticated: boundary.authenticated }),
-      ...(boundary.matched === undefined ? {} : { tokenMatched: boundary.matched }),
-      ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
-      ...(separate && { receivedAt }),
-      // The decoded answer, for local comparisons only: the subject-identifier cases need it in either topology.
-      context: capturedContext(object(json), Object.keys(extensions.get(token) ?? {})),
-      inbound,
-      ...(heldAnswer && { heldAnswer }),
-      // The configured endpoint without its query: a token sent in the query is never recorded.
-      request: { method, url: endpoint, headerNames: Object.keys(headers) },
-      ...(media === undefined ? {} : { requestMedia: media }),
-      status: response.status,
-      ...responseShape(json, text, response.status, at),
-    });
+    calls.push(
+      introspectionCallShape({
+        at,
+        authenticated: boundary.authenticated,
+        tokenMatched: boundary.matched,
+        answer: json,
+        text,
+        ...(separate && { receivedAt }),
+        sampleExtensions: Object.keys(extensions.get(token) ?? {}),
+        inbound,
+        heldAnswer,
+        // The configured endpoint without its query: a token sent in the query is never recorded.
+        request: { method, url: endpoint, headerNames: Object.keys(headers) },
+        requestMedia: media,
+        status: response.status,
+      })
+    );
     return response.status === 200 && json !== undefined
       ? { answer: object(json), at, receivedAt, ...(heldAnswer && { heldAnswer }) }
       : { at, receivedAt };

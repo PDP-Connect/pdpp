@@ -303,6 +303,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           kit &&
             seeded && {
               ...(seeded.controls && { controls: seeded.controls }),
+              ...(seeded.declarationControls && { declarationControls: seeded.declarationControls }),
               ...(seeded.restore && { beforeCase: seeded.restore }),
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
@@ -421,12 +422,17 @@ export class HttpTargetAdapter implements TargetAdapter {
       const fixture = scopes
         ? { ...cast.fixture, get ownerQuery() { return { ...cast.fixture.ownerQuery, ...scopes.current() }; } }
         : cast.fixture;
-      const restore = scopes && store ? async () => { await store.restore(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : store?.restore;
+      const restoreDeclaration = cast.declarationControls.restore;
+      const { changeView, publishTimeRevision, withdrawStream } = cast.declarationControls;
+      const declares = Boolean(changeView || publishTimeRevision || withdrawStream);
+      const restoreStore = store ? async () => { await restoreDeclaration(); await store.restore(); } : declares ? restoreDeclaration : undefined;
+      const restore = scopes && store ? async () => { await restoreStore?.(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : restoreStore;
       // END owner scopes
-      return { ...cast, fixture, controls: store?.controls, submitRecord: store?.submitRecord, restore, error: undefined };
+      return { ...cast, fixture, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined };
     } catch (error) {
       return {
         controls: undefined,
+        declarationControls: undefined,
         restore: undefined,
         submitRecord: undefined,
         ownerReadScope: undefined,
