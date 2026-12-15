@@ -45,10 +45,8 @@ import { request } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
-import { type ApiApprovalMembers, apiApprovalMembers } from "../harness/journey/api-approval-members.ts";
+import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
-import { declarationSubmitMember } from "../harness/seed/declaration-submit.ts";
-import { selectionMembers } from "../harness/journey/selection-members.ts";
 import { type KitRun, routeContext } from "../harness/kit/kit-config.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
@@ -228,8 +226,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   private readonly config: HttpTargetConfig;
   private journey: Promise<AuthorizationJourney> | undefined;
   private seeding: ReturnType<HttpTargetAdapter["seed"]> | undefined;
-  /** The members built from a kit whose owner approves by the product's own routes; absent otherwise. */
-  private readonly approval: ApiApprovalMembers | undefined;
+  /** The members the kit's routes give this target (harness/kit-target-members.ts); the same function builds a product's own module's. */
+  private readonly members: KitTargetMembers;
   declare readonly stageApproval?: NonNullable<TargetAdapter["stageApproval"]>;
   declare readonly issueRefreshableGrant?: NonNullable<TargetAdapter["issueRefreshableGrant"]>;
   declare readonly reviewExchange?: NonNullable<TargetAdapter["reviewExchange"]>;
@@ -239,6 +237,13 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly submitSelection?: NonNullable<TargetAdapter["submitSelection"]>;
   declare readonly submitRetentionSelection?: NonNullable<TargetAdapter["submitRetentionSelection"]>;
   declare readonly selectionFixture?: NonNullable<TargetAdapter["selectionFixture"]>;
+  declare readonly blobFixture: NonNullable<TargetAdapter["blobFixture"]>;
+  declare readonly exactInstantListFixture: NonNullable<TargetAdapter["exactInstantListFixture"]>;
+  declare readonly fieldRefusalFixture: NonNullable<TargetAdapter["fieldRefusalFixture"]>;
+  declare readonly resourceReferenceFixture: NonNullable<TargetAdapter["resourceReferenceFixture"]>;
+  declare readonly singleInstanceClientReadFixture: NonNullable<TargetAdapter["singleInstanceClientReadFixture"]>;
+  declare readonly singleInstanceOwnerReadFixture: NonNullable<TargetAdapter["singleInstanceOwnerReadFixture"]>;
+  declare readonly sparseProjectionFixture: NonNullable<TargetAdapter["sparseProjectionFixture"]>;
   private selectionSeeded?: ReturnType<HttpTargetAdapter["seedSelection"]>;
 
   /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
@@ -276,35 +281,24 @@ export class HttpTargetAdapter implements TargetAdapter {
   constructor(config: HttpTargetConfig) {
     this.config = config;
     const kit = config.kit;
-    this.approval =
-      kit &&
-      apiApprovalMembers({
-        run: kit,
-        client: async () => (await this.openJourney(kit)).client(),
-        session: async () => (await this.openJourney(kit)).ownerSession(),
-        sourceId: () => this.seededSourceId(kit),
-      });
-    const selection =
-      kit &&
-      selectionMembers({
-        run: kit,
-        client: async () => (await this.openJourney(kit)).client(),
-        session: async () => (await this.openJourney(kit)).ownerSession(),
-        sourceId: () => this.seededSourceId(kit),
-        selectionSource: async () => {
-          const seeded = await this.selectionSeed(await this.openJourney(kit));
-          if (seeded && "failure" in seeded) throw seeded.failure;
-          return seeded && { instanceId: seeded.seeded.instanceId };
-        },
-      });
-    if (selection) Object.assign(this, selection);
-    const submitDeclaration = kit && declarationSubmitMember({ run: kit, session: async () => (await this.openJourney(kit)).ownerSession() });
-    if (submitDeclaration) Object.assign(this, { submitDeclaration });
-    if (this.approval) {
-      // Offered only when built, so a target without them keeps today's missing member and its reason.
-      const { stageApproval, issueRefreshableGrant, reviewExchange, reviewedStreams, grantWithSchemaVersion } = this.approval;
-      Object.assign(this, { stageApproval, issueRefreshableGrant, reviewExchange, reviewedStreams, ...(grantWithSchemaVersion && { grantWithSchemaVersion }) });
-    }
+    this.members = kit
+      ? kitTargetMembers({
+          run: kit,
+          client: async () => (await this.openJourney(kit)).client(),
+          session: async () => (await this.openJourney(kit)).ownerSession(),
+          sourceId: () => this.seededSourceId(kit),
+          selectionSource: async () => {
+            const seeded = await this.selectionSeed(await this.openJourney(kit));
+            if (seeded && "failure" in seeded) throw seeded.failure;
+            return seeded && { instanceId: seeded.seeded.instanceId };
+          },
+          legacy: () => this.legacy(),
+        })
+      : fixtureMembers(() => this.legacy());
+    // Offered only when built, so a target without them keeps today's missing member and its reason. issueGrant and
+    // revokeGrant are the class's own: a minted grant or an endpoint answers first, the kit's routes after.
+    const { issueGrant: _issue, revokeGrant: _revoke, ...offered } = this.members;
+    Object.assign(this, offered);
     this.targetId = config.targetId;
     this.targetVersion = config.targetVersion;
     this.baseUrl = config.baseUrl;
@@ -681,34 +675,6 @@ export class HttpTargetAdapter implements TargetAdapter {
     return seeded.error ? undefined : seeded.legacy;
   }
 
-  async blobFixture() {
-    return (await (await this.legacy())?.blobFixture?.()) ?? null;
-  }
-
-  async exactInstantListFixture(rows: Parameters<NonNullable<TargetAdapter["exactInstantListFixture"]>>[0]) {
-    return (await (await this.legacy())?.exactInstantListFixture?.(rows)) ?? null;
-  }
-
-  async fieldRefusalFixture() {
-    return (await (await this.legacy())?.fieldRefusalFixture?.()) ?? null;
-  }
-
-  async resourceReferenceFixture() {
-    return (await (await this.legacy())?.resourceReferenceFixture?.()) ?? null;
-  }
-
-  async singleInstanceClientReadFixture() {
-    return (await (await this.legacy())?.singleInstanceClientReadFixture?.()) ?? null;
-  }
-
-  async singleInstanceOwnerReadFixture() {
-    return (await (await this.legacy())?.singleInstanceOwnerReadFixture?.()) ?? null;
-  }
-
-  async sparseProjectionFixture() {
-    return (await (await this.legacy())?.sparseProjectionFixture?.()) ?? null;
-  }
-
   async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
     const preprovisioned = this.config.grants?.preprovisioned?.find((g) => satisfies(g, wanted, this.config.streams));
     if (preprovisioned) {
@@ -724,7 +690,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (!endpoint) {
       // The owner approves on the product's own routes when the kit says so. Otherwise there is no way to obtain this
       // grant shape: the case records Not verified, naming the gap, rather than being silently dropped.
-      return this.approval ? this.approval.issueGrant(wanted) : null;
+      return this.members.issueGrant ? this.members.issueGrant(wanted) : null;
     }
 
     const response = await this.arrange(endpoint, JSON.stringify(wanted));
@@ -758,9 +724,9 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   async revokeGrant(grantId: string): Promise<void> {
     const endpoint = this.config.grants?.revokeEndpoint;
-    if (!endpoint && this.approval?.revokeGrant) {
+    if (!endpoint && this.members.revokeGrant) {
       // The owner ends the grant on the product's own ending route.
-      return this.approval.revokeGrant(grantId);
+      return this.members.revokeGrant(grantId);
     }
     if (!endpoint) {
       // Without a revocation path the AS-8 case cannot establish its precondition

@@ -76,6 +76,8 @@ export type { SignedOutEntry } from "./harness/journey/signed-out-entry.ts";
 export { signedOutEntry } from "./harness/journey/signed-out-entry.ts";
 export type { PublicEntryParts } from "./harness/journey/public-entry.ts";
 export { publicEntryFromKit } from "./harness/journey/public-entry.ts";
+export type { KitTargetMemberName, KitTargetMemberParts, KitTargetMembers } from "./harness/kit-target-members.ts";
+export { kitTargetMembers } from "./harness/kit-target-members.ts";
 export type { KitOwnerEndings } from "./harness/seed/owner-ending-routes.ts";
 export { ownerEndingsFromKit } from "./harness/seed/owner-ending-routes.ts";
 export { approvalLinkFromKit } from "./harness/seed/approval-link.ts";
