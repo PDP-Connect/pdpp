@@ -16,6 +16,7 @@ import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { reason } from "../src/report/verdict.ts";
+import { cacheLapse } from "../src/tests/resource-family-separated.ts";
 import { recoveryResponseIsPositive, repeatPause, TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import {
   legacyAssertion,
@@ -38,6 +39,8 @@ import {
 // The stand-in clock is frozen here and a repeat delete that re-records still changes the instruction id, so the 7-1746-3
 // real pause adds nothing; test/pdpp-suite-lifecycle-remaining.test.ts runs it on a real clock.
 repeatPause.ms = 0;
+// S10-revocation-19 re-reads the lifecycle record after the suite's wait for a product to reflect a change.
+cacheLapse.seconds = 1.5;
 const UNEXPECTED_503 = /HTTP 503/u;
 const HTTP_STATUS_LINE = /^HTTP \d{3}\b/u;
 const SUITE_HARNESS_ERROR = /could not decode or complete/u;
@@ -340,7 +343,10 @@ const CONFIDENTIAL_BASIC = `Basic ${Buffer.from(`${encodeURIComponent(CONFIDENTI
  * the stand-in's recorded keep stays as it was.
  */
 async function confidentialRetry(
-  mode: boolean | { readonly answersRetryWith: () => Response | Promise<Response> } = false
+  mode:
+    | boolean
+    | { readonly answersRetryWith: (request: Request) => Response | Promise<Response> }
+    | { readonly wrap: (native: typeof fetch) => typeof fetch } = false
 ) {
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("S10-revocation-19/"));
   assert.ok(testCase);
@@ -356,10 +362,12 @@ async function confidentialRetry(
       headers.set("Authorization", CONFIDENTIAL_BASIC);
       return nativeFetch(new Request(request, { headers }));
     };
+  } else if (mode && "wrap" in mode) {
+    globalThis.fetch = mode.wrap(nativeFetch);
   } else if (mode) {
     globalThis.fetch = (input, init) => {
       const retry = typeof init?.body === "string" && new URLSearchParams(init.body).get("pdpp_disposition") === "delete";
-      return retry ? Promise.resolve(mode.answersRetryWith()) : nativeFetch(input, init);
+      return retry ? Promise.resolve(mode.answersRetryWith(new Request(input, init))) : nativeFetch(input, init);
     };
   }
   try {
@@ -409,6 +417,107 @@ test("a retry the server accepted with 200, or refused for another reason, fails
     });
     assert.equal(result.outcome, "fail", `HTTP ${status}`);
     assert.match(JSON.stringify(result), /not as failed client authentication/u);
+  }
+});
+
+const invalidClient = (status: number) =>
+  new Response('{"error":"invalid_client"}', { status, headers: { "Content-Type": "application/json" } });
+
+// RFC 6749 Section 5.2: 401 is required when authentication was attempted in the Authorization header; with none
+// presented the reply is 400 or 401 invalid_client. Core 2781: a request without current client authentication still
+// ends the grants and records no disposition, so 200 is allowed there when the lifecycle state stays as the keep left it.
+test("a retry with no authentication may be answered 400 or 401 invalid_client, or 200 with nothing recorded", async () => {
+  for (const noAuthentication of [() => invalidClient(400), () => invalidClient(401), () => new Response(null, { status: 200 })]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own fixture.
+    const result = await confidentialRetry({
+      answersRetryWith: (request) => (request.headers.has("Authorization") ? invalidClient(401) : noAuthentication()),
+    });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  }
+});
+
+test("a wrong secret in the Authorization header answered 400 invalid_client fails, as RFC 6749 requires 401", async () => {
+  const result = await confidentialRetry({ answersRetryWith: () => invalidClient(400) });
+  assert.equal(result.outcome, "fail");
+  assert.match(JSON.stringify(result), /HTTP 401 invalid_client/u);
+});
+
+test("a retry whose delete applies after the first read fails at the read that follows the wait", async () => {
+  let applied = false;
+  const result = await confidentialRetry({
+    wrap: (native) => (input, init) => {
+      const request = new Request(input, init);
+      const isDelete = typeof init?.body === "string" && new URLSearchParams(init.body).get("pdpp_disposition") === "delete";
+      if (!isDelete) {
+        return native(input, init);
+      }
+      // The refusal is correct; the delete is applied under valid authentication a moment later, off the request.
+      if (!applied) {
+        applied = true;
+        setTimeout(() => {
+          const headers = new Headers(request.headers);
+          headers.set("Authorization", CONFIDENTIAL_BASIC);
+          void native(new Request(request.url, { method: "POST", headers, body: init.body as string }));
+        }, 300);
+      }
+      return Promise.resolve(invalidClient(401));
+    },
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /changed the recorded disposition/u);
+});
+
+test("a retry that changes any field of the lifecycle record, not only its state, fails", async () => {
+  let retried = false;
+  const result = await confidentialRetry({
+    wrap: (native) => async (input, init) => {
+      const request = new Request(input, init);
+      const isDelete = typeof init?.body === "string" && new URLSearchParams(init.body).get("pdpp_disposition") === "delete";
+      if (isDelete) {
+        retried = true;
+        return invalidClient(401);
+      }
+      const answer = await native(input, init);
+      if (!(retried && request.url.includes("lifecycle"))) {
+        return answer;
+      }
+      // The ending moves; state, held data and erasure stay as the keep left them.
+      const body = (await answer.json()) as { grants: Record<string, unknown>[] };
+      body.grants = body.grants.map((entry) => ({ ...entry, ended_at: "2000-01-01T00:00:00Z" }));
+      return new Response(JSON.stringify(body), { status: answer.status, headers: answer.headers });
+    },
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+// The arm follows the declaration. A product that declares a client authentication method other than none is judged on
+// a confidential client; a kit that presents only a public client leaves the case Not run, naming that client.
+test("a public client against a declaration of confidential authentication leaves the retry case not run", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("S10-revocation-19/"));
+  assert.ok(testCase);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const answer = await nativeFetch(input, init);
+    if (!new URL(new Request(input, init).url).pathname.includes("oauth-authorization-server")) {
+      return answer;
+    }
+    const metadata = (await answer.json()) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({ ...metadata, revocation_endpoint_auth_methods_supported: ["none", "client_secret_basic"] }),
+      { status: answer.status, headers: answer.headers }
+    );
+  };
+  try {
+    const result = await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
+    assert.equal(result.outcome, "not-verified");
+    assert.match(JSON.stringify(result), /confidential client/u);
+    // Unchanged, the same public client under a declaration of none is judged on the public arm.
+    globalThis.fetch = nativeFetch;
+    assert.equal((await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } })).outcome, "pass");
+  } finally {
+    globalThis.fetch = nativeFetch;
+    await peer.close();
   }
 });
 

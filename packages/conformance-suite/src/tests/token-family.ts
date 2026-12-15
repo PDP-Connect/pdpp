@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { CaseStop } from "../harness/case-stop.ts";
@@ -27,6 +28,7 @@ import { SEPARATED_INTROSPECTION_NEED } from "./target-inputs.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
+import { cacheLapse } from "./resource-family-separated.ts";
 
 const BEARER_CHALLENGE = /^\s*Bearer\b/iu;
 const BEARER_SCHEME = /^\s*Bearer\b(?<parameters>[\s\S]*?)(?=,\s*(?:Basic|Digest)\b|$)/iu;
@@ -387,6 +389,8 @@ async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily[
     return { status: response.status, error: text(object(response.json).error) ?? redirected ?? undefined };
   }
   return {
+    /** The authorization server's decoded RFC 8414 metadata, as read for this case. */
+    metadata: document,
     firstAnswer,
     /** Redeem the last authorization code again: a second issuance attempt against the same grant. */
     redeemAgain: () =>
@@ -5347,6 +5351,54 @@ const receiptTimeView = defineCase(
   "per-record"
 );
 
+/**
+ * Whether the product declares a client authentication method other than "none" at its revocation endpoint (RFC 8414
+ * `revocation_endpoint_auth_methods_supported`, else the token endpoint's list; RFC 8414's default when both are absent
+ * is `client_secret_basic`). A product that declares one supports confidential clients.
+ */
+function declaresConfidentialClients(metadata: Readonly<Record<string, unknown>>): boolean {
+  const declared = metadata.revocation_endpoint_auth_methods_supported ?? metadata.token_endpoint_auth_methods_supported;
+  const methods: readonly unknown[] = Array.isArray(declared) ? declared : ["client_secret_basic"];
+  return methods.some((method) => method !== "none");
+}
+
+/** A lifecycle answer without `assessed_at`, which is the time the AS computed it and differs on every read. */
+const lifecycleRecord = (answer: Readonly<Record<string, unknown>>) =>
+  Object.fromEntries(Object.entries(answer).filter(([name]) => name !== "assessed_at"));
+
+/**
+ * What a confidential client's delete retry may be answered, from the text that governs this endpoint.
+ *
+ * RFC 7009 Section 2.1: "The client also includes its authentication credentials as described in Section 2.3. of
+ * [RFC6749]." Section 2.2.1: "The error presentation conforms to the definition in Section 5.2 of [RFC6749]."
+ * RFC 6749 Section 5.2: "invalid_client: Client authentication failed (e.g., unknown client, no client authentication
+ * included, or unsupported authentication method). The authorization server MAY return an HTTP 401 (Unauthorized)
+ * status code to indicate which HTTP authentication schemes are supported. If the client attempted to authenticate via
+ * the "Authorization" request header field, the authorization server MUST respond with an HTTP 401 (Unauthorized)
+ * status code ..." and "The parameters are included in the entity-body of the HTTP response using the
+ * "application/json" media type"; the status is otherwise "HTTP 400 (Bad Request) (unless specified otherwise)".
+ * Core 2781: "The AS records the disposition only when the request carries current client authentication ... Without
+ * it, the AS still ends the grants but records no disposition."
+ *
+ * So a retry that attempted authentication in the Authorization header (a wrong secret) is a failed authentication
+ * and gets 401 `invalid_client`. A retry that presented none gets 400 or 401 `invalid_client`, or 200 under Core 2781
+ * (the grants end, no disposition is recorded); in every case the lifecycle state, read after, decides whether a
+ * disposition was recorded.
+ */
+function retryAnswerAllowed(
+  reply: { readonly status: number; readonly json: unknown; readonly headers: { get(name: string): string | null } },
+  attemptedInAuthorizationHeader: boolean
+): boolean {
+  if (attemptedInAuthorizationHeader) {
+    return rfc6749ErrorMatches(reply, 401, "invalid_client");
+  }
+  return (
+    reply.status === 200 ||
+    rfc6749ErrorMatches(reply, 400, "invalid_client") ||
+    rfc6749ErrorMatches(reply, 401, "invalid_client")
+  );
+}
+
 const changedRetry = defineCase(
   "S10-revocation-19",
   "token-family-retry-authorizes-no-new-disposition",
@@ -5360,6 +5412,19 @@ const changedRetry = defineCase(
     // with none, so the confidential arm sends exactly those.
     const confidential = family.client.authentication === "confidential";
     const as = await oauth(family);
+    // The arm follows what the product declares, not what the kit presents: a product that declares confidential client
+    // authentication is judged on a confidential client, and a public client alone never stands in for it.
+    established(
+      confidential || !declaresConfidentialClients(as.metadata),
+      reason.fixture(
+        "confidential-client",
+        unavailableMember(
+          family,
+          "confidentialClient",
+          "A registered confidential client: the authorization server declares client authentication methods other than none, so the public arm alone does not judge it"
+        )
+      )
+    );
     const first = await issue(family, as);
     const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
     const recorded = await as.revoke(refresh, { pdpp_disposition: "keep" });
@@ -5383,19 +5448,17 @@ const changedRetry = defineCase(
     }
     // The retry presents the same credential with a different disposition; whatever the answer, the lifecycle state decides.
     if (confidential) {
-      // A confidential client's retry is judged only when the AS answered it. Core 1739: failed client authentication
-      // gets HTTP 401 `invalid_client`; Core 1714: a write needs current client authentication, and for a confidential
-      // client that is authentication as at the token endpoint. A reply that was not received, or that is a server
-      // fault, shows no refusal, and a reply that accepted the request or refused it for another reason is itself the
-      // fault. The valid-credential keep revocation above is the control that this endpoint answers at all.
+      // A confidential client's retry is judged only when the AS answered it. A reply that was not received, or that is
+      // a server fault, shows no refusal; a reply outside what retryAnswerAllowed lists is itself the fault. The
+      // valid-credential keep revocation above is the control that this endpoint answers at all.
       const wrongSecret = {
         Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent(randomBytes(24).toString("base64url"))}`).toString("base64")}`,
       };
       const attempts = [
-        ["a wrong client secret", wrongSecret],
-        ["no client authentication", {}],
+        ["a wrong client secret", wrongSecret, true],
+        ["no client authentication", {}, false],
       ] as const;
-      for (const [label, headers] of attempts) {
+      for (const [label, headers, attempted] of attempts) {
         // biome-ignore lint/performance/noAwaitInLoops: the second retry follows the first so the order is the one reported.
         const reply = await as.revokeWithHeaders(headers, refresh, retry).then(
           (answered) => answered,
@@ -5408,36 +5471,45 @@ const changedRetry = defineCase(
             `An answer to the retry; ${reply ? `observed HTTP ${reply.status}` : "no reply was received"}, which shows no refusal.`
           );
         }
-        if (!rfc6749ErrorMatches(reply, 401, "invalid_client")) {
+        if (!retryAnswerAllowed(reply, attempted)) {
           return observed(
             source,
             false,
             "",
-            `A retry carrying ${label} was answered HTTP ${reply.status}${text(object(reply.json).error) ? ` ${text(object(reply.json).error)}` : ""}, not as failed client authentication (HTTP 401 invalid_client, Core 1739).`
+            `A retry carrying ${label} was answered HTTP ${reply.status}${text(object(reply.json).error) ? ` ${text(object(reply.json).error)}` : ""}, not as ${attempted ? "failed client authentication (HTTP 401 invalid_client, RFC 6749 Section 5.2)" : "failed client authentication (HTTP 400 or 401 invalid_client, RFC 6749 Section 5.2) or as a request that ends the grants and records no disposition (HTTP 200, Core 2781)"}.`
           );
         }
       }
     } else {
       await as.revoke(refresh, retry).catch(() => undefined);
     }
-    const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
-    return lifecycleCheck(
-      confidential
-        ? "Lifecycle answer after retries of a keep revocation that carry delete with a wrong secret and with none"
-        : "Lifecycle answer after a retry of a keep revocation that carries delete",
-      after,
-      (answer) =>
-        endedByRevocation(answer) &&
-        (confidential ? answer.held_data === before.answer?.held_data : answer.held_data !== "erase") &&
-        answer.erasure === undefined &&
-        isDeepStrictEqual(answer.erasure, before.answer?.erasure),
-      confidential
-        ? "Both retries were refused as failed client authentication, and the grant still answers as the keep left it, with no erasure instruction."
-        : "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
-      confidential
-        ? "A retry that carried a wrong client secret, or none, changed the recorded disposition after keep was recorded."
-        : "The retry with the same credential authorized a new delete disposition after keep was recorded."
-    );
+    // Every field of the answer but the time it was computed must be as the keep left it, and a product that applies
+    // the delete asynchronously shows it only after the suite's wait for a product to reflect a change.
+    const unchanged = (answer: Readonly<Record<string, unknown>>) =>
+      endedByRevocation(answer) &&
+      answer.erasure === undefined &&
+      (confidential ? true : answer.held_data !== "erase") &&
+      (before.answer === undefined || isDeepStrictEqual(lifecycleRecord(answer), lifecycleRecord(before.answer)));
+    const read = async (when: string) =>
+      lifecycleCheck(
+        confidential
+          ? `Lifecycle answer ${when} retries of a keep revocation that carry delete with a wrong secret and with none`
+          : `Lifecycle answer ${when} a retry of a keep revocation that carries delete`,
+        lifecycleObservation(await as.lifecycle(first.id, first.token), first.id),
+        unchanged,
+        confidential
+          ? "Both retries were answered as the text allows, and the grant still answers as the keep left it, with no erasure instruction."
+          : "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
+        confidential
+          ? "A retry that carried a wrong client secret, or none, changed the recorded disposition after keep was recorded."
+          : "The retry with the same credential authorized a new delete disposition after keep was recorded."
+      );
+    const immediately = await read("immediately after");
+    if (immediately.outcome !== "pass") {
+      return immediately;
+    }
+    await sleep(cacheLapse.seconds * 1000);
+    return bothHold(immediately, await read("after the wait for a change to show, following"));
   },
   [],
   undefined
