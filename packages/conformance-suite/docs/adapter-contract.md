@@ -127,6 +127,7 @@ reads it back before relying on it), `attested` (a person's signed answer; evide
 | Forms | `parameter` (a credential reference `${NAME}`), `route` (sign-in), `page` (task `sign-in`) |
 | Actors | `owner`, `secondOwner`, `appUser` (a developer or user of a client product), `operator` |
 | Inputs | `parameters.identities.<actor>`: `credential` or `signIn`. A credential is always a `${NAME}` reference; the value comes from the launcher's `env` output or from the runner's environment, never from the file. |
+| Scoped owner credentials | `routes.ownerTokenMint` (as `owner`; values `source`, `sourceAlias`, `instanceId`; returns `token`) mints an owner credential limited to one instance. With two instances the suite mints one per instance, reads a record each should reach, and supplies them to the owner-scope cases; a credential that cannot read its own record is left out and those cases are Not run. |
 | Outputs | A credential the suite holds for the case. |
 | Read-back | `arranges`. The suite calls a Core owner read (or the client's own read for `appUser`) with the credential before any case relies on it. |
 | Absent | Records that need that actor: Not run (`identities.<actor>`). |

@@ -68,6 +68,8 @@ export interface StandIn {
     loginBroken?: boolean;
     /** The consent page redirects the owner back with an OAuth error. */
     decideError?: boolean;
+    /** The owner token route hands out a token the product then refuses to read with. */
+    unusableScopedToken?: boolean;
     /** A second instance must be registered through `PUT /instances/{id}` before its records are taken. */
     registerRequired?: boolean;
     /** The registration route answers this status. */
@@ -169,6 +171,10 @@ export async function standIn(): Promise<StandIn> {
         state.registered.push(decodeURIComponent(registerMatch[1] ?? ""));
         return json(response, 200, {});
       }
+      if (path === "/owner-token" && request.method === "POST") {
+        const asked = JSON.parse(body || "{}") as { instance_id?: string };
+        return json(response, 200, { access_token: state.flags.unusableScopedToken ? "bad" : `scoped:${handleFor(Object.entries(handles).find(([, h]) => h === asked.instance_id)?.[0] ?? null)}` });
+      }
       if (path === "/par") {
         state.pushes.push(body);
         if (state.flags.pushStatus) return json(response, state.flags.pushStatus, { error: "invalid_request" });
@@ -234,6 +240,12 @@ export async function standIn(): Promise<StandIn> {
             if (at >= 0) stored.splice(at, 1);
           }
           return response.writeHead(204).end();
+        }
+        const bearer = String(request.headers.authorization ?? "");
+        if (bearer === "Bearer bad") return json(response, 401, {});
+        if (bearer.startsWith("Bearer scoped:")) {
+          const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && candidate.handle === bearer.slice("Bearer scoped:".length));
+          return row ? json(response, 200, { id, data: row.data, object: "record", instance_id: row.handle }) : json(response, 404, {});
         }
         if (state.flags.detailAnswersOther) return json(response, 200, { id: "someone-else", data: { id: "someone-else", title: "other" }, object: "record" });
         if (state.flags.detailStatus) return json(response, state.flags.detailStatus, { error: "broken" });

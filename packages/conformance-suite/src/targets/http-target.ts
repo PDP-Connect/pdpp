@@ -50,6 +50,7 @@ import type { KitRun } from "../harness/kit/kit-config.ts";
 import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
+import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Role } from "../requirements/catalog.ts";
@@ -364,7 +365,15 @@ export class HttpTargetAdapter implements TargetAdapter {
         removedByCases: [{ stream: streams.primary, id: records.deletable, instanceId: instances.first }],
         ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }),
       });
-      return { ...cast, controls: store?.controls, submitRecord: store?.submitRecord, restore: store?.restore, error: undefined };
+      // BEGIN owner scopes: credentials limited to one instance each, minted again before every case (they expire).
+      const scopes = ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
+      await scopes?.refresh();
+      const fixture = scopes
+        ? { ...cast.fixture, get ownerQuery() { return { ...cast.fixture.ownerQuery, ...scopes.current() }; } }
+        : cast.fixture;
+      const restore = scopes && store ? async () => { await store.restore(); await scopes.refresh(); } : store?.restore;
+      // END owner scopes
+      return { ...cast, fixture, controls: store?.controls, submitRecord: store?.submitRecord, restore, error: undefined };
     } catch (error) {
       return {
         controls: undefined,
