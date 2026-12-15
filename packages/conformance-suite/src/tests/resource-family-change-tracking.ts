@@ -267,16 +267,21 @@ const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["
   const after = await get(narrowed);
   if (direct(before)) {
     decided(seen, before, true, true, "The selected referencing record did not authorize its fixture blob.");
+    decided(
+      seen,
+      after,
+      blobMissing(after),
+      direct(after),
+      "The blob was not answered 404 blob_not_found although the frozen resource selection excluded its referencing record."
+    );
   } else {
+    // With no positive control, a refusal of the narrowed read cannot be told from a refusal of every blob read.
+    // Only bytes served to the narrowed grant are evidence that does not need the control.
     seen.unresolved("A positive direct blob reply under the referencing-record selection");
+    if (direct(after)) {
+      decided(seen, after, false, true, "The blob was served even though the frozen resource selection excluded its referencing record.");
+    }
   }
-  decided(
-    seen,
-    after,
-    blobMissing(after),
-    direct(after),
-    "The blob was served even though the frozen resource selection excluded its referencing record."
-  );
   return seen.outcome();
 });
 
