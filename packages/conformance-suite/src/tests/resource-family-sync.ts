@@ -777,14 +777,27 @@ interface ExpansionArm {
 }
 
 /** Each arm asks both expansion parameters on a changes_since request; every one must be refused with invalid_request. */
+/**
+ * The relation the case asks to expand: the one the fixture declares expandable on the primary stream (from the
+ * fixture's own seed, not from the product's reply). A fixture that declares none gets a relation name that no
+ * declaration holds, which the refusal still has to cover (Core 2261: every token kind, whatever the relation).
+ */
+function expandableRelation(family: ResourcesFamily): string {
+  const declared = family.fixture.streams.find(({ name }) => name === family.fixture.cast.streams.primary);
+  const [first] = Array.isArray(declared?.expectedOwnerMetadata?.query.expand) ? declared.expectedOwnerMetadata.query.expand : [];
+  const name = typeof first === "object" && first !== null ? (first as { name?: unknown }).name : undefined;
+  return typeof name === "string" ? name : "folder";
+}
+
 async function refuseExpansion(
   family: ResourcesFamily,
   expansion: Observation,
   path: string,
   arms: readonly ExpansionArm[]
 ): Promise<void> {
+  const relation = expandableRelation(family);
   for (const { name, bearer, since } of arms) {
-    for (const query of [{ "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
+    for (const query of [{ "expand[]": relation }, { [`expand_limit[${relation}]`]: "1" }]) {
       // biome-ignore lint/performance/noAwaitInLoops: keep each independent exchange in receipt order.
       const expanded = await expansion.get(family, path, { token: bearer, query: { changes_since: since, ...query } });
       const parameter = `${Object.keys(query).join("")} on ${name}`;

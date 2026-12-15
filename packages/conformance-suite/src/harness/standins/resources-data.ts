@@ -86,7 +86,8 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
       consentTime: { field: "created_at", type: "date-time" },
       references: { folder: streams.related },
     },
-    // `note_id` is the foreign key of the primary stream's declared relation to this stream.
+    // `note_id` is the foreign key of the primary stream's declared has-many relation to this stream: a field of this
+    // (the related) stream that holds the id of the primary stream's record (Core, Relationships).
     { name: streams.related, fields: ["id", "name", "note_id"], requiredFields: ["id"], instanceIds: both },
     { name: streams.unrelated, fields: ["id", "label"], requiredFields: ["id"], instanceIds: [instances.first] },
     {
@@ -158,9 +159,9 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
     // The primary stream's own list can be asked for by a range over its cursor field, and its folder can be expanded.
     query: {
       range_filters: { created_at: ["gte", "gt", "lte", "lt"] },
-      expand: [{ name: "folder" }],
+      expand: [{ name: "folders" }],
     },
-    relationships: [{ name: "folder", stream: streams.related, foreign_key: "note_id", cardinality: "has_one" }],
+    relationships: [{ name: "folders", stream: streams.related, foreign_key: "note_id", cardinality: "has_many" }],
     views: [{ id: ownerView, label: "Titles", fields: ["id", "title"] }],
   };
   const initialRecords = (): ClientFixtureRecord[] => [

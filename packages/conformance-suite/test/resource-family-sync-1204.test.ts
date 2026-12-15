@@ -521,3 +521,34 @@ test("a product that refuses order on a session still has its sync horizon recor
     assert.equal(shape.find(({ caseId }) => caseId.endsWith("@RS-21b"))?.outcome, "fail");
   });
 });
+
+// ---- 8.12-27 asks the relation the fixture declares expandable
+
+test("8.12-27 asks to expand the relation the fixture declares, not a name no declaration holds", async () => {
+  const asked: string[] = [];
+  const watcher = {
+    answer: (exchange: Exchange) => {
+      for (const [name] of exchange.url.searchParams) {
+        if (name.startsWith("expand")) asked.push(name);
+      }
+      return undefined;
+    },
+  };
+  await behind(watcher, async (family) => {
+    const primary = family.fixture.cast.streams.primary;
+    const declaring: ResourcesFamily = {
+      ...family,
+      fixture: {
+        ...family.fixture,
+        streams: family.fixture.streams.map((stream) =>
+          stream.name === primary
+            ? { ...stream, expectedOwnerMetadata: { query: { expand: [{ name: "folders" }] }, relationships: [], views: [] } }
+            : stream
+        ),
+      },
+    };
+    await runFamilyAssertions(byId("RS-21b"), { families: { resources: declaring } });
+  });
+  assert.ok(asked.includes("expand[]") && asked.includes("expand_limit[folders]"), asked.join(","));
+  assert.ok(!asked.includes("expand_limit[folder]"), asked.join(","));
+});
