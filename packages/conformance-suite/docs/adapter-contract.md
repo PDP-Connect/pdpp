@@ -1779,6 +1779,15 @@ Departures recorded on the trunk:
   by another loopback name (`localhost`, `127.0.0.1`, `[::1]`) with the same scheme and port is taken as the same
   server, and the run notes it. Issuer, redirect and audience checks stay exact.
 
+Settled: stored-state damage. Core says nothing about how a product stores state (no stored grant, token, store version
+or record store is named in it), so the suite names no product-independent fault for damaging one: no launcher verb
+edits a stopped instance's stored rows, and `storeFault` gains no value for a damaged stored grant, a failed or
+interrupted child-grant write, or a failed pending-action write. In a generic run a case whose premise is such damage is
+`not-run` with the reason "no stored-state fault offered", the same shape as no lifetime control above, and the claim
+stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares; a result
+from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
+and `durable` through `up --config` are unchanged.
+
 Settled: Q1 by section 6.3; Q2 by section 4.6; Q4 by section 7.1; Q5 by section 9.3; Q6 by H4 (pins and date, no time
 expiry, as OpenID certifications "do not expire"; D7 withdrawn); Q7 by R2.
 
@@ -1813,9 +1822,6 @@ Open:
   two-instance seed for the privacy fixture are not settled.
 - Owner-history views (instruction ledger, history currency, offer, decommission) have no route or URL binding per
   view; an `ownerLifecycleView` decoder names no view.
-- Stored-state faults: no launcher verb or case action edits a stopped instance's stored rows, and `storeFault` has no
-  values for a failed child-grant write, an interrupted one, or a failed pending-action write. Database-only restore
-  has no form. Until then those cases are `not-run`.
 - A request held across a crash needs a forwarding listener the suite owns in front of the product; no listener kind
   gives one.
 - `secondOwner` and `lifetimes` on the main `up --config` boot are not yet applied by every launcher.

@@ -16,6 +16,10 @@ Written for the trunk builder. Everything here is outside the files package `lif
 
 ## Needs from the trunk
 
+Decided (contract section 12, "stored-state damage"): needs 1, 2 and 6 are not built. Core names no stored state, so the
+suite adds no fault verb and no `storeFault` value; those cases are `not-run` with "no stored-state fault offered" in a
+generic run, and a product's own hook stays in the product's kit, its results labelled product-specific.
+
 1. **Launcher verb for stored-state faults.** The contract names no verb for editing a stopped instance's stored rows, and the
    stored-row cases (grant integrity, stored grant, stored token, token storage, persisted reader, upgrade families, record
    store fault, bad store) edit this product's database file. The kit keeps them as `conformance/v3/hooks/life/`. Needed: a
@@ -36,11 +40,11 @@ Written for the trunk builder. Everything here is outside the files package `lif
    owns in front of the product's address. The run gives none (`run/lifecycle.ts` allocates the product's own listeners).
    Needed: a `proxy` listener kind in `listeners`, or `holdLifecycleRequest`/`crashDuringRevocation` built by the run. Until
    then these members stay missing and the cases `not-run`.
-6. **Database-only restore.** The channel copies the whole state folder. A copy of `pdpp-auth.db` and its sidecars only is
+6. **Database-only restore.** The channel copies the whole state folder. A copy of the authorization database and its sidecars only is
    a hook (`hooks/life/state-fault.mjs db-copy` / `db-restore`), called through need 1.
 7. **`secondOwner` and `lifetimes`.** The launcher must list and build them (package `flip`, `launch up`); `identities.secondOwner`
    gets its credential from the env file. The `lifetimes` configuration is applied by `LifecycleFixture.open` through
    `startAgain`; `up --config` must apply it on the main boot.
 8. **`ownerHistory`, `erasureEvidence.instruction`, `historyCurrency`.** Reads of `ownerGrants` into these views have no
-   builder yet; `ownerEndingsFromKit` is called by no target. The kit's `vana-ps-owner-history-ending.ts` and
-   `vana-w3-tail2.ts` stay until a builder exists.
+   builder yet; `ownerEndingsFromKit` is called by no target. The kit's own owner-history and ending-tail case
+   files stay until a builder exists.

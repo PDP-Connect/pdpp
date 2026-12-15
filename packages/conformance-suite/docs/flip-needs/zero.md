@@ -14,6 +14,9 @@
 
 ## Stored-state fault verb: stopped, a contract decision is needed
 
+Decided: not built (contract section 12, "stored-state damage"). The stored-row cases are `not-run` with "no stored-state
+fault offered" in a generic run; the product's own hook stays in its kit.
+
 Not built. Section 6.4 of `docs/adapter-contract.md` closes the launcher verbs (`prepare`, `up`, `down`, `release`, `clock`,
 `collect`) and section 4.1 closes the `storeFault` values; the open-points list says no verb or case action edits a stopped
 instance's stored rows. What the kit's hook does (`state-fault.mjs`: rewrite a stored grant with or without its seal, change
