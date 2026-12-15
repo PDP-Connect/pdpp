@@ -27,6 +27,8 @@ const PEER_TOKEN_PATH = "/oauth/token";
 /** The instance an `unstored` binding names; the peer cannot know the RS's stores, so it reserves one it never provisioned. */
 const BASIC = /^Basic\s+\S+/iu;
 const UNSTORED = "peer-unprovisioned-instance";
+/** The instance a peer answer of the `binding-unstored` change names: one the peer reserved and no store was given. */
+export const PEER_UNSTORED_INSTANCE = UNSTORED;
 
 /** One scripted bearer. The answer is built at the moment the RS asks, on the peer's real clock. */
 export interface PeerScript {
@@ -51,6 +53,8 @@ export interface PeerScript {
 /** What the peer logs for one call the RS made to it. Shape only: no token, header value or body text. */
 export interface PeerCall {
   readonly answeredAt: number;
+  /** Whether the call carried the credential this peer expects. Present only when the peer was started with an introspection client. */
+  readonly authenticated?: boolean;
   /** Whether a Basic credential was present. Its value is never kept. */
   readonly basicPresent: boolean;
   readonly headerNames: readonly string[];
@@ -62,8 +66,25 @@ export interface PeerCall {
   /** The members of the answer served, for local comparison. */
   readonly served: Json;
   readonly status: number;
+  /** Whether the bearer asked about was sent in the query (a GET) and not in a form body. */
+  readonly tokenInQuery: boolean;
   /** A stable name for the bearer asked about: the token's digest prefix, never the token. */
   readonly tokenRef: string;
+}
+
+/** What the suite hands a separated resource server so it can call this peer: the credential it authenticates with. */
+export interface IntrospectionClient {
+  readonly id: string;
+  readonly secret: string;
+}
+
+export interface PeerAsOptions {
+  /**
+   * The introspection client the peer expects (RFC 7662 section 2.1, `client_secret_basic`). With it the peer refuses a call
+   * that does not carry it (401 `invalid_client`) and says in its log whether each call did. Without it the peer answers any
+   * caller and logs only whether a Basic credential was present.
+   */
+  readonly introspectionClient?: IntrospectionClient;
 }
 
 export interface PeerAs {
@@ -74,8 +95,15 @@ export interface PeerAs {
   readonly close: () => Promise<void>;
   /** Withhold the answer for this bearer until `release` runs. The RS's call stays open meanwhile. */
   readonly hold: (token: string) => { readonly arrived: Promise<void>; readonly release: () => void };
+  /**
+   * Answer for a bearer some other party issued (the product's own authorization server) from now on, following the script.
+   * The peer cannot know such a bearer's grant: the suite states it, from the grant the product showed it.
+   */
+  readonly enroll: (token: string, script: PeerScript) => void;
   /** A fresh opaque bearer whose introspection answer follows the script. */
   readonly mint: (script: PeerScript) => string;
+  /** Replace what later answers for this bearer change. `undefined` takes the change back, so the honest answer returns. */
+  readonly rescript: (token: string, patch: { readonly [Name in "change" | "selector" | "drop" | "set" | "expiresInSeconds" | "delayMs"]?: PeerScript[Name] | undefined }) => boolean;
   readonly now: () => number;
 }
 
@@ -122,7 +150,11 @@ export function scriptedAnswer(script: PeerScript, now: number): Json {
 }
 
 /** Start the peer on a loopback port. The caller closes it. */
-export async function startPeerAs(): Promise<PeerAs> {
+export async function startPeerAs(options: PeerAsOptions = {}): Promise<PeerAs> {
+  const { introspectionClient } = options;
+  const expected = introspectionClient
+    ? `Basic ${Buffer.from(`${introspectionClient.id}:${introspectionClient.secret}`).toString("base64")}`
+    : undefined;
   const scripts = new Map<string, PeerScript>();
   const holds = new Map<string, { readonly arrived: () => void; readonly released: Promise<void> }>();
   const calls: (PeerCall & { readonly token: string })[] = [];
@@ -138,6 +170,33 @@ export async function startPeerAs(): Promise<PeerAs> {
       return;
     }
     const script = scripts.get(token);
+    const authenticated = expected === undefined ? undefined : request.headers.authorization === expected;
+    const header = {
+      basicPresent: BASIC.test(request.headers.authorization ?? ""),
+      headerNames: Object.keys(captureHeaderNames(Object.keys(request.headers))),
+      mediaType: request.headers["content-type"]?.split(";")[0]?.trim(),
+    };
+    if (authenticated === false) {
+      // An unauthenticated caller is told nothing about the bearer; the call is kept so a case can see it was made.
+      const refused = { error: "invalid_client" };
+      calls.push({
+        token,
+        tokenRef: tokenRef(token),
+        label: script?.label ?? "unknown-bearer",
+        method: request.method ?? "GET",
+        path: url.pathname,
+        ...header,
+        authenticated: false,
+        tokenInQuery: request.method !== "POST",
+        receivedAt,
+        answeredAt: now(),
+        status: 401,
+        served: refused,
+      });
+      response.writeHead(401, { "Content-Type": "application/json", "Cache-Control": "no-store", "WWW-Authenticate": 'Basic realm="introspection"' });
+      response.end(JSON.stringify(refused));
+      return;
+    }
     const hold = holds.get(token);
     if (hold) {
       hold.arrived();
@@ -154,9 +213,9 @@ export async function startPeerAs(): Promise<PeerAs> {
       label: script?.label ?? "unknown-bearer",
       method: request.method ?? "GET",
       path: url.pathname,
-      headerNames: Object.keys(captureHeaderNames(Object.keys(request.headers))),
-      mediaType: request.headers["content-type"]?.split(";")[0]?.trim(),
-      basicPresent: BASIC.test(request.headers.authorization ?? ""),
+      ...header,
+      ...(authenticated !== undefined && { authenticated }),
+      tokenInQuery: request.method !== "POST",
       receivedAt,
       answeredAt: now(),
       status: 200,
@@ -189,10 +248,22 @@ export async function startPeerAs(): Promise<PeerAs> {
   return {
     address: origin,
     now,
+    enroll(token, script) {
+      scripts.set(token, script);
+    },
     mint(script) {
       const token = `peer-${randomBytes(18).toString("base64url")}`;
       scripts.set(token, script);
       return token;
+    },
+    rescript(token, patch) {
+      const script = scripts.get(token);
+      if (!script) {
+        return false;
+      }
+      const merged = { ...script, ...patch };
+      scripts.set(token, Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined)) as unknown as PeerScript);
+      return true;
     },
     hold(token) {
       const arrived = Promise.withResolvers<void>();
