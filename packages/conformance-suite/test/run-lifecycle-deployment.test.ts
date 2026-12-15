@@ -1,0 +1,138 @@
+// The lifecycle deployment the generic target builds from the run's case channel (run-lifecycle-deployment.ts). Its
+// process members are the run's own actions; the product's members it does not have end the case `not-run` naming them;
+// and outside a run the target builds none, so lifecycle cases keep today's not-run reason.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import type { CaseChannelAbilities, CaseChannelClient } from "../src/harness/case-channel-client.ts";
+import { REAL_WAIT_CAP_MS, runLifecycleDeployment } from "../src/harness/run-lifecycle-deployment.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
+import type { InstanceView } from "../src/run/executor.ts";
+import { Root } from "../src/run/safe-remove.ts";
+import { HttpTargetAdapter } from "../src/targets/http-target.ts";
+
+const ALL: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, secondInstance: true };
+
+/** A channel client that records what a member asked the run for. */
+function recordingChannel(): { readonly calls: string[]; readonly channel: CaseChannelClient } {
+  const calls: string[] = [];
+  const channel: CaseChannelClient = {
+    abilities: async () => ALL,
+    crash: async () => (calls.push("crash"), { killed: 1 }),
+    startAgain: async (configuration) => void calls.push(`start ${JSON.stringify(configuration)}`),
+    stopProduct: async () => (calls.push("stop"), { clean: true }),
+    saveState: async () => (calls.push("save"), "state-1"),
+    restoreState: async (handle) => void calls.push(`restore ${handle}`),
+    operatorEvents: async () => "",
+    moveClock: async (move) => void calls.push(`clock ${JSON.stringify(move)}`),
+    secondInstance: async () => {
+      throw new Error("not used");
+    },
+  };
+  return { calls, channel };
+}
+
+const notRunCode = async (action: () => Promise<unknown>) => {
+  try {
+    await action();
+  } catch (error) {
+    assert.ok(error instanceof CaseStop, String(error));
+    return error.outcome.reason.code;
+  }
+  return "no stop";
+};
+
+test("the process members are the run's actions, and a restart keeps the configuration the fixture was opened with", async () => {
+  const { calls, channel } = recordingChannel();
+  const deployment = runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/.well-known/oauth-authorization-server" });
+  const fixture = await deployment.open(Date.now(), { accessTokenSeconds: 30 });
+  assert.ok(fixture);
+  calls.length = 0;
+  await fixture.restartAfterCrash?.();
+  await fixture.restartFromDurableHistory?.();
+  const handle = await fixture.wholeStore?.capture();
+  await fixture.wholeStore?.restore(String(handle));
+  await fixture.advanceTo(Date.now() + 90 * 60_000);
+  const start = 'start {"durable":true,"lifetimes":{"accessToken":30}}';
+  assert.deepEqual(calls, ["crash", start, "stop", start, "stop", "save", start, "stop", "restore state-1", start, 'clock {"advance":5400}']);
+  assert.deepEqual(fixture.lifetimes, { accessTokenSeconds: 30 });
+});
+
+test("without a clock verb a long move is a missing input, and the product's members it lacks end the case not-run naming them", async () => {
+  const { channel } = recordingChannel();
+  const deployment = runLifecycleDeployment({ abilities: { ...ALL, clock: false }, adapterId: "t", channel, metadataUrl: "http://as/m" });
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture);
+  assert.equal(await notRunCode(() => fixture.advanceTo(Date.now() + REAL_WAIT_CAP_MS + 60_000)), "control:lifecycleDeployment.open.advanceTo");
+  assert.equal(await notRunCode(() => fixture.issue({})), "control:lifecycleDeployment.open.issue");
+  assert.equal(await notRunCode(() => fixture.ownerEnd(["g"], {})), "control:lifecycleDeployment.open.ownerEnd");
+  assert.equal(await notRunCode(() => fixture.ownerErase("g", "now")), "control:lifecycleDeployment.open.ownerErase");
+});
+
+async function reachableTarget() {
+  const server = createServer((_request, response) => response.end("{}"));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const kit = { bases: { as: base }, multiInstance: false, parameters: {}, secrets: {} } as unknown as KitRun;
+  const target = new HttpTargetAdapter({ baseUrl: base, capabilities: {} as never, kit, roles: [], streams: [], targetId: "t", targetVersion: "0" });
+  return { base, server, target };
+}
+
+test("no input: outside a run the generic target builds no lifecycle deployment, so the cases keep today's not-run reason", async () => {
+  const saved = process.env.PDPP_RUN_CHANNEL;
+  delete process.env.PDPP_RUN_CHANNEL;
+  const { server, target } = await reachableTarget();
+  try {
+    await target.setup();
+    assert.equal(target.lifecycleDeployment, undefined);
+  } finally {
+    server.close();
+    if (saved !== undefined) {
+      process.env.PDPP_RUN_CHANNEL = saved;
+    }
+  }
+});
+
+test("in a run the generic target builds its lifecycle deployment from the case channel", async () => {
+  const view = { health: "http://127.0.0.1:9/health", n: 1, operatorEvents: "/nonexistent" } as InstanceView;
+  const context: ChannelContext = {
+    token: "r".repeat(32),
+    parameters: { addresses: {}, contract: "", instance: { kind: "throwaway" }, subject: { id: "channel-test" }, launcher: { command: [], verbs: ["up", "clock"] } },
+    instance: () => view,
+    crash: async () => 0,
+    clock: async () => "moved",
+    endSecond: async () => ({ clean: true }),
+    restoreState: () => undefined,
+    saveState: () => "",
+    startAgain: async () => view,
+    startSecond: async () => view,
+    stopProduct: async () => ({ clean: true }),
+  };
+  const dir = Root.make("pdpp-test-");
+  const channel = await openCaseChannel(context, dir.path);
+  const env = { channel: process.env.PDPP_RUN_CHANNEL, token: process.env.PDPP_RUN_TOKEN };
+  process.env.PDPP_RUN_CHANNEL = channel.address;
+  process.env.PDPP_RUN_TOKEN = context.token;
+  const { base, server, target } = await reachableTarget();
+  try {
+    await target.setup();
+    const fixture = await target.lifecycleDeployment?.open(Date.now());
+    assert.equal(fixture?.metadataUrl, `${base}/.well-known/oauth-authorization-server`);
+    assert.equal(typeof fixture?.restartAfterCrash, "function");
+    assert.equal(typeof fixture?.wholeStore?.capture, "function");
+  } finally {
+    server.close();
+    await channel.close();
+    dir.dispose();
+    for (const [name, value] of [["PDPP_RUN_CHANNEL", env.channel], ["PDPP_RUN_TOKEN", env.token]] as const) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
+});

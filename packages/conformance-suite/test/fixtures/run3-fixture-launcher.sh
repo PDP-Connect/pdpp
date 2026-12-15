@@ -6,15 +6,17 @@
 #   --short-secret `up` writes FIXTURE_SECRET as a 2-character string
 #   --ignore-term  the product ignores SIGTERM, so only SIGKILL ends it
 #   --clock-wrong  `clock` moves the product's clock 10 s further than asked
+#   --no-restart   a second `up` on the same state folder starts nothing and exits 1 (a product that does not restart)
 # `clock --advance N` / `--set-back N` moves the clock the product reports in its Date header (section 4.8).
 set -u
-verb="" exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 config="" move="" seconds=0
+verb="" exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     prepare|up|down|release|clock) verb="$1" ;;
     --config) shift; config="$1" ;;
     --advance|--set-back) move="$1"; shift; seconds="$1" ;;
     --clock-wrong) clock_wrong=1 ;;
+    --no-restart) no_restart=1 ;;
     --exit-early) exit_early=1 ;;
     --no-env-file) no_env_file=1 ;;
     --short-secret) short_secret=1 ;;
@@ -35,6 +37,8 @@ case "$verb" in
   up)
     if [ "$exit_early" = 1 ]; then echo "fixture: cannot start, the data folder is read-only" >&2; exit 1; fi
     cd "$PDPP_STATE_DIR" || exit 1
+    if [ "$no_restart" = 1 ] && [ -f started ]; then echo "fixture: will not start again on this state folder" >&2; exit 1; fi
+    : > started
     printf '%s' "$config" > "$PDPP_STATE_DIR/config.json"
     printf '%s' "$PDPP_INSTANCE" > "$PDPP_STATE_DIR/instance-role"
     env | sed 's/=.*//' | sort > "$PDPP_STATE_DIR/launcher-env-names.txt"

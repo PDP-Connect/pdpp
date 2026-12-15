@@ -54,6 +54,9 @@ import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
 import { type ResourceKitParts, resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
+import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
+import { type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
@@ -238,6 +241,38 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly selectionFixture?: NonNullable<TargetAdapter["selectionFixture"]>;
   private selectionSeeded?: ReturnType<HttpTargetAdapter["seedSelection"]>;
 
+  /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
+  lifecycleDeployment?: LifecycleDeployment;
+
+  /**
+   * The members of a lifecycle fixture only the product can supply (issue, end, erase a grant). None here: a product's
+   * own target module may override this; a member left out ends the case `not-run` naming it.
+   */
+  protected lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
+    return Promise.resolve({});
+  }
+
+  /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
+  private async buildRunLifecycle(): Promise<void> {
+    const channel = caseChannelFromEnv();
+    const kit = this.config.kit;
+    if (!(channel && kit)) {
+      return;
+    }
+    const abilities = await channel.abilities();
+    if (!runOffersLifecycle(abilities)) {
+      return;
+    }
+    const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
+    this.lifecycleDeployment = runLifecycleDeployment({
+      abilities,
+      adapterId: this.targetId,
+      channel,
+      metadataUrl: `${as}/.well-known/oauth-authorization-server`,
+      product: (time) => this.lifecycleProductMembers(time),
+    });
+  }
+
   constructor(config: HttpTargetConfig) {
     this.config = config;
     const kit = config.kit;
@@ -321,6 +356,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (!reachable) {
       throw new Error(`Target ${this.targetId} at ${this.baseUrl} did not answer an HTTP probe.`);
     }
+    await this.buildRunLifecycle();
     if (suiteBuildsAuthorizationFamily() && this.roles.includes("authorization-server") && this.config.kit) {
       // A journey that cannot open (no registered client, unreachable metadata) leaves the family out: the cases then
       // stop on the missing family with the product's own answer, never on a verdict the suite did not observe.

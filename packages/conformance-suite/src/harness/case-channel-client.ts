@@ -1,0 +1,137 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The case side of the case channel (src/run/case-channel.ts): a case in the executor's child process asks the run
+// command to crash, stop, start again, copy or restore the product's state folder, move its clock, or start a second
+// instance. The run performs each action and checks the result itself; an action it could not confirm is an error here,
+// never a quiet success. Absent outside a run (no PDPP_RUN_CHANNEL): every member built on it stays missing.
+
+import { readFileSync } from "node:fs";
+import { request } from "node:http";
+
+export const CASE_CHANNEL_VARIABLE = "PDPP_RUN_CHANNEL";
+
+export interface CaseChannelAbilities {
+  readonly crash: boolean;
+  readonly startAgain: boolean;
+  /** Version 3 only: a stop the suite can call clean, and the operator events file read after it. */
+  readonly stopProduct: boolean;
+  readonly state: boolean;
+  readonly clock: boolean;
+  readonly secondInstance: boolean;
+}
+
+/** A second instance the run started. Its addresses and credentials are in its private context file. */
+export interface SecondInstance {
+  readonly id: string;
+  readonly health: string;
+  readonly instance: number;
+  /** The context file's `values`: listener addresses and the launcher's env output for that instance. */
+  readonly values: Readonly<Record<string, string>>;
+  /** Stop it as the first instance stops (SIGTERM, then SIGKILL); the run confirms it no longer answers. */
+  readonly stop: () => Promise<{ readonly clean: boolean }>;
+}
+
+export interface CaseChannelClient {
+  readonly abilities: () => Promise<CaseChannelAbilities>;
+  /** The run kills the product by process id and confirms its health address no longer answers. */
+  readonly crash: () => Promise<{ readonly killed: number }>;
+  /** The run starts the same state folder and ports again and confirms the health address answers. */
+  readonly startAgain: (configuration?: Readonly<Record<string, unknown>>) => Promise<void>;
+  /** Version 3: SIGTERM, then SIGKILL; the run confirms the server is down. */
+  readonly stopProduct: () => Promise<{ readonly clean: boolean }>;
+  /** A copy of the stopped product's state folder, named by an opaque handle. */
+  readonly saveState: () => Promise<string>;
+  readonly restoreState: (handle: string) => Promise<void>;
+  /** The operator events file, after a clean stop. */
+  readonly operatorEvents: () => Promise<string>;
+  /** The launcher's `clock` verb; the run confirms the product's Date header moved by `seconds` (contract 4.8). */
+  readonly moveClock: (move: { readonly advance: number } | { readonly setBack: number }) => Promise<void>;
+  /** Version 3: the disposable second instance (PDPP_INSTANCE=2), optionally started from a saveState handle. */
+  readonly secondInstance: (options?: { readonly configuration?: Readonly<Record<string, unknown>>; readonly restoreFrom?: string }) => Promise<SecondInstance>;
+}
+
+export class CaseChannelError extends Error {
+  readonly action: string;
+  readonly status: number;
+  constructor(action: string, status: number, message: string) {
+    super(`the run could not ${action}: ${message}`);
+    this.action = action;
+    this.status = status;
+  }
+}
+
+/** The channel the run command opened for this process, or undefined outside a run. */
+export function caseChannelFromEnv(env: NodeJS.ProcessEnv = process.env): CaseChannelClient | undefined {
+  const address = env[CASE_CHANNEL_VARIABLE];
+  const token = env.PDPP_RUN_TOKEN;
+  return address && token ? caseChannelClient(address, token) : undefined;
+}
+
+export function caseChannelClient(address: string, token: string): CaseChannelClient {
+  const call = (action: string, body: Record<string, unknown> = {}) =>
+    new Promise<Record<string, unknown>>((done, fail) => {
+      const text = JSON.stringify(body);
+      const target = address.startsWith("unix:") ? { socketPath: address.slice("unix:".length), path: `/${action}` } : { ...urlParts(address), path: `/${action}` };
+      const sent = request(
+        { ...target, method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "content-length": Buffer.byteLength(text) } },
+        (response) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("end", () => {
+            let value: Record<string, unknown> = {};
+            try {
+              value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+            } catch {
+              // Reported below by status.
+            }
+            if (response.statusCode === 200 && value.ok === true) {
+              done(value);
+            } else {
+              fail(new CaseChannelError(action, response.statusCode ?? 0, typeof value.error === "string" ? value.error : `answer ${response.statusCode}`));
+            }
+          });
+        },
+      );
+      sent.on("error", (error) => fail(new CaseChannelError(action, 0, error.message)));
+      sent.end(text);
+    });
+  return {
+    abilities: async () => {
+      const said = await call("abilities");
+      const on = (name: keyof CaseChannelAbilities) => said[name] === true;
+      return { crash: on("crash"), startAgain: on("startAgain"), stopProduct: on("stopProduct"), state: on("state"), clock: on("clock"), secondInstance: on("secondInstance") };
+    },
+    crash: async () => ({ killed: Number((await call("crash")).killed) }),
+    startAgain: async (configuration) => {
+      await call("start-again", configuration === undefined ? {} : { configuration });
+    },
+    stopProduct: async () => ({ clean: (await call("stop")).clean === true }),
+    saveState: async () => String((await call("save-state")).handle),
+    restoreState: async (handle) => {
+      await call("restore-state", { handle });
+    },
+    operatorEvents: async () => String((await call("operator-events")).text),
+    moveClock: async (move) => {
+      await call("clock", { ...move });
+    },
+    secondInstance: async (options = {}) => {
+      const made = await call("second-instance", { ...options });
+      const id = String(made.id);
+      const context = JSON.parse(readFileSync(String(made.contextFile), "utf8")) as { values?: Record<string, unknown> };
+      const values = Object.fromEntries(Object.entries(context.values ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      return {
+        id,
+        health: String(made.health),
+        instance: Number(made.instance),
+        values,
+        stop: async () => ({ clean: (await call("second-instance-stop", { id })).clean === true }),
+      };
+    },
+  };
+}
+
+function urlParts(address: string): { readonly host: string; readonly port: number } {
+  const url = new URL(address);
+  return { host: url.hostname, port: Number(url.port) };
+}

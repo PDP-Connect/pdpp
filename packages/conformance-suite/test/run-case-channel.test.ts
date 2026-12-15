@@ -1,0 +1,172 @@
+// The case channel (src/run/case-channel.ts): a case in the executor's child asks the run command to act on the product,
+// and the run performs and confirms every action itself. Run against a real version 3 run with the fixture launcher, and
+// against broken twins: a product that does not restart, a clock that does not move, a crash that leaves the server up.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { after, test } from "node:test";
+import { caseChannelClient } from "../src/harness/case-channel-client.ts";
+import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
+import type { Executor, ExecContext, InstanceView } from "../src/run/executor.ts";
+import { fixtureProduct3, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
+
+after(removeFixtureRoots);
+
+/** An executor that opens the channel as the suite executor does and drives it through the client, over the socket. */
+const throughChannel = (body: (client: ReturnType<typeof caseChannelClient>, context: ExecContext) => Promise<void>): Executor => ({
+  name: "channel",
+  async run(context) {
+    const channel = await openCaseChannel(context, context.privateDir);
+    try {
+      await body(caseChannelClient(channel.address, context.token), context);
+    } finally {
+      await channel.close();
+    }
+    return { rows: [passRow()], notes: [], exit: 0 };
+  },
+});
+
+const withClock = (flags: string[] = []) => fixtureProduct3({ flags, verbs: ["prepare", "up", "down", "release", "clock"] });
+
+test("a case crashes, restarts, stops, copies and restores state, moves the clock and starts a second instance through the run", async () => {
+  const seen: Record<string, unknown> = {};
+  const result = await runCaptured(
+    withClock(),
+    throughChannel(async (client, context) => {
+      seen.abilities = await client.abilities();
+      await client.moveClock({ advance: 3600 });
+      seen.crash = await client.crash();
+      await client.startAgain();
+      seen.stop = await client.stopProduct();
+      seen.events = await client.operatorEvents();
+      const handle = await client.saveState();
+      await client.restoreState(handle);
+      await client.startAgain();
+      const second = await client.secondInstance({ restoreFrom: handle });
+      seen.secondHealth = second.health;
+      seen.firstHealth = context.instance().health;
+      seen.secondAs = second.values.as;
+      seen.secondStop = await second.stop();
+      const other = await openCaseChannel(context, context.privateDir);
+      seen.wrongToken = await caseChannelClient(other.address, "not-the-token")
+        .crash()
+        .then(() => "accepted", (error: Error) => error.message);
+      await other.close();
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.deepEqual(seen.abilities, { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, secondInstance: true });
+  // A version 3 crash kills the `up` group first, so the sweep after it may find nothing more: the count can be 0. That the
+  // server went down is what the channel checked before it answered.
+  assert.equal(typeof (seen.crash as { killed: number }).killed, "number");
+  assert.deepEqual(seen.stop, { clean: true });
+  assert.match(String(seen.events), /"kind":"stopping"/u);
+  assert.notEqual(seen.secondHealth, seen.firstHealth);
+  assert.deepEqual(seen.secondStop, { clean: true });
+  assert.match(String(seen.secondAs), /^http:\/\/127\.0\.0\.1:\d+$/u);
+  assert.match(String(seen.wrongToken), /run token as a bearer credential/u);
+  assert.equal(result.manifest.cleanup.ok, true);
+});
+
+test("broken twin: a product that does not start again on its state folder is an error, not a restart", async () => {
+  let said = "";
+  const result = await runCaptured(
+    withClock(["--no-restart"]),
+    throughChannel(async (client) => {
+      await client.crash();
+      said = await client.startAgain().then(() => "restarted", (error: Error) => error.message);
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(said, /could not start-again: .*will not start again/u);
+  assert.equal(result.manifest.cleanup.ok, true);
+});
+
+test("broken twin: a clock verb that moves the product's clock by another amount is an error, and the channel refuses the run", async () => {
+  let said = "";
+  let refusal: string | undefined;
+  const result = await runCaptured(
+    withClock(["--clock-wrong"]),
+    {
+      name: "channel",
+      async run(context) {
+        const channel = await openCaseChannel(context, context.privateDir);
+        said = await caseChannelClient(channel.address, context.token).moveClock({ advance: 600 }).then(() => "moved", (error: Error) => error.message);
+        refusal = channel.refusal();
+        await channel.close();
+        return { rows: [passRow()], notes: [], exit: 0 };
+      },
+    },
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(said, /could not clock: .*Date header by 6(09|10|11) s, not 600 s/u);
+  assert.match(String(refusal), /6(09|10|11) s, not 600 s/u);
+});
+
+test("no clock verb: the channel says so and a clock move is refused", async () => {
+  let abilities: unknown;
+  let said = "";
+  const result = await runCaptured(
+    fixtureProduct3(),
+    throughChannel(async (client) => {
+      abilities = await client.abilities();
+      said = await client.moveClock({ advance: 5 }).then(() => "moved", (error: Error) => error.message);
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal((abilities as { clock: boolean }).clock, false);
+  assert.match(said, /offers no `clock` verb/u);
+});
+
+/** A run context whose product is a plain local server the test controls: the twins below misbehave on purpose. */
+async function fakeRun(overrides: Partial<ChannelContext>) {
+  const product = createServer((_request, response) => response.end("ok"));
+  await new Promise<void>((done) => product.listen(0, "127.0.0.1", () => done()));
+  const port = (product.address() as { port: number }).port;
+  const view = { health: `http://127.0.0.1:${port}/health`, n: 1 } as InstanceView;
+  const context: ChannelContext = {
+    token: "t".repeat(32),
+    parameters: { addresses: {}, contract: "", instance: { kind: "throwaway" }, subject: { id: "channel-test" } },
+    clock: async () => "moved",
+    startSecond: async () => view,
+    endSecond: async () => ({ clean: true }),
+    instance: () => view,
+    crash: async () => 0,
+    startAgain: async () => view,
+    stopProduct: async () => ({ clean: true }),
+    saveState: () => "",
+    restoreState: () => undefined,
+    ...overrides,
+  };
+  const { Root } = await import("../src/run/safe-remove.ts");
+  const dir = Root.make("pdpp-test-");
+  const channel = await openCaseChannel(context, dir.path);
+  return {
+    client: caseChannelClient(channel.address, context.token),
+    product,
+    close: async () => {
+      await channel.close();
+      await new Promise<void>((done) => product.close(() => done()));
+      dir.dispose();
+    },
+  };
+}
+
+test("broken twin: a crash that leaves the server answering is an error the run observed", async () => {
+  const run = await fakeRun({});
+  try {
+    await assert.rejects(run.client.crash(), /crashed the product .* but the product's health address .* still answers/u);
+  } finally {
+    await run.close();
+  }
+});
+
+test("broken twin: a start that returns while nothing answers is an error, not a restart", async () => {
+  const run = await fakeRun({});
+  run.product.close();
+  try {
+    await assert.rejects(run.client.startAgain(), /started the product again, but the product's health address .* does not answer/u);
+  } finally {
+    await run.close().catch(() => undefined);
+  }
+});
