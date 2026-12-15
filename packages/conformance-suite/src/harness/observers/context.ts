@@ -15,6 +15,11 @@ export interface ObserverContext {
   /** The owner's credential, with the query the product needs on an owner read (`ownerReadScope`). */
   readonly ownerToken?: string;
   readonly ownerReadScope?: Readonly<Record<string, string>>;
+  /**
+   * Where the product serves the seeded blob, when it is not the owner's `${queryBase}/blobs/<id>`: the address the
+   * product gave in the record's `blob_ref` and the credential that reads it (an ordinary client's grant).
+   */
+  readonly blobRead?: { readonly url: string; readonly token: string; readonly query?: Readonly<Record<string, string>> };
   /** Issue a client grant through the product's own consent journey. */
   readonly grant?: ResourcesFamily["grant"];
   /** The suite's own write into the seeded store. */
