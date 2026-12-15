@@ -82,15 +82,18 @@ export function launcherEnv(source: NodeJS.ProcessEnv, pass: readonly string[] =
   return env;
 }
 
-function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
+/** Send `signal` to the group, or with 0 only ask whether it still exists. True when the group was there to receive it. */
+function killGroup(pid: number | undefined, signal: NodeJS.Signals | 0): boolean {
   // Never a group of 0 or 1: those name the caller's own group or every process.
   if (pid === undefined || pid <= 1) {
-    return;
+    return false;
   }
   try {
     process.kill(-pid, signal);
+    return true;
   } catch {
     // The group is already gone.
+    return false;
   }
 }
 
@@ -182,15 +185,7 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
 
 /** Whether any process of the group still runs. */
 function groupAlive(pid: number | undefined): boolean {
-  if (pid === undefined || pid <= 1) {
-    return false;
-  }
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  return killGroup(pid, 0);
 }
 
 async function groupGone(pid: number | undefined, withinMs: number): Promise<boolean> {

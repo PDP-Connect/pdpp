@@ -751,10 +751,13 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         const crashed = foreground ? running.get(live().entry.n) : undefined;
         if (crashed) {
           running.delete(live().entry.n);
+        }
+        // The sweep kills and counts every process the run started; then the foreground group, if anything of it is left.
+        const killed = await crashProduct(ledgerPath, key);
+        if (crashed) {
           await crashed.up.kill();
           await crashed.up.exited;
         }
-        const killed = await crashProduct(ledgerPath, key);
         notes.push(`crash: the suite killed ${killed.length} process(es) of instance ${live().entry.n} by process id`);
         return killed.length;
       },

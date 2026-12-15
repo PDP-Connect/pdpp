@@ -60,17 +60,20 @@ test("a version 3 product that ignores SIGTERM is killed, and the stop says it w
 test("a version 3 crash and start again: the same state folder, a fresh env file, and the start configuration reaches `up`", async () => {
   let first: InstanceView | undefined;
   let second: InstanceView | undefined;
+  let killed = 0;
   let config = "";
   const result = await runCaptured(
     fixtureProduct3(),
     acting(async (context, instance) => {
       first = instance;
-      await context.crash();
+      killed = await context.crash();
       second = await context.startAgain({ durable: true });
       config = readFileSync(join(second.stateDir, "config.json"), "utf8");
     }),
   );
   assert.equal(result.exit, 0, result.stderr);
+  // The crash counts what it killed: the launcher's `up` and the product it started.
+  assert.ok(killed >= 2, `the crash reported ${killed} processes killed`);
   assert.equal(second?.stateDir, first?.stateDir);
   assert.equal(second?.env.FIXTURE_SECRET, "s3cret-value-not-for-logs");
   assert.deepEqual(JSON.parse(config), { durable: true });

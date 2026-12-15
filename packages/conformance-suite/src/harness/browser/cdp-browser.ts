@@ -233,8 +233,7 @@ export class HeadlessBrowser {
     const deadline = Date.now() + START_MS;
     while (!existsSync(portFile)) {
       if (Date.now() > deadline || child.exitCode !== null) {
-        child.kill();
-        rmSync(profile, { recursive: true, force: true });
+        await stopAndRemove(child, profile);
         throw new BrowserUnavailable(`${program} did not start in ${START_MS / 1000} seconds.`);
       }
       // biome-ignore lint/performance/noAwaitInLoops: waiting for a file the browser writes once.
@@ -245,21 +244,26 @@ export class HeadlessBrowser {
       const page = await BrowserPage.attach(`ws://127.0.0.1:${port}${path}`);
       return new HeadlessBrowser(child, profile, page);
     } catch (error) {
-      child.kill();
-      rmSync(profile, { recursive: true, force: true });
+      // The browser's own failure is the one to report; a profile it is still writing must not replace it.
+      await stopAndRemove(child, profile);
       throw error;
     }
   }
 
   async close(): Promise<void> {
-    const exited = new Promise<void>((resolve) => this.child.once("exit", () => resolve()));
-    this.child.kill();
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))]);
-    // The browser's helper processes may still be writing for a moment after the main process is gone.
-    try {
-      rmSync(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    } catch {
-      // A profile directory left under the scratch folder is harmless; the run must not fail because of it.
-    }
+    await stopAndRemove(this.child, this.profile);
+  }
+}
+
+/** Stop the browser and remove its profile. Never throws: a profile left under the scratch folder is harmless. */
+async function stopAndRemove(child: ChildProcess, profile: string): Promise<void> {
+  const exited = new Promise<void>((resolve) => (child.exitCode !== null ? resolve() : child.once("exit", () => resolve())));
+  child.kill();
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))]);
+  // The browser's helper processes may still be writing for a moment after the main process is gone.
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {
+    // Left in place; the scratch folder is removed with the run.
   }
 }
