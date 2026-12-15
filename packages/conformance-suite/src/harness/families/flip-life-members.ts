@@ -164,6 +164,10 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
   };
 
   const ownerEnd: NonNullable<ProductLifecycleMembers["ownerEnd"]> = async (grants, dispositions) => {
+    // An ending of no grant sends nothing: acknowledging it would read as an ending the product accepted.
+    if (grants.length === 0) {
+      throw stop.suiteError("The suite asked to end no grant: nothing was sent, so there is no answer to read.");
+    }
     let status = 200;
     let acknowledged = true;
     for (const grantId of grants) {
