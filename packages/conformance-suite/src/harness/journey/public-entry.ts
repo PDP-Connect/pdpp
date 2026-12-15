@@ -40,6 +40,12 @@ export interface PublicEntryParts {
   };
   /** The handle of the owner's one instance of the fixture source: the instance removed in the second state. */
   readonly instanceId: string;
+  /**
+   * Put the owner's connection in the state, and leave it there; a product that has its own way (the suite's other
+   * controls) gives it here and the kit needs no `instanceDisconnect` or `instanceRegister` route. When it is absent the
+   * suite removes and restores the connection through those two routes.
+   */
+  readonly setEligible?: (eligible: boolean) => Promise<void>;
   /** The instances the owner may read now, read through Core with the owner's credential. */
   readonly eligibleInstances: () => Promise<readonly string[]>;
   /** Put the records the removed state erased back, once the connection is registered again (the suite's own seed). */
@@ -106,12 +112,15 @@ async function enter(parts: PublicEntryParts): Promise<readonly AuthorizationPri
  */
 export function publicEntryFromKit(parts: PublicEntryParts): PublicEntry | undefined {
   const { routes = {}, addresses = {} } = parts.run.parameters;
-  if (!(routes.pushedRequest && routes.instanceDisconnect && routes.instanceRegister && addresses.consentEntry !== undefined)) {
+  const { instanceDisconnect, instanceRegister } = routes;
+  if (!(routes.pushedRequest && addresses.consentEntry !== undefined && (parts.setEligible || (instanceDisconnect && instanceRegister)))) {
     return undefined;
   }
-  const { instanceDisconnect, instanceRegister } = routes;
   const values = { ...baseValues(parts.run), instanceId: parts.instanceId };
   const owner = async (name: "instanceDisconnect" | "instanceRegister", route: typeof instanceDisconnect) => {
+    if (!route) {
+      return;
+    }
     const sent = await callRoute(route, values, routeContext(parts.run));
     // A product that already holds the instance answers 409 to its registration: that is the instance being there.
     const there = name === "instanceRegister" && sent.reply.status === 409;
@@ -121,7 +130,9 @@ export function publicEntryFromKit(parts: PublicEntryParts): PublicEntry | undef
   };
   const wait = parts.wait ?? sleep;
   return async (eligible) => {
-    if (!eligible) {
+    if (parts.setEligible) {
+      await parts.setEligible(eligible);
+    } else if (!eligible) {
       await owner("instanceDisconnect", instanceDisconnect);
     }
     try {
@@ -136,7 +147,11 @@ export function publicEntryFromKit(parts: PublicEntryParts): PublicEntry | undef
     } finally {
       if (!eligible) {
         // The removed state erased the owner's records for the source; leave the state as it was found.
-        await owner("instanceRegister", instanceRegister);
+        if (parts.setEligible) {
+          await parts.setEligible(true);
+        } else {
+          await owner("instanceRegister", instanceRegister);
+        }
         await parts.restore?.();
       }
     }

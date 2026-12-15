@@ -135,6 +135,31 @@ describe("the public entry the suite makes and reads from the kit's routes", () 
     assert.equal(state.connected, true, "the removed state is left again even when the case fails");
   });
 
+  it("uses the product team's own way of removing the connection when it gives one, with no owner routes in the kit", async () => {
+    const p = await product("honest");
+    try {
+      const states: boolean[] = [];
+      const base = kit(p.origin);
+      const { instanceDisconnect: _removed, instanceRegister: _registered, ...routes } = base.parameters.routes ?? {};
+      const publicEntry = publicEntryFromKit({
+        eligibleInstances: () => Promise.resolve(states.at(-1) === false ? [] : ["inst-1"]),
+        instanceId: "inst-1",
+        request: { authorizationDetails: [{ type: "https://pdpp.dev/data-access", source: { id: "source-notes-1" }, streams: [{ name: "notes", fields: ["id"] }] }], authorizeUrl: `${p.origin}/authorize`, clientId: "client-one", redirectUri: "https://client.example/callback" },
+        run: { ...base, parameters: { ...base.parameters, routes } },
+        setEligible: (eligible) => {
+          states.push(eligible);
+          return Promise.resolve();
+        },
+        wait: () => Promise.resolve(),
+      });
+      const result = await publicEntry?.(false);
+      assert.deepEqual(result?.eligibleInstances, []);
+      assert.deepEqual(states, [false, true], "the removed state is left again");
+    } finally {
+      await p.close();
+    }
+  });
+
   it("gives no publicEntry for a kit without a route to remove the owner's connection, so the case keeps its not-run reason", () => {
     const run = kit("http://127.0.0.1:1", "instanceDisconnect");
     const publicEntry = publicEntryFromKit({
