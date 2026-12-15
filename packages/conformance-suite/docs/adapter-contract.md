@@ -794,14 +794,20 @@ closed record counts toward readiness is in section 3.3.
 ### 8.2 Published documents
 
 `subjects` lists documents the product publishes. Kinds: `source-declaration`, `client-metadata`, `evidence-profile`,
-`processing-profile`, `profile-observation`, `feature-inventory`, `runtime-output`, `registry-entry`,
+`processing-profile`, `profile-observation`, `feature-inventory`, `release-inventory`, `runtime-output`, `registry-entry`,
 `conformance-report`, `conformance-report-shareable`, `assessment`, `specification`. Each has a unique name, a version,
 URL, digest, `about` (the product name and version it is about; intake refuses one that is not this product) and
 `origin`. `published` means fetched from its `https://` URL: the publisher's word, which decides only records about the
 document itself. `served` means read from a throwaway instance the suite started, at one of its declared listeners
 (`{listener.<NAME>}`): it shows that the running pinned product produced the document, not that its content is true
 (D13). A hosted or document-only kit has no `served` subject. `inventory` links a profile to its feature inventory.
-The suite fetches each document and checks its digest before it reads it. A `conformance-report` subject must carry a
+The suite fetches each document and checks its digest before it reads it. A `release-inventory` subject is the
+release owner's approval of the contracts a release serves (departure A23). Its fields are signed with a key the
+product team registered in the suite's trust root, never one the kit holds, with the same checks as a statement: the
+signer is registered, the signature verifies for the exact fields, `subjectSha256` is this subject's, the release
+digest is the one the suite observed, and the document is not expired or older than a year. The suite compares it with
+the inventory it observed itself (`src/harness/release-inventory.ts`); with none, or a refused one, the release
+contract records are `not-run`, reason "no release-owner-approved inventory". A `conformance-report` subject must carry a
 `resultSummary` (section 3.5) with every bucket; intake refuses one that does not. Pins and `about` are the
 publisher's word unless anchored (C2).
 

@@ -1350,6 +1350,7 @@
               "processing-profile",
               "profile-observation",
               "feature-inventory",
+              "release-inventory",
               "runtime-output",
               "registry-entry",
               "conformance-report",
