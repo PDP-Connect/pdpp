@@ -7,7 +7,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve, sep } from "node:path";
 import { readSuiteRevision } from "../suite-revision.ts";
@@ -32,7 +32,7 @@ import {
 } from "./fence.ts";
 import { fill, unresolved, type Values } from "./fill.ts";
 import { type Contract, IntakeRefusal, intake } from "./intake.ts";
-import { launcherEnv, runVerb, type VerbResult } from "./launcher.ts";
+import { type ForegroundVerb, launcherEnv, runVerb, startForeground, type VerbResult } from "./launcher.ts";
 import { guardedFetch } from "./origin.ts";
 import { MIN_SECRET, Redactor, ResultFolder, writePrivate } from "./output.ts";
 import {
@@ -402,9 +402,43 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
 
   const RESERVED = new Set(["as", "rs", "app"]);
   const allowedEnv = new Set(contract.envNames);
+  // Version 3 (contract section 4.1): `up` stays in the foreground in its own group and writes $PDPP_ENV_FILE once when
+  // ready. The suite stops, crashes, backs up and restores the instance itself; there is no env, reset or restart verb.
+  const foreground = contract.contractVersion === 3;
+  const running = new Map<number, { readonly up: ForegroundVerb; readonly window: { from: number; to?: number } }>();
+  const stopClean = new Map<number, boolean>();
+  /** The env file `up` writes: read only once it is a whole JSON object, or refused when `up` ends or the deadline passes. */
+  const awaitEnvFile = async (file: string, up: ForegroundVerb, until: number): Promise<Record<string, unknown>> => {
+    let ended: VerbResult | undefined;
+    void up.exited.then((result) => {
+      ended = result;
+    });
+    while (Date.now() < until) {
+      if (abort.signal.aborted) {
+        throw new Refusal("The run was told to stop while it waited for the product");
+      }
+      const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+      if (text.trim() !== "") {
+        try {
+          const parsed = JSON.parse(text) as unknown;
+          if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Still being written; read again.
+        }
+      }
+      if (ended) {
+        const said = ended.stderr.trim().split("\n").slice(-6).join(" | ");
+        throw new Refusal(`The launcher's \`up\` ended (${ended.status}, exit ${ended.exit}) before it wrote $PDPP_ENV_FILE: ${said}`);
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Refusal(`The launcher's \`up\` did not write $PDPP_ENV_FILE within ${timings.startSeconds} s`);
+  };
 
   /** Start an instance. With `again`, the same state folder and ports: a restart, not a new instance. */
-  const bringUp = async (again?: LedgerInstance): Promise<InstanceView> => {
+  const bringUp = async (again?: LedgerInstance, configuration: Readonly<Record<string, unknown>> = {}): Promise<InstanceView> => {
     let entry: LedgerInstance;
     if (again) {
       entry = again;
@@ -444,50 +478,86 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     const startMs = timings.startSeconds * 1000;
     const flags = [...fixtures];
     const lifetimes = parameters.timings?.lifetimes;
-    if (lifetimes && verbs.includes("up")) {
+    if (lifetimes && verbs.includes("up") && !foreground) {
       const file = join(fenceDir, `lifetimes-${n}.json`);
       writePrivate(file, JSON.stringify(lifetimes));
       flags.push("--lifetimes", file);
     }
     const began = Date.now();
-    const up = await verb("up", env, startMs, flags, n);
-    refuseUnless(up, "up", startMs);
-    if (up?.status === "not-offered") {
-      throw new Refusal("The launcher says `up` is not offered (exit 3). A throwaway product cannot be run without it.");
-    }
-    // What the launcher prints may fill only the `${NAME}` placeholders the parameters use. Anything else is dropped:
+    // What the launcher gives may fill only the `${NAME}` placeholders the parameters use. Anything else is dropped:
     // it cannot move an address, a peer or a listener after intake.
     const output: Record<string, string> = {};
     const dropped: string[] = [];
-    const printed = await verb("env", env, DEFAULT_VERB_MS, [], n);
-    try {
+    let given: Record<string, unknown> | undefined;
+    let given3 = false;
+    if (foreground) {
+      if (!(launcher && verbs.includes("up"))) {
+        throw new Refusal("A version 3 kit runs a throwaway product only through its launcher's `up` (contract section 4.1).");
+      }
+      const envFile = join(fenceDir, `env-${n}.json`);
+      const eventsFile = join(fenceDir, `operator-events-${n}.jsonl`);
+      // The suite creates both files; the product writes into them. A restart starts from an empty env file.
+      writePrivate(envFile, "");
+      if (!existsSync(eventsFile)) {
+        writePrivate(eventsFile, "");
+      }
+      entry.envFile = envFile;
+      entry.operatorEvents = eventsFile;
+      const window: { from: number; to?: number } = { from: uptimeMs() };
+      ledger.windows.push(window);
+      persist();
+      const up = startForeground({
+        command: launcherCommand,
+        cwd: contract.launcherCwd,
+        env: { ...launcherEnv(process.env, passEnv), ...env, PDPP_ENV_FILE: envFile, PDPP_OPERATOR_EVENTS: eventsFile, PDPP_INSTANCE: String(n), PDPP_RUN_ID: runId, [TOKEN_VARIABLE]: token },
+        // Section 4.1: the cases sharing this instance say what it needs (lifetimes among them); the parameters carry none.
+        flags: ["--config", JSON.stringify(configuration)],
+        signal: abort.signal,
+        verb: "up",
+      });
+      running.set(n, { up, window });
+      sequence += 1;
+      const step = sequence;
+      void up.exited.then((ended) => {
+        window.to = uptimeMs();
+        persist();
+        steps.push({ n: step, verb: "up", instance: n, status: ended.status, exit: ended.exit, ms: ended.ms });
+        keepRaw(`${String(step).padStart(2, "0")}-up`, "up", ended);
+      });
+      given = await awaitEnvFile(envFile, up, began + startMs);
+      given3 = true;
+    } else {
+      const up = await verb("up", env, startMs, flags, n);
+      refuseUnless(up, "up", startMs);
+      if (up?.status === "not-offered") {
+        throw new Refusal("The launcher says `up` is not offered (exit 3). A throwaway product cannot be run without it.");
+      }
+      const printed = await verb("env", env, DEFAULT_VERB_MS, [], n);
       refuseUnless(printed, "env", DEFAULT_VERB_MS);
       if (printed?.status === "done") {
-        let parsed: Record<string, unknown>;
         try {
-          parsed = JSON.parse(printed.stdout) as Record<string, unknown>;
-          if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          given = JSON.parse(printed.stdout) as Record<string, unknown>;
+          if (given === null || typeof given !== "object" || Array.isArray(given)) {
             throw new Error("not an object");
           }
         } catch (cause) {
           throw new Refusal("The launcher's `env` printed something that is not one JSON object on stdout.", { cause });
         }
-        for (const [name, value] of Object.entries(parsed)) {
-          if (typeof value === "string") {
-            learn(value);
-          }
-          if (allowedEnv.has(name) && !RESERVED.has(name)) {
-            if (typeof value !== "string" || value.length < MIN_SECRET) {
-              throw new Refusal(`The launcher's \`env\` gave ${name} as ${typeof value === "string" ? `a string of ${value.length} characters` : "something that is not a string"}. Each value is a string of at least ${MIN_SECRET} characters, because a shorter one cannot be hidden in logs.`);
-            }
-            output[name] = value;
-          } else {
-            dropped.push(name);
-          }
-        }
       }
-    } finally {
-      // Nothing to flush: the logs wait in the private folder until the end.
+    }
+    const source = given3 ? "$PDPP_ENV_FILE" : "`env`";
+    for (const [name, value] of Object.entries(given ?? {})) {
+      if (typeof value === "string") {
+        learn(value);
+      }
+      if (allowedEnv.has(name) && !RESERVED.has(name)) {
+        if (typeof value !== "string" || value.length < MIN_SECRET) {
+          throw new Refusal(`The launcher's ${source} gave ${name} as ${typeof value === "string" ? `a string of ${value.length} characters` : "something that is not a string"}. Each value is a string of at least ${MIN_SECRET} characters, because a shorter one cannot be hidden in logs.`);
+        }
+        output[name] = value;
+      } else {
+        dropped.push(name);
+      }
     }
     const urls: Record<string, string> = {};
     const suiteValues: Values = {};
@@ -505,7 +575,17 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     for (const [name, url] of Object.entries(urls)) {
       suiteValues[name] ??= url;
     }
-    if (parameters.addresses.app) {
+    for (const [name, port] of Object.entries(ports)) {
+      suiteValues[`listener.${name}`] = `http://127.0.0.1:${port}`;
+    }
+    if (foreground) {
+      // Version 3 bases are `{listener.NAME}` (section 1.6): {as}, {rs} and {app} are the listeners the kit named.
+      for (const [alias, address] of [["as", parameters.addresses.authorizationServer], ["rs", parameters.addresses.resourceServer], ["app", parameters.addresses.app]] as const) {
+        if (address) {
+          suiteValues[alias] = fill(address, suiteValues);
+        }
+      }
+    } else if (parameters.addresses.app) {
       suiteValues.app = fill(parameters.addresses.app, suiteValues);
     }
     // Health is read from the addresses the suite checked at intake, filled from the suite's own values only.
@@ -527,13 +607,36 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       ...(dropped.length > 0 ? { envNamesIgnored: dropped.sort() } : {}),
       ...(again ? { restart: true } : {}),
     });
-    const view: InstanceView = { n, stateDir, values, env: output, contextFile, health };
+    const view: InstanceView = { n, stateDir, values, env: output, contextFile, health, ...(entry.operatorEvents && { operatorEvents: entry.operatorEvents }) };
     current = view;
     return view;
   };
 
+  /** Version 3: SIGTERM to the instance's group, then SIGKILL; whether it ended on SIGTERM alone is kept per instance. */
+  const stopForeground = async (n: number): Promise<{ readonly clean: boolean }> => {
+    const live = running.get(n);
+    if (!live) {
+      return { clean: stopClean.get(n) ?? true };
+    }
+    running.delete(n);
+    const stopped = await live.up.stop();
+    await live.up.exited;
+    stopClean.set(n, stopped.clean);
+    if (!stopped.clean) {
+      notes.push(`instance ${n} did not end on SIGTERM; the suite killed its group`);
+    }
+    return stopped;
+  };
+
   const takeDown = async (entry: LedgerInstance) => {
     const result = await verb("down", entry.env, DEFAULT_VERB_MS, [], entry.n);
+    if (foreground) {
+      await stopForeground(entry.n);
+      entry.downDone = true;
+      persist();
+      await closePeers(entry.n);
+      return;
+    }
     if (!result) {
       notes.push(`the launcher offers no down: the fence stops instance ${entry.n} by process id`);
     }
@@ -604,6 +707,12 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       caseTimeoutMs: options.caseTimeoutMs,
       crash: async () => {
         persist();
+        const crashed = foreground ? running.get(live().entry.n) : undefined;
+        if (crashed) {
+          running.delete(live().entry.n);
+          await crashed.up.kill();
+          await crashed.up.exited;
+        }
         const killed = await crashProduct(ledgerPath, key);
         notes.push(`crash: the suite killed ${killed.length} process(es) of instance ${live().entry.n} by process id`);
         return killed.length;
@@ -631,7 +740,13 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         cpSync(entry.stateDir, copy, { recursive: true, verbatimSymlinks: true });
         return copy;
       },
-      startAgain: async () => await bringUp(live().entry),
+      startAgain: async (configuration) => await bringUp(live().entry, configuration),
+      stopProduct: async () => {
+        if (!foreground) {
+          throw new Error("stopProduct needs a version 3 kit: a version 2 launcher stops its product with `down`, which reports nothing");
+        }
+        return await stopForeground(live().entry.n);
+      },
       instance: () => current ?? first,
       parameters,
       peerEnv,
@@ -654,6 +769,9 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   } finally {
     clearTimeout(runTimer);
     // Nothing the run started may outlive it. This runs on a result, a refusal, a signal and an unexpected error.
+    for (const n of [...running.keys()]) {
+      await stopForeground(n).catch(() => undefined);
+    }
     await pendingPeers?.close().catch(() => undefined);
     for (const n of [...peerSets.keys()]) {
       await closePeers(n);

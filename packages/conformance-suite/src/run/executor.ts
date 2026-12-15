@@ -20,6 +20,8 @@ export interface InstanceView {
   readonly stateDir: string;
   /** Names the contract's placeholders use: listener addresses, `app`, `PDPP_PORT_*`, plus the launcher's `env` output. */
   readonly values: Values;
+  /** Version 3: the operator events file the suite created for this instance (departure A22); read only after a clean stop. */
+  readonly operatorEvents?: string;
 }
 
 export interface ExecContext {
@@ -44,8 +46,16 @@ export interface ExecContext {
   /** The suite copies the state folder it named (the product must be stopped), and copies it back. */
   readonly restoreState: (from: string) => void;
   readonly saveState: () => string;
-  /** Start the same state folder and ports again after `crash` or `down`; waits until the health address answers. */
-  readonly startAgain: () => Promise<InstanceView>;
+  /**
+   * Start the same state folder and ports again after `crash` or `down`; waits until the health address answers. A version 3
+   * kit gets `configuration` as `up --config` (section 4.1).
+   */
+  readonly startAgain: (configuration?: Readonly<Record<string, unknown>>) => Promise<InstanceView>;
+  /**
+   * Version 3: stop the instance (SIGTERM to its group, then SIGKILL). `clean` is true when it ended on SIGTERM alone. A
+   * version 2 kit throws: its `down` reports nothing the suite can call clean.
+   */
+  readonly stopProduct: () => Promise<{ readonly clean: boolean }>;
   readonly select: readonly string[];
   readonly signal: AbortSignal;
   readonly skip: readonly string[];

@@ -179,3 +179,116 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
     });
   });
 }
+
+/** Whether any process of the group still runs. */
+function groupAlive(pid: number | undefined): boolean {
+  if (pid === undefined || pid <= 1) {
+    return false;
+  }
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function groupGone(pid: number | undefined, withinMs: number): Promise<boolean> {
+  const until = Date.now() + withinMs;
+  while (groupAlive(pid)) {
+    if (Date.now() >= until) {
+      return false;
+    }
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  return true;
+}
+
+/** A verb that keeps running in the foreground: version 3's `up` (contract section 4.1). */
+export interface ForegroundVerb {
+  readonly pid: number | undefined;
+  /** Settles when the verb's own process exits, with what it printed; never rejects. */
+  readonly exited: Promise<VerbResult>;
+  /**
+   * Stop the instance the way the contract says: SIGTERM to the whole group, then SIGKILL after `graceMs`. `clean` is true
+   * when every process of the group ended after SIGTERM alone.
+   */
+  stop(graceMs?: number): Promise<{ readonly clean: boolean }>;
+  /** Crash the instance: SIGKILL to the whole group at once. `gone` is true when no process of the group is left. */
+  kill(): Promise<{ readonly gone: boolean }>;
+}
+
+/**
+ * Start a verb that stays in the foreground in its own process group. Readiness is not its exit: the caller waits for what
+ * it writes (the env file). Output is kept as for `runVerb`.
+ */
+export function startForeground(call: Omit<VerbCall, "timeoutMs">): ForegroundVerb {
+  const started = Date.now();
+  const [executable = "", ...leading] = call.command;
+  const stdout = new Capture();
+  const stderr = new Capture();
+  let child: ReturnType<typeof spawn> | undefined;
+  let spawnError: string | undefined;
+  try {
+    child = spawn(executable, [...leading, call.verb, ...(call.flags ?? [])], {
+      cwd: call.cwd,
+      detached: true,
+      env: call.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    spawnError = String(error);
+  }
+  const result = (status: VerbStatus, exit: number | null): VerbResult => ({
+    verb: call.verb,
+    status,
+    exit,
+    ms: Date.now() - started,
+    stdout: stdout.value(),
+    stderr: stderr.value(),
+  });
+  const exited = new Promise<VerbResult>((resolve) => {
+    if (!child) {
+      stderr.addText(spawnError ?? "");
+      resolve(result("spawn-failed", null));
+      return;
+    }
+    child.stdout?.on("data", (chunk: Buffer) => stdout.add(chunk));
+    child.stderr?.on("data", (chunk: Buffer) => stderr.add(chunk));
+    child.on("error", (error) => {
+      stderr.addText(`${error.message}\n`);
+      resolve(result("spawn-failed", null));
+    });
+    child.on("exit", (code, signal) => {
+      setTimeout(() => {
+        child?.stdout?.destroy();
+        child?.stderr?.destroy();
+        if (code === null) {
+          stderr.addText(`ended by ${signal}\n`);
+        }
+        resolve(result(code === 0 ? "done" : code === NOT_OFFERED ? "not-offered" : "error", code));
+      }, DRAIN_MS);
+    });
+  });
+  const pid = child?.pid;
+  const onAbort = () => killGroup(pid, "SIGKILL");
+  call.signal?.addEventListener("abort", onAbort, { once: true });
+  void exited.then(() => call.signal?.removeEventListener("abort", onAbort));
+  return {
+    pid,
+    exited,
+    async stop(graceMs = GRACE_MS) {
+      killGroup(pid, "SIGTERM");
+      const clean = await groupGone(pid, graceMs);
+      if (!clean) {
+        killGroup(pid, "SIGKILL");
+        await groupGone(pid, GRACE_MS);
+      }
+      return { clean };
+    },
+    async kill() {
+      killGroup(pid, "SIGKILL");
+      return { gone: await groupGone(pid, GRACE_MS) };
+    },
+  };
+}
