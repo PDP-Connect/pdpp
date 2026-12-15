@@ -1,0 +1,34 @@
+{
+  "contract": "pdpp-conformance-controls/2",
+  "kind": "declaration",
+  "schemaVersion": 2,
+  "coreRevision": "v0.1.0",
+  "product": { "name": "example-data-server", "version": "1.4.0", "publisher": "Example Co" },
+  "roles": ["authorization-server", "resource-server"],
+  "deployment": "test",
+  "topology": "co-located",
+  "separateAccountService": false,
+  "hostedAppService": false,
+  "items": {
+    "separated-topology": { "answer": false, "source": "docs/architecture.md#one-process" },
+    "views": { "answer": false, "source": "docs/api.md#reads" },
+    "refresh-tokens": { "answer": true, "source": "src/auth/token.ts:88" },
+    "token-revocation": { "answer": true, "source": "docs/api.md#revoke" },
+    "confidential-clients": { "answer": false, "source": "docs/clients.md" },
+    "owner-narrowing": { "answer": true, "source": "docs/owner.md#narrow" },
+    "declaration-retrieval": { "answer": true, "source": "docs/api.md#declarations" },
+    "blobs": { "answer": false, "source": "docs/api.md#records" },
+    "owner-tokens": { "answer": true, "source": "docs/owner.md#tokens" },
+    "incremental-sync": { "answer": true, "source": "docs/api.md#changes" }
+  },
+  "limits": {
+    "maxPageSize": { "value": 500, "unit": "records", "source": "docs/api.md#paging" },
+    "accessTokenLifetime": { "value": 3600, "unit": "seconds", "source": "src/auth/token.ts:21" }
+  },
+  "notOffered": [
+    { "action": "restart.backup", "reason": "The product has no backup command; operators back up the database directly.", "source": "docs/operations.md#backup" },
+    { "action": "restart.restore", "reason": "As restart.backup.", "source": "docs/operations.md#backup" },
+    { "action": "lifecycle.erase", "reason": "Erase on grant end is not built.", "source": "docs/owner.md#end" }
+  ],
+  "recommendationDepartures": []
+}
