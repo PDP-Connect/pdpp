@@ -52,6 +52,8 @@ interface OwnerRecord {
 export type OwnerOutcome =
   /** The product sent the owner back to the address the client registered. */
   | ({ readonly kind: "returned" } & OwnerRecord)
+  /** Only with `decision: "none"`: the owner is on the page that asks for the decision, and nothing was decided. */
+  | ({ readonly kind: "awaiting-decision"; readonly url: string } & OwnerRecord)
   /** No page in the script matched, or the page stayed put after its tasks: the product's page did not take the decision. */
   | ({ readonly kind: "stuck"; readonly url: string; readonly reason: string } & OwnerRecord);
 
@@ -191,14 +193,16 @@ async function said(page: BrowserPage): Promise<string> {
  * of a declared origin, and records which tasks ran, with which commands, and where the browser ended.
  */
 export async function playOwner(options: {
-  readonly decision: OwnerDecision;
+  /** `none`: sign in and open the review, then stop before the decision. */
+  readonly decision: OwnerDecision | "none";
   /** The origins the product declared. A page on any other origin gets no command and no secret. */
   readonly origins: ReadonlySet<string>;
   readonly page: BrowserPage;
   readonly returned: () => boolean;
   readonly script: BrowserScript;
   readonly secrets: Readonly<Record<string, string>>;
-  readonly startUrl: string;
+  /** Where the owner starts; absent: carry on from the page the browser is on. */
+  readonly startUrl?: string;
   /** Case values a task may name: `actor.login`, `actor.secret`, and the addresses the task `match` patterns use. */
   readonly values: Readonly<Record<string, string>>;
 }): Promise<OwnerOutcome> {
@@ -212,7 +216,9 @@ export async function playOwner(options: {
     ran: tasksRun,
   });
   const stuck = async (url: string, reason: string): Promise<OwnerOutcome> => ({ kind: "stuck", url, reason, ...(await record()) });
-  await page.navigate(startUrl);
+  if (startUrl !== undefined) {
+    await page.navigate(startUrl);
+  }
   for (let step = 0; step < MAX_TASKS; step++) {
     if (returned()) {
       return { kind: "returned", ...(await record()) };
@@ -228,10 +234,13 @@ export async function playOwner(options: {
     if (here.length === 0) {
       return stuck(url, `No page of the browser script matches the page the owner is on.${await said(page)}`);
     }
-    const task = ["sign-in", "show", decision]
+    const task = (decision === "none" ? ["sign-in", "show"] : ["sign-in", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))
       .find((candidate) => candidate !== undefined && (ran.get(`${url}\n${candidate.task}`) ?? 0) === 0);
     if (!task) {
+      if (decision === "none") {
+        return { kind: "awaiting-decision", url, ...(await record()) };
+      }
       return stuck(url, "Every task for this page ran and the page did not move on.");
     }
     // The consent page is captured before the task runs. A task that types into it could change what is approved

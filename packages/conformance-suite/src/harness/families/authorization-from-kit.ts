@@ -1,0 +1,151 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The authorization-server family, built by the suite from a product's `parameters.json` (adapter contract
+// `pdpp-conformance-controls/2`). The suite sends every authorization request itself, plays the owner on the product's
+// own pages in its own browser, and reads what the product sent back to the client on its own listener. The product
+// supplies addresses, the client's registration and page tasks. It answers no question for the suite.
+//
+// A member this file cannot build from those parameters is left out of the family, so a case that needs it stops with
+// the member's name (a missing input), never with a verdict.
+
+import { stop } from "../case-stop.ts";
+import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import { ProductAnswer } from "../product-answer.ts";
+import type { SeededSelection } from "../seed/selection-seed.ts";
+import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
+
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/** An owner's choice that changes what the review shows or approves. Only the plain approval is playable from page tasks alone. */
+function needsOwnerChoice(choice: AuthorizationOwnerChoice | undefined): string | undefined {
+  if (choice === undefined) {
+    return undefined;
+  }
+  if (choice.streams !== undefined && Object.keys(choice.streams).length > 0) return "owner-review.narrow";
+  if (choice.expiresAt !== undefined) return "owner-review.set-expiry";
+  if (choice.language !== undefined) return "owner-review.set-language";
+  if (choice.representativeSessions !== undefined && choice.representativeSessions.length > 0) {
+    return "owner-review.approve-as-grantor";
+  }
+  return undefined;
+}
+
+export interface KitAuthorizationParts {
+  /** Open, with the suite's client registered. */
+  readonly journey: AuthorizationJourney;
+  readonly metadataUrl: string;
+  /** The product's own authorization-server origin as the launcher reported it; the owner's session goes nowhere else. */
+  readonly origin: string;
+  /** What seeding the suite's fixture source did: the source in the product, or the product's own answer that kept it out. */
+  readonly selection?: { readonly failure: Error } | { readonly seeded: SeededSelection };
+  /** The kit's `authorizationEntry.flow`: the entry the product's client requests take. */
+  readonly entryFlow?: "authorization-code" | "pushed-authorization-request" | "device";
+}
+
+/**
+ * What the suite builds from parameters alone. A redirect to the client's address is the product's answer to the
+ * owner's decision: the suite's listener received it, and the response handed to a case is that redirect as received.
+ */
+export function authorizationFamilyFromKit(parts: KitAuthorizationParts): AuthorizationFamily {
+  const { journey } = parts;
+  const target = journey.client();
+  const authorizationEndpoint = new URL(journey.authorizationEndpoint());
+  const request = async (outbound: Request): Promise<Response> => {
+    if (parts.selection && "failure" in parts.selection) {
+      // The seeding step's own stop or product answer, as it was: the cases that need the fixture name it.
+      throw parts.selection.failure;
+    }
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const url = new URL(outbound.url);
+    // The authorization endpoint is reached by the owner's browser, which carries the owner's session when the product's
+    // owner is signed in (the product's sign-in page set it). A back-channel request (a push, a token request) carries none.
+    if (outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname) {
+      const session = await journey.signedInOwner();
+      if (session !== undefined && session.origin === url.origin && url.origin === new URL(parts.origin).origin) {
+        const headers = new Headers(outbound.headers);
+        headers.set("cookie", session.cookie);
+        return fetch(new Request(outbound, { headers, redirect: "manual", signal }));
+      }
+    }
+    return fetch(new Request(outbound, { redirect: "manual", signal }));
+  };
+  const review = async (location: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+    const unplayable = needsOwnerChoice(choice);
+    if (unplayable !== undefined) {
+      throw stop.control(unplayable, "A page task for this owner choice, which the product's page tasks do not offer");
+    }
+    const opened = await journey.openReview(location);
+    if (opened.outcome.kind === "returned") {
+      // The product sent the owner straight back to the client: that redirect is the product's answer to the request.
+      const arrival = journey.lastArrival();
+      throw new ProductAnswer("authorization.review", {
+        status: 302,
+        ...(arrival && { body: Object.fromEntries(arrival) }),
+        request: { method: "GET", url: location },
+      });
+    }
+    if (opened.outcome.kind === "stuck") {
+      const refusal = await journey.shownRefusal();
+      if (refusal !== undefined) {
+        throw new ProductAnswer("authorization.review", {
+          status: 400,
+          body: refusal,
+          request: { method: "GET", url: location },
+        });
+      }
+      throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
+    }
+    const shown = opened.outcome.captures.at(-1)?.html;
+    return {
+      artifact: null,
+      revision: "",
+      shown: null,
+      ...(shown !== undefined && { renderedHtml: shown }),
+      retained: () => Promise.resolve(null),
+      finish: async (decision) => {
+        const decided = await journey.decideOpenReview(decision === "approve" ? "approve" : "deny", opened.arrivedBefore);
+        if (decided.arrival === undefined) {
+          const reason = decided.outcome.kind === "stuck" ? decided.outcome.reason : "The owner was never sent back to the client";
+          throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);
+        }
+        const callback = new URL(target.redirectUri);
+        callback.search = decided.arrival.toString();
+        return new Response(null, { status: 302, headers: { location: callback.href } });
+      },
+    };
+  };
+  return {
+    kind: "authorization",
+    limits: [
+      "The suite sent each request itself and played the owner in its own browser on the product's pages. The redirect to the client is the one the suite's listener received.",
+    ],
+    client: target,
+    // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
+    ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
+    metadataUrl: parts.metadataUrl,
+    ...(parts.selection && "seeded" in parts.selection && {
+      // The declaration as a test input only: the suite's own copy, which names the presets and views. It is not something the
+      // product served back and never stands in for `declarations.read`.
+      declarations: {
+        admit: () => {
+          throw stop.control("declarations.admit", "A route that submits a declaration document to the product's own admission");
+        },
+        input: (sourceId: string, revision: string) =>
+          Promise.resolve(
+            parts.selection && "seeded" in parts.selection && sourceId === parts.selection.seeded.sourceId &&
+              revision === parts.selection.seeded.declaration.declaration_version
+              ? parts.selection.seeded.declaration
+              : null
+          ),
+      },
+    }),
+    request,
+    review,
+  };
+}
+
+/** The authorization family comes from the suite, not the kit, when the run says so (the per-family switch). */
+export function suiteBuildsAuthorizationFamily(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PDPP_CONFORMANCE_SUITE_AUTHORIZATION === "suite";
+}

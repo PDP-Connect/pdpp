@@ -43,9 +43,13 @@ import { CaseStop, stop } from "../harness/case-stop.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
+import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
+import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import type { KitRun } from "../harness/kit/kit-config.ts";
 import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { kitEndGrant } from "../harness/seed/grant-end.ts";
+import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Role } from "../requirements/catalog.ts";
@@ -188,6 +192,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly capabilities: TargetCapabilities;
   private readonly config: HttpTargetConfig;
   private journey: Promise<AuthorizationJourney> | undefined;
+  private seeding: ReturnType<HttpTargetAdapter["seed"]> | undefined;
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
@@ -242,10 +247,23 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (!reachable) {
       throw new Error(`Target ${this.targetId} at ${this.baseUrl} did not answer an HTTP probe.`);
     }
+    if (suiteBuildsAuthorizationFamily() && this.roles.includes("authorization-server") && this.config.kit) {
+      // A journey that cannot open (no registered client, unreachable metadata) leaves the family out: the cases then
+      // stop on the missing family with the product's own answer, never on a verdict the suite did not observe.
+      try {
+        this.journey ??= AuthorizationJourney.open(this.config.kit);
+        const journey = await this.journey;
+        const selection = await this.selectionSeed(journey);
+        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: this.config.kit.bases.as ?? this.baseUrl, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }) }) };
+      } catch (error) {
+        process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
+        this.journey = undefined;
+      }
+    }
     if (buildResources && this.queryBase && isQueryBasePath(this.queryBase)) {
       const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
       const kit = this.config.kit;
-      const seeded = kit ? await this.seed(kit, queryBase) : undefined;
+      const seeded = kit ? await this.seedOnce(kit, queryBase) : undefined;
       this.families = {
         ...this.families,
         resources: resourceFamilyFromReads(
@@ -283,7 +301,52 @@ export class HttpTargetAdapter implements TargetAdapter {
         ),
       };
     }
+    if (suiteBuildsTokensFamily() && this.roles.includes("authorization-server") && this.config.kit && this.queryBase && isQueryBasePath(this.queryBase)) {
+      try {
+        const kit = this.config.kit;
+        this.journey ??= AuthorizationJourney.open(kit);
+        const journey = await this.journey;
+        const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
+        const seeded = await this.seedOnce(kit, queryBase);
+        const primary = seeded?.fixture?.streams.find(({ name }) => name === seeded.fixture?.cast.streams.primary);
+        if (seeded?.fixture && primary) {
+          this.families = {
+            ...this.families,
+            tokens: tokensFamilyFromKit({
+              journey,
+              metadataUrl: journey.metadataUrl(),
+              ...(kit.parameters.authorizationEntry && { entryFlow: kit.parameters.authorizationEntry.flow }),
+              queryBase,
+              ...endGrantOf(kit),
+              fixture: { sourceId: seeded.fixture.sourceId, stream: primary.name, fields: primary.fields },
+            }),
+          };
+        }
+      } catch (error) {
+        process.stderr.write(`tokens family not built: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    }
     return { streams: this.config.streams };
+  }
+
+  /** The authorization fixture source is put into the product once per run; a refusal is kept and handed to the cases. */
+  private async selectionSeed(journey: AuthorizationJourney) {
+    const { kit } = this.config;
+    if (!(kit && this.queryBase && isQueryBasePath(this.queryBase))) {
+      return undefined;
+    }
+    try {
+      const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
+      return { seeded: await seedSelectionSource({ queryBase, run: kit, session: await journey.ownerSession() }) };
+    } catch (error) {
+      return { failure: error instanceof Error ? error : new Error(String(error)) };
+    }
+  }
+
+  /** The cast is put into the product once per run, whichever family asks first. */
+  private seedOnce(kit: KitRun, queryBase: string) {
+    this.seeding ??= this.seed(kit, queryBase);
+    return this.seeding;
   }
 
   /** Seed the suite's cast. A failure is kept and thrown by each case that needs the cast, so it reads Not run. */
@@ -452,4 +515,9 @@ function isQueryBasePath(value: string): boolean {
  */
 export function httpTargetFromConfig(config: HttpTargetConfig): HttpTargetAdapter {
   return new HttpTargetAdapter(config);
+}
+
+function endGrantOf(kit: KitRun): { readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void> } {
+  const endGrant = kitEndGrant(kit);
+  return endGrant ? { endGrant } : {};
 }
