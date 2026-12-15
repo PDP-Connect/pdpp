@@ -30,3 +30,26 @@ path) names it only in what the page fetched. Add to the class, beside `lastArri
 
 Without it, `stageByPush` reads only the page's location and stops "not run" with the reason "the session the product's
 page opened for the pushed request".
+
+## 3. For package pages (owner on the consent page)
+
+The pushed-request flow plays the owner with the kit's page tasks through `openReview` (tasks `sign-in`, `show`) and
+`decideOpenReview` (task `approve` or `deny`). The privacy fixture (families/flip-auth-privacy.ts) reads two more things
+from the same tasks, on the product's page for a request the owner holds no eligible instance of:
+
+- the `show` task carries `["capture", "eligibility", "<selector of the page's explanation>", "text"]`; the region is
+  absent on an ordinary review, so it is captured only where the page explains ineligibility;
+- the `deny` task's click selector also matches the page's own control that ends an ineligible review and returns the
+  owner to the client (a CSS selector list, for example the deny button and the refusal's return control).
+
+The kit's `reviewRead` and `reviewDecision` routes are the product's consent routes, sent as the owner. They need the
+owner's signed-in page session (`ownerSession()`, sent to its own origin) and the owner credential the page itself
+presents; the second is the owner presentation question (kit PENDING item 5).
+
+## Not built here
+
+- The authorization family's review reader (`authorization-from-kit.ts`, `review()` artifact, shown and retained terms)
+  for this entry: it is gated on api-approval. `stageByPush` returns the review read (`ApiStage.read`) it would use.
+- The selection fixture's `choose` (the owner's narrowing on the page) for this entry.
+- `promptProbes` and `noninteractive`: the product's pushed-request route carries no `prompt`, so a probe cannot be sent
+  as the case builds it.
