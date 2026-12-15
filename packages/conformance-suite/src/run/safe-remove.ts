@@ -7,7 +7,7 @@
 // the root's parent, outside the root, or reached through a link out of the root is refused, and nothing is deleted.
 
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -103,4 +103,23 @@ export class Root {
     this.check();
     rmSync(this.path, { recursive: true, force: true });
   }
+}
+
+/**
+ * Delete one entry that is not a folder (a file, a link as a link, a socket) inside `folder`. The entry's parent, resolved,
+ * must be `folder` or inside it, and a folder is refused: this is the single-entry delete the result folder's final pass
+ * needs, and it cannot reach what a recursive delete could.
+ */
+export function unlinkEntry(folder: string, entry: string): void {
+  const root = realpathSync(resolve(folder));
+  const parent = realpathSync(dirname(resolve(entry)));
+  const inside = relative(root, parent);
+  if (inside.startsWith("..") || isAbsolute(inside)) {
+    throw new RemovalRefused(`${basename(entry)} is not inside the folder`);
+  }
+  const info = lstatSync(resolve(entry));
+  if (info.isDirectory()) {
+    throw new RemovalRefused(`${basename(entry)} is a folder; unlinkEntry removes no folder`);
+  }
+  unlinkSync(join(parent, basename(entry)));
 }

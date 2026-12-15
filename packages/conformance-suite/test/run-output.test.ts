@@ -314,8 +314,9 @@ test("ResultFolder: nothing is written through a link, through `..`, or outside 
   assert.equal(existsSync(join(sandbox.path, "leak.txt")), false);
   // A file whose name holds a secret, written by something else, is renamed by the final pass over the folder.
   writeFileSync(join(out, "name-secret-value-1234.log"), "plain");
-  const changed = folder.seal();
-  assert.ok(changed >= 1);
+  const sealed = folder.seal();
+  assert.ok(sealed.changed >= 1);
+  assert.deepEqual(sealed.problems, []);
   assert.equal(existsSync(join(out, "name-secret-value-1234.log")), false);
   assert.equal(existsSync(join(out, `${REDACTED}.log`)), true);
 });
@@ -338,15 +339,14 @@ test("Redactor: each form of a secret is hidden, each line of a multi-line one, 
 const WRITES = /\b(writeFileSync|appendFileSync|mkdirSync|renameSync|copyFileSync|cpSync|rmSync|unlinkSync|openSync|symlinkSync|chmodSync|writeSync|createWriteStream|mkdtempSync|rmdirSync|truncateSync|linkSync|utimesSync|writeFile|appendFile|mkdir|rename|copyFile|cp|rm|unlink)\s*\(/u;
 const WRITE_ALLOWED: Record<string, { calls: string[]; why: string }> = {
   "output.ts": { calls: ["writeFileSync", "renameSync", "mkdirSync"], why: "ResultFolder and writePrivate: the only writers, one hides secrets and one writes the private folder" },
-  "safe-remove.ts": { calls: ["mkdtempSync", "writeFileSync", "rmSync"], why: "Root: makes a folder with a marker, deletes only inside one" },
+  "safe-remove.ts": { calls: ["mkdtempSync", "writeFileSync", "rmSync", "unlinkSync"], why: "Root: makes a folder with a marker, deletes only inside one; unlinkEntry removes one non-folder entry inside a named folder" },
   "lifecycle.ts": { calls: ["mkdirSync", "cpSync", "openSync"], why: "the result folder itself, the scratch state folders and copies of them (outside the result folder), and the watchdog's private log" },
   "fence.ts": { calls: ["openSync"], why: "reads a file with O_NOFOLLOW; it is a read" },
-  "suite-executor.ts": { calls: ["openSync"], why: "the suite child's stdout and stderr files in the executor folder; ResultFolder.seal hides them at the end" },
+  "suite-executor.ts": { calls: ["openSync", "mkdirSync"], why: "the suite child's private folder and its stdout and stderr files, in the private fence, outside the result folder; what is published goes through put" },
 };
 const PRINTS = /\b(process\.(stdout|stderr)\.write|console\.(log|error|warn|info))\b/u;
 const PRINT_ALLOWED: Record<string, string> = {
-  "main.ts": "the command line: usage, the comparison, and the cleanup report, which is hidden by the run's own redactor",
-  "reaper.ts": "the watchdog's stderr is the private watchdog.log in the fence folder; stdout is the one word `ready`",
+  "output.ts": "printOut, printErr and Redactor.say: the one place that prints; control characters go, and secrets when a redactor is given",
 };
 
 test("every file write in src/run happens in a file allowed to write, and every print in a file allowed to print", () => {

@@ -152,6 +152,32 @@ is left.
 - The classification of a gap as "not offered" is limited to the three proofs above. A suite whose `control:` reasons name
   something else counts them as `notRunOther` until the declaration says the action is not provided.
 
+- **Where the suite executor's child writes.** In a folder of the private fence (0700, outside the result folder), under names
+  made for the run. The run command opens the file without following a link, reads it through that descriptor (one name,
+  this user, written after the child started), checks it, and publishes the checked content. A same-user product that learns
+  the folder's name (from the child's environment, which it can read) can still write there while the child runs; only the
+  contract's rule that the suite builds the target itself closes that. It is an ask, not built here.
+- **The final read of the result folder.** A link or special file there is removed; a file or folder it cannot read makes the
+  run `failed` (exit 70) because the folder is not known to be free of secrets. When cleanup was not confirmed, a process the
+  run could not stop may write after the read; the folder says so in `notes`.
+- **Secrets that other forms could hide.** The hidden forms are fixed (raw, JSON-escaped, URL-encoded with upper-case hex,
+  base64 in both alphabets and unpadded, hex, each line of a multi-line value). A secret re-encoded another way (double
+  encoding, lower-case percent escapes, `\uXXXX`, compression, split across writes) is not found. The `compare` output
+  prints what two finished folders say; it removes control characters but has no secret list, because the folders it reads
+  were already read and hidden by their own runs.
+- **The delete's check and the delete are two steps.** `Root.remove` checks the real path and then deletes by path; a
+  same-user process that swaps a parent for a link in between can redirect it. The marker is the run id, readable by the same
+  user. Neither is a boundary against a product built to attack the runner.
+- **A product that daemonizes and drops every tie** (token, state folder, run port) is not found by the sweep, and cleanup
+  can report ok. The suite reports what it can tie; it cannot tie what hides.
+- **`compare` relations.** It treats a verdict that changed to a weaker word as a regression for the pairs it lists
+  (`compare.ts`); a pair not listed, and a smaller catalogue in the second run, are not flagged by it. A job that needs
+  those reads `catalogueRecords` and `decidedRecords` in each `run.json` itself.
+- **The session executor** checks a credential on its way to a peer in the request body only; a credential in a route or in a
+  cookie value is not checked. It buffers one chunk before the size cap applies.
+- **The static tests** read `src/run` (not subfolders) and the `run-*` tests and fixtures by name, and match source text.
+  An indirect call (a renamed import, a computed property, a shell `rm`) is not found by them.
+
 ## Design choices
 
 | Step | Choice |

@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cleanup, FENCE_PREFIX, keyFileOf, publishLauncherLogs, readLedger, redactorFor } from "./fence.ts";
-import { ResultFolder } from "./output.ts";
+import { printOut, ResultFolder } from "./output.ts";
 import { Root } from "./safe-remove.ts";
 
 const ledgerPath = process.argv[2] ?? "";
@@ -29,7 +29,7 @@ async function recover(reason: string): Promise<never> {
   const report = await cleanup(ledgerPath, { key, redact });
   if (!report.ok) {
     // Goes to watchdog.log in the fence folder, which is kept. A refused ledger names no result folder to write to.
-    process.stderr.write(redact.text(`cleanup not confirmed: ${report.problems.join("; ")}\n`));
+    redact.say(process.stderr, `cleanup not confirmed: ${report.problems.join("; ")}\n`);
   }
   let ledgerForRemoval: ReturnType<typeof readLedger> | undefined;
   // The suite could not say how the run ended; the folder must not look finished.
@@ -47,7 +47,12 @@ async function recover(reason: string): Promise<never> {
       manifest.fence = report.ok ? { removed: true } : { kept: dirname(ledgerPath), ledger: ledgerPath };
       folder.putJson("run.json", manifest);
     }
-    folder.seal();
+    const sealed = folder.seal();
+    if (sealed.problems.length > 0) {
+      manifest.status = "failed";
+      manifest.notes = [...((manifest.notes as string[] | undefined) ?? []), ...sealed.problems.map((problem) => `final read of the result folder: ${problem}`)];
+      folder.putJson("run.json", manifest);
+    }
   } catch {
     // No manifest to amend, or a ledger that was refused.
   }
@@ -56,7 +61,7 @@ async function recover(reason: string): Promise<never> {
     try {
       Root.adopt(dirname(ledgerPath), FENCE_PREFIX, ledgerForRemoval.runId).dispose();
     } catch (error) {
-      process.stderr.write(`the private folder was not removed: ${(error as Error).message}\n`);
+      redact.say(process.stderr, `the private folder was not removed: ${(error as Error).message}\n`);
     }
   }
   process.exit(report.ok ? 0 : 75);
@@ -89,4 +94,4 @@ process.stdin.on("end", () => {
   void recover("the suite process ended without finishing its own cleanup");
 });
 process.stdout.on("error", () => undefined);
-process.stdout.write("ready\n");
+printOut("ready\n");

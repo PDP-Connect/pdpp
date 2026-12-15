@@ -134,11 +134,30 @@ async function startWatchdog(ledgerPath: string, fenceDir: string, passEnv: read
   return child;
 }
 
+/**
+ * Run the contract against a product and write the result folder. An error that leaves this function reaches the command
+ * line, so its text passes through the run's redactor first: no secret the run knew leaves in an error message.
+ */
 export async function run(options: RunOptions): Promise<number> {
+  const redact = new Redactor();
+  try {
+    return await runWith(options, redact);
+  } catch (error) {
+    const cause = error instanceof Error ? error : new Error(String(error));
+    const masked = new Error(redact.text(cause.message));
+    masked.name = cause.name;
+    throw masked;
+  }
+}
+
+async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   const outDir = resolve(options.outDir);
   const passEnv = [...new Set(options.passEnv ?? [])];
   // Everything this command writes into the result folder, and everything it prints, goes through these.
-  const redact = new Redactor();
+  // The values the operator passes on are secrets from the first line on: an error before intake must not print them.
+  for (const name of passEnv) {
+    redact.learn(process.env[name] ?? "");
+  }
   const say = (text: string) => redact.say(process.stderr, text);
   const badName = passEnv.find((name) => !NAME.test(name) || name.startsWith("PDPP_"));
   if (badName) {
@@ -213,6 +232,8 @@ export async function run(options: RunOptions): Promise<number> {
   const fenceDir = fence.path;
   const scratchRoot = scratch.path;
   const ledgerPath = join(fenceDir, "ledger.json");
+  const privateDir = join(fenceDir, "exec");
+  mkdirSync(privateDir, { mode: 0o700 });
   const key = newKey();
   writePrivate(keyFileOf(ledgerPath), `${key}\n`);
   redact.bind((all) => writePrivate(secretsFileOf(ledgerPath), JSON.stringify(all)));
@@ -584,6 +605,7 @@ export async function run(options: RunOptions): Promise<number> {
         return killed.length;
       },
       execDir,
+      privateDir,
       passEnv,
       protect: protectPid,
       restoreState: (from) => {
@@ -719,8 +741,22 @@ export async function run(options: RunOptions): Promise<number> {
   folder.putJson("run.json", manifest);
   // The executor's child wrote its own files. One read of the whole folder hides any secret in them, and in any name.
   const sealed = folder.seal();
-  if (sealed > 0) {
-    manifest.notes = [...(manifest.notes as string[]), `${sealed} file(s) or name(s) written by the executor's own process held a secret and were hidden`];
+  if (!report.ok) {
+    (manifest.notes as string[]).push("cleanup was not confirmed: a process the run could not stop may still write into this folder after it was read, so the folder is not known to be free of secrets");
+  }
+  if (sealed.changed > 0 || sealed.problems.length > 0 || !report.ok) {
+    if (sealed.changed > 0) {
+      (manifest.notes as string[]).push(`${sealed.changed} file(s), link(s) or name(s) written by the executor's own process held a secret or were not plain files, and were hidden or removed`);
+    }
+    if (sealed.problems.length > 0) {
+      // The folder is not known to be free of secrets: that is a failed run, whatever the product did.
+      (manifest.notes as string[]).push(...sealed.problems.map((problem) => `final read of the result folder: ${problem}`));
+      manifest.status = "failed";
+      if (exit !== EXIT.cleanupUnconfirmed) {
+        exit = EXIT.refused;
+      }
+      manifest.exit = exit;
+    }
     folder.putJson("run.json", manifest);
   }
   // The suite has made its own attempt, and says so. The watchdog is for a suite that died; it does not repeat this one.

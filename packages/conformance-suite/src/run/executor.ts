@@ -27,6 +27,8 @@ export interface ExecContext {
   readonly crash: () => Promise<number>;
   readonly caseTimeoutMs?: number | undefined;
   readonly execDir: string;
+  /** A folder of the private fence (0700, outside the result folder) for what an executor's child writes before it is checked. */
+  readonly privateDir: string;
   readonly instance: () => InstanceView;
   readonly parameters: Parameters;
   /** Names of the runner's environment the operator passed on (`--pass-env`). An executor's child gets these and nothing more. */

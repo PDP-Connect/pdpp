@@ -20,6 +20,7 @@
 
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { unlinkEntry } from "./safe-remove.ts";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
 export const REDACTED = "«redacted»";
@@ -111,8 +112,30 @@ export class Redactor {
 
   /** What the command prints. */
   say(stream: NodeJS.WriteStream, text: string): void {
-    stream.write(this.text(text));
+    stream.write(plain(this.text(text)));
   }
+}
+
+/** What a terminal must not be handed: escape sequences and other control characters (a newline and a tab stay). */
+function plain(text: string): string {
+  let shown = "";
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    const control = code < 0x20 || (code >= 0x7f && code <= 0x9f);
+    shown += control && char !== "\n" && char !== "\t" && char !== "\r" ? "?" : char;
+  }
+  return shown;
+}
+
+/**
+ * Every line the command prints goes through here: control characters are removed, and when a redactor is given its secrets
+ * are hidden. The static test in run-output.test.ts fails on a print anywhere else.
+ */
+export function printOut(text: string, redact?: Redactor): void {
+  process.stdout.write(plain(redact ? redact.text(text) : text));
+}
+export function printErr(text: string, redact?: Redactor): void {
+  process.stderr.write(plain(redact ? redact.text(text) : text));
 }
 
 /** Write a file only this user reads, under a name nobody can guess, then rename it into place. */
@@ -182,56 +205,76 @@ export class ResultFolder {
 
   /**
    * Read every file under the folder once more and hide any secret in a file this process did not write (the executor's
-   * child writes its own). A file or folder whose name holds a secret is renamed. Links and special files are never opened.
-   * Returns how many files and names it had to change; a run that only used `put` and `say` returns 0 for its own files.
+   * child writes its own). A file or folder whose name holds a secret is renamed. A link, a socket or any other entry that is
+   * not a plain file or folder is removed: it could point at a private file, and nothing can be shown through it. An entry
+   * that cannot be read or cannot be removed is a problem the caller must treat as a failed run: the folder is not known
+   * to be free of secrets. `changed` counts what was hidden, renamed or removed.
    */
-  seal(sub = ""): number {
+  seal(sub = ""): { changed: number; problems: string[] } {
+    const result = { changed: 0, problems: [] as string[] };
     const forms = this.redact.formBuffers;
-    if (forms.length === 0) {
-      return 0;
-    }
-    return this.sealDir(join(this.root, sub), forms);
+    this.sealDir(join(this.root, sub), forms, result);
+    return result;
   }
 
-  private sealDir(directory: string, forms: readonly Buffer[]): number {
-    let changed = 0;
+  private sealDir(directory: string, forms: readonly Buffer[], result: { changed: number; problems: string[] }): void {
     let entries: import("node:fs").Dirent[];
     try {
       entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return 0;
+    } catch (error) {
+      result.problems.push(`the folder ${this.redact.name(basename(directory))} could not be read: ${(error as NodeJS.ErrnoException).code ?? "error"}`);
+      return;
     }
     for (const entry of entries) {
       let path = join(directory, entry.name);
-      const clean = this.redact.name(entry.name);
-      if (clean !== entry.name && !entry.isSymbolicLink()) {
-        let target = join(directory, clean);
-        for (let n = 1; exists(target); n += 1) {
-          target = join(directory, `${clean}.${n}`);
+      const label = this.redact.name(entry.name);
+      if (!(entry.isFile() || entry.isDirectory())) {
+        // A link, a socket, a pipe, a device: removed, never opened and never followed.
+        try {
+          unlinkEntry(this.root, path);
+          result.changed += 1;
+        } catch (error) {
+          result.problems.push(`${label} is not a plain file and could not be removed: ${(error as Error).message}`);
         }
-        renameSync(path, target);
-        path = target;
-        changed += 1;
+        continue;
+      }
+      if (label !== entry.name && forms.length > 0) {
+        let target = join(directory, label);
+        for (let n = 1; exists(target); n += 1) {
+          target = join(directory, `${label}.${n}`);
+        }
+        try {
+          renameSync(path, target);
+          path = target;
+          result.changed += 1;
+        } catch (error) {
+          result.problems.push(`${label} holds a secret in its name and could not be renamed: ${(error as NodeJS.ErrnoException).code ?? "error"}`);
+          continue;
+        }
       }
       if (entry.isDirectory()) {
-        changed += this.sealDir(path, forms);
-      } else if (entry.isFile()) {
+        this.sealDir(path, forms, result);
+        continue;
+      }
+      try {
+        const bytes = readFileSync(path);
+        if (forms.some((form) => bytes.includes(form))) {
+          const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+          writeFileSync(temp, this.redact.text(bytes.toString("utf8")), { mode: lstatSync(path).mode % 0o1000, flag: "wx" });
+          renameSync(temp, path);
+          result.changed += 1;
+        }
+      } catch (error) {
+        // A file that cannot be read cannot be shown either: remove it, and say so.
         try {
-          const bytes = readFileSync(path);
-          if (forms.some((form) => bytes.includes(form))) {
-            const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-            writeFileSync(temp, this.redact.text(bytes.toString("utf8")), { mode: lstatSync(path).mode % 0o1000, flag: "wx" });
-            renameSync(temp, path);
-            changed += 1;
-          }
+          unlinkEntry(this.root, path);
+          result.problems.push(`${label} could not be read (${(error as NodeJS.ErrnoException).code ?? "error"}) and was removed`);
         } catch {
-          // A file that cannot be read cannot be shown either.
+          result.problems.push(`${label} could not be read and could not be removed`);
         }
       }
     }
-    return changed;
   }
-
 }
 
 function exists(path: string): boolean {

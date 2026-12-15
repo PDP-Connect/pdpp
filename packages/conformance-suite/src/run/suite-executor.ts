@@ -7,8 +7,9 @@
 // the module; the run command and the result folder do not change when it does.
 
 import { spawn } from "node:child_process";
-import { closeSync, openSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, lstatSync } from "node:fs";
+import { join, relative } from "node:path";
 import type { Executor, ExecContext, ExecResult } from "./executor.ts";
 import { readSuiteRevision } from "../suite-revision.ts";
 import { checkAssessment } from "./assessment-check.ts";
@@ -48,19 +49,26 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         return { exit: 2, rows: [], notes: [reason], failed: reason };
       }
       const suiteDir = options.suiteDir ?? SUITE_DIR;
-      const assessment = join(context.execDir, "assessment.json");
+      // The child writes where the product's own processes have no reason to look: a folder of the private fence, under
+      // names made for this run only. What it wrote is read once, checked, and the checked content is what is published.
+      const work = join(context.privateDir, `suite-${randomBytes(8).toString("hex")}`);
+      mkdirSync(work, { mode: 0o700 });
+      const assessment = join(work, `${randomBytes(8).toString("hex")}.json`);
+      const markdown = join(work, `${randomBytes(8).toString("hex")}.md`);
+      const evidence = join(work, `${randomBytes(8).toString("hex")}-evidence`);
+      const startedAt = Date.now();
       const args = [
         "--import", "tsx", join(suiteDir, "src/cli.ts"),
         ...options.extraArgs,
         "--target", options.target,
         "--assessment-json", assessment,
-        "--assessment-markdown", join(context.execDir, "assessment.md"),
-        "--evidence-pack", join(context.execDir, "evidence"),
+        "--assessment-markdown", markdown,
+        "--evidence-pack", evidence,
         "--quiet",
         ...(context.select.length > 0 ? ["--cases", context.select.join(",")] : []),
       ];
-      const stdout = openSync(join(context.execDir, "suite.stdout"), "w");
-      const stderr = openSync(join(context.execDir, "suite.stderr"), "w");
+      const stdout = openSync(join(work, "suite.stdout"), "w");
+      const stderr = openSync(join(work, "suite.stderr"), "w");
       const child = spawn(process.execPath, args, {
         cwd: suiteDir,
         detached: true,
@@ -109,13 +117,17 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       context.signal.removeEventListener("abort", onAbort);
       closeSync(stdout);
       closeSync(stderr);
+      // What the child printed and wrote is published through the run's own writer, which hides secrets as it writes.
+      const published = publishChildFiles(context, work, evidence);
+      notes.push(...published.notes);
       let parsed: unknown;
       try {
-        parsed = JSON.parse(readFileSync(assessment, "utf8"));
+        const text = readOwnFile(assessment, startedAt);
+        parsed = JSON.parse(text);
       } catch (error) {
         const reason = `the suite wrote no usable assessment (exit ${code}): ${(error as Error).message}; see executor/suite.stderr`;
         notes.push(reason);
-        return { exit: 2, rows: [], notes, failed: reason };
+        return { exit: 70, rows: [], notes, failed: reason };
       }
       // The file is a claim until it is checked against what the suite itself holds (see assessment-check.ts).
       const checked = await checkAssessment(parsed, { exit: code, revision: readSuiteRevision() });
@@ -124,7 +136,66 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         notes.push(reason);
         return { exit: 70, rows: [], notes, failed: reason };
       }
+      // The published assessment is the one that was checked, not a file someone may have changed since.
+      context.put("assessment.json", `${JSON.stringify(parsed, null, 2)}\n`);
       return { exit: code, rows: checked.rows, notes, verified: checked.checks };
     },
   };
+}
+
+const MAX_FILE = 64 * 1024 * 1024;
+
+/**
+ * A file the child wrote, opened without following a link and read through the descriptor that was checked: a plain file,
+ * owned by this user, with one name, written after the child started. Anything else is refused.
+ */
+function readOwnFile(path: string, startedAt: number): string {
+  const fd = openSync(path, constants.O_RDONLY + constants.O_NOFOLLOW);
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.() || info.size > MAX_FILE) {
+      throw new Error("the file is not a plain, single-name file of this user within the size limit");
+    }
+    if (info.mtimeMs < startedAt - 1000) {
+      throw new Error("the file is older than the child that was to write it");
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The child's stdout, stderr, markdown and evidence files, published through `put`. Links and special files are left behind. */
+function publishChildFiles(context: ExecContext, work: string, evidence: string): { notes: string[] } {
+  const notes: string[] = [];
+  const copy = (from: string, name: string) => {
+    try {
+      context.put(name, readOwnFile(from, 0));
+    } catch (error) {
+      notes.push(`${name} was not published: ${(error as Error).message}`);
+    }
+  };
+  copy(join(work, "suite.stdout"), "suite.stdout");
+  copy(join(work, "suite.stderr"), "suite.stderr");
+  const markdown = readdirSync(work).find((name) => name.endsWith(".md"));
+  if (markdown) {
+    copy(join(work, markdown), "assessment.md");
+  }
+  const walk = (directory: string) => {
+    for (const name of readdirSync(directory)) {
+      const path = join(directory, name);
+      const info = lstatSync(path);
+      if (info.isDirectory()) {
+        walk(path);
+      } else if (info.isFile()) {
+        copy(path, join("evidence", relative(evidence, path)));
+      }
+    }
+  };
+  try {
+    walk(evidence);
+  } catch {
+    // No evidence pack was written.
+  }
+  return { notes };
 }

@@ -12,6 +12,7 @@ import { compareFolders, renderComparison } from "./compare.ts";
 import type { Executor } from "./executor.ts";
 import { cleanup, redactorFor } from "./fence.ts";
 import { EXIT, run } from "./lifecycle.ts";
+import { printErr, printOut } from "./output.ts";
 import { sessionExecutor } from "./session-executor.ts";
 import { suiteExecutor } from "./suite-executor.ts";
 
@@ -92,38 +93,40 @@ async function runCommand(argv: string[]): Promise<number> {
     },
   });
   if (values.help) {
-    process.stdout.write(RUN_USAGE);
+    printOut(RUN_USAGE);
     return 0;
   }
   if (positionals[0] === "cleanup") {
     if (!(values.ledger && existsSync(values.ledger))) {
-      process.stderr.write("run cleanup needs --ledger FILE (the ledger.json under `fence` in run.json, for a run that died on a machine without its watchdog).\n");
+      printErr("run cleanup needs --ledger FILE (the ledger.json under `fence` in run.json, for a run that died on a machine without its watchdog).\n");
       return EXIT.usage;
     }
     const ledgerPath = resolve(values.ledger);
-    const report = await cleanup(ledgerPath);
+    const report = await cleanup(ledgerPath).catch((error: Error) => {
+      throw new Error(redactorFor(ledgerPath).text(error.message));
+    });
     // What the report prints (the command lines of processes it found) is hidden by the same rule as the result folder.
-    process.stdout.write(redactorFor(ledgerPath).text(`${JSON.stringify(report, null, 2)}\n`));
+    printOut(`${JSON.stringify(report, null, 2)}\n`, redactorFor(ledgerPath));
     return report.ok ? 0 : EXIT.cleanupUnconfirmed;
   }
   const product = values.product ? resolve(values.product) : undefined;
   const declarationFile = values.declaration ?? (product ? join(product, "declaration.json") : undefined);
   const parametersFile = values.parameters ?? (product ? join(product, "parameters.json") : undefined);
   if (!(declarationFile && parametersFile && values.out)) {
-    process.stderr.write(`${RUN_USAGE}\nGive --product DIR (or --declaration and --parameters) and --out.\n`);
+    printErr(`${RUN_USAGE}\nGive --product DIR (or --declaration and --parameters) and --out.\n`);
     return EXIT.usage;
   }
   if (values.executor && !["suite", "session"].includes(values.executor)) {
-    process.stderr.write(`--executor is suite or session, not "${values.executor}".\n`);
+    printErr(`--executor is suite or session, not "${values.executor}".\n`);
     return EXIT.usage;
   }
   const kind = values.executor ?? (values.target ? "suite" : "session");
   if (kind === "suite" && list(values.skip).length > 0) {
-    process.stderr.write("--skip is refused with the suite executor: the suite's command line has --cases but no --skip, so the run would not leave those records out. Use --select.\n");
+    printErr("--skip is refused with the suite executor: the suite's command line has --cases but no --skip, so the run would not leave those records out. Use --select.\n");
     return EXIT.usage;
   }
   if (kind === "suite" && !values.target) {
-    process.stderr.write("--executor suite needs --target.\n");
+    printErr("--executor suite needs --target.\n");
     return EXIT.usage;
   }
   const executor: Executor = kind === "suite" ? suiteExecutor({ target: resolve(values.target ?? ""), extraArgs: values["suite-arg"] ?? [] }) : sessionExecutor();
@@ -161,12 +164,12 @@ function compareCommand(argv: string[]): number {
     options: { "allow-product-change": { type: "boolean" }, "allow-suite-change": { type: "boolean" }, help: { type: "boolean", short: "h" }, json: { type: "boolean" }, "regressions-only": { type: "boolean" } },
   });
   if (values.help || positionals.length !== 2) {
-    process.stdout.write(COMPARE_USAGE);
+    printOut(COMPARE_USAGE);
     return values.help ? 0 : EXIT.usage;
   }
   const [a, b] = positionals as [string, string];
   const result = compareFolders(a, b, { regressionsOnly: values["regressions-only"] === true, allowSuiteChange: values["allow-suite-change"] === true, allowProductChange: values["allow-product-change"] === true });
-  process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : renderComparison(a, b, result));
+  printOut(values.json ? `${JSON.stringify(result, null, 2)}\n` : renderComparison(a, b, result));
   return result.exit;
 }
 
@@ -180,10 +183,10 @@ export async function main(argv: string[]): Promise<number> {
       return compareCommand(rest);
     }
   } catch (error) {
-    process.stderr.write(`${(error as Error).message}\n`);
+    printErr(`${(error as Error).message}\n`);
     return EXIT.usage;
   }
-  process.stdout.write(`${RUN_USAGE}\n${COMPARE_USAGE}`);
+  printOut(`${RUN_USAGE}\n${COMPARE_USAGE}`);
   return command === undefined || command === "--help" || command === "-h" ? 0 : EXIT.usage;
 }
 
