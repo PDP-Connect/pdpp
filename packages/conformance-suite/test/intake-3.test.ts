@@ -94,12 +94,21 @@ describe("version 3 intake", () => {
         assert.equal(review.readiness, "incomplete");
         return;
       }
-      assert.deepEqual(review.gaps, []);
+      // A hosted server kit always carries the lifetime gap (H3: no launcher, so no lifetimes and no clock); the
+      // condition documents check that nothing else is a gap.
+      assert.deepEqual(review.gaps.filter((gap) => !gap.startsWith("no lifetime control: a hosted kit")), []);
       if (expect.startsWith("condition ")) {
         assert.ok(review.conditions.includes(expect.slice("condition ".length)), `conditions ${review.conditions.join(",")}`);
       }
     });
   }
+
+  it("reports no lifetime control for a hosted server kit: it has no launcher, so no lifetimes and no clock (H3)", () => {
+    const document = read("../examples/adapter-3/negative/f7-hosted-echoed-mark.json");
+    const review = reviewContract3(obj(document.declaration), obj(document.parameters), worldOf(document));
+    assert.ok(review.gaps.some((gap) => gap.startsWith("no lifetime control: a hosted kit")), review.gaps.join("; "));
+    assert.equal(review.readiness, "incomplete");
+  });
 
   it("prints C2 when the run may not resolve anchors, even for an anchored kit", () => {
     const declaration = read("../examples/adapter-3/server/declaration.json");

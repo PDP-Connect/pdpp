@@ -361,8 +361,10 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   const builds = list(obj(parameters.configurations).builds).map(str);
   // No lifetime control: every expiry record goes not-run together at run time, so the claim cannot be complete
   // (section 4.1; departure from the earlier refusal, after OpenID's skipped test-plan variants).
+  // A hosted kit has no launcher (H3): it builds no configuration and binds no clock, so it never has lifetime control.
+  const hosted = kind === "staging" || kind === "production-test-tenant";
   const noLifetimeControl =
-    kind === "throwaway" && [...roles].some((role) => SERVERS.has(role)) && !builds.includes("lifetimes") && !verbs.includes("clock");
+    (kind === "throwaway" || hosted) && [...roles].some((role) => SERVERS.has(role)) && !builds.includes("lifetimes") && !verbs.includes("clock");
   const routes = new Set(Object.keys(obj(parameters.routes)));
   const addresses = obj(parameters.addresses);
   if (kind !== "none") {
@@ -450,7 +452,13 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
     if (bound[action]) bad.push(`${action} is both bound and not offered (section 3.2)`);
   }
   const gaps = new Set<string>();
-  if (noLifetimeControl) gaps.add("no lifetime control: the kit builds no lifetimes configuration and binds no clock; every expiry record is not-run (section 4.1)");
+  if (noLifetimeControl) {
+    gaps.add(
+      hosted
+        ? "no lifetime control: a hosted kit has no launcher, so it builds no lifetimes configuration and binds no clock (H3); every expiry record is not-run (section 4.1)"
+        : "no lifetime control: the kit builds no lifetimes configuration and binds no clock; every expiry record is not-run (section 4.1)"
+    );
+  }
   for (const role of roles) {
     for (const action of REQUIRED[role] ?? []) {
       if (notOffered.includes(action) || !bound[action]) gaps.add(`${role}: ${action}`);

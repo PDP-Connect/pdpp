@@ -215,7 +215,7 @@ run or a procedure (section 4 says which form each action takes).
 | A kit value fails its check at run time (a template that cannot be filled, a returned path that selects nothing or more than one value, an `authorizeUrl` off the peer, a page that ends off its allowed origins) | run time | `error` |
 | A page that no task matches answers with an HTTP error status during the step | run time | as a refusal (K4) |
 | A page that no task matches appears with a success status | run time | an awaited tester step (section 9.3); with no tester, `error` |
-| A throwaway server kit whose launcher builds no `lifetimes` configuration and binds no `clock` | intake and run | every expiry record `not-run` with the reason "no lifetime control"; the claim stays `incomplete` |
+| A throwaway server kit whose launcher builds no `lifetimes` configuration and binds no `clock`, and every hosted server kit (H3) | intake and run | every expiry record `not-run` with the reason "no lifetime control"; the claim stays `incomplete` |
 
 `not-run`, `error` and `inconclusive` never count as a pass.
 
@@ -381,7 +381,7 @@ from the default configuration's makes the claim `incomplete`. A value the suite
 ends the case `error`. A configuration the launcher does not build leaves the cases that need it `not-run` (section
 3.2). A throwaway server kit that builds no `lifetimes` and binds no `clock` still runs: every case that needs a set or
 moved lifetime stops on the one reason "no lifetime control", so all expiry records are `not-run` together and the
-claim cannot be complete. The kit cannot choose which expiry records run, and the product stays measurable. A hosted kit has no launcher, so it builds no configuration (H3). The lifetimes of the default
+claim cannot be complete. The kit cannot choose which expiry records run, and the product stays measurable. A hosted kit has no launcher, so it builds no configuration and binds no clock (H3): intake reports the same "no lifetime control" gap for a hosted server kit. The lifetimes of the default
 configuration are the suite's: 300 s for access tokens, 60 s for codes and pending requests, 3600 s for grants and
 refresh tokens. This copies the OpenID suite's test plan variants: a plan names its configuration as typed values,
 and every test in the plan runs under it (D19).
