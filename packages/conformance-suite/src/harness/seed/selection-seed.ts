@@ -136,7 +136,6 @@ export async function seedSelectionSource(options: {
   for (const stream of streams) {
     const { id, data } = recordFor(stream);
     const row = { id, key: id, emittedAt: DATE_TIME, data };
-    // biome-ignore lint/performance/noAwaitInLoops: one stream's record, then the next.
     const sent = await callRoute(ingest, { ...values, stream: stream.name, records: [row] }, context);
     if (!accepted(sent.reply.status)) {
       throw new ProductAnswer("authorization.seed", {
