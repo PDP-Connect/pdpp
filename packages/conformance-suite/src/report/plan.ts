@@ -23,6 +23,7 @@ import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CORE_CLIENT_DUTIES } from "../requirements/other-party.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import {
+  LEGACY_RECORD_ALONGSIDE_FAMILY,
   LEGACY_RECORD_CASES,
   LIFECYCLE_PER_RECORD_LEGACY_CASES,
   PER_RECORD_LEGACY_CASES,
@@ -163,7 +164,7 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
   if (!LEGACY_ROLES.includes(record.role) || record.evidenceMethod === "signed-statement") {
     return [];
   }
-  const explicit = LEGACY_RECORD_CASES[record.id];
+  const explicit = LEGACY_RECORD_CASES[record.id] ?? LEGACY_RECORD_ALONGSIDE_FAMILY[record.id];
   if (explicit) {
     return explicit.caseIds
       .filter((caseId) => caseRole(caseId) === record.role)
@@ -279,7 +280,10 @@ function regularEntry(
     return { kind: "statement-slot", record };
   }
   const cases = candidates.filter((item) => !item.hostedClientOnly);
-  return cases.length ? { kind: "cases", record, cases } : uncoveredEntry(record, reasons);
+  // A legacy case named in LEGACY_RECORD_ALONGSIDE_FAMILY observes the record in a state the family case does not stage; the
+  // record then needs both to pass.
+  const alongside = LEGACY_RECORD_ALONGSIDE_FAMILY[record.id] ? legacyPlanItems(record) : [];
+  return cases.length ? { kind: "cases", record, cases: [...cases, ...alongside] } : uncoveredEntry(record, reasons);
 }
 
 /**

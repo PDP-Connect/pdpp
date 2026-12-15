@@ -80,6 +80,28 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-18/loopback-signed-url-expires-by-grant-deadline",
 ]);
 
+/**
+ * Legacy cases that observe a record a family case already decides, and judge it in a state the family case does not stage. The
+ * record keeps its family case and gains these: it passes only when every case passes. Use one only for an observation no family
+ * case makes; the record's duty is the same, so a fail here is a fail of the record.
+ */
+export const LEGACY_RECORD_ALONGSIDE_FAMILY: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
+  // The declaration revised to omit a member an issued grant names (record-disclosure-meaning.ts): the grant is still enforced
+  // as issued (Core 1969) and its stream metadata does not show the change (Core 2110, 2594).
+  "8.L1969a": {
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
+    sample: "One stream whose declaration drops a member the grant names, read with a selection that leaves the member out.",
+  },
+  "8.L2110g": {
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
+    sample: "One stream whose declaration drops a member the grant names, read as the grant's stream metadata.",
+  },
+  "RS-15c": {
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
+    sample: "One stream whose declaration drops a member the grant names, read as the grant's stream metadata.",
+  },
+};
+
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
   ...Object.fromEntries(

@@ -446,7 +446,7 @@ const SECTION_4: readonly ClauseEntry[] = [
     // authorized projection can no longer be served (the `declare` control) and judges the read in that state.
     caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
     gapNote:
-      "Observes one staged amount whose unit the grant withholds. A resource server that serves the amount alone gives no refusal to judge, so the case reads again after the deployment's `declare` control withdraws the declaration of a granted member: the refusal is judged, a server that still serves the member shows the condition did not arise, and a deployment without the control leaves the record Not run naming it; other projections whose meaning depends on a withheld member are unobserved.",
+      "Observes one staged amount whose unit the grant withholds. A resource server that serves the amount alone gives no refusal to judge, so the case reads again after the deployment's `declare` control withdraws the declaration of a granted member: a refusal is judged by its shape only (403, `disclosure_unavailable`, no `data`): the shape conforms, and the case cannot see that the server was unable. A server that still serves the member conforms (Core 930, 1969, 2772) and shows the condition did not arise. A deployment without the control leaves the record Not run naming it. Other projections whose meaning depends on a withheld member are unobserved.",
   },
   {
     clauseId: "4.3-8",
