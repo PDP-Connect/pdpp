@@ -1888,6 +1888,18 @@
         }
       }
     },
+    "passive": {
+      "description": "How the suite names the disposable instances it registers for the passive operator records (flip package passive). The suite sends `instanceRegister`, `ownerTokenMint` and `ingest` for each instance itself; it needs no other answer from the product.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "instanceIdPrefix": {
+          "description": "Text the suite puts before the random part of each disposable instance's handle, for a product that only takes handles of one shape.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{0,16}$"
+        }
+      }
+    },
     "seed": {
       "description": "Streams and rows a product needs beside the suite's cast, for example a field the product requires. The suite writes them through `ingest` and reads them back; they never decide a verdict. No ${NAME} may appear.",
       "type": "object",

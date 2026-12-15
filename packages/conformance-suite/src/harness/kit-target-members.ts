@@ -15,6 +15,8 @@ import { declarationSubmitMember } from "./seed/declaration-submit.ts";
 import type { LegacyFixtures } from "./seed/legacy-fixtures.ts";
 // flip:hosted
 import { hostedClientMembers } from "./families/flip-hosted-clients.ts";
+// flip:passive
+import { kitPassiveEvidence } from "./families/flip-passive-capture.ts";
 
 export interface KitTargetMemberParts extends SelectionMemberParts {
   /**
@@ -36,7 +38,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument";
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence";
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -65,5 +67,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     ...(parts.legacy && fixtureMembers(parts.legacy)),
     // flip:hosted
     ...hostedClientMembers({ run, sourceId: parts.sourceId }),
+    // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
+    ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId })),
   };
 }
