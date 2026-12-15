@@ -12,7 +12,7 @@ import type { Executor } from "../src/run/executor.ts";
 import { EXIT } from "../src/run/lifecycle.ts";
 import { guardedFetch } from "../src/run/origin.ts";
 import { rowsFromAssessment } from "../src/run/result-folder.ts";
-import { ownedOption, suiteExecutor } from "../src/run/suite-executor.ts";
+import { ownedOption, suiteChildSettings, suiteExecutor } from "../src/run/suite-executor.ts";
 import { filesUnder, fixtureProduct, passRow, removeFixtureRoots, runCaptured, wholeCatalogue } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
@@ -287,4 +287,22 @@ test("C: a link the product plants is neither followed when the state is saved n
     assert.equal(readFileSync(file, "utf8").includes("victim-private-text"), false, `${file} holds what a planted link named`);
   }
   assert.equal(readFileSync(victim, "utf8"), "victim-private-text");
+});
+
+test("the suite's own child keeps the operator's browser and scratch settings, and no credential of the runner", () => {
+  const runner = {
+    PDPP_CONFORMANCE_BROWSER: "/opt/browser/bin/browser",
+    PDPP_CONFORMANCE_BROWSER_NO_SANDBOX: "1",
+    PDPP_CONFORMANCE_SCRATCH: "/scratch",
+    PDPP_RUN_DOCUMENT_HOST: "/state/host.json",
+    GITHUB_TOKEN: "not-for-the-child",
+    PDPP_OWNER_TOKEN: "not-for-the-child",
+  };
+  assert.deepEqual(suiteChildSettings(runner), {
+    PDPP_CONFORMANCE_BROWSER: "/opt/browser/bin/browser",
+    PDPP_CONFORMANCE_BROWSER_NO_SANDBOX: "1",
+    PDPP_CONFORMANCE_SCRATCH: "/scratch",
+    PDPP_RUN_DOCUMENT_HOST: "/state/host.json",
+  });
+  assert.deepEqual(suiteChildSettings({}), {}, "a setting the operator did not give is not invented");
 });
