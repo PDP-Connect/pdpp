@@ -222,6 +222,7 @@ function inputReason(finding: Finding): string {
 export function collectExecutor(): Executor {
   return {
     name: "collect",
+    needsProduct: false,
     async run(context: ExecContext): Promise<ExecResult> {
       const notes: string[] = [];
       const kitDir = context.kitDir;

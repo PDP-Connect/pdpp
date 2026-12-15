@@ -750,7 +750,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       const prepared = await verb("prepare", { PDPP_STATE_DIR: scratchRoot, ...peerEnv }, wait);
       refuseUnless(prepared, "prepare", wait);
     }
-    const first = await bringUp();
+    // A collection runtime has no product instance to start (section 4.10): its executor calls `collect` itself.
+    const first = options.executor.needsProduct === false ? undefined : await bringUp();
     const execDir = folder.dir("executor");
     const live = () => {
       if (!(current && currentLedger)) {
@@ -840,7 +841,11 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         }
         return await stopForeground(live().entry.n);
       },
-      instance: () => current ?? first,
+      instance: () => {
+        const view = current ?? first;
+        if (!view) throw new Error("this run started no product instance: its executor needs none");
+        return view;
+      },
       parameters,
       declaration: contract.declaration,
       kitDir: contract.launcherCwd,

@@ -102,6 +102,11 @@ export interface PeerSet {
 
 export interface Executor {
   readonly name: string;
+  /**
+   * False for an executor that starts no product instance (a collection runtime: contract section 4.10 calls the
+   * launcher's `collect` itself). The run then skips `up`, the listeners and the health check; `instance()` throws.
+   */
+  readonly needsProduct?: false;
   /** Peers the product must reach at `up`, started before it. */
   peers?(parameters: Parameters): Promise<PeerSet>;
   run(context: ExecContext): Promise<ExecResult>;
