@@ -263,7 +263,7 @@ export async function observeIngestConflict(base: string, form: IngestConflictFo
     producer = incomplete("4.2-2a", `the-stored-value-could-not-be-read-after-the-differing-write: ${storedAfter.status}`);
   } else if (stored(storedAfter) !== dataA) {
     producer = { rule: "4.2-2a", status: "fail", reason: "the-differing-write-replaced-the-stored-value-of-an-append-only-record" };
-  } else if (retryB.status !== 200 || retryA.status !== 200 || reportsConflict(retryA, form, keyA) || reportsConflict(retryB, form, keyB)) {
+  } else if (!accepted(retryB) || !accepted(retryA) || reportsConflict(retryA, form, keyA) || reportsConflict(retryB, form, keyB)) {
     producer = {
       rule: "4.2-2a",
       status: "fail",

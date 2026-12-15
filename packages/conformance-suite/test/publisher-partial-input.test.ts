@@ -221,6 +221,10 @@ const ingestFindings = async (fault?: string) => {
   return (await evaluateRuntimeIngest(fault as never))["runtime-ingest-conflict"]?.findings ?? {};
 };
 
+test("a conforming ingest that answers 201 to a stored write and 204 to a repeat still passes (any 2xx is an accepted write)", async () => {
+  assert.deepEqual(await ingestFindings("ingest-accepts-with-201-and-204"), { "4.2-2a": "pass", "4.2-2b": "pass" });
+});
+
 test("the ingest probes that cannot decide stop at incomplete, never a pass (checked over repeated random probes)", async () => {
   const { referenceRuntime } = await import("../src/publisher/reference-runtime.ts");
   const { observeIngestConflict, REFERENCE_INGEST_FORM } = await import("../src/publisher/runtime-ingest.ts");

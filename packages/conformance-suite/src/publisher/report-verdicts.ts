@@ -564,9 +564,6 @@ function subcaseFinding(document: Record<string, unknown>, roles: ReadonlySet<Ro
   if (!roles?.size || scenarios.size === 0) {
     return { rule: "HD-test-1", status: "incomplete", reason: "report-names-no-core-role-or-scenario" };
   }
-  const caseIds = [...rows(document.clauseCases), ...rows(document.requirements).flatMap((r) => rows(r.cases))].map(
-    ({ caseId }) => String(caseId)
-  );
   const procedures = proceduresInScope(roles);
   const missing: string[] = [];
   for (const scenario of SECTION_9_SCENARIOS) {
@@ -575,10 +572,11 @@ function subcaseFinding(document: Record<string, unknown>, roles: ReadonlySet<Ro
     }
     const reported = new Set(rows(scenarios.get(scenario.id)?.assertions).map(({ id }) => String(id)));
     const own = procedures.filter((id) => id.startsWith(`${scenario.id}.`));
-    const registered = caseIds.filter((caseId) => {
-      const role = caseRole(caseId);
-      return section9ScenarioId(caseId) === scenario.id && role !== undefined && roles.has(role);
-    });
+    // The expected cases come from the suite's own registered cases, never from the report's own list: a report that
+    // drops a case together with its row must still be seen to lack it.
+    const registered = [...DEFINED]
+      .filter(([, defined]) => !defined.review && defined.scenario === scenario.id && defined.roles.some((role) => roles.has(role)))
+      .map(([id]) => id);
     missing.push(...[...own, ...registered].filter((id) => !reported.has(id)));
   }
   return missing.length

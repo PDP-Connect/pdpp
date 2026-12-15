@@ -626,6 +626,29 @@ function reportTargets(): { full: Target; shareable: Target } {
       },
       false
     ),
+    "case-dropped-with-its-row": twin(
+      base,
+      // The report forgets one registered case entirely: its row and its case entry. The suite's own case list, not the
+      // report's, says the row is owed.
+      visible ? ["HD-test-1"] : ["HD-test-1", "9.4-1"],
+      (d) => {
+        const scenario = mustFind(
+          d.section9Scenarios.find(({ id }) => id === "C2"),
+          "C2 scenario"
+        );
+        const registered = new Set(ALL_CASES.map(({ caseId }) => caseId));
+        const dropped = mustFind(
+          [...scenario.assertions].reverse().find(({ id }) => registered.has(id)),
+          "registered case row in C2"
+        );
+        scenario.assertions = scenario.assertions.filter((row) => row !== dropped);
+        d.clauseCases = d.clauseCases.filter(({ caseId }) => caseId !== dropped.id);
+        for (const requirement of d.requirements) {
+          requirement.cases = requirement.cases.filter(({ caseId }) => caseId !== dropped.id);
+        }
+      },
+      false
+    ),
     "subcase-dropped": twin(
       base,
       // The shareable report's classification check also sees the scenario lose a classified row.

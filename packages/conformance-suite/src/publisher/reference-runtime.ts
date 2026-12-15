@@ -40,6 +40,8 @@ export const RUNTIME_FAULTS = [
   "ingest-answers-by-call-order",
   /** The read-back answers 404 with the data in its body: a stored value that was not served is no baseline. */
   "ingest-read-back-is-404-with-the-data",
+  /** Not a fault: a conforming ingest that answers 201 to a stored write and 204 to a repeat. It must still pass both findings. */
+  "ingest-accepts-with-201-and-204",
 ] as const;
 export type RuntimeFault = (typeof RUNTIME_FAULTS)[number];
 
@@ -111,9 +113,13 @@ function ingestHandler(faults: ReadonlySet<RuntimeFault>) {
       const kept = store.get(key);
       if (kept === undefined) {
         store.set(key, data);
-        return send(res, 200, { status: "stored" });
+        return send(res, faults.has("ingest-accepts-with-201-and-204") ? 201 : 200, { status: "stored" });
       }
       if (kept === data) {
+        if (faults.has("ingest-accepts-with-201-and-204")) {
+          res.writeHead(204);
+          return res.end();
+        }
         return send(res, 200, { status: "duplicate" });
       }
       // The fixed probe an earlier version of the suite sent: key "sample", values "original" then "replacement".
