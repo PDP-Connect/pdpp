@@ -1,0 +1,181 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The version 3 adapter contract's three schemas against its own examples: every example kit is accepted, every
+// document in the refusal set that the contract says the schema refuses is refused, and every other refusal document
+// (refused later, by an intake cross-check, or accepted with a condition) gets past the schema, so the cross-check is
+// what decides it. A schema that drifts from the contract text fails here before any product is run against it.
+//
+// Protected risk: a hostile kit document the contract promises to refuse at intake reaches a run because the shipped
+// schema is looser than the text; or a valid kit is refused because the schema is stricter than the text.
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+
+const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")) as Record<string, unknown>;
+
+const ajv = new Ajv2020({ allErrors: true, strict: false });
+addFormats.default(ajv);
+const validators = {
+  declaration: ajv.compile(read("../schema/adapter-declaration-3.schema.json")),
+  parameters: ajv.compile(read("../schema/adapter-parameters-3.schema.json")),
+} as const;
+type Part = keyof typeof validators | "io";
+
+// The run-time messages schema is a set of named definitions; an io document names the one it is (`def`) and holds it (`doc`).
+ajv.addSchema(read("../schema/adapter-io-3.schema.json"));
+const IO_ID = "https://pdpp.org/schemas/conformance/adapter-io-3.schema.json";
+
+function errorsOf(part: Part, document: unknown): string[] {
+  let validate = part === "io" ? undefined : validators[part];
+  let value = document;
+  if (part === "io") {
+    const { def, doc } = document as { def: string; doc: unknown };
+    validate = ajv.getSchema(`${IO_ID}#/$defs/${def}`);
+    assert.ok(validate, `adapter-io-3 defines ${def}`);
+    value = doc;
+  }
+  const check = validate as NonNullable<typeof validate>;
+  return check(value) ? [] : (check.errors ?? []).map((error) => `${part}${error.instancePath} ${error.message}`);
+}
+
+const KITS = ["server", "client", "publisher", "runtime"] as const;
+const NEGATIVE = new URL("../examples/adapter-3/negative/", import.meta.url);
+const negatives = readdirSync(NEGATIVE)
+  .filter((name) => name.endsWith(".json"))
+  .map((name) => ({ name, document: read(`../examples/adapter-3/negative/${name}`) }));
+
+describe("the version 3 adapter schemas", () => {
+  for (const kit of KITS) {
+    it(`accept the ${kit} example kit`, () => {
+      const errors = [
+        ...errorsOf("declaration", read(`../examples/adapter-3/${kit}/declaration.json`)),
+        ...errorsOf("parameters", read(`../examples/adapter-3/${kit}/parameters.json`)),
+      ];
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  it("have a refusal set to check", () => {
+    assert.ok(negatives.length >= 100, `found ${negatives.length} refusal documents`);
+  });
+
+  for (const { name, document } of negatives) {
+    const parts = (["declaration", "parameters", "io"] as const).filter((part) => part in document);
+    const errors = parts.flatMap((part) => errorsOf(part, document[part]));
+    if (document.expect === "schema") {
+      it(`refuse ${name}: ${String(document.trick)}`, () => {
+        assert.ok(errors.length > 0, "the schema accepted a document the contract says it refuses");
+      });
+    } else {
+      it(`leave ${name} to ${String(document.expect)}: the schema accepts it`, () => {
+        assert.deepEqual(errors, []);
+      });
+    }
+  }
+});
+
+// Round 5 of the contract (sections 1 to 3 of the round-5 design): the flow routes and their actors, the consent entry
+// address, the two minted owner-scope actors, the capture page command, the kit's extra seed rows, and the operator's
+// events file. Each addition is accepted in its allowed form and refused in the form a hostile kit would use.
+describe("the version 3 schemas with the round-5 additions", () => {
+  const server = () => structuredClone(read("../examples/adapter-3/server/parameters.json")) as Record<string, any>;
+  const accepted = (parameters: unknown) => assert.deepEqual(errorsOf("parameters", parameters), []);
+  const refused = (parameters: unknown) => assert.ok(errorsOf("parameters", parameters).length > 0, "the schema accepted it");
+
+  const FLOW_ROUTES = {
+    authorizeRequest: {
+      method: "POST",
+      url: "{as}/api/authorize",
+      as: "none",
+      body: { client_id: "{clientId}", redirect_uri: "{redirectUri}", state: "{state}", code_challenge: "{codeChallenge}", code_challenge_method: "{codeChallengeMethod}", response_type: "{responseType}", authorization_details: "{authorizationDetails}" },
+      returns: { sessionId: "$.session", state: "$.state" },
+    },
+    pushedRequest: { method: "POST", url: "{as}/par", as: "none", body: "client_id={clientId}&redirect_uri={redirectUri}&state={state}&code_challenge={codeChallenge}&code_challenge_method={codeChallengeMethod}&response_type={responseType}&authorization_details={authorizationDetailsJson}" },
+    reviewRead: { method: "GET", url: "{as}/api/review?session={sessionId}", as: "owner", returns: { reviewDigest: "$.digest", streams: "$.streams", source: "$.source" } },
+    reviewDecision: { method: "POST", url: "{as}/api/decide", as: "owner", body: { session: "{sessionId}", decision: "{decision}" }, returns: { code: "$.code" } },
+    tokenExchange: { method: "POST", url: "{as}/api/token", as: "none", body: "code={code}&code_verifier={codeVerifier}" },
+    instanceRegister: { method: "POST", url: "{as}/api/instances", as: "owner", body: { instance: "{instanceId}" } },
+    ownerTokenMint: { method: "POST", url: "{as}/api/owner/token", as: "owner", body: { instance: "{instanceId}" }, returns: { token: "$.token" } },
+    viewChange: { method: "POST", url: "{rs}/api/views/{instanceId}", as: "owner", body: { view: "{view}" } },
+    instanceDisconnect: { method: "DELETE", url: "{as}/api/instances/{instanceId}", as: "owner" },
+  };
+
+  it("accept the nine flow and control routes, sent by the actors rule K-a names", () => {
+    const parameters = server();
+    Object.assign(parameters.routes, FLOW_ROUTES);
+    accepted(parameters);
+  });
+
+  for (const [name, actor] of [["authorizeRequest", "owner"], ["tokenExchange", "owner"], ["pushedRequest", "operator"], ["reviewRead", "appUser"], ["reviewDecision", "none"], ["instanceRegister", "operator"], ["ownerTokenMint", "appUser"], ["viewChange", "operator"], ["instanceDisconnect", "appUser"]] as const) {
+    it(`refuse ${name} sent as ${actor}`, () => {
+      const parameters = server();
+      parameters.routes[name] = { ...FLOW_ROUTES[name], as: actor };
+      refused(parameters);
+    });
+  }
+
+  it("refuse a flow's reply names on a route that does not drive a flow: a returned value is never a verdict", () => {
+    const parameters = server();
+    parameters.routes.grantEnd.returns = { state: "$.state" };
+    refused(parameters);
+  });
+
+  it("accept a consent entry address that carries the pushed request's reference, and refuse one that does not", () => {
+    const parameters = server();
+    parameters.addresses.consentEntry = "{as}/consent?request_uri={requestUri}";
+    accepted(parameters);
+    parameters.addresses.consentEntry = "{as}/consent";
+    refused(parameters);
+  });
+
+  it("accept a contract document address that carries {version}, and refuse one that does not", () => {
+    const parameters = server();
+    parameters.addresses.contractDocument = "{as}/contracts/{version}";
+    accepted(parameters);
+    parameters.addresses.contractDocument = "{as}/contracts/latest";
+    refused(parameters);
+  });
+
+  it("accept the narrow and foreign owners as minted credentials, and refuse a minted owner", () => {
+    const parameters = server();
+    parameters.identities.ownerNarrow = { credential: "mint" };
+    parameters.identities.ownerForeign = { credential: "mint", presentation: { kind: "bearer" } };
+    accepted(parameters);
+    parameters.identities.owner = { credential: "mint" };
+    refused(parameters);
+  });
+
+  it("accept a capture command only in a display task", () => {
+    const parameters = server();
+    parameters.pages = [
+      ...(parameters.pages ?? []),
+      { task: "pending-actions", match: "{as}/pending*", commands: [["wait", "id", "grants"], ["capture", "grant-list", "#grants", "text"]] },
+    ];
+    accepted(parameters);
+    parameters.pages.push({ task: "approve", match: "{as}/consent*", commands: [["capture", "consent", "#consent", "render"]] });
+    refused(parameters);
+  });
+
+  it("accept extra seed streams and rows a product needs, with no credential reference in them", () => {
+    const parameters = server();
+    parameters.seed = {
+      extra: {
+        streams: [{ name: "labels", fields: ["id", "label"], requiredFields: ["id"] }],
+        rows: [{ stream: "labels", id: "label-1", instance: "first", data: { id: "label-1", label: "one" } }],
+      },
+    };
+    accepted(parameters);
+    parameters.seed.extra.rows[0].data.label = "${OWNER_TOKEN}";
+    refused(parameters);
+  });
+
+  it("define the operator's event, and refuse one with a member outside it", () => {
+    const event = { time: "2026-12-15T18:00:00Z", kind: "storage-fault", request_id: "0af7651916cd43dd8448eb211c80319c" };
+    assert.deepEqual(errorsOf("io", { def: "operatorEvent", doc: event }), []);
+    assert.ok(errorsOf("io", { def: "operatorEvent", doc: { ...event, verdict: "pass" } }).length > 0);
+  });
+});

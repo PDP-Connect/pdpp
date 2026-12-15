@@ -182,6 +182,28 @@
         "signIn": {
           "description": "Where the suite's browser starts a page sign-in (identities with signIn: page). On a checked base.",
           "$ref": "#/$defs/url"
+        },
+        "consentEntry": {
+          "description": "The consent page of the pushed authorization flow. It must carry {requestUri}, the reference the product gave for the pushed request (rule K-b).",
+          "allOf": [
+            {
+              "$ref": "#/$defs/url"
+            },
+            {
+              "pattern": "\\{requestUri\\}"
+            }
+          ]
+        },
+        "contractDocument": {
+          "description": "Where the product serves one of its contract documents, with {version} where the version goes. The suite reads every contract the product serves here and compares the set with the signed release inventory (section 2.3).",
+          "allOf": [
+            {
+              "$ref": "#/$defs/url"
+            },
+            {
+              "pattern": "\\{version\\}"
+            }
+          ]
         }
       }
     },
@@ -325,6 +347,28 @@
         },
         "operator": {
           "$ref": "#/$defs/identity"
+        },
+        "ownerNarrow": {
+          "description": "The owner limited to one instance of the source.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/identity"
+            },
+            {
+              "$ref": "#/$defs/mintedIdentity"
+            }
+          ]
+        },
+        "ownerForeign": {
+          "description": "The owner limited to another source.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/identity"
+            },
+            {
+              "$ref": "#/$defs/mintedIdentity"
+            }
+          ]
         }
       }
     },
@@ -486,7 +530,7 @@
       }
     },
     "routes": {
-      "description": "Route bindings by closed name, each with the actors and methods it allows (contract section 6.2). The suite sends the request and reads the response; a response never decides a verdict.",
+      "description": "Route bindings by closed name, each with the actors and methods it allows (contract section 6.2). The suite sends the request and reads the response; a response never decides a verdict. Round 5 adds the flow routes authorizeRequest, pushedRequest, reviewRead, reviewDecision and tokenExchange, and the controls instanceRegister, ownerTokenMint, viewChange and instanceDisconnect; who sends each is fixed (rule K-a).",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -971,11 +1015,164 @@
               }
             }
           ]
+        },
+        "authorizeRequest": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["none", "appUser"]
+                },
+                "method": {
+                  "enum": ["GET", "POST"]
+                }
+              }
+            }
+          ]
+        },
+        "pushedRequest": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["none", "appUser"]
+                },
+                "method": {
+                  "enum": ["POST"]
+                }
+              }
+            }
+          ]
+        },
+        "reviewRead": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["GET", "POST"]
+                }
+              }
+            }
+          ]
+        },
+        "reviewDecision": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST", "PUT"]
+                }
+              }
+            }
+          ]
+        },
+        "tokenExchange": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["none", "appUser"]
+                },
+                "method": {
+                  "enum": ["POST"]
+                }
+              }
+            }
+          ]
+        },
+        "instanceRegister": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST", "PUT"]
+                }
+              }
+            }
+          ]
+        },
+        "ownerTokenMint": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST"]
+                }
+              }
+            }
+          ]
+        },
+        "viewChange": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST", "PUT", "PATCH"]
+                }
+              }
+            }
+          ]
+        },
+        "instanceDisconnect": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST", "DELETE"]
+                }
+              }
+            }
+          ]
         }
       }
     },
     "pages": {
-      "description": "Page tasks in the OpenID browser shape, one per task name. Display tasks (show, show-ending, history, pending-actions, app-show) may only wait. The suite drives the browser, checks the final URL, and captures the whole page. A page no task matches goes to the tester.",
+      "description": "Page tasks in the OpenID browser shape, one per task name. Display tasks (show, show-ending, history, pending-actions, app-show) may only wait. The suite drives the browser, checks the final URL, and captures the whole page. A page no task matches goes to the tester. Display tasks may also capture a named region.",
       "type": "array",
       "items": {
         "type": "object",
@@ -1012,7 +1209,14 @@
             "type": "array",
             "minItems": 1,
             "items": {
-              "$ref": "#/$defs/pageCommand"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/pageCommand"
+                },
+                {
+                  "$ref": "#/$defs/captureCommand"
+                }
+              ]
             }
           }
         },
@@ -1035,7 +1239,23 @@
               "properties": {
                 "commands": {
                   "items": {
-                    "$ref": "#/$defs/waitCommand"
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/waitCommand"
+                      },
+                      {
+                        "$ref": "#/$defs/captureCommand"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "commands": {
+                  "items": {
+                    "$ref": "#/$defs/pageCommand"
                   }
                 }
               }
@@ -1529,6 +1749,86 @@
           "items": {
             "type": "string",
             "pattern": "^https://[a-z0-9.-]+(:[0-9]{1,5})?$"
+          }
+        }
+      }
+    },
+    "seed": {
+      "description": "Streams and rows a product needs beside the suite's cast, for example a field the product requires. The suite writes them through `ingest` and reads them back; they never decide a verdict. No ${NAME} may appear.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extra": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["streams", "rows"],
+          "properties": {
+            "streams": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "fields"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "fields": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    }
+                  },
+                  "requiredFields": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    }
+                  },
+                  "cursorField": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  }
+                }
+              }
+            },
+            "rows": {
+              "type": "array",
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["stream", "id", "instance", "data"],
+                "properties": {
+                  "stream": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "not": {
+                      "pattern": "\\$\\{"
+                    }
+                  },
+                  "instance": {
+                    "enum": ["first", "second"]
+                  },
+                  "data": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/$defs/seedValue"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -2061,6 +2361,167 @@
           "pattern": "\\$\\{"
         }
       }
+    },
+    "flowRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "url", "as"],
+      "properties": {
+        "method": {
+          "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]
+        },
+        "url": {
+          "$ref": "#/$defs/url"
+        },
+        "as": {
+          "description": "Whose credential the suite sends. `owner` means the owning actor the case uses (owner, second owner or grantor).",
+          "enum": [
+            "none",
+            "owner",
+            "secondOwner",
+            "grantor",
+            "appUser",
+            "operator"
+          ]
+        },
+        "body": {
+          "description": "A JSON body template. String leaves may hold suite case values; none may hold ${NAME}.",
+          "$ref": "#/$defs/jsonTemplate"
+        },
+        "headers": {
+          "description": "Extra headers. The suite sets authentication itself; Host, Authorization, Cookie, Content-Length and Transfer-Encoding may not be set. No CR or LF.",
+          "type": "object",
+          "maxProperties": 8,
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9-]+$",
+            "not": {
+              "pattern": "^([Hh][Oo][Ss][Tt]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ll][Ee][Nn][Gg][Tt][Hh]|[Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg])$"
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/valueTemplate"
+          }
+        },
+        "returns": {
+          "description": "Values the suite reads from the response by a plain path, from a closed list disjoint from the suite's case values. Each must select exactly one value (grantIds: one array). Each Core id, and each element of grantIds, is checked against Core before use (R5).",
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "grantId",
+              "grantIds",
+              "clientId",
+              "clientSecret",
+              "connectionId",
+              "authorizeUrl",
+              "appKey",
+              "session",
+              "sessionId",
+              "state",
+              "reviewDigest",
+              "streams",
+              "source",
+              "code",
+              "token"
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/path"
+          }
+        }
+      },
+      "description": "A route that drives the authorization flow or a control (round-5 section 1.10, rules K-a to K-c). As `route`, but its reply names the flow's own values. A returned value arranges the next step; the suite judges only what it reads itself."
+    },
+    "mintedIdentity": {
+      "description": "An owner-scope actor whose credential the suite mints through route ownerTokenMint and probes before use (rule K-e).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["credential"],
+      "properties": {
+        "credential": {
+          "const": "mint"
+        },
+        "presentation": {
+          "description": "How the suite sends this actor's credential or session on later requests.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {
+              "enum": ["bearer", "cookie", "header"]
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.-]+$",
+              "not": {
+                "pattern": "^([Hh][Oo][Ss][Tt]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ll][Ee][Nn][Gg][Tt][Hh]|[Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]|[Cc][Oo][Nn][Nn][Ee][Cc][Tt][Ii][Oo][Nn])$"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": ["cookie", "header"]
+              }
+            }
+          },
+          "then": {
+            "required": ["name"]
+          }
+        }
+      }
+    },
+    "captureCommand": {
+      "description": "[\"capture\", region, selector, \"text\" | \"render\"]: a region of a display page the suite captures itself. The selector says where, never what counts.",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "prefixItems": [
+        {
+          "const": "capture"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "\\$\\{"
+          }
+        },
+        {
+          "enum": ["text", "render"]
+        }
+      ],
+      "items": false
+    },
+    "seedValue": {
+      "description": "A JSON value with no ${NAME} anywhere in it.",
+      "anyOf": [
+        {
+          "type": "string",
+          "not": {
+            "pattern": "\\$\\{"
+          }
+        },
+        {
+          "type": ["number", "boolean", "null"]
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/seedValue"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/seedValue"
+          }
+        }
+      ]
     }
   }
 }
