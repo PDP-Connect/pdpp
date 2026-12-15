@@ -1386,6 +1386,12 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
       "d1a-2-package-request-1212.test.ts: only a refused package of two singly granted details reads Not applicable; an AS that grants the package, or refuses the single details, is never Not applicable and never a pass",
   },
   {
+    // Decides only through kills on a server that reports the run's declared build, so the generic defect loop skips it.
+    caseId: "AS-44/P4-consumed-grant-delete-survives-in-request-kill",
+    proof:
+      "lifecycle-durability.test.ts: with the declared build, a server that ends the consumed grant before recording its delete, or ignores the confidential client's delete, fails the case; with no declared build it is not run",
+  },
+  {
     caseId: "AS-53/minimum-ignores-collection-completeness",
     proof:
       "as53-minimum-collection-independence-1212.test.ts: fails a stand-in that refuses the same grant once the stream is recorded complete",

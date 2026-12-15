@@ -58,6 +58,8 @@ export const NOT_APPLICABLE_ON_STAND_IN = [
   ...PROCESSING_ABSENCE_RECORDS,
   "AS-37c",
   "AS-37d",
+  // Core 2544 binds only an AS that shows a relative label for the time bounds; the stand-in's review shows none.
+  "AS-28b",
   "C7-3",
   "C7-4",
   "C7-7",
@@ -78,11 +80,13 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   readonly reason: RegExp;
 }[] = [
   ...IDENTIFIER_ELECTION_STAND_IN_GAPS,
-  // 59fd9f3ba1: whether the page keeps the data container distinct is a person's reading, not a difference between elements.
-  { record: "6.R1069-1", reason: /Human reading of data container/u },
-  { record: "6.R1069-2", reason: /Human reading of data container/u },
+  // Whether the page keeps the data container distinct is a person's reading, not a difference between elements, and the
+  // reading waits for a statement about the page's own data section. The stand-in's review page has no such section, so
+  // the record names that missing capture (83b8529922 replaced the earlier "Human reading of data container" wording).
+  { record: "6.R1069-1", reason: /rendered final-review capture with the data section to read/u },
+  { record: "6.R1069-2", reason: /rendered final-review capture with the data section to read/u },
   // Core 2520 names the same four categories, so AS-7a also needs the data-container reading.
-  { record: "AS-7a", reason: /Human reading of data container/u },
+  { record: "AS-7a", reason: /rendered final-review capture with the data section to read/u },
   // Core 2547: which terms the retained recipient-terms id names is shown by no route; that arm is a statement slot.
   { record: "AS-31a", reason: /which terms the retained recipient-terms id and version name/u },
   // A rendered floor or an issued grant does not establish an independent exact-revision consent readback.
