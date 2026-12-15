@@ -68,8 +68,16 @@ export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
 export { adapterStep, CaseStop, established, needed, stop } from "./harness/case-stop.ts";
 export type { SeedExtra, SeededResources } from "./harness/seed/cast-seed.ts";
 export { seedResourceCast } from "./harness/seed/cast-seed.ts";
+export type { KitResourceControls } from "./harness/seed/record-writes.ts";
+export { kitResourceControls } from "./harness/seed/record-writes.ts";
+export type { ResourceKitParts } from "./harness/resource-family-reads.ts";
+export { resourceFamilyFromReads } from "./harness/resource-family-reads.ts";
 export type { SignedOutEntry } from "./harness/journey/signed-out-entry.ts";
 export { signedOutEntry } from "./harness/journey/signed-out-entry.ts";
+export type { PublicEntryParts } from "./harness/journey/public-entry.ts";
+export { publicEntryFromKit } from "./harness/journey/public-entry.ts";
+export type { KitOwnerEndings } from "./harness/seed/owner-ending-routes.ts";
+export { ownerEndingsFromKit } from "./harness/seed/owner-ending-routes.ts";
 export type { KitRun } from "./harness/kit/kit-config.ts";
 // ---- Reads a kit used to make itself, over Core routes (ADAPTER-MIGRATION.md B7, first slice) ------------------
 export type { OwnerRecordCountObservation, RecordReadMembers } from "./harness/core-route-reads.ts";
@@ -318,6 +326,8 @@ export type {
   SelectionSubmission,
 } from "./harness/selection-fixture.ts";
 export { DECLARATION_SELECTION_FIXTURE, SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
+export type { PageRender, RenderReadConfig, RenderSink, RenderSinkConfig } from "./harness/consent-render.ts";
+export { chosenDisplayValues, renderedDisplayValues, renderedFieldsOf, renderReaderScript, suiteDisplayMember } from "./harness/consent-render.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
 export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";

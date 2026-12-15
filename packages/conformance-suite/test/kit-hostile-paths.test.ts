@@ -122,6 +122,36 @@ describe("what a kit may not steer, refused before anything is sent", () => {
     assert.throws(() => validateKit(unscoped), (error: unknown) => kitFault(error, "routes", /\{instanceId\} or \{source\} or \{sourceAlias\}/u));
   });
 
+  it("signs the owner in with an injected signer only when the run carries one", () => {
+    const signer = withParameters(run, (parameters: Editable) => {
+      parameters.identities.owner = { signIn: "signer" };
+    });
+    assert.throws(() => validateKit(signer), (error: unknown) => kitFault(error, "identities", /signer/u));
+    assert.doesNotThrow(() => validateKit({ ...signer, signer: { account: "0x0", sign: async () => "0x" } as unknown as NonNullable<KitRun["signer"]> }));
+  });
+
+  it("takes a cookie presentation only with a plain cookie name, a credential reference and no signer", () => {
+    for (const owner of [
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      { credential: "${OWNER_TOKEN}", presentation: { kind: "cookie" } },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      { credential: "${OWNER_TOKEN}", presentation: { kind: "cookie", name: "session; Path=/" } },
+      { credential: "mint", presentation: { kind: "cookie", name: "session" } },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      { credential: "${OWNER_TOKEN}", signIn: "signer", presentation: { kind: "cookie", name: "session" } },
+    ]) {
+      const kit = withParameters(run, (parameters: Editable) => {
+        parameters.identities.owner = owner;
+      });
+      assert.throws(() => validateKit(kit), (error: unknown) => kitFault(error, "identities"), JSON.stringify(owner));
+    }
+    const cookie = withParameters(run, (parameters: Editable) => {
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      parameters.identities.owner = { credential: "${OWNER_TOKEN}", presentation: { kind: "cookie", name: "session" } };
+    });
+    assert.doesNotThrow(() => validateKit(cookie));
+  });
+
   it("refuses an owner-read scope that is a Core query member, a literal, or a secret", () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     for (const scope of [{ cursor: "{source}" }, { connector_id: "somebody-else" }, { connector_id: "${OWNER_TOKEN}" }, { Limit: "{source}" }]) {

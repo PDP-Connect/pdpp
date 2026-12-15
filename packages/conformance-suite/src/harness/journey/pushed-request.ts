@@ -9,6 +9,7 @@
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, expandAddress, kitFault } from "../kit/route-template.ts";
 import { jsonObjectOf, text } from "../kit/reply-reading.ts";
+import type { PdppResponse } from "../http.ts";
 import { ProductAnswer } from "../product-answer.ts";
 
 export interface PushedRequestInput {
@@ -20,6 +21,8 @@ export interface PushedRequestInput {
   readonly redirectUri: string;
   readonly run: KitRun;
   readonly state: string;
+  /** Called with the product's answer to the push that stood (after any rate-limit wait), before the reference is read from it. */
+  readonly onPushed?: (reply: PdppResponse) => void;
   /** Waits out a rate limit (tests pass a no-op). */
   readonly wait?: (milliseconds: number) => Promise<void>;
 }
@@ -50,6 +53,7 @@ export async function pushedStartUrl(input: PushedRequestInput): Promise<string>
     await (input.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(Math.min(Math.max(Number.isFinite(seconds) ? seconds : 5, 1), 65) * 1000);
     pushed = await callRoute(push, values, routeContext(run));
   }
+  input.onPushed?.(pushed.reply);
   // The reference is the product's own `request_uri` (RFC 9126), read from its reply by the suite, not a kit mapping.
   const reply = jsonObjectOf(pushed.reply, "pushedRequest");
   const requestUri = text(reply.request_uri);

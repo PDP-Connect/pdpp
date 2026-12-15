@@ -1,0 +1,133 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The owner's and operator's endings of a grant, sent by the suite through the kit's routes.
+// Protected risk: an ending the product refused or ignored read as done, the wrong actor's credential sent, an erasure
+// sent as a plain ending, or an ending that no route supports answered by the suite instead of left as a missing input.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
+import { ownerEndingsFromKit } from "../src/harness/seed/owner-ending-routes.ts";
+import { OWNER_TOKEN, runFor } from "./fixtures/kit-stand-in.ts";
+
+const OPERATOR_TOKEN = "operator-token";
+
+async function product(status: number) {
+  const seen: { method: string | undefined; url: string | undefined; authorization: string | undefined; body: string }[] = [];
+  const server = createServer((incoming, outgoing) => {
+    let body = "";
+    incoming.on("data", (chunk) => {
+      body += chunk;
+    });
+    incoming.on("end", () => {
+      seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, body });
+      const listing = incoming.url === "/grants" ? { data: [{ id: "grt_1" }, { id: "grt_2" }] } : {};
+      outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(listing));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const base = runFor(origin);
+  const run: KitRun = {
+    ...base,
+    secrets: { ...base.secrets, OPERATOR_TOKEN },
+    parameters: {
+      ...base.parameters,
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a credential reference, filled from the run's secrets
+      identities: { ...base.parameters.identities, operator: { credential: "${OPERATOR_TOKEN}", presentation: { kind: "bearer" } } },
+      routes: {
+        ...base.parameters.routes,
+        ownerGrants: { method: "GET", url: "{as}/grants", as: "owner", returns: { grantIds: "$.data[*].id" } },
+        grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" },
+        grantErase: { method: "POST", url: "{as}/grants/{grantId}/erase", as: "owner" },
+        securityEnd: { method: "POST", url: "{as}/security-endings", as: "operator", body: { grants: ["{grantId}"], reason: "{reason}" } },
+      },
+    },
+  };
+  return { run, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+describe("owner and operator endings through the kit's routes", () => {
+  it("ends a grant as the owner, erases as the owner, and ends for security as the operator, each with its own credential", async () => {
+    const p = await product(200);
+    try {
+      const { programmatic, securityEnd } = ownerEndingsFromKit(p.run);
+      assert.ok(programmatic && securityEnd);
+      await programmatic.submit({ grantId: "grt_1" }, { grt_1: "keep" });
+      await programmatic.submit({ grantId: "grt_2" }, { grt_2: "delete" });
+      const security = await securityEnd("grt_1", "the client key leaked");
+      assert.equal(security.status, 200);
+      assert.deepEqual(
+        p.seen.map(({ method, url, authorization }) => [method, url, authorization]),
+        [
+          ["POST", "/grants/grt_1/end", `Bearer ${OWNER_TOKEN}`],
+          ["POST", "/grants/grt_2/erase", `Bearer ${OWNER_TOKEN}`],
+          ["POST", "/security-endings", `Bearer ${OPERATOR_TOKEN}`],
+        ]
+      );
+      assert.deepEqual(JSON.parse(p.seen[2]?.body ?? ""), { grants: ["grt_1"], reason: "the client key leaked" });
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("returns the product's answer as it came and claims nothing about what the ending did", async () => {
+    const p = await product(200);
+    try {
+      const reply = await ownerEndingsFromKit(p.run).programmatic?.submit({ grantId: "grt_1" }, { grt_1: "keep" });
+      // A product that answers 200 and ends nothing is read from Core by the case that uses this; no `complete` is made up here.
+      assert.equal(reply?.status, 200);
+      assert.deepEqual(reply?.json, {});
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("hands a refused ending back as the product's answer, so the case judges it", async () => {
+    const p = await product(409);
+    try {
+      const reply = await ownerEndingsFromKit(p.run).programmatic?.submit({ grantId: "grt_1" }, { grt_1: "keep" });
+      assert.equal(reply?.status, 409);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("lists the owner's grants from the product's own list route", async () => {
+    const p = await product(200);
+    try {
+      assert.deepEqual(await ownerEndingsFromKit(p.run).grantIds?.(), ["grt_1", "grt_2"]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("refuses to read a failed list as an empty one", async () => {
+    const p = await product(500);
+    try {
+      await assert.rejects(Promise.resolve(ownerEndingsFromKit(p.run).grantIds?.()), (error: unknown) => error instanceof ProductAnswer);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("builds no member for a route the kit does not declare, and stops an erasure that has no route", async () => {
+    const p = await product(200);
+    try {
+      const without: KitRun = { ...p.run, parameters: { ...p.run.parameters, routes: { grantEnd: p.run.parameters.routes?.grantEnd as never } } };
+      const members = ownerEndingsFromKit(without);
+      assert.equal(members.securityEnd, undefined);
+      assert.equal(members.grantIds, undefined);
+      await assert.rejects(Promise.resolve(members.programmatic?.submit({ grantId: "grt_1" }, { grt_1: "delete" })), (error: unknown) => error instanceof CaseStop);
+      assert.equal(p.seen.length, 0);
+      assert.equal(ownerEndingsFromKit(runFor("http://127.0.0.1:1")).programmatic, undefined);
+    } finally {
+      await p.close();
+    }
+  });
+});
