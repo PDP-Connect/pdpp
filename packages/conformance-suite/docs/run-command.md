@@ -31,7 +31,8 @@ not start, 75 cleanup could not be confirmed, 128+n a signal. Exit status of `co
   the state folder it named. They are not reports from the launcher.
 - `run.json` carries `coverage` with both `everyRecordRan` and `everyOfferedRecordRan`, and which actions the kit does not
   offer (absent from the launcher, or exit 3). Exit 2 stands unless `--accept-unoffered`. What either fact lets a product claim
-  is not decided here.
+  is not decided here. When `everyRecordRan` is false, the selected records include one that did not run, which is what the governance
+review calls `incomplete`; the run command adds no other word.
 
 ## Leaders, step by step
 

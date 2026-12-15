@@ -322,7 +322,7 @@ export async function cleanup(ledgerPath: string, options: CleanupOptions = {}):
       cwd: launcher.cwd,
       verb,
       timeoutMs: DOWN_TIMEOUT_MS,
-      env: { ...env, PDPP_RUN_ID: ledger.runId, PDPP_CASE_NONCE: randomBytes(8).toString("hex"), [TOKEN_VARIABLE]: ledger.token, ...(instance?.env ?? {}) },
+      env: { ...env, PDPP_RUN_ID: ledger.runId, PDPP_STATE_DIR: ledger.scratchRoot, PDPP_CASE_NONCE: randomBytes(8).toString("hex"), [TOKEN_VARIABLE]: ledger.token, ...(instance?.env ?? {}) },
     });
   };
 
