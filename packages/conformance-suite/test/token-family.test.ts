@@ -329,23 +329,47 @@ test("a target that supplies no owner approval control reads Not verified where 
   }
 });
 
-test("a confidential client's retry that carries delete is a new request, so the retry case does not call it a violation", async () => {
+const CONFIDENTIAL_CLIENT = { clientId: "fixture-client", clientSecret: "synthetic + secret" };
+const CONFIDENTIAL_BASIC = `Basic ${Buffer.from(`${encodeURIComponent(CONFIDENTIAL_CLIENT.clientId)}:${encodeURIComponent(CONFIDENTIAL_CLIENT.clientSecret)}`).toString("base64")}`;
+
+/**
+ * The retry case on a confidential client. With `acceptsAnySecret` the authorization server behaves as one that accepts
+ * a revocation under any secret or none: every request to the revocation endpoint reaches the stand-in carrying the
+ * registered client's valid authentication, whatever the suite sent.
+ */
+async function confidentialRetry(acceptsAnySecret: boolean) {
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("S10-revocation-19/"));
   assert.ok(testCase);
-  // Core 2670: a confidential client with valid current authentication records `delete` even when the target token is superseded.
-  const peer = await startClientFixture(
-    undefined,
-    { clientId: "fixture-client", clientSecret: "synthetic + secret" },
-    undefined,
-    undefined,
-    { clock: () => now }
-  );
+  const peer = await startClientFixture(undefined, CONFIDENTIAL_CLIENT, undefined, undefined, { clock: () => now });
+  const nativeFetch = globalThis.fetch;
+  if (acceptsAnySecret) {
+    globalThis.fetch = (input, init) => {
+      const request = new Request(input, init);
+      if (!new URL(request.url).pathname.endsWith("/revoke")) {
+        return nativeFetch(input, init);
+      }
+      const headers = new Headers(request.headers);
+      headers.set("Authorization", CONFIDENTIAL_BASIC);
+      return nativeFetch(new Request(request, { headers }));
+    };
+  }
   try {
-    const result = await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
-    assert.equal(result.outcome, "not-verified");
+    return await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
   } finally {
+    globalThis.fetch = nativeFetch;
     await peer.close();
   }
+}
+
+test("a confidential client's retry that carries delete with a wrong or absent secret authorizes nothing", async () => {
+  // Core 2670: valid authentication is a new request, so only a wrong or absent secret is the retry the case judges.
+  assert.equal((await confidentialRetry(false)).outcome, "pass");
+});
+
+test("a server that accepts any client secret on the retry fails the confidential retry case", async () => {
+  const result = await confidentialRetry(true);
+  assert.equal(result.outcome, "fail");
+  assert.match(JSON.stringify(result), /wrong client secret, or none, authorized a new delete/u);
 });
 
 /** Runs one case against the clean peer while `answer` may replace the reply to a token-endpoint request. */

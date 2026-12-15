@@ -408,6 +408,14 @@ async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily[
       post("token_endpoint", { grant_type: "refresh_token", client_id: client.id, refresh_token: token }),
     revoke: (token: string, fields: Record<string, string> = {}) =>
       post("revocation_endpoint", { client_id: client.id, token, token_type_hint: "refresh_token", ...fields }),
+    /** The same revocation with the given request headers in place of the client's own authentication. */
+    revokeWithHeaders: (headers: Readonly<Record<string, string>>, token: string, fields: Record<string, string> = {}) =>
+      post(
+        "revocation_endpoint",
+        { client_id: client.id, token, token_type_hint: "refresh_token", ...fields },
+        false,
+        headers
+      ),
     /** The same revocation with no client authentication headers: only the client_id and token are sent. */
     revokeUnauthenticated: (token: string, fields: Record<string, string> = {}) =>
       post(
@@ -5345,13 +5353,12 @@ const changedRetry = defineCase(
   async (family) => {
     // Core 2781-2783: a disposition is recorded only under current client authentication (for a public client, its
     // current refresh token), and a retry with that now-revoked credential MUST NOT authorize a new disposition.
-    // A confidential client authenticates with its own secret, which a revoked refresh token does not revoke: Core 2670
-    // has such a client record `delete` even when the target token is superseded, so a retry that carries it is a new,
-    // authenticated request and no violation. Only a public client's credential is the token the retry presents.
-    established(
-      family.client.authentication === "public",
-      reason.fixture("public-client-retry-credential", "Public client whose revoked refresh token is the retry's credential")
-    );
+    // A public client's credential is the refresh token the retry presents. A confidential client authenticates with
+    // its own secret, which a revoked refresh token does not revoke: Core 2670 has such a client record `delete` even
+    // when the target token is superseded, so a retry that carries valid authentication is a new, authenticated
+    // request and no violation. What such a client's retry may not do is authorize `delete` with a wrong secret or
+    // with none, so the confidential arm sends exactly those.
+    const confidential = family.client.authentication === "confidential";
     const as = await oauth(family);
     const first = await issue(family, as);
     const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
@@ -5361,19 +5368,34 @@ const changedRetry = defineCase(
       reason.fixture("acknowledged-keep-revocation", "Acknowledged revocation that recorded keep")
     );
     const before = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    const retry = { pdpp_disposition: "delete" };
     // The retry presents the same credential with a different disposition; whatever the answer, the lifecycle state decides.
-    await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
+    if (confidential) {
+      const wrongSecret = {
+        Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent("synthetic wrong secret")}`).toString("base64")}`,
+      };
+      await as.revokeWithHeaders(wrongSecret, refresh, retry).catch(() => undefined);
+      await as.revokeWithHeaders({}, refresh, retry).catch(() => undefined);
+    } else {
+      await as.revoke(refresh, retry).catch(() => undefined);
+    }
     const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
     return lifecycleCheck(
-      "Lifecycle answer after a retry of a keep revocation that carries delete",
+      confidential
+        ? "Lifecycle answer after retries of a keep revocation that carry delete with a wrong secret and with none"
+        : "Lifecycle answer after a retry of a keep revocation that carries delete",
       after,
       (answer) =>
         endedByRevocation(answer) &&
         answer.held_data !== "erase" &&
         answer.erasure === undefined &&
         isDeepStrictEqual(answer.erasure, before.answer?.erasure),
-      "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
-      "The retry with the same credential authorized a new delete disposition after keep was recorded."
+      confidential
+        ? "Retries that carried a wrong client secret, and none, created no erasure instruction and left the recorded disposition unchanged."
+        : "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
+      confidential
+        ? "A retry that carried a wrong client secret, or none, authorized a new delete disposition after keep was recorded."
+        : "The retry with the same credential authorized a new delete disposition after keep was recorded."
     );
   },
   [],
