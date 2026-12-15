@@ -18,6 +18,7 @@ import type { FamilyCase } from "../../src/harness/runner.ts";
 import { startResourceStandIn } from "../../src/harness/standins/resources.ts";
 import type { ResourceNames } from "../../src/harness/standins/resources-data.ts";
 import { RESOURCE_CASES } from "../../src/tests/resource-family.ts";
+import { cacheLapse } from "../../src/tests/resource-family-separated.ts";
 import { collapsedFamilyCase } from "../family-collapse.ts";
 import { legacyOutcomeName, missingInputOf } from "../legacy-outcome-kit.ts";
 import { FAMILY_AUDIT_PROOFS } from "./proof-registry.ts";
@@ -57,8 +58,13 @@ export const RENAMED: ResourceNames = {
 };
 
 /** Runs one resource case against a fresh stand-in, with an optional fault and store names. */
+// The stand-in caches an introspection answer for 60 s by default, and the cases that wait for the cache to lapse wait the real
+// time, one minute for each of the 100 faults. A one-second cache lets the same cases show the same verdicts.
+const SHORT_CACHE_SECONDS = 1;
+cacheLapse.seconds = SHORT_CACHE_SECONDS + 0.5;
+
 export async function runOnStandIn(testCase: FamilyCase<"resources">, fault?: ResourceFault, names?: ResourceNames) {
-  const peer = await startResourceStandIn(names);
+  const peer = await startResourceStandIn(names, undefined, { positiveCacheSeconds: SHORT_CACHE_SECONDS });
   try {
     peer.fault(fault);
     return await collapsedFamilyCase(testCase, { families: { resources: peer } });

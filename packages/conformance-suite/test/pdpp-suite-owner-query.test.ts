@@ -14,6 +14,7 @@ import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { ELAPSED_PAUSE } from "../src/tests/resource-family-cursor-privacy.ts";
 import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
+import { cacheLapse } from "../src/tests/resource-family-separated.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
@@ -174,8 +175,11 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-22d": ["8.L2241b"],
 };
 
+// A one-second cache lets the cases that wait for the cache to lapse finish in seconds, not a minute for each fault.
+cacheLapse.seconds = 1.5;
+
 async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault) {
-  const peer = await startResourceStandIn();
+  const peer = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 1 });
   try {
     peer.fault(fault);
     return await runFamilyAssertions(testCase, { families: { resources: peer } });

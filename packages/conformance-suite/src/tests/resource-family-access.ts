@@ -79,7 +79,7 @@ async function observeBlobFetch(
 
 // Real time an RS may keep serving a cached active answer after the grant became inactive (Core 4.7 caching is bounded by exp).
 const INACTIVE_WAIT_SECONDS = 65;
-const INACTIVE_POLL_SECONDS = 5;
+const INACTIVE_POLL_SECONDS = 1;
 const keys = (value: unknown) => Object.keys(object(value));
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
   const expected = [...b].sort(compareCodePoints);
