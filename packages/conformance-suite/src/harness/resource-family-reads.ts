@@ -29,8 +29,11 @@ export function resourceReadEndpoints({ resource, queryBase, protectedUrl }: Res
 
 /** What the suite built for itself from the product's kit: the seeded cast and its way to an owner's approval. */
 export interface ResourceKitParts {
+  readonly beforeCase?: () => Promise<void>;
+  readonly submitRecord?: ResourcesFamily["submitRecord"];
   readonly controls?: ResourcesFamily["controls"];
   readonly fixture: () => ResourcesFamily["fixture"];
+  readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly grant: ResourcesFamily["grant"];
 }
 
@@ -40,11 +43,22 @@ export function resourceFamilyFromReads(
   ownerCredential?: ControlObservationsV1["identities"]["ownerCredential"],
   kit?: ResourceKitParts
 ): ResourcesFamily {
-  return {
+  const family: ResourcesFamily = {
     ...resourceReadEndpoints(routes),
     kind: "resources",
     limits: [],
     ...(kit?.controls && { controls: kit.controls }),
+    ...(kit?.beforeCase && { beforeCase: kit.beforeCase }),
+    ...(kit?.submitRecord && { submitRecord: kit.submitRecord }),
+    // The suite's own records are the disposable ones: a case that may change them starts from the seeded cast and leaves
+    // the store as it found it, so the same family serves as the isolated one.
+    ...(kit?.beforeCase && {
+      openRecordReads: async () => {
+        await kit.beforeCase?.();
+        return { family, close: () => kit.beforeCase?.() ?? Promise.resolve() };
+      },
+    }),
+    ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(ownerCredential && { ownerToken: ownerCredential }),
     get fixture(): ResourcesFamily["fixture"] {
       if (kit) {
@@ -58,6 +72,7 @@ export function resourceFamilyFromReads(
         throw stop.control("owner-review", "The suite authorization journey to issue the requested grant");
       }),
   };
+  return family;
 }
 
 interface OwnerInventoryRoute {

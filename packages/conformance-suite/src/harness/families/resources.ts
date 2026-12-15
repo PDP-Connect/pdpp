@@ -823,6 +823,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**
+   * Query members the product needs on every owner-token read, such as the connector the owner's records belong to.
+   * Added to a request that carries the owner token; a member the case sets itself wins.
+   */
+  readonly ownerReadScope?: Readonly<Record<string, string>>;
+  /**
    * The owner's own list of the client grants held for this store (the deployment's ordinary owner route), read with
    * `ownerToken`. `idsOf` reads the grant identifiers from that route's JSON body and returns undefined for a body that
    * is not the list. A case that must show an owner read made no grant compares the list before and after the read.

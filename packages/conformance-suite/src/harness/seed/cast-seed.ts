@@ -42,6 +42,10 @@ export interface SeededResources {
   readonly readback: SeedReadback;
   /** The product's own handle for the first instance. */
   readonly handle: string;
+  /** The data the seed stored for each record of the first instance, by `stream\0id`. */
+  readonly originals: ReadonlyMap<string, Record<string, unknown>>;
+  /** What the product needs on an owner-token read, expanded from the kit's `ownerReadScope`. */
+  readonly ownerReadScope: Readonly<Record<string, string>>;
 }
 
 const itemKey = (role: Role, stream: string, id: string) => `${role}/${stream}/${id}`;
@@ -213,7 +217,7 @@ export async function seedResourceCast(options: {
   );
   const sentData = new Map(sendable.map((record) => [itemKey(roleOf(record.instance_id), record.stream, record.id), record.data]));
   for (const stream of streams) {
-    const rows = sendable.filter((record) => record.stream === stream.name).map(({ id, data }) => ({ id, data }));
+    const rows = sendable.filter((record) => record.stream === stream.name).map(({ id, data }) => ({ id, key: id, emittedAt: "2026-03-01T00:00:00Z", data }));
     // biome-ignore lint/performance/noAwaitInLoops: one stream's records, then the next.
     const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, records: rows }, context);
     if (!accepted(sent.reply.status)) {
@@ -274,7 +278,10 @@ export async function seedResourceCast(options: {
     streams: seeded.streamFixtures,
     ...(run.multiInstance ? {} : { storedInstances: [handle] }),
   };
-  return { fixture, readback, handle };
+  const originals = new Map<string, Record<string, unknown>>(
+    sendable.filter((record) => run.multiInstance || record.instance_id === first).map((record) => [`${record.stream}\u0000${record.id}`, record.data])
+  );
+  return { fixture, readback, handle, originals, ownerReadScope: scope };
 }
 
 /**

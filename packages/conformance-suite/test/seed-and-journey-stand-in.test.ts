@@ -272,11 +272,11 @@ describe("seeding the suite's cast into a product", () => {
 });
 
 describe("changing the suite's records through the store control", () => {
-  async function controlsOf(product: StandIn) {
+  async function controlsOf(product: StandIn, originals?: ReadonlyMap<string, Record<string, unknown>>) {
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
       const session = await journey.ownerSession();
-      return kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session });
+      return kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session, ...(originals && { originals }) });
     } finally {
       await journey.close();
     }
@@ -286,7 +286,7 @@ describe("changing the suite's records through the store control", () => {
   it("writes, patches and removes a record and reads each change back", async () => {
     const product = await standIn();
     try {
-      const write = (await controlsOf(product))?.write;
+      const write = (await controlsOf(product))?.controls.write;
       assert.ok(write);
       await write({ kind: "upsert", ...target, id: "w1", data: { id: "w1", title: "first" } });
       await write({ kind: "patch", ...target, id: "w1", data: { title: "second" } });
@@ -296,10 +296,27 @@ describe("changing the suite's records through the store control", () => {
     }
   });
 
+  it("puts a removed cast record back and removes a record the cast never held, before the next case", async () => {
+    const product = await standIn();
+    try {
+      const store = await controlsOf(product, new Map([["notes\u0000c1", { id: "c1", title: "as seeded" }]]));
+      assert.ok(store?.controls.write);
+      await store.controls.write({ kind: "upsert", ...target, id: "c1", data: { id: "c1", title: "as seeded" } });
+      await store.controls.write({ kind: "remove", ...target, id: "c1" });
+      await store.controls.write({ kind: "upsert", ...target, id: "extra", data: { id: "extra", title: "added" } });
+      await store.restore();
+      const read = (id: string) => fetch(`${product.origin}/v1/streams/notes/records/${id}`, { headers: { authorization: "Bearer owner-token" } });
+      assert.equal((await read("c1")).status, 200, "the removed cast record is back");
+      assert.equal((await read("extra")).status, 404, "the record the cast never held is gone");
+    } finally {
+      await product.close();
+    }
+  });
+
   it("stops as 'not applied' when the product keeps a record it was asked to remove or drops one it was asked to write", async () => {
     const product = await standIn();
     try {
-      const write = (await controlsOf(product))?.write;
+      const write = (await controlsOf(product))?.controls.write;
       assert.ok(write);
       await write({ kind: "upsert", ...target, id: "w2", data: { id: "w2", title: "kept" } });
       product.keeps.add("w2");

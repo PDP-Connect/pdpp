@@ -254,6 +254,9 @@ export class HttpTargetAdapter implements TargetAdapter {
           kit &&
             seeded && {
               ...(seeded.controls && { controls: seeded.controls }),
+              ...(seeded.restore && { beforeCase: seeded.restore }),
+              ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
+              ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               fixture: () => {
                 if (seeded.error) {
                   throw seeded.error;
@@ -289,10 +292,14 @@ export class HttpTargetAdapter implements TargetAdapter {
       this.journey ??= AuthorizationJourney.open(kit);
       const session = await (await this.journey).ownerSession();
       const cast = await seedResourceCast({ queryBase, run: kit, session });
-      return { ...cast, controls: kitResourceControls({ queryBase, run: kit, session }), error: undefined };
+      const store = kitResourceControls({ queryBase, run: kit, session, originals: cast.originals, ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }) });
+      return { ...cast, controls: store?.controls, submitRecord: store?.submitRecord, restore: store?.restore, error: undefined };
     } catch (error) {
       return {
         controls: undefined,
+        restore: undefined,
+        submitRecord: undefined,
+        ownerReadScope: undefined,
         fixture: undefined,
         error: error instanceof CaseStop ? error : stop.fixture("seed", error instanceof Error ? error.message : String(error)),
       };
