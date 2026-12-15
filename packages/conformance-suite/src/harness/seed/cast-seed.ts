@@ -49,10 +49,25 @@ function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-function typeOf(value: unknown): string {
-  if (value === null) return "null";
-  if (Array.isArray(value)) return "array";
-  return typeof value === "object" ? "object" : typeof value;
+/** The JSON-schema shape of one value: scalars by type, objects with their members, arrays by their first item. */
+function shapeOf(value: unknown): Record<string, unknown> {
+  if (value === null) return { type: "null" };
+  if (Array.isArray(value)) return value.length === 0 ? { type: "array" } : { type: "array", items: shapeOf(value[0]) };
+  if (typeof value === "object") {
+    return {
+      type: "object",
+      properties: Object.fromEntries(Object.entries(value).map(([name, member]) => [name, shapeOf(member)])),
+      required: Object.keys(value),
+    };
+  }
+  return { type: typeof value === "number" && Number.isInteger(value) ? "integer" : typeof value };
+}
+
+/** Merge what several records show for one field: a null beside a shape makes the type nullable. */
+function merge(shapes: readonly Record<string, unknown>[]): Record<string, unknown> {
+  const real = shapes.filter(({ type }) => type !== "null");
+  const base = real[0] ?? { type: "string" };
+  return real.length < shapes.length && real.length > 0 ? { ...base, type: [base.type, "null"] } : base;
 }
 
 /** A neutral JSON-schema description of each stream, taken from the values the suite is about to write. */
@@ -62,19 +77,21 @@ function describeStreams(
   cursorFields: Readonly<Record<string, string | undefined>>
 ): StreamDescriptor[] {
   return streams.map((stream) => {
-    const types = new Map<string, Set<string>>(stream.fields.map((field) => [field, new Set<string>()]));
+    const seen = new Map<string, Record<string, unknown>[]>(stream.fields.map((field) => [field, []]));
     for (const record of records.filter(({ stream: name }) => name === stream.name)) {
       for (const [field, value] of Object.entries(record.data)) {
-        types.get(field)?.add(typeOf(value));
+        seen.get(field)?.push(shapeOf(value));
       }
     }
-    const properties = Object.fromEntries(
-      [...types].map(([field, seen]) => {
-        const kinds = seen.size === 0 ? ["string"] : [...seen];
-        return [field, { type: kinds.length === 1 ? kinds[0] : kinds }];
-      })
-    );
     const cursorField = cursorFields[stream.name];
+    // The fields the stream's time rules name carry the format the declaration gives them.
+    const timed = new Set([stream.consentTime?.field, cursorField]);
+    const properties = Object.fromEntries(
+      [...seen].map(([field, shapes]) => [
+        field,
+        timed.has(field) ? { ...merge(shapes), format: stream.consentTime?.type ?? "date-time" } : merge(shapes),
+      ])
+    );
     return {
       name: stream.name,
       properties,
@@ -136,8 +153,7 @@ export async function seedResourceCast(options: {
   if (ownerToken === undefined) {
     throw stop.control("identities.owner", "An owner credential, to read the seeded records back");
   }
-  // The product's own name for the suite's source (`parameters.sourceAliases`) is the identity every read shows.
-  const sourceId = sourceAliases[DEFAULT_SOURCE] ?? DEFAULT_SOURCE;
+  const sourceId = DEFAULT_SOURCE;
   const planned = resourceData(DEFAULT_NAMES, sourceId);
   const first = DEFAULT_NAMES.instances.first;
   const roleOf = (instance: string): Role => (instance === first ? "first" : "second");
@@ -148,10 +164,11 @@ export async function seedResourceCast(options: {
   const streams = describeStreams(planned.streamFixtures, records, cursors);
   const caseValues = {
     ...baseValues(run),
-    source: DEFAULT_SOURCE,
-    sourceAlias: sourceId,
+    source: sourceId,
+    // The product's own name for the source in its routes (`parameters.sourceAliases`).
+    sourceAlias: sourceAliases[sourceId] ?? sourceId,
     streams,
-    declaration: { source: { id: DEFAULT_SOURCE, name: "PDPP conformance fixture" }, streams },
+    declaration: { source: { id: sourceId, name: "PDPP conformance fixture" }, streams },
   };
 
   const declared = await callRoute(declare, caseValues, context);
