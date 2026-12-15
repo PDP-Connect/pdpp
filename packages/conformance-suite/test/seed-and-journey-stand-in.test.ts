@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
-import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import { AuthorizationJourney, grantedHandles } from "../src/harness/journey/authorization-journey.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
 import { kitResourceControls } from "../src/harness/seed/record-writes.ts";
@@ -203,5 +203,29 @@ describe("the owner's approval, on the product's own pages", () => {
       await journey.close();
       await product.close();
     }
+  });
+});
+
+describe("the handle a client is served for a cast instance", () => {
+  const issued = (name: string, ids: readonly string[]) => ({ streams: [{ name, instance_ids: ids }] });
+
+  it("is read from the grant the product issued for the one instance the suite selected", () => {
+    const handles = grantedHandles([{ name: "notes", fields: ["id"], instanceIds: ["cin_1"] }], [issued("notes", ["inst_v1_a"])]);
+    assert.deepEqual(handles, { cin_1: "inst_v1_a" });
+  });
+
+  it("is not guessed when several instances were selected or the product listed several handles", () => {
+    assert.equal(grantedHandles([{ name: "notes", fields: ["id"], instanceIds: ["cin_1", "cin_2"] }], [issued("notes", ["h1", "h2"])]), undefined);
+    assert.equal(grantedHandles([{ name: "notes", fields: ["id"], instanceIds: ["cin_1"] }], [issued("notes", ["h1", "h2"])]), undefined);
+    assert.equal(grantedHandles([{ name: "notes", fields: ["id"], instanceIds: [] }], [issued("notes", ["h1"])]), undefined);
+  });
+
+  it("leaves out an instance two streams give different handles to", () => {
+    const selection = [
+      { name: "notes", fields: ["id"], instanceIds: ["cin_1"] },
+      { name: "folders", fields: ["id"], instanceIds: ["cin_1"] },
+    ];
+    assert.equal(grantedHandles(selection, [issued("notes", ["h1"]), issued("folders", ["h2"])]), undefined);
+    assert.deepEqual(grantedHandles(selection, [issued("notes", ["h1"]), issued("folders", ["h1"])]), { cin_1: "h1" });
   });
 });

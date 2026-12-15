@@ -300,12 +300,14 @@ export class AuthorizationJourney {
     // something else leaves no issued grant, and the cases that read it say so.
     const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
     const issuedGrant = issuedDetails.map((detail) => object(detail).grant).find((grant) => Object.keys(object(grant)).length > 0);
+    const handles = grantedHandles(selection, issuedDetails);
     return {
       kind: "granted",
       grant: {
         grantId,
         token,
         issuanceCapture: issued,
+        ...(handles !== undefined && { handles }),
         ...(issuedGrant !== undefined && { issuedGrant }),
         ownerPages: { captures: outcome.captures, finalOrigin: outcome.finalOrigin, ran: outcome.ran },
       },
@@ -397,4 +399,38 @@ export function namesWord(text: string, name: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * The handle a client is served for a cast instance (Core 1429, 2183), read from the grant the product itself issued:
+ * a stream the suite selected with exactly one instance whose issued detail lists exactly one handle names that
+ * instance. Nothing is matched by position, so a selection of several instances, or two streams that disagree on the
+ * handle of one instance, leaves that instance without an entry and the cases fall back to the cast's own handle.
+ */
+export function grantedHandles(
+  selection: readonly ResourceStreamSelection[],
+  issuedDetails: readonly unknown[]
+): Readonly<Record<string, string>> | undefined {
+  const found = new Map<string, string | null>();
+  for (const chosen of selection) {
+    const [castInstance] = chosen.instanceIds;
+    if (chosen.instanceIds.length !== 1 || castInstance === undefined) {
+      continue;
+    }
+    for (const detail of issuedDetails) {
+      const streams = object(detail).streams;
+      for (const stream of Array.isArray(streams) ? streams : []) {
+        const listed = object(stream);
+        const ids = Array.isArray(listed.instance_ids) ? listed.instance_ids : [];
+        const [handle] = ids;
+        if (listed.name !== chosen.name || ids.length !== 1 || typeof handle !== "string" || handle === "") {
+          continue;
+        }
+        const before = found.get(castInstance);
+        found.set(castInstance, before === undefined || before === handle ? handle : null);
+      }
+    }
+  }
+  const named = [...found].filter((entry): entry is [string, string] => entry[1] !== null);
+  return named.length === 0 ? undefined : Object.fromEntries(named);
 }
