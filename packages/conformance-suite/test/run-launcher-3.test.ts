@@ -2,7 +2,7 @@
 // and writes $PDPP_ENV_FILE once ready; the suite stops it (SIGTERM to the group) and crashes it (SIGKILL) itself.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import type { Executor, InstanceView } from "../src/run/executor.ts";
@@ -29,7 +29,7 @@ test("a version 3 `up` is ready when it writes $PDPP_ENV_FILE: its values fill p
     fixtureProduct3(),
     acting(async (context, instance) => {
       view = instance;
-      config = readFileSync(join(instance.stateDir, `config-${instance.n}.json`), "utf8");
+      config = readFileSync(join(instance.stateDir, "config.json"), "utf8");
       stopped = await context.stopProduct();
       events = instance.operatorEvents ? readFileSync(instance.operatorEvents, "utf8") : "";
     }),
@@ -67,7 +67,7 @@ test("a version 3 crash and start again: the same state folder, a fresh env file
       first = instance;
       await context.crash();
       second = await context.startAgain({ durable: true });
-      config = readFileSync(join(second.stateDir, `config-${second.n}.json`), "utf8");
+      config = readFileSync(join(second.stateDir, "config.json"), "utf8");
     }),
   );
   assert.equal(result.exit, 0, result.stderr);
@@ -96,4 +96,68 @@ test("a version 3 env file value too short to hide is refused", async () => {
   assert.equal(result.exit, EXIT.refused);
   assert.match(result.stderr, /\$PDPP_ENV_FILE gave FIXTURE_SECRET as a string of 2 characters/u);
   assert.equal(existsSync(result.outDir), true);
+});
+
+test("a version 3 clock move is read back from the product's Date header", async () => {
+  let moved: string | undefined;
+  const result = await runCaptured(
+    fixtureProduct3({ verbs: ["prepare", "up", "down", "release", "clock"] }),
+    acting(async (context) => {
+      moved = await context.clock("advance", 3600);
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(moved, "moved");
+});
+
+test("a version 3 clock that moves by another amount than asked refuses the run", async () => {
+  const result = await runCaptured(
+    fixtureProduct3({ flags: ["--clock-wrong"], verbs: ["prepare", "up", "down", "release", "clock"] }),
+    acting(async (context) => {
+      await context.clock("set-back", 60);
+    }),
+  );
+  assert.equal(result.exit, EXIT.refused);
+  // The Date header counts whole seconds, so the reading is the move within a second.
+  assert.match(result.stderr, /`clock --set-back 60` moved the product's Date header by -(69|70|71) s, not -60 s/u);
+  assert.equal(result.manifest.cleanup.ok, true);
+});
+
+test("a version 3 kit that binds no clock says so, and nothing is sent", async () => {
+  let moved: string | undefined;
+  const result = await runCaptured(fixtureProduct3(), acting(async (context) => {
+    moved = await context.clock("advance", 60);
+  }));
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(moved, "not-offered");
+});
+
+test("a version 3 second instance starts from a saved state with PDPP_INSTANCE=2, beside the first, and ends cleanly", async () => {
+  let first: InstanceView | undefined;
+  let second: InstanceView | undefined;
+  let after: InstanceView | undefined;
+  let role = "";
+  let restored = "";
+  let ended: { readonly clean: boolean } | undefined;
+  const result = await runCaptured(
+    fixtureProduct3(),
+    acting(async (context, instance) => {
+      first = instance;
+      writeFileSync(join(instance.stateDir, "kept.txt"), "from the first instance");
+      const copy = context.saveState();
+      second = await context.startSecond({ restoreFrom: copy, configuration: { durable: true } });
+      role = readFileSync(join(second.stateDir, "instance-role"), "utf8");
+      restored = readFileSync(join(second.stateDir, "kept.txt"), "utf8");
+      after = context.instance();
+      ended = await context.endSecond(second);
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.notEqual(second?.stateDir, first?.stateDir);
+  assert.notEqual(second?.values.as, first?.values.as);
+  assert.equal(role, "2");
+  assert.equal(restored, "from the first instance");
+  assert.equal(after?.n, first?.n);
+  assert.deepEqual(ended, { clean: true });
+  assert.equal(result.manifest.cleanup.ok, true);
 });
