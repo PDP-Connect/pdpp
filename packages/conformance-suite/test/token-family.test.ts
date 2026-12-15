@@ -335,14 +335,18 @@ const CONFIDENTIAL_BASIC = `Basic ${Buffer.from(`${encodeURIComponent(CONFIDENTI
 /**
  * The retry case on a confidential client. With `acceptsAnySecret` the authorization server behaves as one that accepts
  * a revocation under any secret or none: every request to the revocation endpoint reaches the stand-in carrying the
- * registered client's valid authentication, whatever the suite sent.
+ * registered client's valid authentication, whatever the suite sent. With `answersRetryWith` the server never decides
+ * the delete retry (the suite's request that carries `pdpp_disposition=delete`): the reply is dropped or replaced, and
+ * the stand-in's recorded keep stays as it was.
  */
-async function confidentialRetry(acceptsAnySecret: boolean) {
+async function confidentialRetry(
+  mode: boolean | { readonly answersRetryWith: () => Response | Promise<Response> } = false
+) {
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("S10-revocation-19/"));
   assert.ok(testCase);
   const peer = await startClientFixture(undefined, CONFIDENTIAL_CLIENT, undefined, undefined, { clock: () => now });
   const nativeFetch = globalThis.fetch;
-  if (acceptsAnySecret) {
+  if (mode === true) {
     globalThis.fetch = (input, init) => {
       const request = new Request(input, init);
       if (!new URL(request.url).pathname.endsWith("/revoke")) {
@@ -351,6 +355,11 @@ async function confidentialRetry(acceptsAnySecret: boolean) {
       const headers = new Headers(request.headers);
       headers.set("Authorization", CONFIDENTIAL_BASIC);
       return nativeFetch(new Request(request, { headers }));
+    };
+  } else if (mode) {
+    globalThis.fetch = (input, init) => {
+      const retry = typeof init?.body === "string" && new URLSearchParams(init.body).get("pdpp_disposition") === "delete";
+      return retry ? Promise.resolve(mode.answersRetryWith()) : nativeFetch(input, init);
     };
   }
   try {
@@ -369,7 +378,38 @@ test("a confidential client's retry that carries delete with a wrong or absent s
 test("a server that accepts any client secret on the retry fails the confidential retry case", async () => {
   const result = await confidentialRetry(true);
   assert.equal(result.outcome, "fail");
-  assert.match(JSON.stringify(result), /wrong client secret, or none, authorized a new delete/u);
+  assert.match(JSON.stringify(result), /not as failed client authentication/u);
+});
+
+// A product that drops or hangs the wrong-secret revocation, or answers it 200 or 5xx while changing nothing, used to pass
+// on the unchanged lifecycle state alone. None of those is an observed refusal (Core 1739: failed client authentication
+// gets HTTP 401 invalid_client).
+test("a retry the server never answered, or answered 5xx, is not a pass", async () => {
+  for (const answersRetryWith of [
+    () => {
+      throw new TypeError("fetch failed");
+    },
+    () => new Response("{}", { status: 503, headers: { "Content-Type": "application/json" } }),
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own fixture.
+    const result = await confidentialRetry({ answersRetryWith });
+    assert.notEqual(result.outcome, "pass");
+    assert.notEqual(result.outcome, "fail");
+  }
+});
+
+test("a retry the server accepted with 200, or refused for another reason, fails though the recorded keep is unchanged", async () => {
+  for (const [status, body] of [
+    [200, "{}"],
+    [400, '{"error":"invalid_request"}'],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own fixture.
+    const result = await confidentialRetry({
+      answersRetryWith: () => new Response(body, { status, headers: { "Content-Type": "application/json" } }),
+    });
+    assert.equal(result.outcome, "fail", `HTTP ${status}`);
+    assert.match(JSON.stringify(result), /not as failed client authentication/u);
+  }
 });
 
 /** Runs one case against the clean peer while `answer` may replace the reply to a token-endpoint request. */

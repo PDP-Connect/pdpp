@@ -5369,13 +5369,54 @@ const changedRetry = defineCase(
     );
     const before = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
     const retry = { pdpp_disposition: "delete" };
+    const keptBefore =
+      before.bound &&
+      before.answer?.read_state === "revoked" &&
+      typeof before.answer.held_data === "string" &&
+      before.answer.held_data !== "erase" &&
+      before.answer.erasure === undefined;
+    if (confidential && !keptBefore) {
+      return unresolved(
+        "Lifecycle answer after the keep revocation",
+        `A bound answer showing the grant revoked, its data not erased and no erasure instruction; observed HTTP ${before.status}.`
+      );
+    }
     // The retry presents the same credential with a different disposition; whatever the answer, the lifecycle state decides.
     if (confidential) {
+      // A confidential client's retry is judged only when the AS answered it. Core 1739: failed client authentication
+      // gets HTTP 401 `invalid_client`; Core 1714: a write needs current client authentication, and for a confidential
+      // client that is authentication as at the token endpoint. A reply that was not received, or that is a server
+      // fault, shows no refusal, and a reply that accepted the request or refused it for another reason is itself the
+      // fault. The valid-credential keep revocation above is the control that this endpoint answers at all.
       const wrongSecret = {
-        Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent("synthetic wrong secret")}`).toString("base64")}`,
+        Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent(randomBytes(24).toString("base64url"))}`).toString("base64")}`,
       };
-      await as.revokeWithHeaders(wrongSecret, refresh, retry).catch(() => undefined);
-      await as.revokeWithHeaders({}, refresh, retry).catch(() => undefined);
+      const attempts = [
+        ["a wrong client secret", wrongSecret],
+        ["no client authentication", {}],
+      ] as const;
+      for (const [label, headers] of attempts) {
+        // biome-ignore lint/performance/noAwaitInLoops: the second retry follows the first so the order is the one reported.
+        const reply = await as.revokeWithHeaders(headers, refresh, retry).then(
+          (answered) => answered,
+          () => undefined
+        );
+        const source = `Revocation endpoint reply to the delete retry carrying ${label}`;
+        if (!reply || isNonDecision(reply.status) || reply.status >= 500) {
+          return unresolved(
+            source,
+            `An answer to the retry; ${reply ? `observed HTTP ${reply.status}` : "no reply was received"}, which shows no refusal.`
+          );
+        }
+        if (!rfc6749ErrorMatches(reply, 401, "invalid_client")) {
+          return observed(
+            source,
+            false,
+            "",
+            `A retry carrying ${label} was answered HTTP ${reply.status}${text(object(reply.json).error) ? ` ${text(object(reply.json).error)}` : ""}, not as failed client authentication (HTTP 401 invalid_client, Core 1739).`
+          );
+        }
+      }
     } else {
       await as.revoke(refresh, retry).catch(() => undefined);
     }
@@ -5387,14 +5428,14 @@ const changedRetry = defineCase(
       after,
       (answer) =>
         endedByRevocation(answer) &&
-        answer.held_data !== "erase" &&
+        (confidential ? answer.held_data === before.answer?.held_data : answer.held_data !== "erase") &&
         answer.erasure === undefined &&
         isDeepStrictEqual(answer.erasure, before.answer?.erasure),
       confidential
-        ? "Retries that carried a wrong client secret, and none, created no erasure instruction and left the recorded disposition unchanged."
+        ? "Both retries were refused as failed client authentication, and the grant still answers as the keep left it, with no erasure instruction."
         : "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
       confidential
-        ? "A retry that carried a wrong client secret, or none, authorized a new delete disposition after keep was recorded."
+        ? "A retry that carried a wrong client secret, or none, changed the recorded disposition after keep was recorded."
         : "The retry with the same credential authorized a new delete disposition after keep was recorded."
     );
   },
