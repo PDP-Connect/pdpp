@@ -328,10 +328,17 @@ async function ownerReads(probe: Probe, at: EvidenceProfileContext): Promise<Fin
   const owner = { ...at, audience: matchingOwner(at.audience) };
   const refused: string[] = [];
   const contradicted: string[] = [];
+  const unanswered: string[] = [];
   for (const [type, { ownerReads: supported }] of Object.entries(types)) {
     // Each answer is held to what the verifier does: a yes needs an owner item that verifies, a no needs none to.
+    // An item that was never issued is a refusal; a verifier that threw gave no answer, which decides nothing.
     const item = probe.issue(owner, { type });
-    const verifies = item ? (await probe.verifies(owner, item)) === true : false;
+    const answered = item ? await probe.verifies(owner, item) : false;
+    if (answered === undefined) {
+      unanswered.push(type);
+      continue;
+    }
+    const verifies = answered === true;
     if (supported && !verifies) {
       refused.push(type);
     }
@@ -342,8 +349,11 @@ async function ownerReads(probe: Probe, at: EvidenceProfileContext): Promise<Fin
   if (refused.length) {
     return fail("4.7-30h", `claims-owner-reads-but-no-owner-item-verifies: ${refused.join(", ")}`);
   }
-  return contradicted.length
-    ? fail("4.7-30h", `claims-no-owner-reads-but-an-owner-item-verifies: ${contradicted.join(", ")}`)
+  if (contradicted.length) {
+    return fail("4.7-30h", `claims-no-owner-reads-but-an-owner-item-verifies: ${contradicted.join(", ")}`);
+  }
+  return unanswered.length
+    ? incomplete("4.7-30h", `verifier-gave-no-answer-for-an-owner-item: ${unanswered.join(", ")}`)
     : pass("4.7-30h", "every-type-answers-owner-reads-and-each-answer-matches-what-an-owner-read-does");
 }
 

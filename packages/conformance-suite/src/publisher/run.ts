@@ -147,6 +147,10 @@ export const INGEST_BREAKS: Readonly<Record<string, readonly string[]>> = {
   "ingest-accepts-conflicting-write-silently": ["4.2-2a"],
   "ingest-reports-conflict-with-a-success-status": ["4.2-2a"],
   "ingest-conflict-body-names-no-conflict": ["4.2-2a"],
+  "ingest-conflict-body-omits-the-key": ["4.2-2a"],
+  "ingest-overwrites-on-conflict": ["4.2-2a"],
+  "ingest-answers-404-and-lists-the-key": ["4.2-2a"],
+  "ingest-special-cases-the-fixed-probe": ["4.2-2a", "4.2-2b"],
   "ingest-hides-conflict-from-owner": ["4.2-2b"],
 };
 

@@ -23,12 +23,21 @@ export const RUNTIME_FAULTS = [
   "reverses-compound-key-order",
   "emits-record-on-undeclared-stream",
   "emits-unknown-op",
+  "emits-undeclared-record-with-a-numeric-key",
+  "declares-a-stream-twice",
   "ingest-accepts-conflicting-write-silently",
   "ingest-reports-conflict-with-a-success-status",
   "ingest-conflict-body-names-no-conflict",
+  "ingest-conflict-body-omits-the-key",
+  "ingest-overwrites-on-conflict",
   "ingest-hides-conflict-from-owner",
-  /** Not a twin of a rule: the owner's baseline already lists the conflict, so the check must stop, not pass. */
-  "ingest-owner-view-dirty-at-baseline",
+  /** Right only for the probe's old fixed key and values; a silent accept for every other key. */
+  "ingest-special-cases-the-fixed-probe",
+  /** The differing write is answered 404, yet the owner's view gains the key: that write was not decided. */
+  "ingest-answers-404-and-lists-the-key",
+  /** Not twins of a rule: the check cannot tell, so it must stop (incomplete), never pass. */
+  "ingest-owner-view-lists-every-write",
+  "ingest-answers-by-call-order",
 ] as const;
 export type RuntimeFault = (typeof RUNTIME_FAULTS)[number];
 
@@ -59,21 +68,28 @@ export interface ReferenceRuntime {
 
 /** One append-only ingest: the first write of a key is kept, a differing write to it is a conflict. */
 function ingestHandler(faults: ReadonlySet<RuntimeFault>) {
+  const form = REFERENCE_INGEST_FORM;
   const store = new Map<string, string>();
   const conflicts = new Set<string>();
-  if (faults.has("ingest-owner-view-dirty-at-baseline")) {
-    conflicts.add("sample");
-  }
+  const written = new Set<string>();
+  let posts = 0;
   const send = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   };
+  const readPrefix = form.readPath.replace("{key}", "");
   return (req: IncomingMessage, res: ServerResponse) => {
-    if (req.method === "GET" && req.url === REFERENCE_INGEST_FORM.ownerPath) {
-      const visible = faults.has("ingest-hides-conflict-from-owner") ? [] : [...conflicts];
-      return send(res, 200, { conflicts: visible.map((key) => ({ key })) });
+    const url = req.url ?? "";
+    if (req.method === "GET" && url === form.ownerPath) {
+      const listing = faults.has("ingest-owner-view-lists-every-write") ? written : conflicts;
+      const visible = faults.has("ingest-hides-conflict-from-owner") ? [] : [...listing];
+      return send(res, 200, { [form.ownerListField]: visible.map((key) => ({ [form.ownerKeyField]: key })) });
     }
-    if (req.method !== "POST" || req.url !== REFERENCE_INGEST_FORM.writePath) {
+    if (req.method === "GET" && url.startsWith(readPrefix)) {
+      const value = store.get(decodeURIComponent(url.slice(readPrefix.length)));
+      return value === undefined ? send(res, 404, { error: "not-found" }) : send(res, 200, { data: value });
+    }
+    if (req.method !== "POST" || url !== form.writePath) {
       return send(res, 404, { error: "not-found" });
     }
     let raw = "";
@@ -82,6 +98,11 @@ function ingestHandler(faults: ReadonlySet<RuntimeFault>) {
     });
     req.on("end", () => {
       const { key, data } = JSON.parse(raw) as { key: string; data: string };
+      posts += 1;
+      written.add(key);
+      if (faults.has("ingest-answers-by-call-order") && posts === 3) {
+        return send(res, form.conflictStatus, { error: form.conflictCode, [form.conflictKeyField]: key });
+      }
       const kept = store.get(key);
       if (kept === undefined) {
         store.set(key, data);
@@ -90,18 +111,31 @@ function ingestHandler(faults: ReadonlySet<RuntimeFault>) {
       if (kept === data) {
         return send(res, 200, { status: "duplicate" });
       }
+      // The fixed probe an earlier version of the suite sent: key "sample", values "original" then "replacement".
+      if (faults.has("ingest-special-cases-the-fixed-probe") && key !== "sample") {
+        return send(res, 200, { status: "duplicate" });
+      }
       conflicts.add(key);
       // The duty (Core 4.2-2a): report the conflict to the producer. Each fault flips one thing the producer reads.
       if (faults.has("ingest-accepts-conflicting-write-silently")) {
         return send(res, 200, { status: "duplicate" });
       }
+      if (faults.has("ingest-answers-404-and-lists-the-key")) {
+        return send(res, 404, { error: "not-found" });
+      }
       if (faults.has("ingest-reports-conflict-with-a-success-status")) {
         return send(res, 200, { error: "conflict", key });
       }
       if (faults.has("ingest-conflict-body-names-no-conflict")) {
-        return send(res, REFERENCE_INGEST_FORM.conflictStatus, { status: "rejected" });
+        return send(res, form.conflictStatus, { status: "rejected" });
       }
-      return send(res, REFERENCE_INGEST_FORM.conflictStatus, { error: REFERENCE_INGEST_FORM.conflictCode, key });
+      if (faults.has("ingest-conflict-body-omits-the-key")) {
+        return send(res, form.conflictStatus, { error: form.conflictCode });
+      }
+      if (faults.has("ingest-overwrites-on-conflict")) {
+        store.set(key, data);
+      }
+      return send(res, form.conflictStatus, { error: form.conflictCode, [form.conflictKeyField]: key });
     });
   };
 }
@@ -157,7 +191,13 @@ export function referenceRuntime(faults: readonly RuntimeFault[] = []): Referenc
       if (seeded.has("emits-unknown-op")) {
         records.push({ stream: "contacts", key: "old-2", op: "remove", data: { id: "old-2" }, emitted_at: at(records.length) });
       }
-      return { formatVersion: 1, subject: { id: "reference-runtime", version: "1" }, streams: STREAMS, records };
+      if (seeded.has("emits-undeclared-record-with-a-numeric-key")) {
+        records.push({ stream: "ghosts", key: 123 as never, data: {}, emitted_at: at(records.length) });
+      }
+      const streams: readonly unknown[] = seeded.has("declares-a-stream-twice")
+        ? [...STREAMS, { name: "contacts", primary_key: ["name"] }]
+        : STREAMS;
+      return { formatVersion: 1, subject: { id: "reference-runtime", version: "1" }, streams, records };
     },
     ingest() {
       const server = createServer(ingestHandler(seeded));

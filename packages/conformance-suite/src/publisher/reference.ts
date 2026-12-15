@@ -53,6 +53,11 @@ const RUNTIME_OUTPUT_FAULTS: Readonly<Record<string, { readonly fault: RuntimeFa
   "key-order-swapped": { fault: "reverses-compound-key-order", breaks: ["4.6-9a"] },
   "record-on-undeclared-stream": { fault: "emits-record-on-undeclared-stream", breaks: ["4.6-9a"] },
   "op-neither-upsert-nor-delete": { fault: "emits-unknown-op", breaks: ["4.6-1a"] },
+  "undeclared-record-with-a-numeric-key": {
+    fault: "emits-undeclared-record-with-a-numeric-key",
+    breaks: ["4.6-2", "4.6-5a", "4.6-9a"],
+  },
+  "stream-declared-twice": { fault: "declares-a-stream-twice", breaks: ["4.6-1a", "4.6-9a"] },
 };
 
 function runtimeTarget(): Target {
@@ -94,8 +99,14 @@ function referenceCases(): readonly CaseResult[] {
             ...entry,
             outcome: "not-applicable",
             applicability: {
-              condition: { condition: "The client claims an anonymization result.", coreLine: 2682 },
-              evidence: [{ source: "adapter declaration", observation: "The fixture client makes no such claim." }],
+              // The Core condition of O9a-1, as the suite's record data holds it.
+              condition: {
+                condition: "Not applicable until a supported registered profile can supply valid processing authority",
+                coreLine: 2707,
+              },
+              evidence: [
+                { source: "adapter declaration", observation: "The fixture declares no supported registered profile." },
+              ],
             },
           } as CaseResult)
         : ({
@@ -237,6 +248,85 @@ function reportTargets(): { full: Target; shareable: Target } {
       },
       false
     ),
+    "not-applicable-names-a-condition-core-does-not-have": twin(
+      base,
+      ["HD-test-2", "O9a-1"],
+      (d) => {
+        for (const row of allCases(d).filter(({ caseId }) => caseId === O9)) {
+          (row.applicability as { condition: { condition: string } }).condition.condition = "The client says so.";
+        }
+      },
+      false
+    ),
+    "not-applicable-without-a-case-result-or-role-evidence": twin(
+      base,
+      visible ? ["HD-test-2", "O9a-1"] : ["HD-test-2", "O9a-1", "9.5-1"],
+      (d) => {
+        d.clauseCases = d.clauseCases.filter(({ caseId }) => caseId !== O9);
+        for (const requirement of d.requirements) {
+          requirement.cases = requirement.cases.filter(({ caseId }) => caseId !== O9);
+        }
+        for (const assertion of assertionsOf(d, (id) => id.startsWith("O9")).filter(({ id }) => id === O9)) {
+          Object.assign(assertion, { applicableWhen: "x", sourcedAbsence: { source: "me" } });
+          assertion.evidenceByRole = [];
+        }
+      },
+      false
+    ),
+    "pass-evidence-without-a-role": twin(
+      base,
+      visible ? ["HD-report-2", "HD-test-2"] : ["HD-report-2", "HD-test-2", "9.4-1"],
+      (d) => {
+        mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass").evidenceByRole = [
+          { outcome: "tested" } as never,
+        ];
+      },
+      false
+    ),
+    "pass-evidence-names-a-role-the-report-does-not-claim": twin(
+      base,
+      visible ? ["HD-report-2"] : ["HD-report-2", "9.4-1"],
+      (d) => {
+        const row = mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass");
+        row.evidenceByRole = [{ role: "resource-server", outcome: "tested" }];
+      },
+      false
+    ),
+    "duplicate-case-id-hides-a-failing-case": twin(
+      base,
+      ["HD-report-2", "IR-report-2"],
+      (d) => {
+        const row = mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass");
+        for (const list of [d.clauseCases, ...d.requirements.map(({ cases }) => cases)]) {
+          const at = list.findIndex(({ caseId }) => caseId === row.id);
+          if (at >= 0) {
+            const passing = list[at] as { caseId: string; outcome: string };
+            list.push({ ...passing });
+            passing.outcome = "fail";
+            return;
+          }
+        }
+        throw new Error("The reference report holds no case result for the pass it duplicates.");
+      },
+      false
+    ),
+    "reasons-is-not-a-list": twin(
+      base,
+      ["HD-report-2", "HD-test-2"],
+      (d) => {
+        (mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(isPass), "P, C or D pass") as { reasons: unknown }).reasons =
+          "open";
+      },
+      false
+    ),
+    "verdict-outside-the-report-vocabulary": twin(
+      base,
+      ["HD-report-2", "HD-test-2"],
+      (d) => {
+        mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(unproven), "unproven P, C or D assertion").verdict = "PASS";
+      },
+      false
+    ),
     "processing-assertion-reported-as-passed": twin(
       base,
       ["C7-2", "HD-report-2"],
@@ -257,8 +347,8 @@ function reportTargets(): { full: Target; shareable: Target } {
     "report-drops-a-claimed-role": twin(
       base,
       visible
-        ? ["C2-2", "C2-3", "C8-4", "C8-5"]
-        : ["C2-2", "C2-3", "C8-4", "C8-5", "9.4-1", "9.5-1"],
+        ? ["C2-2", "C2-3", "C8-4", "C8-5", "HD-report-2", "IR-report-2"]
+        : ["C2-2", "C2-3", "C8-4", "C8-5", "HD-report-2", "IR-report-2", "9.4-1", "9.5-1"],
       (d) => {
         // The assessor's roles are an input; the report must not claim fewer roles than the run was assessed for.
         (d as unknown as { target: { roles: string[] } }).target.roles = ["authorization-server"];
@@ -354,7 +444,8 @@ function reportTargets(): { full: Target; shareable: Target } {
           ),
           "disclosure-assertion-misclassified": twin(
             base,
-            ["9.5-1"],
+            // The pass row's case result no longer names the kind its assertion says: the pass is not decided either.
+            ["9.5-1", "IR-report-2"],
             (d) => {
               const row = mustFind(
                 assertionsOf(d, (id) => id.startsWith("O")).find((a) => a.kind === "adapter-observed"),

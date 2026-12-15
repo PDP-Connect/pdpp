@@ -40,11 +40,11 @@ test("the catalogue holds 72 records of the six roles and each is in exactly one
   assert.equal(new Set(rows.map((row) => row.id)).size, rows.length);
   // The conforming references fail nothing (a tested-fail would be a defect of a reference, never an expectation).
   assert.deepEqual(countPublisherBuckets(rows), {
-    "tested-pass": 31,
+    "tested-pass": 24,
     "tested-fail": 0,
     "statement-only": 19,
     "out-of-role": 3,
-    "not-yet-tested": 19,
+    "not-yet-tested": 26,
   });
 });
 
@@ -61,13 +61,19 @@ test("a record is a tested pass only when a seeded twin fails it", () => {
       assert.ok(row.whyOpen, `${row.id} has no why_open`);
     }
   }
-  // A pass is credited only when no form of the record fails; an incomplete form is shown in the forms column and the basis.
+  // A pass is credited only when EVERY form a publisher may publish passes: no form fails and none is incomplete.
   for (const row of rows.filter((candidate) => candidate.bucket === "tested-pass")) {
     assert.ok(row.forms.length > 0, row.id);
-    assert.ok(!row.forms.some((form) => form.endsWith(":fail")), row.id);
-    if (row.forms.some((form) => form.endsWith(":incomplete"))) {
-      assert.match(row.basis, /incomplete on/u, row.id);
-    }
+    assert.ok(row.forms.every((form) => form.endsWith(":pass")), `${row.id}: ${row.forms.join(" ")}`);
+  }
+  // A record that passes on one form and is incomplete on another is open, and says why.
+  const split = rows.filter((candidate) => candidate.whyOpen === "form-incomplete");
+  assert.equal(split.length, 7);
+  for (const row of split) {
+    assert.equal(row.bucket, "not-yet-tested", row.id);
+    assert.equal(row.verdict, "pass", row.id);
+    assert.ok(row.forms.some((form) => form.endsWith(":incomplete")), row.id);
+    assert.match(row.basis, /incomplete on/u, row.id);
   }
 });
 
@@ -82,9 +88,9 @@ test("every twin fails exactly the records it declares, and none fails nothing",
   assert.deepEqual(faultMismatches(faults), []);
   const counts = countFaults(faults);
   assert.equal(counts.failNothing, 0);
-  assert.equal(counts.faults, 57);
-  assert.equal(counts.exactlyOne, 35);
-  assert.equal(counts.moreThanOne, 22);
+  assert.equal(counts.faults, 78);
+  assert.equal(counts.exactlyOne, 39);
+  assert.equal(counts.moreThanOne, 39);
   // A twin only fails records of the roles it targets.
   for (const fault of faults) {
     for (const id of fault.fails) {

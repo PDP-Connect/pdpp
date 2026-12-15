@@ -215,13 +215,27 @@ test("a runtime record on an undeclared stream or with an unknown op fails and i
 
 // ------------------------------------------------------------------ the ingest decides from exchanges it made
 
-test("the ingest check reads real exchanges: a dirty baseline or an unreachable server is incomplete, never a pass", async () => {
+const ingestFindings = async (fault?: string) => {
   const { evaluateRuntimeIngest } = await import("../src/publisher/run.ts");
+  return (await evaluateRuntimeIngest(fault as never))["runtime-ingest-conflict"]?.findings ?? {};
+};
+
+test("the ingest probes that cannot decide stop at incomplete, never a pass (checked over repeated random probes)", async () => {
   const { referenceRuntime } = await import("../src/publisher/reference-runtime.ts");
   const { observeIngestConflict, REFERENCE_INGEST_FORM } = await import("../src/publisher/runtime-ingest.ts");
-  const dirty = await evaluateRuntimeIngest("ingest-owner-view-dirty-at-baseline");
-  assert.equal(dirty["runtime-ingest-conflict"]?.findings["4.2-2b"], "incomplete");
-  assert.equal(dirty["runtime-ingest-conflict"]?.findings["4.2-2a"], "pass");
+  for (let run = 0; run < 4; run += 1) {
+    // The owner's view lists every written key: a conflict cannot be told from a write.
+    const lists = await ingestFindings("ingest-owner-view-lists-every-write");
+    assert.equal(lists["4.2-2b"], "incomplete");
+    assert.equal(lists["4.2-2a"], "pass");
+    // A server that answers one call number as a conflict can never pass: that call is inside the equal-retry control.
+    const byOrder = await ingestFindings("ingest-answers-by-call-order");
+    assert.notEqual(byOrder["4.2-2a"], "pass");
+    assert.notEqual(byOrder["4.2-2b"], "pass");
+  }
+  // The differing write is answered 404 while the owner's view gains the key: the write was not decided, so the owner duty is not credited.
+  const notFound = await ingestFindings("ingest-answers-404-and-lists-the-key");
+  assert.deepEqual(notFound, { "4.2-2a": "fail", "4.2-2b": "incomplete" });
   const running = await referenceRuntime().ingest();
   const { url } = running;
   await running.close();
@@ -232,11 +246,68 @@ test("the ingest check reads real exchanges: a dirty baseline or an unreachable 
   );
 });
 
-test("one observable at a time: a conflict body with a success status, and a conflict status with an empty body, both fail the producer duty only", async () => {
-  const { evaluateRuntimeIngest } = await import("../src/publisher/run.ts");
-  for (const fault of ["ingest-reports-conflict-with-a-success-status", "ingest-conflict-body-names-no-conflict"] as const) {
-    const { findings } = (await evaluateRuntimeIngest(fault))["runtime-ingest-conflict"] ?? { findings: {} };
-    assert.deepEqual(findings, { "4.2-2a": "fail", "4.2-2b": "pass" }, fault);
+test("one observable at a time: each producer-side departure fails the producer duty only", async () => {
+  for (const fault of [
+    "ingest-reports-conflict-with-a-success-status",
+    "ingest-conflict-body-names-no-conflict",
+    "ingest-conflict-body-omits-the-key",
+    "ingest-overwrites-on-conflict",
+  ] as const) {
+    assert.deepEqual(await ingestFindings(fault), { "4.2-2a": "fail", "4.2-2b": "pass" }, fault);
+  }
+});
+
+test("a server that is right only for the old fixed probe fails both duties under the random probe", async () => {
+  assert.deepEqual(await ingestFindings("ingest-special-cases-the-fixed-probe"), { "4.2-2a": "fail", "4.2-2b": "fail" });
+});
+
+test("the probe uses a different key and data on every run", async () => {
+  const { referenceRuntime } = await import("../src/publisher/reference-runtime.ts");
+  const { observeIngestConflict, REFERENCE_INGEST_FORM } = await import("../src/publisher/runtime-ingest.ts");
+  const keys = new Set<string>();
+  for (let run = 0; run < 3; run += 1) {
+    const running = await referenceRuntime().ingest();
+    try {
+      const seen: string[] = [];
+      const { exchanges } = await observeIngestConflict(running.url, REFERENCE_INGEST_FORM);
+      assert.ok(exchanges.length >= 11);
+      for (const exchange of exchanges) {
+        const m = /contacts\/(a-[0-9a-f]+)$/u.exec(exchange.path);
+        if (m?.[1]) seen.push(m[1]);
+      }
+      keys.add(seen[0] ?? "none");
+    } finally {
+      await running.close();
+    }
+  }
+  assert.equal(keys.size, 3);
+  assert.ok(!keys.has("none"));
+});
+
+test("a supplied ingest form that could not make the check fail is refused before any write is sent", async () => {
+  const { referenceRuntime } = await import("../src/publisher/reference-runtime.ts");
+  const { observeIngestConflict, ingestFormProblem, REFERENCE_INGEST_FORM } = await import("../src/publisher/runtime-ingest.ts");
+  const running = await referenceRuntime().ingest();
+  try {
+    for (const bad of [
+      { ...REFERENCE_INGEST_FORM, conflictStatus: 200 },
+      { ...REFERENCE_INGEST_FORM, conflictStatus: 404 },
+      { ...REFERENCE_INGEST_FORM, conflictCode: "" },
+      { ...REFERENCE_INGEST_FORM, ownerKeyField: " " },
+      { ...REFERENCE_INGEST_FORM, readPath: "/ingest/contacts" },
+      { ...REFERENCE_INGEST_FORM, writePath: REFERENCE_INGEST_FORM.ownerPath },
+    ]) {
+      assert.ok(ingestFormProblem(bad), JSON.stringify(bad));
+      const { findings, exchanges } = await observeIngestConflict(running.url, bad);
+      assert.deepEqual(exchanges, []);
+      assert.deepEqual(
+        findings.map(({ status }) => status),
+        ["incomplete", "incomplete"]
+      );
+    }
+    assert.equal(ingestFormProblem(REFERENCE_INGEST_FORM), undefined);
+  } finally {
+    await running.close();
   }
 });
 
@@ -257,4 +328,160 @@ test("a processing verifier that refuses a long credential at issuance leaves ce
   };
   const { findings } = await inspectProcessingProfile(refusing);
   assert.equal(findings.find(({ rule }) => rule === "6.8-9")?.status, "incomplete");
+});
+
+test("the record rules that need no declaration still run over a record the check cannot place", () => {
+  const base = conformingDocument("runtime-output");
+  const evaluate = (document: unknown) =>
+    Object.values(evaluateDocument("runtime-output", encode(JSON.stringify(document)), ROLES))[0]?.findings ?? {};
+  // The old code left an unplaced record out of 4.6-2, 4.6-5a and 4.6-1a: a numeric key on an undeclared stream passed all three.
+  const numeric = structuredClone(base);
+  numeric.records.push({ stream: "ghosts", key: 123, data: {} });
+  const found = evaluate(numeric);
+  assert.deepEqual([found["4.6-2"], found["4.6-5a"], found["4.6-9a"]], ["fail", "fail", "fail"]);
+  // A delete on an undeclared stream, and an unknown op on one, are not skipped either.
+  const ghostDelete = structuredClone(base);
+  ghostDelete.records.push({ stream: "ghosts", key: "g", op: "delete", data: { id: "g" } });
+  assert.equal(evaluate(ghostDelete)["4.6-1a"], "fail");
+  const ghostOp = structuredClone(base);
+  ghostOp.records.push({ stream: "ghosts", key: "g", op: "purge", data: { id: "g" } });
+  assert.equal(evaluate(ghostOp)["4.6-1a"], "fail");
+  // A stream declared twice leaves its records unplaced, whichever declaration is read last.
+  const twice = structuredClone(base);
+  twice.streams.push({ name: "contacts", primary_key: ["id"] });
+  assert.equal(evaluate(twice)["4.6-9a"], "fail");
+  // A primary_key entry that is a number, or blank, is not a field name: the stream has no usable key.
+  for (const entry of [7, " "]) {
+    const odd = structuredClone(base);
+    odd.streams[0].primary_key = [entry];
+    assert.equal(evaluate(odd)["4.6-9a"], "fail", String(entry));
+  }
+});
+
+test("an empty key fails 4.6-5a even when no key in the document could be changed by normalization", () => {
+  const document = {
+    formatVersion: 1,
+    subject: { id: "s", version: "1" },
+    streams: [{ name: "contacts", primary_key: ["id"] }],
+    records: [{ stream: "contacts", key: "", data: { id: "" } }],
+  };
+  const findings = Object.values(evaluateDocument("runtime-output", encode(JSON.stringify(document)), ROLES))[0]?.findings ?? {};
+  assert.equal(findings["4.6-5a"], "fail");
+});
+
+test("4.7-30h: a verifier that throws on the owner read, or issues nothing to verify, never passes a claim of no owner reads", async () => {
+  const { inspectEvidenceProfile } = await import("../src/publisher/evidence-profile.ts");
+  const { evidenceProfileReferences } = await import("../src/publisher/procedure-reference.ts");
+  const { profile } = evidenceProfileReferences().conforming ?? {};
+  assert.ok(profile);
+  const ownerType = profile.ownerType as string;
+  const types = { ...profile.types, [ownerType]: { ownerReads: false } };
+  const throwing = {
+    ...profile,
+    types,
+    verifier: {
+      ...profile.verifier,
+      verify: (input: { audience: { kind: string } }) => {
+        if (input.audience.kind === "owner") {
+          throw new Error("verifier unavailable for the owner audience");
+        }
+        return (profile.verifier.verify as (i: unknown) => unknown)(input);
+      },
+    },
+  } as unknown as typeof profile;
+  const decided = async (candidate: typeof profile) =>
+    (await inspectEvidenceProfile(candidate)).findings.find(({ rule }) => rule === "4.7-30h")?.status;
+  // The old code read a throw as "does not verify" and so passed the claim of no owner reads.
+  assert.equal(await decided(throwing), "incomplete");
+  // The same throw under a claim of owner reads fails nothing it cannot see either: it is still not a decision.
+  const claimsYes = { ...throwing, types: { ...profile.types, [ownerType]: { ownerReads: true } } } as typeof profile;
+  assert.equal(await decided(claimsYes), "incomplete");
+});
+
+test("6.8-9 asks at the registered bound, not only at the cap, and varies its probe from run to run", async () => {
+  const { inspectProcessingProfile } = await import("../src/publisher/processing-profile.ts");
+  const { processingProfileReferences } = await import("../src/publisher/procedure-reference.ts");
+  const { profile } = processingProfileReferences().conforming ?? {};
+  assert.ok(profile);
+  // A registration of 60 s with a verifier that refuses only after one hour: the old probe asked only past the cap and passed it.
+  const raw = processingProfileReferences()["verifier-ignores-the-registered-bound"]?.profile;
+  assert.ok(raw);
+  const loose = {
+    registration: { ...raw.registration, cessationMs: 60_000 },
+    verifier: {
+      ...raw.verifier,
+      verify: (credential: string, key: string, binding: ProcessingBinding, at: number) => {
+        const claims = JSON.parse(Buffer.from(credential.split(".")[0] ?? "", "base64url").toString());
+        return at >= claims.issuedAt + 3_600_000 ? Promise.resolve(null) : raw.verifier.verify(credential, key, binding, at);
+      },
+    },
+  };
+  assert.equal((await inspectProcessingProfile(loose)).findings.find(({ rule }) => rule === "6.8-9")?.status, "fail");
+  const seen = new Set<number>();
+  const recording = {
+    ...profile,
+    verifier: {
+      ...profile.verifier,
+      verify: (credential: string, key: string, binding: ProcessingBinding, at: number) => {
+        seen.add(JSON.parse(Buffer.from(credential.split(".")[0] ?? "", "base64url").toString()).issuedAt);
+        return profile.verifier.verify(credential, key, binding, at);
+      },
+    },
+  };
+  for (let run = 0; run < 3; run += 1) {
+    await inspectProcessingProfile(recording);
+  }
+  assert.equal(seen.size, 3);
+});
+
+test("a scope with no passing row is never a pass: every verdict failed, or every verdict outside the vocabulary", () => {
+  for (const verdict of ["fail", "PASS", "not-run"]) {
+    const document = conformingDocument("report-full");
+    for (const scenario of document.section9Scenarios) {
+      for (const assertion of scenario.assertions) {
+        if (!assertion.id.startsWith("O")) {
+          assertion.verdict = verdict;
+        }
+      }
+    }
+    const verdicts = verdictsOf("report-full", document);
+    assert.notEqual(verdicts["HD-report-2"], "pass", verdict);
+    assert.notEqual(verdicts["IR-report-2"], "pass", verdict);
+  }
+});
+
+test("a procedure marked not-applicable needs the suite's own condition, a source and a detail: free text decides nothing", () => {
+  const withClaim = (claim: Record<string, unknown>) => {
+    const document = conformingDocument("report-full");
+    for (const scenario of document.section9Scenarios) {
+      for (const assertion of scenario.assertions) {
+        if (assertion.id === "O9a.supported-profile") {
+          Object.assign(assertion, {
+            verdict: "not-applicable",
+            evidenceByRole: [{ role: "client", outcome: "not-applicable" }],
+            ...claim,
+          });
+        }
+      }
+    }
+    return verdictsOf("report-full", document);
+  };
+  const conforming = verdictsOf("report-full", conformingDocument("report-full"));
+  assert.equal(conforming["HD-test-2"], "pass");
+  // The control: the suite's own condition, a source and a detail are accepted.
+  assert.equal(
+    withClaim({
+      applicableWhen: "The deployment supports a registered training profile.",
+      sourcedAbsence: { source: "adapter declaration" },
+      detail: "The fixture declares no registered training profile.",
+    })["HD-test-2"],
+    "pass"
+  );
+  for (const claim of [
+    { applicableWhen: "whatever the report says", sourcedAbsence: { source: "me" }, detail: "none" },
+    { applicableWhen: "The deployment supports a registered training profile.", sourcedAbsence: { sourceSha256: "ab".repeat(32) } },
+    { applicableWhen: "The deployment supports a registered training profile." },
+  ]) {
+    assert.notEqual(withClaim(claim)["HD-test-2"], "pass", JSON.stringify(claim));
+  }
 });

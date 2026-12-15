@@ -36,9 +36,16 @@ export const PUBLISHER_ROLES = [
  * Why a record is open. `cannot-be-decided`: no artefact a check can read shows it (a signed statement, or a procedure no
  * published form records). `form-not-chosen`: a check could decide it once a form exists that the suite or Core has not
  * chosen yet. `deployment-provenance-missing`: a check tells conforming from broken, but its conforming input is
- * synthetic. `no-fault`: the conforming reference passes and no seeded fault fails the record yet.
+ * synthetic. `no-fault`: the conforming reference passes and no seeded fault fails the record yet. `form-incomplete`: the
+ * record passes on one form a publisher may publish (the full report) and another form (the shareable report) omits the
+ * evidence the rule reads, so it cannot show it either way.
  */
-export type WhyOpen = "cannot-be-decided" | "form-not-chosen" | "deployment-provenance-missing" | "no-fault";
+export type WhyOpen =
+  | "cannot-be-decided"
+  | "form-not-chosen"
+  | "deployment-provenance-missing"
+  | "no-fault"
+  | "form-incomplete";
 
 export interface PublisherDisposition {
   readonly basis: string;
@@ -324,11 +331,19 @@ export function classifyPublisherRecords(
         rows.push({ ...base, bucket: "not-yet-tested", basis: UNFAULTED_BASIS, whyOpen: "no-fault" });
       } else {
         const partial = forms.filter((form) => form.endsWith(":incomplete"));
-        rows.push({
-          ...base,
-          bucket: verdict === "pass" ? "tested-pass" : "tested-fail",
-          basis: partial.length ? `Decided on ${forms.filter((form) => !partial.includes(form)).join(", ")}; incomplete on ${partial.join(", ")} (the shareable form omits the evidence this rule reads, so it cannot show it either way).` : "",
-        });
+        const decidedForms = forms.filter((form) => !partial.includes(form)).join(", ");
+        if (verdict === "pass" && partial.length) {
+          // A pass counts as tested only when every form a publisher may publish passes. A form that omits the evidence
+          // this rule reads cannot show it either way, so the record is open until that form carries it.
+          rows.push({
+            ...base,
+            bucket: "not-yet-tested",
+            whyOpen: "form-incomplete",
+            basis: `Passes on ${decidedForms}; incomplete on ${partial.join(", ")} (the shareable form omits the evidence this rule reads, so it cannot show it either way). Counted tested only when every form the publisher may publish passes.`,
+          });
+        } else {
+          rows.push({ ...base, bucket: verdict === "pass" ? "tested-pass" : "tested-fail", basis: "" });
+        }
       }
     } else if (disposition) {
       rows.push({ ...base, bucket: disposition.bucket, basis: disposition.basis, whyOpen: disposition.whyOpen ?? "" });

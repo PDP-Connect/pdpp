@@ -7,6 +7,7 @@
 // verifier about them, one changed thing at a time. A verdict rests on what the verifier returned in this run and on
 // the bound the registration pins; the suite reads that bound from the registration (Core C7), never from a case.
 
+import { randomBytes, randomInt } from "node:crypto";
 import type { ProcessingBinding, ProcessingClaims, ProcessingVerifier } from "../harness/processing-lifecycle.ts";
 import type { ProcedureInspection } from "./evidence-profile.ts";
 import type { Finding } from "./finding.ts";
@@ -21,14 +22,23 @@ export interface ExecutableProcessingProfile {
 
 export const PROCESSING_PROFILE_RULES = ["6.8-9", "6.8-10", "6.8-12a"] as const;
 
-const BINDING: ProcessingBinding = {
-  permission: "urn:example:reference-permission",
-  clientId: "reference-client",
-  grantId: "processing-grant",
-  acquisitionGrantId: "acquisition-grant-a",
-  recordId: "row-a",
-};
-const ISSUED_AT = 1_000_000;
+/**
+ * The instant and the identifiers of one probe are chosen anew on every run, so a verifier cannot recognise the probe by a
+ * fixed issuance time or a fixed binding. (The verifier is asked at explicit instants; no clock of the suite's takes part.)
+ */
+function randomProbe(): { readonly binding: ProcessingBinding; readonly issuedAt: number } {
+  const id = (prefix: string) => `${prefix}-${randomBytes(4).toString("hex")}`;
+  return {
+    issuedAt: randomInt(1_000_000, 9_000_000),
+    binding: {
+      permission: `urn:example:${id("permission")}`,
+      clientId: id("client"),
+      grantId: id("processing-grant"),
+      acquisitionGrantId: id("acquisition-grant-a"),
+      recordId: id("row"),
+    },
+  };
+}
 
 /** The registration's own number: invalid, or over the cap, fails; otherwise the verifier is asked (see `observedCessation`). */
 function registeredBound({ cessationMs }: ExecutableProcessingProfile["registration"]): Finding | undefined {
@@ -46,15 +56,22 @@ function registeredBound({ cessationMs }: ExecutableProcessingProfile["registrat
 
 /**
  * The registered number is a claim; the verifier is what ends authority. Sign a credential whose own deadline is far
- * beyond the cap, then ask the verifier whether it still verifies just after the cap has run from issuance. A verifier
- * that honours its registered bound refuses it; one that only lets the credential's own deadline decide does not.
+ * beyond the cap, then ask the verifier whether it still verifies just after the REGISTERED bound has run from issuance,
+ * and again just after the cap. A verifier that honours its registered bound refuses both; one that enforces only the
+ * cap (a bound looser than the registration says) or only the credential's own deadline does not.
  */
 async function observedCessation(
   ask: (credential: string, at: number) => Promise<ProcessingClaims | null | undefined>,
-  signLong: () => string
+  signLong: () => string,
+  issuedAt: number,
+  registeredMs: number
 ): Promise<Finding> {
   const credential = signLong();
-  const [fresh, afterCap] = [await ask(credential, ISSUED_AT), await ask(credential, ISSUED_AT + CESSATION_CAP_MS + 1)];
+  const [fresh, afterRegistered, afterCap] = [
+    await ask(credential, issuedAt),
+    await ask(credential, issuedAt + registeredMs + 1),
+    await ask(credential, issuedAt + CESSATION_CAP_MS + 1),
+  ];
   if (!fresh) {
     return {
       rule: "6.8-9",
@@ -62,12 +79,15 @@ async function observedCessation(
       reason: "a-credential-with-a-deadline-past-the-cap-is-refused-at-issuance-so-cessation-cannot-be-observed",
     };
   }
-  if (afterCap === undefined) {
+  if (afterRegistered === undefined || afterCap === undefined) {
     return { rule: "6.8-9", status: "incomplete", reason: "verifier-gave-no-answer" };
   }
-  return afterCap
-    ? { rule: "6.8-9", status: "fail", reason: "credential-still-verifies-more-than-one-hour-after-issuance" }
-    : { rule: "6.8-9", status: "pass", reason: "verifier-refuses-the-credential-one-hour-after-issuance" };
+  if (afterCap) {
+    return { rule: "6.8-9", status: "fail", reason: "credential-still-verifies-more-than-one-hour-after-issuance" };
+  }
+  return afterRegistered
+    ? { rule: "6.8-9", status: "fail", reason: "credential-still-verifies-after-the-registered-cessation-bound" }
+    : { rule: "6.8-9", status: "pass", reason: "verifier-refuses-the-credential-after-the-registered-bound-and-after-one-hour" };
 }
 
 async function answer(
@@ -88,6 +108,7 @@ async function answer(
 export async function inspectProcessingProfile(profile: ExecutableProcessingProfile): Promise<ProcedureInspection> {
   const { verifier, registration } = profile;
   const registered = registeredBound(registration);
+  const { binding: BINDING, issuedAt: ISSUED_AT } = randomProbe();
   const signer = verifier.createSigner();
   const window = registered ? 60_000 : Math.max(registration.cessationMs, 1);
   const expiresAt = ISSUED_AT + window;
@@ -98,7 +119,9 @@ export async function inspectProcessingProfile(profile: ExecutableProcessingProf
     registered ??
     (await observedCessation(
       (long, at) => answer(verifier, long, signer.publicKey, BINDING, at),
-      () => signer.sign({ ...BINDING, issuedAt: ISSUED_AT, expiresAt: ISSUED_AT + 3 * CESSATION_CAP_MS })
+      () => signer.sign({ ...BINDING, issuedAt: ISSUED_AT, expiresAt: ISSUED_AT + 3 * CESSATION_CAP_MS }),
+      ISSUED_AT,
+      registration.cessationMs
     ));
   let findings: Finding[];
   if (control) {

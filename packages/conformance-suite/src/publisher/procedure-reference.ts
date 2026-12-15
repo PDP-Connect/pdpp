@@ -211,13 +211,15 @@ function honouring(verifier: ProcessingVerifier, boundMs: number): ProcessingVer
 
 function processingProfile(change: {
   readonly cessationMs?: number;
+  /** A verifier that enforces this bound instead of the registered one (looser than the registration says). */
+  readonly enforcesMs?: number;
   /** A verifier that ignores the registered bound and lets only the credential's own deadline decide. */
   readonly ignoresRegisteredBound?: true;
   readonly verify?: (inner: ProcessingVerifier["verify"]) => ProcessingVerifier["verify"];
 }): ExecutableProcessingProfile {
   const { registration, verifier } = standInProcessing(() => 0, undefined);
   const cessationMs = change.cessationMs ?? registration.cessationMs;
-  const base = change.ignoresRegisteredBound ? verifier.verify : honouring(verifier, cessationMs);
+  const base = change.ignoresRegisteredBound ? verifier.verify : honouring(verifier, change.enforcesMs ?? cessationMs);
   return {
     registration: { ...registration, cessationMs },
     verifier: { ...verifier, verify: change.verify ? change.verify(base) : base },
@@ -234,6 +236,11 @@ export function processingProfileReferences(): Readonly<
     "verifier-ignores-the-registered-bound": {
       breaks: ["6.8-9"],
       profile: processingProfile({ ignoresRegisteredBound: true }),
+    },
+    // The registration pins 60 seconds; the verifier enforces only the one-hour cap (the old check asked at the cap and passed it).
+    "verifier-enforces-only-the-cap-not-the-registered-bound": {
+      breaks: ["6.8-9"],
+      profile: processingProfile({ cessationMs: 60_000, enforcesMs: 3_600_000 }),
     },
     "deadline-checked-once": {
       // Authority never ends, so cessation is unbounded as well as the deadline unchecked.

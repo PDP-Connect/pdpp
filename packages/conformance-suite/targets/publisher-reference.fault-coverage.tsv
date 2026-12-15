@@ -1,10 +1,10 @@
 record	bucket	fault_count	faults
-4.2-2a	tested-pass	3	runtime-ingest/ingest-accepts-conflicting-write-silently runtime-ingest/ingest-conflict-body-names-no-conflict runtime-ingest/ingest-reports-conflict-with-a-success-status
-4.2-2b	tested-pass	1	runtime-ingest/ingest-hides-conflict-from-owner
-4.6-1a	tested-pass	2	runtime-output/delete-without-key-field runtime-output/op-neither-upsert-nor-delete
-4.6-2	tested-pass	1	runtime-output/key-component-not-a-string
-4.6-5a	tested-pass	3	runtime-output/empty-key runtime-output/key-component-not-a-string runtime-output/key-normalized
-4.6-9a	tested-pass	5	runtime-output/delete-without-key-field runtime-output/key-component-not-a-string runtime-output/key-normalized runtime-output/key-order-swapped runtime-output/record-on-undeclared-stream
+4.2-2a	tested-pass	7	runtime-ingest/ingest-accepts-conflicting-write-silently runtime-ingest/ingest-answers-404-and-lists-the-key runtime-ingest/ingest-conflict-body-names-no-conflict runtime-ingest/ingest-conflict-body-omits-the-key runtime-ingest/ingest-overwrites-on-conflict runtime-ingest/ingest-reports-conflict-with-a-success-status runtime-ingest/ingest-special-cases-the-fixed-probe
+4.2-2b	tested-pass	2	runtime-ingest/ingest-hides-conflict-from-owner runtime-ingest/ingest-special-cases-the-fixed-probe
+4.6-1a	tested-pass	3	runtime-output/delete-without-key-field runtime-output/op-neither-upsert-nor-delete runtime-output/stream-declared-twice
+4.6-2	tested-pass	2	runtime-output/key-component-not-a-string runtime-output/undeclared-record-with-a-numeric-key
+4.6-5a	tested-pass	4	runtime-output/empty-key runtime-output/key-component-not-a-string runtime-output/key-normalized runtime-output/undeclared-record-with-a-numeric-key
+4.6-9a	tested-pass	7	runtime-output/delete-without-key-field runtime-output/key-component-not-a-string runtime-output/key-normalized runtime-output/key-order-swapped runtime-output/record-on-undeclared-stream runtime-output/stream-declared-twice runtime-output/undeclared-record-with-a-numeric-key
 4.7-5	tested-pass	2	evidence-profile/issuer-not-bound evidence-profile/owner-and-client-contexts-merged
 4.7-6	tested-pass	1	evidence-profile/owner-and-client-contexts-merged
 4.7-7	tested-pass	1	evidence-profile/identifiers-without-namespace
@@ -14,23 +14,23 @@ record	bucket	fault_count	faults
 4.7-30c	tested-pass	1	evidence-profile/shared-record-counter
 4.7-30d	tested-pass	2	evidence-profile/hidden-value-in-proof evidence-profile/shared-record-counter
 4.7-30h	tested-pass	4	evidence-profile/owner-and-client-contexts-merged evidence-profile/owner-reads-unanswered evidence-profile/owner-type-denies-owner-reads-but-verifies evidence-profile/type-not-authenticated
-6.8-9	tested-pass	3	processing-profile/cessation-over-one-hour processing-profile/deadline-checked-once processing-profile/verifier-ignores-the-registered-bound
+6.8-9	tested-pass	4	processing-profile/cessation-over-one-hour processing-profile/deadline-checked-once processing-profile/verifier-enforces-only-the-cap-not-the-registered-bound processing-profile/verifier-ignores-the-registered-bound
 6.8-10	tested-pass	1	processing-profile/deadline-checked-once
 6.8-12a	tested-pass	1	processing-profile/acquisition-grant-not-checked
 7.3-11	not-yet-tested	1	profile-7.3-11/child-dispatched-under-the-other-grant
 7.8-2	not-yet-tested	1	profile-7.8-2/signed-url-still-allowed-at-the-deadline
 8.17-2	not-yet-tested	1	profile-8.17-2/companion-discloses-outside-the-grant
-C2-2	tested-pass	3	report-full/observed-stop-names-no-cessation-point report-full/report-drops-a-claimed-role report-shareable/report-drops-a-claimed-role
-C2-3	tested-pass	3	report-full/observed-stop-records-no-cancellation-time report-full/report-drops-a-claimed-role report-shareable/report-drops-a-claimed-role
+C2-2	not-yet-tested	3	report-full/observed-stop-names-no-cessation-point report-full/report-drops-a-claimed-role report-shareable/report-drops-a-claimed-role
+C2-3	not-yet-tested	3	report-full/observed-stop-records-no-cancellation-time report-full/report-drops-a-claimed-role report-shareable/report-drops-a-claimed-role
 C7-2	tested-pass	2	report-full/processing-assertion-reported-as-passed report-shareable/processing-assertion-reported-as-passed
 C7-6	not-yet-tested	1	registry-entry/cessation-over-one-hour
-C8-4	tested-pass	3	report-full/observed-backup-names-no-recovery-path report-full/report-drops-a-claimed-role report-shareable/report-drops-a-claimed-role
-C8-5	tested-pass	3	report-full/backup-path-unobserved-reported-as-passed report-full/report-drops-a-claimed-role report-shareable/report-drops-a-claimed-role
-O9a-1	tested-pass	5	report-full/not-applicable-case-reported-as-passed report-full/not-applicable-evidence-deleted report-full/not-applicable-without-evidence report-shareable/not-applicable-case-reported-as-passed report-shareable/not-applicable-without-evidence
-HD-report-1	tested-pass	4	report-shareable/assertion-misclassified report-shareable/pass-with-no-role-evidence report-shareable/report-drops-a-claimed-role report-shareable/subcase-dropped
-HD-report-2	tested-pass	9	report-full/backup-path-unobserved-reported-as-passed report-full/pass-with-no-role-evidence report-full/pass-without-its-case-result report-full/processing-assertion-reported-as-passed report-full/unverified-assertion-reported-as-passed report-shareable/pass-with-no-role-evidence report-shareable/pass-without-its-case-result report-shareable/processing-assertion-reported-as-passed report-shareable/unverified-assertion-reported-as-passed
-HD-report-3	tested-pass	1	report-full/observed-pass-names-no-failure-domain
+C8-4	not-yet-tested	3	report-full/observed-backup-names-no-recovery-path report-full/report-drops-a-claimed-role report-shareable/report-drops-a-claimed-role
+C8-5	not-yet-tested	3	report-full/backup-path-unobserved-reported-as-passed report-full/report-drops-a-claimed-role report-shareable/report-drops-a-claimed-role
+O9a-1	not-yet-tested	9	report-full/not-applicable-case-reported-as-passed report-full/not-applicable-evidence-deleted report-full/not-applicable-names-a-condition-core-does-not-have report-full/not-applicable-without-a-case-result-or-role-evidence report-full/not-applicable-without-evidence report-shareable/not-applicable-case-reported-as-passed report-shareable/not-applicable-names-a-condition-core-does-not-have report-shareable/not-applicable-without-a-case-result-or-role-evidence report-shareable/not-applicable-without-evidence
+HD-report-1	tested-pass	6	report-shareable/assertion-misclassified report-shareable/pass-evidence-names-a-role-the-report-does-not-claim report-shareable/pass-evidence-without-a-role report-shareable/pass-with-no-role-evidence report-shareable/report-drops-a-claimed-role report-shareable/subcase-dropped
+HD-report-2	tested-pass	21	report-full/backup-path-unobserved-reported-as-passed report-full/duplicate-case-id-hides-a-failing-case report-full/pass-evidence-names-a-role-the-report-does-not-claim report-full/pass-evidence-without-a-role report-full/pass-with-no-role-evidence report-full/pass-without-its-case-result report-full/processing-assertion-reported-as-passed report-full/reasons-is-not-a-list report-full/report-drops-a-claimed-role report-full/unverified-assertion-reported-as-passed report-full/verdict-outside-the-report-vocabulary report-shareable/duplicate-case-id-hides-a-failing-case report-shareable/pass-evidence-names-a-role-the-report-does-not-claim report-shareable/pass-evidence-without-a-role report-shareable/pass-with-no-role-evidence report-shareable/pass-without-its-case-result report-shareable/processing-assertion-reported-as-passed report-shareable/reasons-is-not-a-list report-shareable/report-drops-a-claimed-role report-shareable/unverified-assertion-reported-as-passed report-shareable/verdict-outside-the-report-vocabulary
+HD-report-3	not-yet-tested	1	report-full/observed-pass-names-no-failure-domain
 HD-test-1	tested-pass	2	report-full/subcase-dropped report-shareable/subcase-dropped
-HD-test-2	tested-pass	5	report-full/not-applicable-case-reported-as-passed report-full/not-applicable-evidence-deleted report-full/not-applicable-without-evidence report-shareable/not-applicable-case-reported-as-passed report-shareable/not-applicable-without-evidence
-IR-report-1	tested-pass	3	report-shareable/disclosure-assertion-misclassified report-shareable/disclosure-pass-with-no-role-evidence report-shareable/report-drops-a-claimed-role
-IR-report-2	tested-pass	6	report-full/disclosure-pass-with-no-role-evidence report-full/not-applicable-case-reported-as-passed report-full/unverified-disclosure-assertion-reported-as-passed report-shareable/disclosure-pass-with-no-role-evidence report-shareable/not-applicable-case-reported-as-passed report-shareable/unverified-disclosure-assertion-reported-as-passed
+HD-test-2	not-yet-tested	15	report-full/not-applicable-case-reported-as-passed report-full/not-applicable-evidence-deleted report-full/not-applicable-names-a-condition-core-does-not-have report-full/not-applicable-without-a-case-result-or-role-evidence report-full/not-applicable-without-evidence report-full/pass-evidence-without-a-role report-full/reasons-is-not-a-list report-full/verdict-outside-the-report-vocabulary report-shareable/not-applicable-case-reported-as-passed report-shareable/not-applicable-names-a-condition-core-does-not-have report-shareable/not-applicable-without-a-case-result-or-role-evidence report-shareable/not-applicable-without-evidence report-shareable/pass-evidence-without-a-role report-shareable/reasons-is-not-a-list report-shareable/verdict-outside-the-report-vocabulary
+IR-report-1	tested-pass	4	report-shareable/disclosure-assertion-misclassified report-shareable/disclosure-pass-with-no-role-evidence report-shareable/not-applicable-without-a-case-result-or-role-evidence report-shareable/report-drops-a-claimed-role
+IR-report-2	tested-pass	11	report-full/disclosure-pass-with-no-role-evidence report-full/duplicate-case-id-hides-a-failing-case report-full/not-applicable-case-reported-as-passed report-full/report-drops-a-claimed-role report-full/unverified-disclosure-assertion-reported-as-passed report-shareable/disclosure-assertion-misclassified report-shareable/disclosure-pass-with-no-role-evidence report-shareable/duplicate-case-id-hides-a-failing-case report-shareable/not-applicable-case-reported-as-passed report-shareable/report-drops-a-claimed-role report-shareable/unverified-disclosure-assertion-reported-as-passed

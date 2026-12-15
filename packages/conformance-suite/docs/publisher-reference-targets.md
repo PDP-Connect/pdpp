@@ -16,10 +16,10 @@ the results table, so no one reads one count as one strength.
 
 | Kind | Records | A pass shows | A pass does not show |
 |---|---|---|---|
-| Observed HTTP | 4.2-2a, 4.2-2b | The suite made the exchanges itself against a reference ingest and decided from the status and body each returned. Twins flip one observable (status, body, owner view). | That a product's ingest does. Core defines no ingest wire form ("profile-defined"), so the form of a conflict (status 409, body `error: "conflict"`, an owner conflict list) is the suite's own reference profile, supplied to the check as a parameter. |
-| Executable fixture | 4.7-5, 4.7-6, 4.7-7, 4.7-34, 4.7-30a to 4.7-30d, 4.7-30h; 6.8-9, 6.8-10, 6.8-12a | The check tells a conforming in-process procedure from twins that depart in one behaviour, by calling the procedure and reading what it returns. 6.8-9 asks the verifier about a credential whose own deadline is past the cap; the registered number alone decides nothing. | That a product's procedure behaves so. The reference and its twins are written by the suite. |
-| Document consistency | 4.6-1a, 4.6-2, 4.6-5a, 4.6-9a; HD-report-1, IR-report-1 | The check tells a document from mutated copies, by comparing it with itself (key against data) or with a recomputed taxonomy. | That the document came from a running runtime or a real run. |
-| Report verdicts | HD-report-2, IR-report-2, HD-report-3, HD-test-1, HD-test-2, C7-2, O9a-1, C2-2, C2-3, C8-4, C8-5 | A report claims no more than its own evidence: a pass lists tested role evidence and a passing case result; not-applicable carries a Core condition and an evidence row; an observed pass records what Core C2 and C8 ask. | That the run behind the report happened. The assessor's claimed roles are an input the runner supplies (`REFERENCE_REPORT_ROLES`), as the assessment plan does; a twin whose report narrows the roles shows the check reads them (`report-drops-a-claimed-role`). |
+| Observed HTTP | 4.2-2a, 4.2-2b | The suite made the exchanges itself against a reference ingest and decided from the status and body each returned. The key, the data and the number of equal retries are random on every run, so a server cannot answer from a remembered sequence. The conflict body must name the key, the stored value must be unchanged after the differing write, equal writes must still be accepted after the conflict, and the owner duty is credited only after a decided write. A form that could not make the check fail (a conflict status of 200 or 404, a blank code, no place for the key in the read route) is refused before any write. Twins flip one observable (status, body, key in the body, stored value, owner view, a server right only for the old fixed probe). | That a product's ingest does. Core defines no ingest wire form ("profile-defined"), so the form of a conflict (status 409, body `error: "conflict"` naming the key, an owner conflict list, a read route) is the suite's own reference profile, supplied to the check as a parameter. A server that recognises the suite by its address or request headers is not detected. |
+| Executable fixture | 4.7-5, 4.7-6, 4.7-7, 4.7-34, 4.7-30a to 4.7-30d, 4.7-30h; 6.8-9, 6.8-10, 6.8-12a | The check tells a conforming in-process procedure from twins that depart in one behaviour, by calling the procedure and reading what it returns. 6.8-9 asks the verifier about a credential whose own deadline is far past the cap, just after the REGISTERED bound and again just after the one-hour cap, with the issuance instant and the binding chosen anew each run; the registered number alone decides nothing. 4.7-30h reads a verifier that threw, or answered nothing, as incomplete, never as a refusal. | That a product's procedure behaves so. The reference and its twins are written by the suite. |
+| Document consistency | 4.6-1a, 4.6-2, 4.6-5a, 4.6-9a; HD-report-1, IR-report-1 | The check tells a document from mutated copies, by comparing it with itself (key against data) or with a recomputed taxonomy. Every record is held to every rule that needs no declaration (a string key, a non-empty key, a known op, a delete that names its key), whether or not its stream is declared; a stream declared twice, or with a primary key that holds a number or a blank, leaves its records unplaced, which fails 4.6-9a. | That the document came from a running runtime or a real run. A record with no `op` is read as an upsert (Core's default). Two records with the same key and different data are not decided by these four rules. |
+| Report verdicts | HD-report-2, IR-report-2, HD-report-3, HD-test-1, HD-test-2, C7-2, O9a-1, C2-2, C2-3, C8-4, C8-5 | A report claims no more than its own evidence: a pass lists role evidence for the roles the report claims, all tested, a case result that passes and names the same kind as the assertion, and no open reason; a wrong-typed member, a verdict outside the report vocabulary, a case id that appears twice, and `reasons` that is not a list are each a defect of the report's form and fail; a scope with no passing row is incomplete, never a pass. A not-applicable names a condition from the suite's own tables (see below), carries source and observation evidence, and has a case result or role evidence that agrees. An observed pass records what Core C2 and C8 ask. | That the run behind the report happened. The assessor's claimed roles are an input the runner supplies (`REFERENCE_REPORT_ROLES`), as the assessment plan does; a twin whose report narrows the roles shows the check reads them (`report-drops-a-claimed-role`). |
 
 None of them proves a product conforms. A pass credits the check, and the twin that fails it shows the check can fail.
 
@@ -50,7 +50,7 @@ report 17.
 
 | Piece | Where |
 |---|---|
-| Runtime reference with twelve fault switches (output and ingest), and a loopback HTTP ingest | `src/publisher/reference-runtime.ts` |
+| Runtime reference with nineteen fault switches (output and ingest), and a loopback HTTP ingest | `src/publisher/reference-runtime.ts` |
 | Reference documents and twins (runtime output, registry entry, full and shareable reports, profile observation files), executable evidence and processing profiles with weakened twins | `src/publisher/reference.ts`, `src/publisher/procedure-reference.ts` |
 | The checks that read them | `src/publisher/runtime-records.ts`, `runtime-ingest.ts`, `evidence-profile.ts`, `processing-profile.ts`, `registry-entry.ts`, `report-verdicts.ts`, `report-scope.ts` (and the suite's `src/profile-publisher.ts` and `src/report/classification.ts`). The suite's resources-family case for 4.2-2a and 4.2-2b is not used: it decided from booleans the reference set itself, over exchanges the reference made up (a review found that) |
 | The runner that puts every reference through its checks | `src/publisher/run.ts` |
@@ -69,20 +69,24 @@ disposition, and on a disposition for a record that is not one of these roles.
 
 | Bucket | Meaning | Records |
 |---|---|---|
-| `tested-pass` | A check decides the record, no conforming form fails it, at least one passes it, and at least one twin fails it. The `forms` column shows each form. | 31 |
+| `tested-pass` | A check decides the record, no conforming form fails it, every form a publisher may publish passes it, and at least one twin fails it. The `forms` column shows each form. | 24 |
 | `tested-fail` | A check decides the record and the conforming reference fails it. | 0 |
 | `statement-only` | The catalogue's method is a signed statement, no check decides it, and nothing shows a check could (`why_open` is `cannot-be-decided`). The basis is the suite's own text for why no artifact shows the duty (`src/source/family-statements.ts`). A MAY with a signed-statement method is here too (6.R1112-4, 8.L2016c, 8.L2498a), as 7.13-1 is for the client. | 19 |
 | `out-of-role` | A permission: no duty to test. The row names every duty it triggers, and a twin that fails one when a twin can. 4.6-1b is bounded by 4.6-1a (a twin fails it). 4.6-14 triggers 4.6-13, 4.6-12 (resource server) and 4.6-9a; 4.7-32 triggers 4.7-5, 4.7-6, 4.7-7, 4.7-34, 4.7-8a and 4.7-8b (resource server) and 4.7-9 (client). No twin defines a partial update or composes a binding, so no twin fails those two. | 3 |
-| `not-yet-tested` | The rule binds the reference and no observation decides it yet, or a pass is not credited. The row names what is missing, and `why_open` says which: `form-not-chosen` (a check could decide it once a form exists), `deployment-provenance-missing`, or `no-fault`. | 19 |
+| `not-yet-tested` | The rule binds the reference and no observation decides it yet, or a pass is not credited. The row names what is missing, and `why_open` says which: `form-not-chosen` (a check could decide it once a form exists), `deployment-provenance-missing`, `no-fault`, or `form-incomplete` (it passes on the full report and the shareable form omits the evidence the rule reads). | 26 |
 
-**tested-pass (31).** Runtime: 4.2-2a, 4.2-2b, 4.6-1a, 4.6-2, 4.6-5a, 4.6-9a. Evidence profile: 4.7-5, 4.7-6, 4.7-7,
+**tested-pass (24).** Runtime: 4.2-2a, 4.2-2b, 4.6-1a, 4.6-2, 4.6-5a, 4.6-9a. Evidence profile: 4.7-5, 4.7-6, 4.7-7,
 4.7-34, 4.7-30a, 4.7-30b, 4.7-30c, 4.7-30d, 4.7-30h. Processing profile: 6.8-9, 6.8-10, 6.8-12a. Report: HD-report-1,
-HD-report-2, HD-report-3, IR-report-1, IR-report-2, HD-test-1, HD-test-2, C7-2, O9a-1, C2-2, C2-3, C8-4, C8-5.
+HD-report-2, IR-report-1, IR-report-2, HD-test-1, C7-2. Every form passes and a twin fails it.
+
 Seven report records (HD-report-3, HD-test-2, O9a-1, C2-2, C2-3, C8-4, C8-5) pass on the full report and read
 **incomplete on the shareable report**, because that form is defined without the deployment and applicability evidence
-they read. The `forms` column says so and the basis names it. A twin for each shows the full-form check can fail.
+they read. The earlier headline counted them as tested (31). A record is now credited only when every form a publisher
+may publish passes, so they are in `not-yet-tested` with `why_open` = `form-incomplete` (26 = 19 + 7), and the basis names
+the form. A twin for each still shows the full-form check can fail. They become tested when the shareable report carries
+that evidence or Core says the full report is the only form that decides them.
 
-**not-yet-tested (19).**
+**not-yet-tested (26).** The seven `form-incomplete` records above, and:
 
 | Record | `why_open` | Missing |
 |---|---|---|
@@ -103,8 +107,8 @@ they read. The `forms` column says so and the basis names it. A twin for each sh
 
 ## The fault table
 
-57 twins, each run alone. Each declares the records it breaks; `faultMismatches` is empty, so each fails exactly that set.
-35 fail exactly one record, 22 fail more than one, 0 fail none. A check decides several records from one document (the
+78 twins, each run alone. Each declares the records it breaks; `faultMismatches` is empty, so each fails exactly that set.
+39 fail exactly one record, 39 fail more than one, 0 fail none. A check decides several records from one document (the
 runtime envelope check reads one document for four rules), so some twins fail a second rule they cannot avoid breaking:
 a key that is a number breaks 4.6-2, and as a consequence 4.6-5a and 4.6-9a. The table records the exact set, and
 `test/publisher-reference-results.test.ts` fails when a twin fails one record more or fewer than it declares.
@@ -127,6 +131,37 @@ registered bound) fail it.
 7.3-11, 7.8-2 and 8.17-2 stay on the list: the check discriminates, but the reference cannot show a pass without
 deployment provenance. A product that supplies observations from its own deployment passes them without the statement.
 6.7-5, 6.8-5, 6.8-11, 6.8-13, 7.0-3, 7.0-3b and 8.3-20 also stay on it: no check decides them yet (`form-not-chosen`).
+
+## What each remaining "partly" does not prove
+
+| Record(s) | Passes on | Does not prove |
+|---|---|---|
+| HD-report-3, HD-test-2, O9a-1, C2-2, C2-3, C8-4, C8-5 | The full report only | That a report a publisher may share (the shareable form) carries or passes the same evidence. They are open until it does. |
+| 4.2-2a, 4.2-2b | Suite-written reference ingest, over a random probe | That a product's ingest conforms; that the conflict form is Core's (it is the suite's reference profile). 4.2-2b is a SHOULD and is credited only after a write the ingest decided. A stored value that changed after a reported conflict fails 4.2-2a (an append-only record keeps its first value); the suite reads this from the first write's read-back, so a form with no read route stays incomplete. |
+| 4.6-1a, 4.6-2, 4.6-5a, 4.6-9a | A document | That a runtime produced it. Same key, different data across two records is not decided. A missing `op` is an upsert. A key passes 4.6-5a only when one is present that normalization could change. |
+| 4.7-5 to 4.7-34, 4.7-30a to d, h | Suite-written executable profile | That a product's profile behaves so. 4.7-30h credits a "no" only when an owner item was refused or never issued, not when the verifier failed. |
+| 6.8-9, 6.8-10, 6.8-12a | Suite-written verifier | That a product's verifier ends authority; 6.8-9 is held to the registered bound and the cap, with random constants, and not to a verifier that recognises the suite another way. |
+| HD-report-1, IR-report-1, HD-report-2, IR-report-2, HD-test-1, C7-2 | The reference report | That the run happened. Role evidence rows carry only a role and an outcome in the report's form, so "evidence of the pass" is checked as: the role is one the report claims, the case result is present with the same kind, and (adapter-observed) the deployment is complete. C7-2 and O9a-1 are prohibitions on a claim: they hold when the report claims nothing, so a report that makes no claim passes them. |
+
+### Not-applicable conditions in a report
+
+A not-applicable is never accepted from the report's own words. For a case result it must name a condition that exists in
+Core for that record, taken from the suite's tables, and carry evidence rows with a source and an observation
+(`inapplicabilityProblem`, `src/requirements/declared-outcomes.ts`). The suite's table of which record excuses which
+scenario is mine (`SCENARIO_CONDITION_RECORD` in `report-verdicts.ts`): scenario O9 is excused by O9a-1's Core trigger
+("Not applicable until a supported registered profile can supply valid processing authority"), scenario C7 by C7-2's.
+Every other scenario can only be excused by HD-test-2's generic condition ("An unsupported optional capability"); no
+record-specific Core condition exists for them in the catalogue, so the table does not list one. For a Section 9
+procedure the condition is the suite's own procedure condition (`section9ProcedureById`), not a catalogue record, and the
+absence needs a source and a detail; in the shareable form the source is a digest, so it is incomplete there.
+
+### Probes that must stop, never pass
+
+A probe that cannot decide reads incomplete. These are asserted by unit tests (`test/publisher-partial-input.test.ts`),
+because a twin that reads incomplete cannot be a fault-table twin (the table counts fails): an owner view that lists every
+write; a server that answers a fixed call number as a conflict; a differing write answered 404 while the owner's view
+gains the key; an unreachable ingest; an invalid supplied conflict form; a 4.7-30h verifier that throws; a 6.8-9 verifier
+that refuses every credential at issuance; a report scope with no passing row.
 
 ## What the contract lacks
 
@@ -172,7 +207,7 @@ Against `conf/av-wp1-contract-1214` (`docs/adapter-contract.md`, both schemas).
 |---|---|---|
 | OpenID Foundation suite: a test module runs against a live provider | The checks read documents and run in-process stand-ins; no product launcher | These roles publish artifacts, and the contract has no slot that starts them (see above). |
 | Jakarta CDI TCK: one negative test per rule | A twin breaks one rule, and a check that decides several records from one document fails each of them | The Core text states duties that share evidence; the table records the exact set per twin. |
-| Matrix Complement: tests run against a real server image | The runtime ingest is a loopback HTTP server the check writes to and reads from; the conflict form is the suite's reference profile, passed to the check | Nothing runs a product runtime yet (contract gap 3), and Core defines no ingest wire form. |
+| Matrix Complement: tests run against a real server image | The runtime ingest is a loopback HTTP server the check writes to and reads from, with a random key and data on each run; the conflict form is the suite's reference profile, passed to the check and validated before use | Nothing runs a product runtime yet (contract gap 3), and Core defines no ingest wire form. |
 | Kubernetes conformance: every test maps to a spec statement | Every record maps to a bucket; a record with no deciding check is listed with what is missing | A suite that hides what it cannot test overstates its coverage. |
 | ISO 9646 PICS/PIXIT: a static review of the declared items | A signed-statement record is `statement-only` with the suite's reason, even when its level is MAY | It follows the client precedent (7.13-1). |
 
