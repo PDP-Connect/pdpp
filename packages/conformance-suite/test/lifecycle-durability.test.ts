@@ -27,6 +27,7 @@ import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retenti
 import {
   type InRequestSample,
   judgeInRequestEndedScope,
+  nextKillPoints,
   refineKillPoints,
   judgeInRequestOrdering,
   judgeInRequestRetention,
@@ -1158,6 +1159,26 @@ it("the consumed-grant sweep adds kills between the last untouched kill and the 
   // An unanswered kill already found the delete, or no kill on one side: nothing to add.
   assert.deepEqual(refineKillPoints([...coarse, killAt(7, false, "complete")], 8), []);
   assert.deepEqual(refineKillPoints(coarse.slice(0, 3), 8), []);
+});
+
+it("the kill sweeps take the boundary again, both bounds included, until an unanswered kill found the delete", () => {
+  const coarse = [
+    killAt(0, false, "untouched"),
+    killAt(5, false, "untouched"),
+    killAt(10, true, "complete"),
+    killAt(20, true, "complete"),
+  ];
+  // Round 0 is the interior; later rounds repeat the boundary, the bounds themselves too.
+  assert.deepEqual(nextKillPoints(coarse, 0, 8), [6, 7, 8, 9]);
+  assert.deepEqual(nextKillPoints(coarse, 1, 8), [5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(nextKillPoints(coarse, 2, 3), [5, 6, 7]);
+  // No gap between the bounds: round 0 has no interior, so it takes the bounds.
+  const adjacent = [killAt(0, false, "untouched"), killAt(5, false, "untouched"), killAt(6, true, "complete")];
+  assert.deepEqual(nextKillPoints(adjacent, 0, 8), [5, 6]);
+  // The rounds are bounded, and end once an unanswered kill found the delete or a side of the boundary is missing.
+  assert.deepEqual(nextKillPoints(coarse, 4, 8), []);
+  assert.deepEqual(nextKillPoints([...coarse, killAt(7, false, "complete")], 1, 8), []);
+  assert.deepEqual(nextKillPoints(coarse.slice(0, 2), 1, 8), []);
 });
 
 it("S10-revocation-16 on a split kill: retries with other values decide whether the disposition was retained", () => {

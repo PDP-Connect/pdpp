@@ -16,8 +16,10 @@ const usage = `pnpm --filter @pdpp/conformance-suite conformance:source --target
 address in the manifest, using only synthetic or explicitly consenting data.
 Set PDPP_SOURCE_OWNER_TOKEN in the environment for full owner reads.
 The JSON report is printed to stdout unless --json <new-file> is supplied.
-Use --match-report <original-source-report.json> with --json for a rerun
-that checks the original suite, Core revision and Source target before reads.
+--match-report <original-source-report.json> checks the original's suite, Core
+revision and Source target, then refuses with exit 2 before any read: an exact
+rerun needs an observed immutable deployment revision, and a manifest declares
+only one. Run again with --json <new-file> to produce a report to compare.
 Exit codes are 0 (observations passed),
 1 (a check failed) and 2 (incomplete evidence or invalid run configuration).
 `;

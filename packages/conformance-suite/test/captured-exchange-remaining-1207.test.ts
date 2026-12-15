@@ -240,10 +240,12 @@ function exposingGrant<A extends SelfTestAdapter>(adapter: A): A {
 
 test("the incomplete reference approval artifact fails with its recorded exchange", async () => {
   const caseId = "AS-15/final-approval-artifact-carries-resolved-terms";
-  const bare = await run(caseId, exposingGrant(new SelfTestAdapter()));
+  // The artifact is incomplete by the target's own defect: a conforming one states every resolved fact (Core 1411).
+  const thin = new Set(["thin-approval-artifact" as const]);
+  const bare = await run(caseId, exposingGrant(new SelfTestAdapter(undefined, thin)));
   assert.equal(legacyOutcomeName(bare.outcome), "fail");
   assert.deepEqual(hookSent(bare.evidence), []);
-  const adapter: TargetAdapter = exposingGrant(new SendingAdapter());
+  const adapter: TargetAdapter = exposingGrant(new SendingAdapter(undefined, thin));
   adapter.reviewExchange = () => ({ request: sent("/par"), status: 200 });
   const cited = await run(caseId, adapter as SelfTestAdapter);
   assert.equal(legacyOutcomeName(cited.outcome), "fail");

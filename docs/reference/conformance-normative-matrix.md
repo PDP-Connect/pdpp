@@ -41,13 +41,13 @@ Clauses enumerated: **792**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **722** |
-| With an AS, RS or client case | **643** |
+| With an AS, RS or client case | **645** |
 | With a separate Source declaration check | **11** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
-| Without a case · executable-coverage | **7** |
 | Without a case · deployment-review | **30** |
+| Without a case · executable-coverage | **5** |
 | Without a case · mixed-evidence | **1** |
 
 These counts partition the MUST inventory. Of the clauses with deployment cases, **463** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 374 | 113 | 236 | 25 |
-| resource-server | 201 | 27 | 165 | 9 |
+| resource-server | 201 | 29 | 165 | 7 |
 | client | 132 | 44 | 86 | 2 |
 
 | Level | Clauses |
@@ -709,7 +709,7 @@ On every interface through which the owner ends a grant, requires an explicit di
 | `7.15-1` | 1566 | MUST | client-capture | `AS-41/P1-owner-withdrawal-requires-each-disposition`<br>`AS-41/P1-withdrawal-records-each-owner-disposition` | authorization-server · sample. An explicit disposition per grant is judged on one disconnect; other ending interfaces are more instances.<br>Owner disconnect choice and effect are tested for continuous and consumed grants. Other owner ending interfaces and package scopes remain unverified. | [owner-ending-scope](#owner-ending-scope) |
 | `7.15-2` | 1566 | MUST | client-capture | `AS-41/P1-owner-withdrawal-requires-each-disposition`<br>`AS-46/P9-decommission-distinguishes-four-disposition-stages` | The disconnect review lists a live grant and an already-ended grant before the final step and states, per grant, that the action ends the first and records a disposition for the second. | — |
 | `7.15-3` | 1569 | SHOULD | client-capture | — | — | — |
-| `7.15-4` | 1572 | MUST | client-capture | `AS-46/P7-security-revocation-offers-later-disposition` | — | — |
+| `7.15-4` | 1572 | MUST | client-capture | `AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition` | — | — |
 | `7.15-5` | 1574 | MUST | client-capture | `AS-46/P9-decommission-distinguishes-four-disposition-stages` | authorization-server · sample. Dispositions offered for four known grants are judged; other permissions and hidden scopes are more instances.<br>The decommission fixture exercises four known grants. Completeness across separate processing permissions and other hidden scopes remains unverified. | [lifecycle-shutdown-review](#lifecycle-shutdown-review) |
 | `7.15-6` | 1574 | MUST | client-capture | `AS-46/P9-decommission-distinguishes-four-disposition-stages` | — | — |
 | `7.15-7` | 1574 | MUST | client-capture | `AS-46/P9-decommission-distinguishes-four-disposition-stages` | authorization-server · sample. Warnings for undelivered deletes are judged in both stages; the remaining wording is review of the same warning.<br>Both undelivered stages are warned for. The owner-visible warning wording remains review evidence. | [lifecycle-shutdown-review](#lifecycle-shutdown-review) |
@@ -882,7 +882,7 @@ On security revocation, shows the owner the ending and its reason and offers the
 | `7.12-2` | 1530 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [grant-narrowing-review](#grant-narrowing-review) |
 | `7.12-3` | 1530 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [grant-narrowing-review](#grant-narrowing-review) |
 | `7.15-2` | 1566 | MUST | client-capture | `AS-41/P1-owner-withdrawal-requires-each-disposition`<br>`AS-46/P9-decommission-distinguishes-four-disposition-stages` | The disconnect review lists a live grant and an already-ended grant before the final step and states, per grant, that the action ends the first and records a disposition for the second. | — |
-| `7.15-4` | 1572 | MUST | client-capture | `AS-46/P7-security-revocation-offers-later-disposition` | — | — |
+| `7.15-4` | 1572 | MUST | client-capture | `AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition` | — | — |
 | `7.15-5` | 1574 | MUST | client-capture | `AS-46/P9-decommission-distinguishes-four-disposition-stages` | authorization-server · sample. Dispositions offered for four known grants are judged; other permissions and hidden scopes are more instances.<br>The decommission fixture exercises four known grants. Completeness across separate processing permissions and other hidden scopes remains unverified. | [lifecycle-shutdown-review](#lifecycle-shutdown-review) |
 | `7.15-6` | 1574 | MUST | client-capture | `AS-46/P9-decommission-distinguishes-four-disposition-stages` | — | — |
 | `7.15-7` | 1574 | MUST | client-capture | `AS-46/P9-decommission-distinguishes-four-disposition-stages` | authorization-server · sample. Warnings for undelivered deletes are judged in both stages; the remaining wording is review of the same warning.<br>Both undelivered stages are warned for. The owner-visible warning wording remains review evidence. | [lifecycle-shutdown-review](#lifecycle-shutdown-review) |
@@ -1327,7 +1327,7 @@ Builds disclosed `data` only from the top-level members the grant and the reques
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.3-2` | 284 | MUST | black-box-http | `RS-2/field-projection-not-exceeded`<br>`RS-30/sparse-fieldset-preserves-frozen-required-data`<br>`RS-30/mutable-update-omits-removed-optional-field-and-keeps-key`<br>`RS-30/sparse-sync-eligibility-uses-frozen-granted-fields` | resource-server · sample. Same top-level projection rule on other projections.<br>Observes the exact opening and resumed client sync projection for one field selection. A replacement case also observes a removed optional field. Other projections and evidence require separate cases. | [record-fields](#record-fields) |
-| `4.3-7` | 288 | MUST | black-box-http | — | The test asked for a refusal Core does not define: no Core text lets an RS know that one field's meaning depends on another. Waits on the maintainers (lead/maintainers-list-1211.md). | [record-fields](#record-fields) |
+| `4.3-7` | 288 | MUST | black-box-http | `RS-26/projection-meaning-read-discloses-no-withheld-member` | Observes one staged amount whose unit the grant withholds. A resource server that serves the amount alone gives no refusal to judge, so the record stays Not run there; other projections whose meaning depends on a withheld member are unobserved. | — |
 
 ### RS-27 (resource-server, MUST)
 
@@ -1908,7 +1908,7 @@ reports.
 | `4.3-3` | 284 | MUST | black-box-http | `RS-30/sparse-fieldset-preserves-frozen-required-data`<br>`RS-30/sparse-sync-eligibility-uses-frozen-granted-fields`<br>`RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null` | resource-server · sample. Same no-fabricated-values rule on other data surfaces.<br>Observes stored null and withheld members on sparse reads and opening sync. The absence case also observes resumed sync when the write fixture is supplied. Other data response surfaces remain unobserved. | [record-fields](#record-fields) |
 | `4.3-5` | 286 | MUST | adapter-observed | `4.3-5/owner-review-explains-envelope-identity-outside-fields` | authorization-server · sample. Other owner-review surfaces are other instances of the same disclosure duty.<br>Observes one rendered, field-restricted owner review, with successful approval as its control. Other review surfaces are unobserved. | [envelope-consent](#envelope-consent) |
 | `4.3-6` | 286 | MUST | adapter-observed | `4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream` | authorization-server · sample. Other owner-review bindings are other instances of the same decline duty.<br>Observes ordinary optional and required decisions with a separately accepted control stream. Other owner-review bindings are unobserved. | [envelope-consent](#envelope-consent) |
-| `4.3-8` | 288 | MUST | black-box-http | — | The test asked for a refusal Core does not define (see 4.3-7). Waits on the maintainers (lead/maintainers-list-1211.md). | [record-fields](#record-fields) |
+| `4.3-8` | 288 | MUST | black-box-http | `RS-26/projection-meaning-read-discloses-no-withheld-member` | Observes one staged amount whose unit the grant withholds and shows that the reply carries neither the unit member nor its value. Other withheld members of other projections are unobserved. | — |
 | `4.4-1` | 294 | MUST | black-box-http | `4.4-1/next-changes-since-tokens-reveal-no-seeded-key-time-or-value` | resource-server · statement. Whether a token encodes position under encryption or hashing must be stated from the token construction; standard decodings are already searched.<br>Searches tokens issued after a populated session, an empty session and a change session for seeded keys, field values and instants in standard decodings only (percent, base64, base64url, hex, dotted segments, text and fixed-width integer forms). An encrypted, hashed or private encoding of a position cannot be excluded this way and is a review item for the implementation's token construction. | [opaque-tokens](#opaque-tokens) |
 | `4.4-2` | 294 | MUST | black-box-http | `4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation` | resource-server · statement. Whether a token's order or equality reflects a change outside the grant depends on how the token is built; the implementer must state the token construction, as for 4.4-1.<br>Compares the equality relation between a resumed session's token and its unchanged controls before and after a field change outside the grant, then proves the visible change is delivered. Token ordering, other hidden-change kinds (hidden records, an owner scope change) and equality across many sessions are not exercised; when a server mints a fresh token on every read equality carries no signal and the case passes on that basis. | [sync-visibility](#sync-visibility) |
 | `4.4-5` | 313 | MUST | black-box-http | `RS-20/time-window-tombstones-only-for-visible-records`<br>`RS-7/consent-time-update-outside-window-emits-tombstone`<br>`RS-20/append_only-delta-compares-horizons-in-key-order`<br>`RS-20/mutable_state-delta-compares-horizons-in-key-order` | resource-server · sample. Same no-extra-tombstone rule on other record kinds and horizons.<br>Checks a never-visible record edited outside the window, an always-out-of-window deletion, and a key inserted and deleted between horizons. | [sync-visibility](#sync-visibility) |
@@ -2243,8 +2243,6 @@ own evidence record and leaves the automated result unchanged.
 - [`4.3-1` (line 282)](../../packages/conformance-suite/spec/spec-core.md#full-records-and-disclosed-projections) — resource-server (the condition the clause states holds)
 - [`4.3-2` (line 284)](../../packages/conformance-suite/spec/spec-core.md#full-records-and-disclosed-projections) — resource-server
 - [`4.3-3` (line 284)](../../packages/conformance-suite/spec/spec-core.md#full-records-and-disclosed-projections) — resource-server
-- [`4.3-7` (line 288)](../../packages/conformance-suite/spec/spec-core.md#full-records-and-disclosed-projections) — resource-server (the condition the clause states holds)
-- [`4.3-8` (line 288)](../../packages/conformance-suite/spec/spec-core.md#full-records-and-disclosed-projections) — resource-server
 - [`4.7-13` (line 449)](../../packages/conformance-suite/spec/spec-core.md#record-evidence) — resource-server
 - [`4.7-14` (line 449)](../../packages/conformance-suite/spec/spec-core.md#record-evidence) — resource-server (the condition the clause states holds)
 - [`4.7-15` (line 449)](../../packages/conformance-suite/spec/spec-core.md#record-evidence) — resource-server (the condition the clause states holds)

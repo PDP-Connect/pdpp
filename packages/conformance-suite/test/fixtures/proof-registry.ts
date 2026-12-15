@@ -870,6 +870,11 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "RS-26/projection-meaning-read-discloses-no-withheld-member",
+    proof:
+      "record-disclosure-meaning.test.ts: a read that serves the withheld unit as a member, as a value under another member or in a refusal body fails 4.3-8; a refusal that carries data, or a 403 with another code, fails or leaves undecided the refusal records, and one with the wrong error type fails only 8.L2427a",
+  },
+  {
     caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
     proof:
       "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",
@@ -1384,6 +1389,12 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     caseId: "AS-44/D1a-package-request-refused-so-no-fan-out",
     proof:
       "d1a-2-package-request-1212.test.ts: only a refused package of two singly granted details reads Not applicable; an AS that grants the package, or refuses the single details, is never Not applicable and never a pass",
+  },
+  {
+    // Decides only through kills on a server that reports the run's declared build, so the generic defect loop skips it.
+    caseId: "AS-44/P4-consumed-grant-delete-survives-in-request-kill",
+    proof:
+      "lifecycle-durability.test.ts: with the declared build, a server that ends the consumed grant before recording its delete, or ignores the confidential client's delete, fails the case; with no declared build it is not run",
   },
   {
     caseId: "AS-53/minimum-ignores-collection-completeness",

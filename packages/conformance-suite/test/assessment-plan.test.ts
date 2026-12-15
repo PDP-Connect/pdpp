@@ -515,8 +515,7 @@ test("the assessment plan pins the records without cases by role", () => {
   // Authenticated scope, correlated read decisions and Core 0.1 applicability decide fifteen more.
   // Preset revision and an unknown extension now have separate protected-read witnesses.
   // Protected reads can now exercise both kinds of processing-only context.
-  // 8.L2427a, 4.3-7, 4.3-8 and RS-26b have no registered case: the maintainers' list holds them out, as not-tested with the list as reason (Core 288, 2427 and 2605 name
-  // no machine-readable channel for a projection whose meaning needs a withheld field).
+  // 8.L2427a, 4.3-7, 4.3-8 and RS-26b are judged by the RS-26 projection-meaning case (Core 288, 2427 and 2605).
   assert.equal(gaps("resource-server"), 0);
   assert.equal(gaps("client"), 0);
 });

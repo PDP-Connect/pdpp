@@ -61,39 +61,8 @@ export const NOT_TESTED_DIRECTLY: readonly NotTestedRecord[] = [
   {
     id: "P3-5",
     reason:
-      "Says how the P3 case is judged: a client that chooses not to reacquire data does not fail it. No target conduct can break it. The P3 cases fail a client only for a copy of the old grant that survives or a reacquisition outside the narrower scope.",
-  },
-  {
-    id: "7-1382-4",
-    reason:
-      "Names the `purpose_code` field of a grant detail. It states no duty of its own; the rules for the purpose value are separate records.",
+      "Says how the P3 case is judged: a client that chooses not to reacquire data does not fail it (Core 2669). It binds no one: it grants the client a choice and states no duty, so no conduct can break it and nothing outside can fail it. The P3 narrowing case fails a client only for a copy of the old grant that survives or a reacquisition outside the narrower scope, and test/p3-5-no-reacquire.test.ts pins that an absent reacquisition never fails it.",
   },
   // 8.0-1: not excluded; the report decides it from the required Section 8 records (result.ts decideAggregates): Pass when
   // every one passes or is Not applicable, Fail when one fails, otherwise Not run naming each undecided record.
-  // Held out by the spec maintainers' list (maintainers-list-1211.md, entry legacy:RS-26; Tim 2026-12-10: comment them
-  // out with a link). The test is SKIPPED_RECORD_DISCLOSURE_CASES in tests/record-disclosure.ts.
-  {
-    id: "4.3-7",
-    maintainers: true,
-    reason:
-      "Held out by the spec maintainers' list (maintainers-list-1211.md, entry legacy:RS-26, Core 2605): the test asked for a refusal Core does not define, because no Core text lets an RS know that one field's meaning depends on another withheld field. It stays out until the maintainers answer.",
-  },
-  {
-    id: "4.3-8",
-    maintainers: true,
-    reason:
-      "Held out by the spec maintainers' list (maintainers-list-1211.md, entry legacy:RS-26, Core 2605): the same test as 4.3-7. The no-nulls, no-fabrication half of the item is decided by RS-26a.",
-  },
-  {
-    id: "8.L2427a",
-    maintainers: true,
-    reason:
-      "Held out by the spec maintainers' list (maintainers-list-1211.md, entry family:8.L2427a/unsafe-projection-error-envelope, Core 2427): the test asked an RS to refuse a projection because one field's meaning depends on another withheld field, and Core names no declared channel by which an RS knows a projection is unsafe. It stays out until the maintainers answer.",
-  },
-  {
-    id: "RS-26b",
-    maintainers: true,
-    reason:
-      "Held out by the spec maintainers' list (maintainers-list-1211.md, entry legacy:RS-26, Core 2605): the test asked for a 403 `disclosure_unavailable` that Core's \"that way\" does not require when the reply carries only permitted members.",
-  },
 ];

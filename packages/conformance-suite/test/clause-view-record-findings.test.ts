@@ -21,10 +21,18 @@ const FAMILY_CASE = "RS-16a/protected-resource-metadata-and-challenge";
 test("a clause linked to a multi-record family case takes its own record's result, not the case's joined verdict", async () => {
   const clause = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === CLAUSE);
   assert.ok(clause?.caseIds.includes(FAMILY_CASE), "the matrix links the clause to the family case");
+  // Only the clause's own cases are run: the whole suite against the stand-in waits through real grant expiries for
+  // several minutes, and nothing here reads a case the clause does not link.
+  const linked = new Set(clause?.caseIds);
   const run = await runAssessedSuite(
     new SelfTestAdapter(undefined, undefined, { families: true }),
     ALL_CASES,
-    {},
+    {
+      group: {
+        family: new Set([FAMILY_CASE]),
+        legacy: new Set(ALL_CASES.map(({ caseId }) => caseId).filter((caseId) => linked.has(caseId))),
+      },
+    },
     true
   );
   assert.ok(run.assessment);

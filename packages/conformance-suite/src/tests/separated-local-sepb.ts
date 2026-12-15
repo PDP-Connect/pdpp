@@ -27,6 +27,8 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import {
+  dataOf,
+  decodedListReply,
   decodedRecordReply,
   errorOf,
   grantOf,
@@ -67,6 +69,10 @@ function detailPath(family: ResourcesFamily): string {
   return `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`;
 }
 
+function listPath(family: ResourcesFamily): string {
+  return `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
+}
+
 function grantFor(family: ResourcesFamily, instances: readonly string[]): Promise<ResourceGrant> {
   const { streams } = family.fixture.cast;
   const stream = family.fixture.streams.find(({ name }) => name === streams.primary);
@@ -84,7 +90,10 @@ interface Local {
   readonly response: PdppResponse;
 }
 
-/** One detail read of the shared record, with the protected request the throwaway server's proxy saw for it. */
+/**
+ * One read of the shared record, with the protected request the throwaway server's proxy saw for it: the detail read by
+ * default, or (`list`) the stream's list read, which names no instance and so reads whatever the bearer's scope reaches.
+ */
 async function readLocal(
   family: ResourcesFamily,
   facet: Facet,
@@ -95,14 +104,15 @@ async function readLocal(
     readonly query?: Record<string, string>;
     readonly unsupportedVersion?: true;
     readonly trace?: true;
+    readonly list?: true;
   } = {}
 ): Promise<Local> {
-  const { instance = family.fixture.cast.instances.first, query = {}, unsupportedVersion, trace } = options;
+  const { instance = family.fixture.cast.instances.first, query = {}, unsupportedVersion, trace, list } = options;
   const handled = facet.requests().length;
-  const response = await seen.get(family, detailPath(family), {
+  const response = await seen.get(family, list ? listPath(family) : detailPath(family), {
     token,
     headers: { [VERSION]: unsupportedVersion ? UNSUPPORTED : "0.1" },
-    query: { instance_id: instance, ...query },
+    query: list ? { limit: "100", ...query } : { instance_id: instance, ...query },
     ...(unsupportedVersion && { observeVersion: true as const }),
   });
   const [request, ...more] = facet.requests().slice(handled);
@@ -133,22 +143,38 @@ function served(family: ResourcesFamily, response: PdppResponse, instance: strin
 
 function decide(
   seen: Observation,
-  { response }: Local,
+  local: Local,
   family: ResourcesFamily,
   matches: boolean,
   success: string,
   failure: string
 ): void {
+  decideReply(seen, local, decodedRecordReply(local.response, family.fixture.cast.records.shared), matches, success, failure);
+}
+
+/** The same decision for a list read: a decoded Core list, or a refusal, either of which the case may judge. */
+function decideList(seen: Observation, local: Local, matches: boolean, success: string, failure: string): void {
+  decideReply(seen, local, decodedListReply(local.response), matches, success, failure);
+}
+
+function decideReply(
+  seen: Observation,
+  { response }: Local,
+  decoded: boolean,
+  matches: boolean,
+  success: string,
+  failure: string
+): void {
   seen.expectDecision(
-    resourceDecision(
-      response,
-      () => matches,
-      "A decoded Core record or refusal for the co-located resource probe",
-      decodedRecordReply(response, family.fixture.cast.records.shared)
-    ),
+    resourceDecision(response, () => matches, "A decoded Core record, list or refusal for the co-located resource probe", decoded),
     success,
     failure
   );
+}
+
+/** The row of the shared record that a list read returned for one instance handle, if it did. */
+function sharedRow(family: ResourcesFamily, response: PdppResponse, instance: string): Record<string, unknown> | undefined {
+  return dataOf(response).find((row) => row.instance_id === instance && row.id === family.fixture.cast.records.shared);
 }
 
 /**
@@ -202,14 +228,20 @@ export function localEquivalentUse(family: ResourcesFamily): Promise<AssertionOu
 
 /**
  * Core 1958 and 2582 (8.L1958a, RS-4): the RS reads `pdpp_token_kind` from the resolved context and treats the two Core
- * kinds each under its own rules. An owner bearer reads the stored body; a client bearer under a grant that does not list
- * it does not; a stored kind that is neither (an absolute URI no profile defines) is refused. A stored kind written
- * "Client" is refused too, because kinds compare exactly.
+ * kinds each under its own rules; any other kind is unauthorized for Core operations. The rule is about the kind, so the
+ * kind is varied on both kinds of bearer and on both Core read operations (a record read and a list read), each against a
+ * control read of the same bearer, under the same grant, that the RS served:
+ *  - an owner bearer reads the stored body; a client bearer under a grant that does not list it does not;
+ *  - a client bearer whose stored kind is neither Core kind (an absolute URI no profile defines), or is "Client", is refused;
+ *  - an owner bearer whose stored kind is such a URI is refused. The fixture supplies one owner bearer the suite may spoil
+ *    for good (the narrower-scope owner bearer), so the owner is checked for the unknown kind only.
  */
 export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L1958a" | "RS-4", AssertionOutcome>> {
   const distinction = phase("Owner and client bearers dispatched by their resolved kind on a co-located server");
-  const unknown = phase("A stored token kind that is not a Core kind, and one that differs only by case");
+  const unknown = phase("A client bearer whose stored token kind is not a Core kind, and one that differs only by case");
+  const ownerUnknown = phase("An owner bearer whose stored token kind is not a Core kind");
   const body = (response: PdppResponse) => object(object(response.json).data).body;
+  const rowBody = (row: Record<string, unknown> | undefined) => object(row?.data).body;
   return (async () => {
     const first = await observeLeg(distinction, async () => {
       const facet = localFacet(family);
@@ -224,8 +256,11 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
         reason.control("resources.ownerToken", "An issued owner bearer for the co-located resource fixture")
       );
       const grant = await grantFor(family, [cast.instances.first]);
+      const handle = servedHandle(grant, cast.instances.first);
       const ownerRead = await readLocal(family, facet, distinction, owner);
-      const clientRead = await readLocal(family, facet, distinction, grant.token, { instance: servedHandle(grant, cast.instances.first) });
+      const ownerList = await readLocal(family, facet, distinction, owner, { list: true });
+      const clientRead = await readLocal(family, facet, distinction, grant.token, { instance: handle });
+      const clientList = await readLocal(family, facet, distinction, grant.token, { list: true });
       decide(
         distinction,
         ownerRead,
@@ -233,6 +268,13 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
         decodedRecordReply(ownerRead.response, cast.records.shared) && typeof body(ownerRead.response) === "string",
         "The owner bearer read the stored record with its body.",
         "The owner bearer did not receive the seeded record and its body."
+      );
+      decideList(
+        distinction,
+        ownerList,
+        decodedListReply(ownerList.response) && typeof rowBody(sharedRow(family, ownerList.response, cast.instances.first)) === "string",
+        "The owner bearer listed the stored record with its body.",
+        "The owner bearer's list did not show the seeded record and its body."
       );
       decide(
         distinction,
@@ -242,37 +284,99 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
         "The client bearer read its granted record with the ungranted body withheld.",
         "The client bearer did not receive its granted record with the ungranted body withheld."
       );
+      const clientRow = sharedRow(family, clientList.response, handle);
+      decideList(
+        distinction,
+        clientList,
+        decodedListReply(clientList.response) && clientRow !== undefined && rowBody(clientRow) === undefined,
+        "The client bearer listed its granted record with the ungranted body withheld.",
+        "The client bearer's list did not show its granted record with the ungranted body withheld."
+      );
     });
     const second = await observeLeg(unknown, async () => {
       const facet = localFacet(family);
       const { cast } = family.fixture;
       for (const change of ["kind-unknown", "kind-case"] as const) {
-        // A positive control under an unchanged grant, then the same selection under a grant whose stored kind changed.
-        // biome-ignore lint/performance/noAwaitInLoops: each change uses its own grants, in order.
-        const control = await grantFor(family, [cast.instances.first]);
-        const before = await readLocal(family, facet, unknown, control.token, { instance: servedHandle(control, cast.instances.first) });
+        // The same bearer is read before its stored kind changes (both operations served) and after (both refused), so the
+        // kind is the only difference between the two reads.
+        // biome-ignore lint/performance/noAwaitInLoops: each change uses its own grant, in order.
+        const grant = await grantFor(family, [cast.instances.first]);
+        const handle = servedHandle(grant, cast.instances.first);
+        const before = await readLocal(family, facet, unknown, grant.token, { instance: handle });
+        const listBefore = await readLocal(family, facet, unknown, grant.token, { list: true });
         established(
-          served(family, before.response, servedHandle(control, cast.instances.first), cast.titles.sharedFirst),
-          reason.fixture("read-unchanged-grant-rs-serves", "A read under an unchanged grant that the RS serves")
+          served(family, before.response, handle, cast.titles.sharedFirst) &&
+            decodedListReply(listBefore.response) &&
+            sharedRow(family, listBefore.response, handle) !== undefined,
+          reason.fixture("read-unchanged-grant-rs-serves", "A record read and a list read under an unchanged grant that the RS serves")
         );
-        const changed = await grantFor(family, [cast.instances.first]);
-        await facet.answer(changed.token, change);
-        const after = await readLocal(family, facet, unknown, changed.token, { instance: servedHandle(changed, cast.instances.first) });
+        await facet.answer(grant.token, change);
+        const after = await readLocal(family, facet, unknown, grant.token, { instance: handle });
+        const listAfter = await readLocal(family, facet, unknown, grant.token, { list: true });
+        const unrecognized = change === "kind-unknown";
         decide(
           unknown,
           after,
           family,
           denied(after.response),
-          change === "kind-unknown"
-            ? "The resource server refused a bearer whose stored kind is not a Core kind."
-            : "The resource server refused a bearer whose stored kind differs from a Core kind only by case.",
-          change === "kind-unknown"
-            ? "The resource server authorized a bearer of an unrecognized kind."
-            : "The resource server authorized a bearer whose kind is not exactly a Core kind."
+          unrecognized
+            ? "The resource server refused a record read by a bearer whose stored kind is not a Core kind."
+            : "The resource server refused a record read by a bearer whose stored kind differs from a Core kind only by case.",
+          unrecognized
+            ? "The resource server authorized a record read by a bearer of an unrecognized kind."
+            : "The resource server authorized a record read by a bearer whose kind is not exactly a Core kind."
+        );
+        decideList(
+          unknown,
+          listAfter,
+          denied(listAfter.response),
+          unrecognized
+            ? "The resource server refused a list read by a bearer whose stored kind is not a Core kind."
+            : "The resource server refused a list read by a bearer whose stored kind differs from a Core kind only by case.",
+          unrecognized
+            ? "The resource server authorized a list read by a bearer of an unrecognized kind."
+            : "The resource server authorized a list read by a bearer whose kind is not exactly a Core kind."
         );
       }
     });
-    return { "8.L1958a": joinOutcomes([first, second]), "RS-4": joinOutcomes([first, second]) };
+    const third = await observeLeg(ownerUnknown, async () => {
+      const facet = localFacet(family);
+      const { cast } = family.fixture;
+      const spoiled = needed(
+        family.fixture.ownerQuery?.pageCursor?.narrowerScope.token,
+        reason.fixture(
+          "owner-query-page-cursor-narrower-scope-token",
+          "An owner bearer the suite may spoil for good (its stored kind changed), with its own scope"
+        )
+      );
+      const before = await readLocal(family, facet, ownerUnknown, spoiled, { instance: cast.instances.first });
+      const listBefore = await readLocal(family, facet, ownerUnknown, spoiled, { list: true });
+      established(
+        served(family, before.response, cast.instances.first, cast.titles.sharedFirst) &&
+          decodedListReply(listBefore.response) &&
+          sharedRow(family, listBefore.response, cast.instances.first) !== undefined,
+        reason.fixture("read-unchanged-owner-rs-serves", "A record read and a list read by an unchanged owner bearer that the RS serves")
+      );
+      await facet.answer(spoiled, "kind-unknown");
+      const after = await readLocal(family, facet, ownerUnknown, spoiled, { instance: cast.instances.first });
+      const listAfter = await readLocal(family, facet, ownerUnknown, spoiled, { list: true });
+      decide(
+        ownerUnknown,
+        after,
+        family,
+        denied(after.response),
+        "The resource server refused a record read by an owner bearer whose stored kind is not a Core kind.",
+        "The resource server authorized a record read by an owner bearer of an unrecognized kind."
+      );
+      decideList(
+        ownerUnknown,
+        listAfter,
+        denied(listAfter.response),
+        "The resource server refused a list read by an owner bearer whose stored kind is not a Core kind.",
+        "The resource server authorized a list read by an owner bearer of an unrecognized kind."
+      );
+    });
+    return { "8.L1958a": joinOutcomes([first, second, third]), "RS-4": joinOutcomes([first, second, third]) };
   })();
 }
 
@@ -332,9 +436,14 @@ export function localVersions(family: ResourcesFamily): Promise<AssertionOutcome
 }
 
 /**
- * Core 2603 (RS-24c): an owner handle that names no stored instance fails closed. The owner removes its second
- * connection through its own route (the product's answer is read, never assumed): the owner's handle for it is outside
- * the owner scope (404 `not_found`), and the first connection stays readable.
+ * Core 2603 (RS-24c): an owner instance without a binding is outside the owner scope. The owner removes its second
+ * connection through its own route (the product's answer is read, never assumed), and the case reads what the owner can
+ * then see in each place a handle takes it to:
+ *  - a record read by the ended handle, and by a handle that was never issued: both outside the owner scope (404 `not_found`);
+ *  - the owner's list read: it shows the first connection's record, as it did before, and no row of the ended connection,
+ *    which the same list showed before the removal;
+ *  - the first connection stays readable by record read.
+ * The list reads are the ones that tell "outside the scope" from "named by a handle that fails": a list names no handle.
  */
 export function localOwnerBindings(family: ResourcesFamily): Promise<AssertionOutcome> {
   const owner = phase("An owner handle whose connection the owner ended");
@@ -358,9 +467,17 @@ export function localOwnerBindings(family: ResourcesFamily): Promise<AssertionOu
         reason.control("resources.disconnectOwnerInstance", "An owner route that ends one of the owner's connections")
       );
       const before = await readLocal(family, facet, owner, ownerBearer, { instance: cast.instances.second });
+      const listBefore = await readLocal(family, facet, owner, ownerBearer, { list: true });
+      const complete = (local: Local) => decodedListReply(local.response) && object(local.response.json).has_more === false;
       established(
-        served(family, before.response, cast.instances.second, cast.titles.sharedSecond),
-        reason.fixture("readable-owner-record-before-removal", "The second connection's record readable by the owner before the owner ends it")
+        served(family, before.response, cast.instances.second, cast.titles.sharedSecond) &&
+          complete(listBefore) &&
+          sharedRow(family, listBefore.response, cast.instances.first) !== undefined &&
+          sharedRow(family, listBefore.response, cast.instances.second) !== undefined,
+        reason.fixture(
+          "readable-owner-record-before-removal",
+          "The second connection's record readable by the owner, and listed with the first's, before the owner ends it"
+        )
       );
       const answer = await disconnect(cast.instances.second);
       established(
@@ -369,7 +486,9 @@ export function localOwnerBindings(family: ResourcesFamily): Promise<AssertionOu
       );
       owner.cite("The owner ended one of its two connections through the product's own owner route and the product accepted it.");
       const ownerAfter = await readLocal(family, facet, owner, ownerBearer, { instance: cast.instances.second });
+      const neverIssued = await readLocal(family, facet, owner, ownerBearer, { instance: `${cast.instances.second}-never-issued` });
       const ownerSibling = await readLocal(family, facet, owner, ownerBearer, { instance: cast.instances.first });
+      const listAfter = await readLocal(family, facet, owner, ownerBearer, { list: true });
       decide(
         owner,
         ownerAfter,
@@ -380,11 +499,28 @@ export function localOwnerBindings(family: ResourcesFamily): Promise<AssertionOu
       );
       decide(
         owner,
+        neverIssued,
+        family,
+        refusal(neverIssued.response, 404, "not_found"),
+        "An owner handle that was never issued was outside the owner scope too (404 not_found).",
+        "The resource server did not treat an owner handle with no binding at all as outside the owner scope."
+      );
+      decide(
+        owner,
         ownerSibling,
         family,
         served(family, ownerSibling.response, cast.instances.first, cast.titles.sharedFirst),
         "The owner's other connection stayed readable.",
         "The resource server did not preserve the owner's unrelated handle."
+      );
+      decideList(
+        owner,
+        listAfter,
+        complete(listAfter) &&
+          sharedRow(family, listAfter.response, cast.instances.first) !== undefined &&
+          !dataOf(listAfter.response).some((row) => row.instance_id === cast.instances.second),
+        "The owner's list still showed the first connection's record and no row of the ended connection.",
+        "The owner's list showed a row of the ended connection, or lost the first connection's record."
       );
     });
     return joinOutcomes([ended, owner.outcome()]);

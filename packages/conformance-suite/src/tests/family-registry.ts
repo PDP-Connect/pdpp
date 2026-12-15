@@ -49,6 +49,7 @@ import { OBSERVED_SOURCE_SNAPSHOT_CASES } from "./source-observed-snapshots.ts";
 import { PROVIDER_NATIVE_SOURCE_CASES } from "./source-provider-native.ts";
 import { RESERVED_SOURCE_NAME_CASES } from "./source-reserved-names.ts";
 import { withTargetInputs } from "./target-inputs.ts";
+import { NOTEST_N2_01_CASES } from "./notest-n2-01-1211.ts";
 import { NOTEST_N2_02_CASES } from "./notest-n2-02-1211.ts";
 import { NOTEST_N2_05_CASES } from "./notest-n2-05-1211.ts";
 import { NOTEST_VAC_04_CASES } from "./notest-vac-04-1211.ts";
@@ -62,7 +63,7 @@ import { OWNER_QUOTA_MOVABLE_CLOCK_CASES } from "./owner-quota-movable-clock.ts"
  * and each reports the missing family adapter as a named input.
  */
 export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
-  authorization: [...AUTHORIZATION_CASES, ...NOTEST_VAC_04_CASES],
+  authorization: [...AUTHORIZATION_CASES, ...NOTEST_N2_01_CASES, ...NOTEST_VAC_04_CASES],
   heldData: [
     ...HELD_DATA_FAMILY_CASES,
     ...HOSTED_CLIENT_PROTOCOL_CASES,

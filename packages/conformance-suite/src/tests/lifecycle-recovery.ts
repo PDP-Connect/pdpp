@@ -11,7 +11,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { judgeProseReading } from "./prose-reading.ts";
-import { pageFactsMissing, readRecoveryPage } from "./recovery-page-reading.ts";
+import { judgeRecoveryPage, recoveryPageReadingOf } from "./recovery-page-reading.ts";
 import {
   entry,
   lifecycleCase,
@@ -330,27 +330,26 @@ const reviewShowsGrantFacts = lifecycleCase(
     const unshown = expected.flatMap((row) =>
       factsMissingFromPage(exchange.body, row).map((name) => `${name} of grant ${row.grantId}`)
     );
-    // When the owner read the review on a page, the page's own words are judged too: the source by the name the server's
-    // record gives it, the date as the same instant (recovery-page-reading.ts).
+    // When the owner read the review on a page, the page's own facts are judged too: the app's name, and for each grant a
+    // row with the source (by the name the server's record gives it), the purpose and the issue day (recovery-page-reading.ts).
     const page = staged.review.page;
     if (page) {
-      const lines = (page.screen.body as { lines?: unknown } | undefined)?.lines;
-      if (!Array.isArray(lines) || lines.some((line) => typeof line !== "string")) {
+      const reading = recoveryPageReadingOf(page.screen.body);
+      if (!reading) {
         return notRun(
-          reason.fixture("recovery-review-page-text", "The owner's page read of the recovery review carried no text lines.")
+          reason.fixture(
+            "recovery-review-page-reading",
+            "The owner's page read of the recovery review carried no requesting app's name and rows of text and date."
+          )
         );
       }
-      const reading = readRecoveryPage(lines as string[]);
-      const judged = expected.map((row) =>
-        pageFactsMissing(reading, page.sources.body, {
-          grantId: row.grantId,
-          clientShown: clientShownFor(exchange.body, row),
-          sourceId: row.sourceId,
-          purpose: row.purpose,
-          issuedAt: row.issuedAt,
-        })
+      const judged = judgeRecoveryPage(
+        reading,
+        page.sources.body,
+        clientShownFor(exchange.body, reviewedFacts(pair[0])),
+        expected
       );
-      if (judged.some((one) => one.unrecorded)) {
+      if (judged.unrecorded) {
         return notRun(
           reason.fixture(
             "recovery-source-name-record",
@@ -358,7 +357,11 @@ const reviewShowsGrantFacts = lifecycleCase(
           )
         );
       }
-      const absent = judged.flatMap((one, index) => one.missing.map((name) => `${name} of grant ${expected[index]?.grantId}`));
+      const absent = [
+        ...(judged.client ? ["client"] : []),
+        ...judged.missing.flatMap((names, index) => names.map((name) => `${name} of grant ${expected[index]?.grantId}`)),
+        ...judged.extra.map((text) => `a row for an access the request did not name ("${text}")`),
+      ];
       if (absent.length > 0) {
         return fail(
           `The recovery page the owner reads did not show: ${absent.join(", ")}.`,

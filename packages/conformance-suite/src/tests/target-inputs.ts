@@ -54,6 +54,12 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "resources.openCollectionTimeline",
       `When the server's last collection really finished. ${COLLECTION_TIMELINE}`
     ),
+    // Core 2187: a server that cannot establish safely which operations are relevant reports null. Whether it can is
+    // internal to it, so a null and a timestamp both conform on the wire and only its own statement decides.
+    "8.10-8": reason.input(
+      INPUT.statementList,
+      "The resource server's statement of whether it can establish safely which collections are relevant to a stream; a null last_success_at and a timestamp both conform on the wire, so only that statement shows a violation."
+    ),
   },
   "8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity": {
     "8.L2195f": reason.control(
@@ -70,11 +76,7 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
  * Case id → record id → an input no target can supply yet, because the suite's target adapter has no member to accept
  * it. These records stay unjudged as the suite's gap, not the target's: the suite must define the member first.
  */
-export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "8.10-1/freshness-lists-each-authorized-instance-once": {
-    "8.10-8": `The server's own record of which collections it can establish as relevant to a stream. ${NO_MEMBER}.`,
-  },
-};
+export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 
 /**
  * Case id → records whose need above is the implementer's statement and whose case observed the part an exchange can

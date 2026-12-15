@@ -53,13 +53,14 @@ function readClauseResults(summary: Record<string, unknown>, known: ReadonlyMap<
 
 function readReadiness(value: unknown, roles: readonly string[], plans: ReportPlans) {
   const seen = new Set<string>();
+  const knownRoles = new Set(roles);
   const invalid = () => new Error("This report gives an invalid evidence readiness count or scope.");
   const readiness = array(value).map((entry) => {
     const { role, tested, reviewed, pending, failed, notApplicable } = object(entry);
     const counts = [tested, reviewed, pending, failed, notApplicable];
     if (
       typeof role !== "string" ||
-      !roles.includes(role) ||
+      !knownRoles.has(role) ||
       seen.has(role) ||
       !counts.every((count): count is number => typeof count === "number" && Number.isSafeInteger(count) && count >= 0)
     ) {

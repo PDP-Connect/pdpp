@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import robots from "@/app/robots.ts";
 import { SITE_ORIGIN } from "@/lib/site-facts.ts";
-import { buildSitemap, type DocPageRef } from "@/lib/sitemap-entries.ts";
+import type { DocPageRef } from "@/lib/sitemap-entries.ts";
+import { buildSitemap } from "@/lib/sitemap-entries.ts";
 import { MAINTAINER_DOC_SLUGS, maintainersRoute, specDocExtension } from "@/lib/spec-nav-slugs.ts";
 
 // SEO/GEO standard MUST #1.5: robots.txt must agree with the approved access

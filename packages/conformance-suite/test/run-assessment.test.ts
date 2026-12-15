@@ -21,6 +21,8 @@ import type { AssessmentReport } from "../src/report/result.ts";
 import type { SubjectPins } from "../src/report/subject.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import startStandIn, { SUBJECT_PINS } from "./fixtures/run-report-target.ts";
+// Side effect: the expiry case (AS-44c) in each run below waits for a 4 s grant, not a 30 s one. The CLI children inherit it.
+import "./real-time-case.ts";
 import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 const NOT_VERIFIED = /\b\d+ not run\b/u;

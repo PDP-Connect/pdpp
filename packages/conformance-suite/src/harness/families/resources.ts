@@ -930,6 +930,8 @@ export type ResourceFault =
   | "8.1-4"
   | "8.L1959a"
   | "8.3-19"
+  | "8.L1958a-owner"
+  | "8.L1958a-list"
   | "8.L1961a"
   | "8.L2016e"
   | "8.L2002d"
@@ -1101,6 +1103,8 @@ export const RESOURCE_FAULTS = [
   "8.1-4",
   "8.L1959a",
   "8.3-19",
+  "8.L1958a-owner",
+  "8.L1958a-list",
   "8.L1961a",
   "8.L2016e",
   "8.L2002d",

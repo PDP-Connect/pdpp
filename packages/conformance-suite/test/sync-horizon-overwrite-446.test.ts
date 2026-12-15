@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // 4.4-6 (Core 315, 321, 2247): for owner and client sessions, a record overwritten after page 1 is served on page 2 as
-// it was at the first page's horizon, or the session ends with 410 cursor_expired.
+// it was at the first page's horizon. A session ended with 410 cursor_expired conforms, but shows no retained state, so
+// this case leaves 4.4-6 undecided for it.
 
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
@@ -145,8 +146,11 @@ test("4.4-6 is bound to the measured overwrite case", () => {
 });
 
 for (const [owner, client, expected] of [
-  ["expired", "expired", "pass"],
-  ["anchored", "expired", "pass"],
+  // A 410 right after the first page conforms (Core 321 sets no minimum retention) but shows no retained state, so it
+  // cannot pass 4.4-6, which asks that the state of every unexpired horizon be kept.
+  ["expired", "expired", "not-verified"],
+  ["anchored", "expired", "not-verified"],
+  ["expired", "anchored", "not-verified"],
   ["anchored", "anchored", "pass"],
   ["anchored", "overwritten", "fail"],
   ["overwritten", "anchored", "fail"],
