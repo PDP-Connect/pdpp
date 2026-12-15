@@ -12,10 +12,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
-import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import { AuthorizationJourney, namesWord, visibleText } from "../src/harness/journey/authorization-journey.ts";
 import { type KitRun, validateKit } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
+import { declaredAddress } from "../src/harness/kit/route-template.ts";
 import { kitResourceControls } from "../src/harness/seed/record-writes.ts";
 import { browserInstalled, lookalike, type parametersFor, runFor, standIn } from "./fixtures/kit-stand-in.ts";
 
@@ -26,6 +27,9 @@ const kitFault = (error: unknown, where: string, text?: RegExp) =>
   error instanceof CaseStop &&
   JSON.stringify(error.outcome).includes(`control:kit.${where}`) &&
   (text === undefined || text.test(error.outcome.reason.text));
+
+// The signed-in session the product's sign-in page would give: tests that are not about the page do not open one.
+const signedIn = (origin: string) => ({ cookie: "session=ok", origin });
 
 // A copy of the kit's parameters that a test may change member by member.
 // biome-ignore lint/suspicious/noExplicitAny: the kit's parameters are read-only; a hostile kit is written by hand here.
@@ -39,7 +43,8 @@ const withParameters = (run: KitRun, change: (parameters: Editable) => void): Ki
 describe("what a kit may not steer, refused before anything is sent", () => {
   const run = runFor("http://127.0.0.1:9");
 
-  for (const name of ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "authorization_details", "scope"]) {
+  // A request object, a request URI or a resource indicator is honoured by a server in place of the suite's own parameters.
+  for (const name of ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "authorization_details", "scope", "request", "request_uri", "resource", "claims", "audience", "access_type", "Request_URI"]) {
     it(`refuses an authorization entry that sets ${name}`, () => {
       const kit = withParameters(run, (parameters) => {
         parameters.authorizationEntry = { flow: "authorization-code", parameters: { [name]: "x" } };
@@ -96,6 +101,28 @@ describe("where the suite sends a credential, and where it types a secret", () =
     }
   });
 
+  for (const [name, flag, text] of [
+    ["a query on the authorization endpoint", { authorizeSuffix: "?authorization_details=%5B%5D&state=x" }, /authorization endpoint named by the product's discovery document carries a query/u],
+    ["a fragment on the authorization endpoint", { authorizeSuffix: "#x" }, /authorization endpoint named by the product's discovery document carries a query or a fragment/u],
+    ["a query on the token endpoint", { tokenSuffix: "?audience=elsewhere" }, /token endpoint named by the product's discovery document carries a query/u],
+  ] as const) {
+    it(`refuses a discovery document that gives ${name}`, async () => {
+      const product = await standIn();
+      Object.assign(product.flags, flag);
+      try {
+        await assert.rejects(AuthorizationJourney.open(runFor(product.origin)), (error: unknown) => kitFault(error, "origin", text));
+      } finally {
+        await product.close();
+      }
+    });
+  }
+
+  it("refuses an address that carries a user name, whose origin looks declared", () => {
+    const origins = new Set(["http://127.0.0.1:9"]);
+    assert.throws(() => declaredAddress("http://127.0.0.1:9@elsewhere.invalid/x", origins, "route"), (error: unknown) => kitFault(error, "origin"));
+    assert.throws(() => declaredAddress("http://user:secret@127.0.0.1:9/x", origins, "route"), (error: unknown) => kitFault(error, "origin", /user name or password/u));
+  });
+
   it("types nothing, and clicks nothing, on a page of another origin", { skip: !browserInstalled }, async () => {
     const product = await standIn();
     const other = await lookalike();
@@ -125,13 +152,105 @@ describe("where the suite sends a credential, and where it types a secret", () =
   });
 });
 
+describe("the owner's pages cannot be steered once a task has begun", () => {
+  it("types no secret after a click took the browser to another origin", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    const other = await lookalike();
+    product.flags.signInLinksTo = other.origin;
+    const run = runFor(product.origin);
+    const kit = withParameters(run, (parameters) => {
+      parameters.pages[0].commands = [["click", "id", "away"], ["text", "id", "pw", "{actor.secret}"], ["click", "id", "go"]];
+    });
+    const journey = await AuthorizationJourney.open(kit);
+    try {
+      await assert.rejects(journey.ownerSession(), (error: unknown) => kitFault(error, "pages", /not one of the origins the product declared/u));
+      assert.deepEqual(other.posted, [], "no secret reached the other origin");
+    } finally {
+      await journey.close();
+      await product.close();
+      await other.close();
+    }
+  });
+
+  it("refuses an approve task that types into the consent page", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    const kit = withParameters(runFor(product.origin), (parameters) => {
+      parameters.pages[1].commands = [["text", "id", "confirm", "anything"], ...parameters.pages[1].commands];
+    });
+    const journey = await AuthorizationJourney.open(kit);
+    try {
+      await assert.rejects(journey.grant(select, { sourceId: SOURCE }), (error: unknown) => kitFault(error, "pages", /only the sign-in task may/iu));
+      assert.equal(product.redirects.length, 0, "nothing was approved");
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
+  it("fills a placeholder once, so a secret that looks like one is typed as it is", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    const run = runFor(product.origin);
+    const kit = { ...run, secrets: { ...run.secrets, OWNER_PASSWORD: "open{actor.login}sesame" } };
+    const journey = await AuthorizationJourney.open(kit);
+    try {
+      await journey.ownerSession();
+      assert.match(decodeURIComponent(product.logins[0] ?? ""), /password=open\{actor\.login\}sesame/u);
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
+  it("does not take a sign-in for done when it ended on another origin", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    const other = await lookalike();
+    product.flags.loginRedirectsTo = `${other.origin}/welcome`;
+    const journey = await AuthorizationJourney.open(runFor(product.origin));
+    try {
+      await assert.rejects(journey.ownerSession(), (error: unknown) => kitFault(error, "pages", /sign-in ended on .* not one of the origins/u));
+    } finally {
+      await journey.close();
+      await product.close();
+      await other.close();
+    }
+  });
+
+  it("refuses a credential reference anywhere but an identity or a client secret", () => {
+    for (const change of [
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      (parameters: Editable) => { parameters.routes.ingest.headers = { "x-note": "${OWNER_PASSWORD}" }; },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: as above.
+      (parameters: Editable) => { parameters.routes.ingest.url = "{rs}/ingest?k=${OWNER_TOKEN}"; },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: as above.
+      (parameters: Editable) => { parameters.routes.ingest.body = { token: "${OWNER_TOKEN}" }; },
+    ]) {
+      const kit = withParameters(runFor("http://127.0.0.1:9"), change);
+      assert.throws(() => validateKit(kit), (error: unknown) => kitFault(error, "template"));
+    }
+  });
+
+  it("does not put the secret of a malformed address into a message", () => {
+    const origins = new Set(["http://127.0.0.1:9"]);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: as above.
+    assert.throws(() => declaredAddress("http://[open sesame", origins, "route"), (error: unknown) => kitFault(error, "origin") && !/open sesame/u.test((error as CaseStop).outcome.reason.text));
+  });
+
+  it("refuses a page task whose address pattern names a secret", () => {
+    const kit = withParameters(runFor("http://127.0.0.1:9"), (parameters) => {
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      parameters.pages[0].match = "{as}/signin?k=${OWNER_PASSWORD}";
+    });
+    assert.throws(() => validateKit(kit), (error: unknown) => kitFault(error, "template", /pages name a/u));
+  });
+});
+
 describe("a refusal of a well-formed request is the product's answer", () => {
   async function seedWith(change: (product: Awaited<ReturnType<typeof standIn>>) => void) {
     const product = await standIn();
     change(product);
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
-      const session = await journey.ownerSession();
+      const session = signedIn(product.origin);
       return await seedResourceCast({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session });
     } finally {
       await journey.close();
@@ -141,17 +260,17 @@ describe("a refusal of a well-formed request is the product's answer", () => {
   const answered = (member: string, status: number) => (error: unknown) =>
     error instanceof ProductAnswer && error.member === member && error.status === status;
 
-  it("keeps a refused declaration, a refused load and a broken owner read as the product's answers", { skip: !browserInstalled }, async () => {
+  it("keeps a refused declaration, a refused load and a broken owner read as the product's answers", async () => {
     await assert.rejects(seedWith((product) => { product.flags.declarationStatus = 422; }), answered("declarationSubmit", 422));
     await assert.rejects(seedWith((product) => { product.flags.ingestStatus = 500; }), answered("ingest", 500));
     await assert.rejects(seedWith((product) => { product.flags.listStatus = 500; }), answered("ownerRead", 500));
   });
 
-  it("does not go on without the file when the product refuses the blob upload", { skip: !browserInstalled }, async () => {
+  it("does not go on without the file when the product refuses the blob upload", async () => {
     await assert.rejects(seedWith((product) => { product.flags.blobStatus = 413; }), answered("blobUpload", 413));
   });
 
-  it("goes on without a file only when the kit declares no upload route", { skip: !browserInstalled }, async () => {
+  it("goes on without a file only when the kit declares no upload route", async () => {
     const product = await standIn();
     const base = runFor(product.origin);
     const run = withParameters(base, (parameters) => {
@@ -159,7 +278,7 @@ describe("a refusal of a well-formed request is the product's answer", () => {
     });
     const journey = await AuthorizationJourney.open(run);
     try {
-      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: await journey.ownerSession() });
+      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: signedIn(product.origin) });
       assert.deepEqual(seeded.fixture.blobs, []);
     } finally {
       await journey.close();
@@ -167,18 +286,18 @@ describe("a refusal of a well-formed request is the product's answer", () => {
     }
   });
 
-  it("does not trust a blob name the product cannot serve the suite's bytes under", { skip: !browserInstalled }, async () => {
+  it("does not trust a blob name the product cannot serve the suite's bytes under", async () => {
     await assert.rejects(
       seedWith((product) => { product.flags.blobServed = "not the bytes that were sent"; }),
       (error: unknown) => error instanceof CaseStop && JSON.stringify(error.outcome).includes("seed-blob")
     );
   });
 
-  it("keeps a refused record change as the product's answer, and a refused credential as the kit's", { skip: !browserInstalled }, async () => {
+  it("keeps a refused record change as the product's answer, and a refused credential as the kit's", async () => {
     const product = await standIn();
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
-      const session = await journey.ownerSession();
+      const session = signedIn(product.origin);
       const store = kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session });
       assert.ok(store);
       product.flags.ingestStatus = 409;
@@ -192,11 +311,11 @@ describe("a refusal of a well-formed request is the product's answer", () => {
     }
   });
 
-  it("reads back with the scope the suite built from what it seeded, and nothing else", { skip: !browserInstalled }, async () => {
+  it("reads back with the scope the suite built from what it seeded, and nothing else", async () => {
     const product = await standIn();
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
-      await seedResourceCast({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session: await journey.ownerSession() });
+      await seedResourceCast({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session: signedIn(product.origin) });
       assert.ok(product.listQueries.length > 0);
       for (const query of product.listQueries) {
         assert.deepEqual([...query.keys()].sort(), ["connector_id", "limit"]);
@@ -210,13 +329,13 @@ describe("a refusal of a well-formed request is the product's answer", () => {
 });
 
 describe("a product that keeps two instances of the source", () => {
-  it("loads and reads back each instance by its own name and handle, never by id alone", { skip: !browserInstalled }, async () => {
+  it("loads and reads back each instance by its own name and handle, never by id alone", async () => {
     const product = await standIn();
     product.flags.multi = true;
     const run = runFor(product.origin, true);
     const journey = await AuthorizationJourney.open(run);
     try {
-      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: await journey.ownerSession() });
+      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: signedIn(product.origin) });
       assert.equal(seeded.handle, "cin_a");
       assert.deepEqual(seeded.fixture.cast.instances.second, "cin_b");
       // The shared record `n1` is two records, one in each instance, and each is held as that instance's own.
@@ -230,18 +349,85 @@ describe("a product that keeps two instances of the source", () => {
     }
   });
 
-  it("does not read the other instance's copy as present when the product dropped it", { skip: !browserInstalled }, async () => {
+  it("does not read the other instance's copy as present when the product dropped it", async () => {
     const product = await standIn();
     product.flags.multi = true;
     product.dropped.add("n6");
     const run = runFor(product.origin, true);
     const journey = await AuthorizationJourney.open(run);
     try {
-      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: await journey.ownerSession() });
+      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: signedIn(product.origin) });
       assert.ok(seeded.readback.missing.has("second/notes/n6"));
       assert.ok(seeded.readback.present.has("first/notes/n1"));
     } finally {
       await journey.close();
+      await product.close();
+    }
+  });
+});
+
+describe("what a write and a refusal prove", () => {
+  const answered = (member: string, status: number) => (error: unknown) =>
+    error instanceof ProductAnswer && error.member === member && error.status === status;
+
+  it("takes a 401 from a route that sent no credential as the product's answer, not the kit's", async () => {
+    const product = await standIn();
+    product.flags.declarationStatus = 401;
+    const base = runFor(product.origin);
+    const none = withParameters(base, (parameters) => {
+      parameters.routes.declarationSubmit.as = "none";
+    });
+    try {
+      await assert.rejects(seedResourceCast({ queryBase: `${product.origin}/v1`, run: none, session: signedIn(product.origin) }), answered("declarationSubmit", 401));
+      // The same refusal of an owner credential is a fault in what the kit arranged.
+      await assert.rejects(seedResourceCast({ queryBase: `${product.origin}/v1`, run: base, session: signedIn(product.origin) }), (error: unknown) => kitFault(error, "identities"));
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("does not count another instance's copy of a record as the write it asked for", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    const run = runFor(product.origin, true);
+    try {
+      const session = signedIn(product.origin);
+      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session });
+      const store = kitResourceControls({ queryBase: `${product.origin}/v1`, run, session, originals: seeded.originals });
+      assert.ok(store);
+      // The product keeps no new write for n1 and answers a read of the second instance with the first one's copy.
+      product.dropped.add("n1");
+      product.flags.detailIgnoresInstance = true;
+      await assert.rejects(
+        store.controls.write!({ kind: "upsert", stream: "notes", instanceId: "cin_b", id: "n1", data: { id: "n1", title: "Alpha" } }),
+        (error: unknown) => error instanceof CaseStop && JSON.stringify(error.outcome).includes("write-not-applied")
+      );
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("does not read two rows for one record as the record held as sent", async () => {
+    const product = await standIn();
+    const run = runFor(product.origin);
+    try {
+      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: signedIn(product.origin) });
+      assert.ok(seeded.readback.present.has("first/notes/n1"));
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("does not trust a blob the product serves under another media type", async () => {
+    const product = await standIn();
+    const run = runFor(product.origin);
+    product.flags.blobType = "application/octet-stream";
+    try {
+      await assert.rejects(
+        seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: signedIn(product.origin) }),
+        (error: unknown) => error instanceof CaseStop && JSON.stringify(error.outcome).includes("seed-blob")
+      );
+    } finally {
       await product.close();
     }
   });
@@ -281,6 +467,25 @@ describe("the owner's decision, and what the suite kept of it", () => {
       await journey.close();
       await product.close();
     }
+  });
+
+  it("does not count a name the owner cannot read as shown on the consent page", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    product.flags.consentHidesNames = true;
+    const journey = await AuthorizationJourney.open(runFor(product.origin));
+    try {
+      await assert.rejects(journey.grant(select, { sourceId: SOURCE }), (error: unknown) => kitFault(error, "pages", /does not show what the case asked for/u));
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
+  it("reads a page the way its owner does: no markup, scripts, comments or partial words", () => {
+    const page = `<head><title>notes</title></head><!-- notes --><script>notes</script><style>.notes{}</style><p title="notes">Share <b>footnotes</b> and notes_archive</p>`;
+    assert.equal(namesWord(visibleText(page).toLowerCase(), "notes"), false);
+    assert.equal(namesWord(visibleText(`${page}<li>Notes</li>`).toLowerCase(), "notes"), true);
+    assert.equal(namesWord("share fixture-source.", "fixture-source"), true);
   });
 
   it("does not use an approval given on a consent page that does not show what the case asked for", { skip: !browserInstalled }, async () => {

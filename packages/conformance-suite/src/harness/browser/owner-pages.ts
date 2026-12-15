@@ -94,20 +94,25 @@ export function addressMatches(pattern: string, url: string): boolean {
   return new RegExp(`^${source}$`, "u").test(url);
 }
 
+/**
+ * Fill `${NAME}` (a secret of the run) and `{name}` (a case value) in one pass, so a value that itself looks like a
+ * placeholder is never filled again. A secret is filled only where `secrets` is given: an address pattern takes none.
+ */
 function fill(
   value: string,
-  secrets: Readonly<Record<string, string>>,
+  secrets: Readonly<Record<string, string>> | undefined,
   values: Readonly<Record<string, string>>
 ): string {
-  return value
-    .replace(/\$\{([A-Z][A-Z0-9_]*)\}/gu, (_whole, name: string) => {
-      const secret = secrets[name];
+  return value.replace(/\$\{([A-Z][A-Z0-9_]*)\}|\{([A-Za-z][A-Za-z0-9_.]*)\}/gu, (whole, secretName?: string, valueName?: string) => {
+    if (secretName !== undefined) {
+      const secret = secrets?.[secretName];
       if (secret === undefined) {
-        throw new Error(`The page task names \${${name}}, which the run does not supply.`);
+        throw new Error(`The page task names \${${secretName}}, which it may not use here or the run does not supply.`);
       }
       return secret;
-    })
-    .replace(/\{([A-Za-z][A-Za-z0-9_.]*)\}/gu, (whole, name: string) => values[name] ?? whole);
+    }
+    return values[valueName as string] ?? whole;
+  });
 }
 
 /** The element a command points at, as a script that evaluates to the element or null. */
@@ -147,6 +152,29 @@ async function runCommand(
     );
   } else if (action === "click") {
     await page.evaluate(`${find}.click()`);
+  }
+}
+
+/**
+ * Run a task's commands in order, checking before each one that the browser is still on an origin the product
+ * declared. A click may take the owner to another origin; the next command, a typed secret above all, is not run there.
+ */
+async function runCommands(
+  page: BrowserPage,
+  commands: readonly PageCommand[],
+  origins: ReadonlySet<string>,
+  secrets: Readonly<Record<string, string>>,
+  values: Readonly<Record<string, string>>
+): Promise<void> {
+  for (const command of commands) {
+    const url = await page.url().catch(() => "");
+    if (!onDeclared(url, origins)) {
+      throw new Error(
+        `The browser is on ${originOf(url)}, which is not one of the origins the product declared. The ${command[0]} command did not run and no secret was typed there.`
+      );
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
+    await runCommand(page, command, secrets, values);
   }
 }
 
@@ -196,7 +224,7 @@ export async function playOwner(options: {
         `The browser is on ${originOf(url)}, which is not one of the origins the product declared. No command ran and no secret was typed there.`
       );
     }
-    const here = script.filter(({ match }) => addressMatches(fill(match, secrets, values), url));
+    const here = script.filter(({ match }) => addressMatches(fill(match, undefined, values), url));
     if (here.length === 0) {
       return stuck(url, `No page of the browser script matches the page the owner is on.${await said(page)}`);
     }
@@ -206,6 +234,11 @@ export async function playOwner(options: {
     if (!task) {
       return stuck(url, "Every task for this page ran and the page did not move on.");
     }
+    // The consent page is captured before the task runs. A task that types into it could change what is approved
+    // after the capture, so only the sign-in task may type; the decision tasks click.
+    if (task.task !== "sign-in" && task.commands.some(([action]) => action === "text")) {
+      return stuck(url, `The "${task.task}" task types into a page. Only the sign-in task may; a page the owner decides on is clicked, never edited.`);
+    }
     ran.set(`${url}\n${task.task}`, 1);
     tasksRun.push({ address: addressOf(url), task: task.task, commands: task.commands });
     // biome-ignore lint/performance/noAwaitInLoops: the owner's steps are sequential by nature.
@@ -214,10 +247,7 @@ export async function playOwner(options: {
       captures.push({ url, task: task.task, phase: "before", html });
     }
     try {
-      for (const command of task.commands) {
-        // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
-        await runCommand(page, command, secrets, values);
-      }
+      await runCommands(page, task.commands, origins, secrets, values);
     } catch (error) {
       return stuck(url, `${error instanceof Error ? error.message : String(error)}${await said(page)}`);
     }
@@ -263,21 +293,27 @@ export async function signInOwner(options: {
   if (!onDeclared(url, origins)) {
     return result(false, `The browser is on ${originOf(url)}, which is not one of the origins the product declared. No command ran and no secret was typed there.`);
   }
-  const task = script.find(({ task: name, match }) => name === "sign-in" && addressMatches(fill(match, secrets, values), url));
+  const task = script.find(({ task: name, match }) => name === "sign-in" && addressMatches(fill(match, undefined, values), url));
   if (!task) {
     return result(false, "No sign-in page task matches the page the owner is on.");
   }
   const before = await page.cookieHeader(url).catch(() => "");
   ran.push({ address: addressOf(url), task: task.task, commands: task.commands });
   try {
-    for (const command of task.commands) {
-      // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
-      await runCommand(page, command, secrets, values);
-    }
+    await runCommands(page, task.commands, origins, secrets, values);
   } catch (error) {
     return result(false, error instanceof Error ? error.message : String(error));
   }
   await page.waitForLoad();
+  // A session cookie is not enough: a tracking cookie and an error page would pass. The owner must also be left on a
+  // page of a declared origin that is not the sign-in page again.
+  const ended = await page.url().catch(() => "");
+  if (!onDeclared(ended, origins)) {
+    return result(false, `The sign-in ended on ${originOf(ended)}, which is not one of the origins the product declared.`);
+  }
+  if (addressMatches(fill(task.match, undefined, values), ended)) {
+    return result(false, "The sign-in ended on the sign-in page again.");
+  }
   const [, by, selector] = task.commands[0] as PageCommand;
   const stillAsking = await page.evaluate<boolean>(`${finder(by, selector)} !== null`).catch(() => false);
   if (stillAsking) {

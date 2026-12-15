@@ -18,7 +18,7 @@ import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
 import { request } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
-import { callRoute, declaredAddress, kitFault } from "../kit/route-template.ts";
+import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -100,8 +100,8 @@ export class AuthorizationJourney {
       }
       // The product's discovery document is the product's own, but the suite sends the owner and the client's code
       // only to origins the kit declared for this product.
-      declaredAddress(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
-      declaredAddress(tokenUrl, origins, "token endpoint named by the product's discovery document");
+      declaredEndpoint(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
+      declaredEndpoint(tokenUrl, origins, "token endpoint named by the product's discovery document");
       const client = clients.find(({ name }) => name === "client");
       let clientId = client?.clientId;
       if (client?.registration === "route") {
@@ -321,13 +321,13 @@ export class AuthorizationJourney {
     if (decided === undefined) {
       return "no capture of the consent page was taken";
     }
-    const page = decided.html.toLowerCase();
-    const missing = selection.map(({ name }) => name).filter((name) => !page.includes(name.toLowerCase()));
+    const page = visibleText(decided.html).toLowerCase();
+    const missing = selection.map(({ name }) => name).filter((name) => !namesWord(page, name));
     const alias = this.run.parameters.sourceAliases?.[sourceId] ?? sourceId;
     if (missing.length > 0) {
       return `the page does not name the stream${missing.length > 1 ? "s" : ""} ${missing.join(", ")}`;
     }
-    return page.includes(sourceId.toLowerCase()) || page.includes(alias.toLowerCase()) ? undefined : `the page names neither the source ${alias} nor its id`;
+    return namesWord(page, sourceId) || namesWord(page, alias) ? undefined : `the page names neither the source ${alias} nor its id`;
   }
 
   /** The OAuth error the product's authorization endpoint is showing in the browser, when it shows one. */
@@ -348,4 +348,38 @@ export class AuthorizationJourney {
     this.listener.closeAllConnections();
     await new Promise<void>((resolve) => this.listener.close(() => resolve()));
   }
+}
+
+/**
+ * What an owner can read on a page: the markup, scripts, styles and comments of a page are not shown to them, so a
+ * name that appears only there does not show the owner what they decide on.
+ */
+export function visibleText(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/gu, " ")
+    .replace(/<(script|style|template|noscript|head)\b[\s\S]*?<\/\1\s*>/giu, " ")
+    .replace(/<[^>]*>/gu, " ")
+    .replace(/&nbsp;/gu, " ")
+    .replace(/&amp;/gu, "&")
+    .replace(/&lt;/gu, "<")
+    .replace(/&gt;/gu, ">")
+    .replace(/&quot;/gu, '"')
+    .replace(/&#39;/gu, "'");
+}
+
+/** True when `name` stands alone in `text`: `notes` is not shown by `notes_archive` or `footnotes`. */
+export function namesWord(text: string, name: string): boolean {
+  const needle = name.toLowerCase();
+  if (needle === "") {
+    return false;
+  }
+  const word = /[a-z0-9_]/u;
+  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
+    const before = text[at - 1];
+    const after = text[at + needle.length];
+    if ((before === undefined || !word.test(before)) && (after === undefined || !word.test(after))) {
+      return true;
+    }
+  }
+  return false;
 }

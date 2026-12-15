@@ -191,7 +191,7 @@ export async function seedResourceCast(options: {
   // accept, or a reply the kit's route cannot be read for, is a fault in what the kit arranged (a stop naming the kit).
   const declared = await callRoute(declare, caseValues, context);
   if (!accepted(declared.reply.status)) {
-    throw routeRefusal("declarationSubmit", "declaration route", declared.reply);
+    throw routeRefusal("declarationSubmit", "declaration route", declared.reply, declare.as !== "none");
   }
   // The suite's blob goes up first, because the product names it: the record that refers to it carries that name.
   const blob = planned.blob;
@@ -207,7 +207,7 @@ export async function seedResourceCast(options: {
     );
     if (!accepted(sent.reply.status)) {
       // A declared upload route that refuses is the product's answer. The suite does not go on without the file.
-      throw routeRefusal("blobUpload", "blob upload route", sent.reply);
+      throw routeRefusal("blobUpload", "blob upload route", sent.reply, upload.as !== "none");
     }
     const answer = object(sent.reply.json);
     if (typeof answer.blob_id !== "string") {
@@ -238,7 +238,7 @@ export async function seedResourceCast(options: {
       // biome-ignore lint/performance/noAwaitInLoops: one instance's records for one stream, then the next.
       const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, instanceId: instance, records: rows }, context);
       if (!accepted(sent.reply.status)) {
-        throw routeRefusal("ingest", `ingest route (stream ${stream.name})`, sent.reply);
+        throw routeRefusal("ingest", `ingest route (stream ${stream.name})`, sent.reply, ingest.as !== "none");
       }
     }
   }
@@ -294,11 +294,13 @@ export async function seedResourceCast(options: {
     const key = itemKey(role, record.stream, record.id);
     const stored = run.multiInstance || record.instance_id === first;
     // A record is matched by its instance, its stream and its id: the same id in the other instance is another record.
-    const got = stored
-      ? (readBack.get(record.stream) ?? []).find((row) => row.id === record.id && roleOfHandle.get(String(row.instance_id)) === role)
-      : undefined;
+    const matches = stored
+      ? (readBack.get(record.stream) ?? []).filter((row) => row.id === record.id && roleOfHandle.get(String(row.instance_id)) === role)
+      : [];
+    const [got] = matches;
+    // Two rows for one record are not one record held as written: the product kept something the suite did not send.
     if (!got) missing.add(key);
-    else if (holds(sentData.get(key) ?? record.data, object(got.data))) present.add(key);
+    else if (matches.length === 1 && holds(sentData.get(key) ?? record.data, object(got.data))) present.add(key);
     else altered.add(key);
   }
 
@@ -308,7 +310,11 @@ export async function seedResourceCast(options: {
   if (storedBlob && blobbed && present.has(itemKey("first", blobbed.stream, blobbed.id))) {
     // The kit's upload route named the blob; the product is asked for the bytes under that name before any case relies on it.
     const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(storedBlob.id)}`, { token: ownerToken, query: scope });
-    const held = fetched.status === 200 && createHash("sha256").update(fetched.body).digest("hex") === storedBlob.reference.sha256;
+    const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+    const held =
+      fetched.status === 200 &&
+      createHash("sha256").update(fetched.body).digest("hex") === storedBlob.reference.sha256 &&
+      mediaType === blob.contentType.toLowerCase();
     if (!held) {
       throw stop.fixture("seed-blob", "The product does not serve the suite's blob under the name its upload route returned, so a case that reads the blob cannot be judged");
     }

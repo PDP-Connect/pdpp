@@ -86,16 +86,20 @@ export function declaredOrigins(run: KitRun): ReadonlySet<string> {
 const DECLARED_START = /^\{(?:as|rs|app)\}/u;
 const PAGE_START = /^\{(?:as|rs|app|request)\}/u;
 
-/** What an authorization request always carries from the suite: the kit may not set or change any of it. */
-export const RESERVED_AUTHORIZATION_PARAMETERS: ReadonlySet<string> = new Set([
-  "authorization_details",
-  "client_id",
-  "code_challenge",
-  "code_challenge_method",
-  "redirect_uri",
-  "response_type",
-  "scope",
-  "state",
+/**
+ * The only parameters a kit may add to an authorization request, beside what the suite always sends. A list of what is
+ * allowed, not of what is refused: a parameter outside it (`request`, `request_uri`, `resource`, `claims`, `audience`,
+ * `scope` and every other one a server may honour in place of the suite's own) can change what the owner is asked to
+ * approve, so a kit may not set it.
+ */
+export const ALLOWED_AUTHORIZATION_ENTRY_PARAMETERS: ReadonlySet<string> = new Set([
+  "acr_values",
+  "display",
+  "login_hint",
+  "max_age",
+  "nonce",
+  "prompt",
+  "ui_locales",
 ]);
 
 /** Query members of a Core read. A kit's owner-read scope may not name one: it is added to the suite's own reads. */
@@ -122,9 +126,20 @@ const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}"])
  */
 export function validateKit(run: KitRun): void {
   const { addresses = {}, authorizationEntry, pages = [], ownerReadScope = {}, routes = {} } = run.parameters;
+  // Adapter contract D4: a `${NAME}` credential reference is allowed only in an identity's credential or secret and a
+  // client's secret. In a route, an address, a page task or an entry parameter it would send a credential somewhere
+  // the suite did not choose (another actor's secret on an owner route, a secret in a URL).
+  for (const [where, part] of [["routes", routes], ["addresses", addresses], ["pages", pages], ["authorizationEntry", authorizationEntry]] as const) {
+    if (JSON.stringify(part ?? null).includes("${")) {
+      throw kitFault("template", `${where} name a \${NAME} credential reference; a credential reference belongs only in an identity or a client secret.`);
+    }
+  }
   for (const name of Object.keys(authorizationEntry?.parameters ?? {})) {
-    if (RESERVED_AUTHORIZATION_PARAMETERS.has(name.toLowerCase())) {
-      throw kitFault("authorizationEntry", `authorization entry sets "${name}", which every authorization request takes from the suite alone.`);
+    if (!ALLOWED_AUTHORIZATION_ENTRY_PARAMETERS.has(name)) {
+      throw kitFault(
+        "authorizationEntry",
+        `authorization entry sets "${name.slice(0, 40)}", which a kit may not add to an authorization request (it may set ${[...ALLOWED_AUTHORIZATION_ENTRY_PARAMETERS].join(", ")}).`
+      );
     }
   }
   for (const [name, address] of Object.entries(addresses)) {
@@ -140,6 +155,10 @@ export function validateKit(run: KitRun): void {
   for (const page of pages) {
     if (!PAGE_START.test(page.match)) {
       throw kitFault("origin", `page task "${page.task}" does not match from {as}, {rs}, {app} or {request}.`);
+    }
+    // An address pattern is compared with the page's address; a secret in it would be filled, then compared and shown.
+    if (page.match.includes("${")) {
+      throw kitFault("origin", `page task "${page.task}" names a secret in its address pattern.`);
     }
   }
   for (const [name, value] of Object.entries(ownerReadScope)) {

@@ -36,8 +36,9 @@ export function holds(sent: unknown, got: unknown): boolean {
  * credential it sent, is a fault in the kit's identities and session: the suite did not get to ask the product the
  * question. Any other refusal of a well-formed request is the product's answer, kept with its exchange.
  */
-export function routeRefusal(member: string, what: string, reply: PdppResponse): CaseStop | ProductAnswer {
-  if (reply.status === 401 || reply.status === 403) {
+export function routeRefusal(member: string, what: string, reply: PdppResponse, credentialSent = true): CaseStop | ProductAnswer {
+  // A route that sends no credential cannot have had one refused: its 401 or 403 is the product's answer.
+  if (credentialSent && (reply.status === 401 || reply.status === 403)) {
     return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${reply.status}), so the product was not asked the question.`);
   }
   return new ProductAnswer(member, { status: reply.status, exchange: reply.evidence });
@@ -81,6 +82,10 @@ export function kitResourceControls(options: {
   const scope = ownerReadScopeOf(run, DEFAULT_SOURCE, values.sourceAlias);
   // A product that keeps one instance of the source is read without naming it; one that keeps two is read by handle.
   const instanceQuery = (instanceId: string) => ({ ...scope, ...(run.multiInstance && { instance_id: instanceId }) });
+  // A reply is for the record asked about only when it names that record, and, where the product keeps two instances,
+  // that instance. A product that ignores the instance in the query would otherwise show another instance's copy.
+  const isRecord = (row: Record<string, unknown>, id: string, instanceId: string) =>
+    row.id === id && (!run.multiInstance || row.instance_id === instanceId);
   const readDetail = (stream: string, id: string, instanceId: string) =>
     request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
       token: ownerToken,
@@ -101,7 +106,7 @@ export function kitResourceControls(options: {
       if (reply.status !== 200 || !Array.isArray(body.data)) {
         throw routeRefusal("ownerRead", `owner read of stream ${stream}`, reply);
       }
-      const row = body.data.map(object).find((candidate) => candidate.id === id);
+      const row = body.data.map(object).find((candidate) => isRecord(candidate, id, instanceId));
       if (row) return { ...reply, json: row };
       cursor = typeof body.next_cursor === "string" && body.has_more !== false ? body.next_cursor : undefined;
       if (!cursor) return { ...reply, status: 404, json: undefined };
@@ -111,7 +116,7 @@ export function kitResourceControls(options: {
   const ownerRead = async (stream: string, id: string, instanceId: string): Promise<PdppResponse> => {
     const detail = await readDetail(stream, id, instanceId);
     // A detail read that answers with a different record than the one asked for has not shown this record either.
-    const answeredOther = detail.status === 200 && object(detail.json).id !== id;
+    const answeredOther = detail.status === 200 && !isRecord(object(detail.json), id, instanceId);
     if (detail.status < 500 && !answeredOther) return detail;
     return listed(stream, id, instanceId);
   };
@@ -134,7 +139,7 @@ export function kitResourceControls(options: {
       }
       const sent = await callRoute(recordRemove, caseValues, context);
       if (!accepted(sent.reply.status)) {
-        throw routeRefusal("recordRemove", "record removal route", sent.reply);
+        throw routeRefusal("recordRemove", "record removal route", sent.reply, recordRemove.as !== "none");
       }
       const after = check(await ownerRead(change.stream, change.id, change.instanceId));
       if (after.status !== 404) {
@@ -156,7 +161,7 @@ export function kitResourceControls(options: {
       context
     );
     if (!accepted(sent.reply.status)) {
-      throw routeRefusal("ingest", "ingest route", sent.reply);
+      throw routeRefusal("ingest", "ingest route", sent.reply, ingest.as !== "none");
     }
     const stored = check(await ownerRead(change.stream, change.id, change.instanceId));
     if (stored.status !== 200 || !holds(data, object(object(stored.json).data))) {

@@ -207,18 +207,37 @@ export interface RouteReply {
   readonly returned: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * An endpoint the product's discovery document names: on a declared origin, and bare. A query would duplicate the
+ * parameters the suite sets; a fragment would take them out of the request.
+ */
+export function declaredEndpoint(url: string, origins: ReadonlySet<string>, what: string): string {
+  declaredAddress(url, origins, what);
+  const { hash, search } = new URL(url);
+  if (search !== "" || hash !== "") {
+    throw kitFault("origin", `${what} carries a query or a fragment, which the suite does not send a request through.`);
+  }
+  return url;
+}
+
 /** The address, once filled, is on an origin the product declared. Otherwise nothing is sent and the kit is named. */
 export function declaredAddress(url: string, origins: ReadonlySet<string>, what: string): string {
   let origin: string;
+  let parsed: URL;
   try {
-    origin = new URL(url).origin;
+    parsed = new URL(url);
+    origin = parsed.origin;
   } catch (cause) {
-    throw Object.assign(kitFault("origin", `${what} is not an address (${url.slice(0, 80)}).`), { cause });
+    // The address is not quoted: a kit may have written a credential into it.
+    throw Object.assign(kitFault("origin", `${what} is not an address.`), { cause });
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw kitFault("origin", `${what} carries a user name or password in its address.`);
   }
   if (!origins.has(origin)) {
     throw kitFault(
       "origin",
-      `${what} is at ${origin}, which is not one of the origins the product declared (${[...origins].join(", ")}). The suite sent nothing there.`
+      `${what} is not at one of the origins the product declared (${[...origins].join(", ")}). The suite sent nothing there.`
     );
   }
   return url;

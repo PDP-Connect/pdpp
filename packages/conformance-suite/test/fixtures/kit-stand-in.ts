@@ -38,19 +38,35 @@ export interface StandIn {
     detailStatus?: number;
     /** The detail read answers with another record's data (a key decoded twice). */
     detailAnswersOther?: boolean;
+    /** The detail read answers with the first copy of a record in any instance, whichever the query names. */
+    detailIgnoresInstance?: boolean;
+    /** The media type the product serves the blob under (the one it was sent under by default). */
+    blobType?: string;
     /** What the product serves for the blob it was sent. */
     blobServed?: string;
     /** The discovery document names an authorization endpoint on another origin. */
     authorizeOn?: string;
+    /** Text the discovery document appends to the authorization endpoint (a query or a fragment). */
+    authorizeSuffix?: string;
+    /** Text the discovery document appends to the token endpoint. */
+    tokenSuffix?: string;
     /** The consent page is shown on another origin. */
     consentOn?: string;
     /** The consent page names nothing the owner is being asked about. */
     consentOmits?: boolean;
+    /** The consent page names the stream and source only in a script, a comment and an attribute, never in text. */
+    consentHidesNames?: boolean;
+    /** The sign-in page carries a link to this address (another origin). */
+    signInLinksTo?: string;
+    /** A successful sign-in sends the owner to this address instead of back. */
+    loginRedirectsTo?: string;
     /** The sign-in answers with an error page and sets no session. */
     loginBroken?: boolean;
     /** The consent page redirects the owner back with an OAuth error. */
     decideError?: boolean;
   };
+  /** The body of each sign-in the product received. */
+  readonly logins: string[];
   /** The query of each owner read of a list, as the product received it. */
   readonly listQueries: URLSearchParams[];
   readonly origin: string;
@@ -107,6 +123,7 @@ export async function standIn(): Promise<StandIn> {
     blobs: new Map<string, { bytes: string; type: string; path: string }>(),
     flags: { multi: false } as StandIn["flags"],
     listQueries: [] as URLSearchParams[],
+    logins: [] as string[],
     redirects: [] as string[],
   };
   const handleFor = (instance: string | null) => (state.flags.multi ? (handles[instance ?? ""] ?? "cin_a") : "cin_1");
@@ -122,8 +139,8 @@ export async function standIn(): Promise<StandIn> {
       const origin = `http://${request.headers.host}`;
       if (path === "/.well-known/oauth-authorization-server") {
         return json(response, 200, {
-          authorization_endpoint: `${state.flags.authorizeOn ?? origin}/authorize`,
-          token_endpoint: `${origin}/token`,
+          authorization_endpoint: `${state.flags.authorizeOn ?? origin}/authorize${state.flags.authorizeSuffix ?? ""}`,
+          token_endpoint: `${origin}/token${state.flags.tokenSuffix ?? ""}`,
         });
       }
       if (path === "/register") return json(response, 201, { client_id: "client-1" });
@@ -166,7 +183,7 @@ export async function standIn(): Promise<StandIn> {
       if (blobRead) {
         const sent = state.blobs.get(decodeURIComponent(blobRead[1] ?? ""));
         return sent
-          ? response.writeHead(200, { "content-type": sent.type }).end(state.flags.blobServed ?? sent.bytes)
+          ? response.writeHead(200, { "content-type": state.flags.blobType ?? sent.type }).end(state.flags.blobServed ?? sent.bytes)
           : json(response, 404, {});
       }
       const single = /^\/v1\/streams\/([^/]+)\/records\/([^/]+)$/u.exec(path);
@@ -186,9 +203,9 @@ export async function standIn(): Promise<StandIn> {
         }
         if (state.flags.detailAnswersOther) return json(response, 200, { id: "someone-else", data: { id: "someone-else", title: "other" }, object: "record" });
         if (state.flags.detailStatus) return json(response, state.flags.detailStatus, { error: "broken" });
-        const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && (!state.flags.multi || candidate.handle === handle));
+        const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && (!state.flags.multi || state.flags.detailIgnoresInstance || candidate.handle === handle));
         return row
-          ? json(response, 200, { id, data: row.data, object: "record", instance_id: "inst_v1_x" })
+          ? json(response, 200, { id, data: row.data, object: "record", instance_id: row.handle })
           : json(response, 404, {});
       }
       if (path.startsWith("/v1/streams/") && path.endsWith("/records")) {
@@ -201,11 +218,13 @@ export async function standIn(): Promise<StandIn> {
       }
       if (path === "/signin") {
         const back = encodeURIComponent(url.searchParams.get("return_to") ?? "/");
-        return html(response, 200, `<form method="post" action="/login?return_to=${back}"><input id="pw" name="password"><button id="go" type="submit">Sign in</button></form>`);
+        const away = state.flags.signInLinksTo ? `<a id="away" href="${state.flags.signInLinksTo}/help">Help</a>` : "";
+        return html(response, 200, `${away}<form method="post" action="/login?return_to=${back}"><input id="pw" name="password"><button id="go" type="submit">Sign in</button></form>`);
       }
       if (path === "/login" && request.method === "POST") {
+        state.logins.push(body);
         if (state.flags.loginBroken) return html(response, 200, "<p>Something went wrong.</p>");
-        return response.writeHead(302, { location: url.searchParams.get("return_to") ?? "/", "set-cookie": "session=ok; Path=/" }).end();
+        return response.writeHead(302, { location: state.flags.loginRedirectsTo ?? url.searchParams.get("return_to") ?? "/", "set-cookie": "session=ok; Path=/" }).end();
       }
       if (path === "/authorize") {
         if (!signedIn) {
@@ -218,10 +237,13 @@ export async function standIn(): Promise<StandIn> {
         const target = `${url.searchParams.get("redirect_uri")}?code=code-1&state=${url.searchParams.get("state")}`;
         const denied = `${url.searchParams.get("redirect_uri")}?error=access_denied&state=${url.searchParams.get("state")}`;
         const asked = state.flags.consentOmits ? "something" : "notes from fixture-source";
+        const hidden = state.flags.consentHidesNames
+          ? `<!-- notes from fixture-source --><script>var shown = "notes fixture-source";</script><span title="notes fixture-source"></span>`
+          : "";
         return html(
           response,
           200,
-          `<p>Share ${asked}?</p><form method="post" action="/decide?to=${encodeURIComponent(state.flags.decideError ? denied : target)}"><input type="checkbox" id="confirm"><button id="approve" type="submit">Approve</button><button id="deny" type="submit" formaction="/decide?to=${encodeURIComponent(denied)}">Deny</button></form>`
+          `${hidden}<p>Share ${state.flags.consentHidesNames ? "something" : asked}?</p><form method="post" action="/decide?to=${encodeURIComponent(state.flags.decideError ? denied : target)}"><input type="checkbox" id="confirm"><button id="approve" type="submit">Approve</button><button id="deny" type="submit" formaction="/decide?to=${encodeURIComponent(denied)}">Deny</button></form>`
         );
       }
       if (path === "/decide") {
