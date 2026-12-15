@@ -173,6 +173,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }),
     request,
     review,
+    // The representative sessions are kit actors the suite may send the decision as: the grantor has authority over the
+    // owner's request, the second owner has none. Both need an identity in the kit.
+    ...(reviewsByRoutes(parts.run) &&
+      parts.run.parameters.identities?.grantor &&
+      parts.run.parameters.identities.secondOwner && {
+        representativeSessions: { authorized: ["grantor"], unauthorized: "secondOwner" },
+      }),
     ...(reviewsByRoutes(parts.run) && {
       playedEntry: {
         exchangeOf: (response: Response) => played.get(response)?.played,
