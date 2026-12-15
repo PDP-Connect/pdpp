@@ -29,6 +29,7 @@ export function resourceReadEndpoints({ resource, queryBase, protectedUrl }: Res
 
 /** What the suite built for itself from the product's kit: the seeded cast and its way to an owner's approval. */
 export interface ResourceKitParts {
+  readonly controls?: ResourcesFamily["controls"];
   readonly fixture: () => ResourcesFamily["fixture"];
   readonly grant: ResourcesFamily["grant"];
 }
@@ -43,6 +44,7 @@ export function resourceFamilyFromReads(
     ...resourceReadEndpoints(routes),
     kind: "resources",
     limits: [],
+    ...(kit?.controls && { controls: kit.controls }),
     ...(ownerCredential && { ownerToken: ownerCredential }),
     get fixture(): ResourcesFamily["fixture"] {
       if (kit) {

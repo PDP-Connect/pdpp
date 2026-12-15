@@ -47,6 +47,7 @@ import { AuthorizationJourney } from "../harness/journey/authorization-journey.t
 import type { KitRun } from "../harness/kit/kit-config.ts";
 import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
+import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Role } from "../requirements/catalog.ts";
 
 /** A grant the operator minted out of band, described so cases can match it. */
@@ -252,6 +253,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           this.config.ownerToken,
           kit &&
             seeded && {
+              ...(seeded.controls && { controls: seeded.controls }),
               fixture: () => {
                 if (seeded.error) {
                   throw seeded.error;
@@ -277,9 +279,11 @@ export class HttpTargetAdapter implements TargetAdapter {
     try {
       this.journey ??= AuthorizationJourney.open(kit);
       const session = await (await this.journey).ownerSession();
-      return { ...(await seedResourceCast({ queryBase, run: kit, session })), error: undefined };
+      const cast = await seedResourceCast({ queryBase, run: kit, session });
+      return { ...cast, controls: kitResourceControls({ queryBase, run: kit, session }), error: undefined };
     } catch (error) {
       return {
+        controls: undefined,
         fixture: undefined,
         error: error instanceof CaseStop ? error : stop.fixture("seed", error instanceof Error ? error.message : String(error)),
       };

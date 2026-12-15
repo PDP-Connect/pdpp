@@ -20,6 +20,7 @@ const SECRETS = { OWNER_TOKEN: "owner-secret", OPERATOR_TOKEN: "operator-secret"
 describe("route template filling", () => {
   it("keeps the type of a whole-value placeholder and fills secrets inside strings", () => {
     const filled = expandTemplate(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
       { list: "{streams}", header: "Bearer ${OWNER_TOKEN}", text: "a {client.name} b" },
       { streams: [{ name: "n" }], client: { name: "app" } },
       SECRETS
@@ -34,6 +35,7 @@ describe("route template filling", () => {
 
   it("fails on a value the suite does not supply and on a credential the run does not hold", () => {
     assert.throws(() => expandTemplate("{missing}", {}, {}), /does not supply/u);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     assert.throws(() => expandTemplate("${NOPE}", {}, {}), /does not supply/u);
   });
 

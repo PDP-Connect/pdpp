@@ -17,6 +17,7 @@ import { CaseStop } from "../src/harness/case-stop.ts";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitParameters, KitRun } from "../src/harness/kit/kit-config.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
+import { kitResourceControls } from "../src/harness/seed/record-writes.ts";
 
 const OWNER_TOKEN = "owner-token";
 const SOURCE = "https://fixture.invalid/source";
@@ -26,6 +27,10 @@ interface StandIn {
   dropped: Set<string>;
   /** Record ids whose stored title the product changes. */
   changed: Set<string>;
+  /** Record ids the product keeps although it was asked to remove them. */
+  keeps: Set<string>;
+  /** What the product was sent as a blob, by the record key it was bound to. */
+  readonly blobs: Map<string, { readonly bytes: string; readonly type: string; readonly path: string }>;
   readonly origin: string;
   readonly redirects: string[];
   close(): Promise<void>;
@@ -39,7 +44,13 @@ const json = (response: ServerResponse, status: number, body: unknown) =>
 
 async function standIn(): Promise<StandIn> {
   const stored = new Map<string, { id: string; data: Record<string, unknown> }[]>();
-  const state = { dropped: new Set<string>(), changed: new Set<string>(), redirects: [] as string[] };
+  const state = {
+    dropped: new Set<string>(),
+    changed: new Set<string>(),
+    keeps: new Set<string>(),
+    blobs: new Map<string, { bytes: string; type: string; path: string }>(),
+    redirects: [] as string[],
+  };
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -65,8 +76,30 @@ async function standIn(): Promise<StandIn> {
             id: row.key,
             data: state.changed.has(row.key) ? { ...row.data, title: "changed by the product" } : row.data,
           }));
-        stored.set(stream, rows);
+        const kept = (stored.get(stream) ?? []).filter((old) => !rows.some((row) => row.id === old.id));
+        stored.set(stream, [...kept, ...rows]);
         return json(response, 200, {});
+      }
+      if (path === "/blobs" && request.method === "POST") {
+        const key = url.searchParams.get("record_key") ?? "";
+        state.blobs.set(key, {
+          bytes: body,
+          type: String(request.headers["content-type"]),
+          path: url.searchParams.get("json_path") ?? "",
+        });
+        return json(response, 200, { object: "blob", blob_id: `blob-for-${key}` });
+      }
+      const single = /^\/v1\/streams\/([^/]+)\/records\/([^/]+)$/u.exec(path);
+      if (single) {
+        const [, rawStream, rawId] = single;
+        const stream = decodeURIComponent(rawStream ?? "");
+        const id = decodeURIComponent(rawId ?? "");
+        if (request.method === "DELETE") {
+          if (!state.keeps.has(id)) stored.set(stream, (stored.get(stream) ?? []).filter((row) => row.id !== id));
+          return response.writeHead(204).end();
+        }
+        const row = (stored.get(stream) ?? []).find((candidate) => candidate.id === id);
+        return row ? json(response, 200, { ...row, object: "record", instance_id: "inst_v1_x" }) : json(response, 404, {});
       }
       if (path.startsWith("/v1/streams/") && path.endsWith("/records")) {
         if (request.headers.authorization !== `Bearer ${OWNER_TOKEN}`) return json(response, 401, {});
@@ -114,6 +147,7 @@ function parametersFor(): KitParameters {
     addresses: { ownerSignIn: "{as}/authorize?client_id=x" },
     authorizationEntry: { flow: "authorization-code", pkce: true },
     clients: [{ name: "client", registration: "route" }],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     identities: { owner: { credential: "${OWNER_TOKEN}", login: "owner", secret: "${OWNER_PASSWORD}", signIn: "page" } },
     ownerReadScope: { connector_id: "{sourceAlias}" },
     sourceAliases: { [SOURCE]: "fixture-source" },
@@ -126,6 +160,18 @@ function parametersFor(): KitParameters {
         returns: { clientId: "$.client_id" },
       },
       declarationSubmit: { method: "POST", url: "{as}/connectors", as: "owner", body: "{declaration}" },
+      blobUpload: {
+        method: "POST",
+        url: "{rs}/blobs?connector_id={sourceAlias}&stream={stream}&record_key={id}&json_path={blob.path}",
+        as: "owner",
+        headers: { "content-type": "{blob.contentType}" },
+        body: "{blob.text}",
+      },
+      recordRemove: {
+        method: "DELETE",
+        url: "{rs}/v1/streams/{stream}/records/{id}?connector_id={sourceAlias}",
+        as: "owner",
+      },
       ingest: {
         method: "POST",
         url: "{rs}/ingest/{stream}?connector_id={sourceAlias}",
@@ -193,6 +239,73 @@ describe("seeding the suite's cast into a product", () => {
       await assert.rejects(
         seedResourceCast({ queryBase: `${product.origin}/v1`, run: runFor(product.origin) }),
         (error: unknown) => error instanceof CaseStop && /refused the suite's source declaration/u.test(error.message)
+      );
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("uploads the suite's blob first and names it in the record that refers to it", async () => {
+    const product = await standIn();
+    const journey = await AuthorizationJourney.open(runFor(product.origin));
+    try {
+      const session = await journey.ownerSession();
+      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session });
+      const sent = product.blobs.get("n2");
+      assert.equal(sent?.bytes, "PDPP resource blob\n");
+      assert.equal(sent?.path, "/blob_ref");
+      assert.deepEqual(
+        seeded.fixture.blobs.map(({ id, recordId, instanceId }) => ({ id, recordId, instanceId })),
+        [{ id: "blob-for-n2", recordId: "n2", instanceId: "cin_1" }]
+      );
+      assert.ok(seeded.readback.present.has("first/notes/n2"), "the record holds the product's own blob name");
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+});
+
+describe("changing the suite's records through the store control", () => {
+  async function controlsOf(product: StandIn) {
+    const journey = await AuthorizationJourney.open(runFor(product.origin));
+    try {
+      const session = await journey.ownerSession();
+      return kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session });
+    } finally {
+      await journey.close();
+    }
+  }
+  const target = { stream: "notes", instanceId: "cin_1" };
+
+  it("writes, patches and removes a record and reads each change back", async () => {
+    const product = await standIn();
+    try {
+      const write = (await controlsOf(product))?.write;
+      assert.ok(write);
+      await write({ kind: "upsert", ...target, id: "w1", data: { id: "w1", title: "first" } });
+      await write({ kind: "patch", ...target, id: "w1", data: { title: "second" } });
+      await write({ kind: "remove", ...target, id: "w1" });
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("stops as 'not applied' when the product keeps a record it was asked to remove or drops one it was asked to write", async () => {
+    const product = await standIn();
+    try {
+      const write = (await controlsOf(product))?.write;
+      assert.ok(write);
+      await write({ kind: "upsert", ...target, id: "w2", data: { id: "w2", title: "kept" } });
+      product.keeps.add("w2");
+      await assert.rejects(
+        write({ kind: "remove", ...target, id: "w2" }),
+        (error: unknown) => error instanceof CaseStop && /still holds/u.test(error.message)
+      );
+      product.dropped.add("w3");
+      await assert.rejects(
+        write({ kind: "upsert", ...target, id: "w3", data: { id: "w3", title: "lost" } }),
+        (error: unknown) => error instanceof CaseStop && /does not hold the test record/u.test(error.message)
       );
     } finally {
       await product.close();

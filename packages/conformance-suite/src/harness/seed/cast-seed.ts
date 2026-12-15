@@ -7,6 +7,7 @@
 // the product dropped or changed is not present, and a case that needs it stops as "fixture not present". It never
 // passes or fails on records that are not there.
 
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { stop } from "../case-stop.ts";
 import type { ClientFixtureRecord } from "../client-resources.ts";
@@ -128,8 +129,15 @@ async function listStream(
   return rows;
 }
 
-const sameValues = (sent: Record<string, unknown>, got: Record<string, unknown>) =>
-  Object.entries(sent).every(([field, value]) => isDeepStrictEqual(got[field], value));
+/** Every member the suite sent is held as sent. A product may add members of its own (a blob reference's `fetch_url`). */
+function holds(sent: unknown, got: unknown): boolean {
+  if (typeof sent === "object" && sent !== null && !Array.isArray(sent)) {
+    const held = object(got);
+    return Object.entries(sent).every(([field, value]) => holds(value, held[field]));
+  }
+  return isDeepStrictEqual(sent, got);
+}
+const sameValues = (sent: Record<string, unknown>, got: Record<string, unknown>) => holds(sent, got);
 
 const accepted = (status: number) => status >= 200 && status < 300;
 
@@ -175,8 +183,37 @@ export async function seedResourceCast(options: {
   if (!accepted(declared.reply.status)) {
     throw stop.fixture("seed-declaration", `The product refused the suite's source declaration with HTTP ${declared.reply.status}`);
   }
+  // The suite's blob goes up first, because the product names it: the record that refers to it carries that name.
+  const blob = planned.blob;
+  const upload = routes.blobUpload;
+  let storedBlob: { readonly id: string; readonly reference: Record<string, unknown> } | undefined;
+  const blobbed = records.find((record) => record.id === DEFAULT_NAMES.records.blobbed && "blob_ref" in record.data);
+  if (upload && blobbed) {
+    const text = Buffer.from(blob.bytes).toString("utf8");
+    const sent = await callRoute(
+      upload,
+      { ...caseValues, stream: blobbed.stream, id: blobbed.id, blob: { text, contentType: blob.contentType, path: "/blob_ref" } },
+      context
+    );
+    const answer = object(sent.reply.json);
+    if (accepted(sent.reply.status) && typeof answer.blob_id === "string") {
+      storedBlob = {
+        id: answer.blob_id,
+        reference: {
+          blob_id: answer.blob_id,
+          mime_type: blob.contentType,
+          size_bytes: blob.bytes.length,
+          sha256: createHash("sha256").update(blob.bytes).digest("hex"),
+        },
+      };
+    }
+  }
+  const sendable = records.map((record) =>
+    storedBlob && record === blobbed ? { ...record, data: { ...record.data, blob_ref: storedBlob.reference } } : record
+  );
+  const sentData = new Map(sendable.map((record) => [itemKey(roleOf(record.instance_id), record.stream, record.id), record.data]));
   for (const stream of streams) {
-    const rows = records.filter((record) => record.stream === stream.name).map(({ id, data }) => ({ id, data }));
+    const rows = sendable.filter((record) => record.stream === stream.name).map(({ id, data }) => ({ id, data }));
     // biome-ignore lint/performance/noAwaitInLoops: one stream's records, then the next.
     const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, records: rows }, context);
     if (!accepted(sent.reply.status)) {
@@ -213,7 +250,7 @@ export async function seedResourceCast(options: {
     const stored = run.multiInstance || record.instance_id === first;
     const got = stored ? (readBack.get(record.stream) ?? []).find((row) => row.id === record.id) : undefined;
     if (!got) missing.add(key);
-    else if (sameValues(record.data, object(got.data))) present.add(key);
+    else if (sameValues(sentData.get(key) ?? record.data, object(got.data))) present.add(key);
     else altered.add(key);
   }
 
@@ -221,7 +258,17 @@ export async function seedResourceCast(options: {
   const seeded = resourceData(names, sourceId);
   const readback = { present, missing, altered };
   const fixture: Fixture = {
-    blobs: [],
+    blobs: storedBlob
+      ? [
+          {
+            bytes: blob.bytes,
+            contentType: blob.contentType,
+            id: storedBlob.id,
+            instanceId: handle,
+            recordId: DEFAULT_NAMES.records.blobbed,
+          },
+        ]
+      : [],
     cast: guardCast(seeded.cast, names.instances, readback, run.multiInstance),
     sourceId,
     streams: seeded.streamFixtures,

@@ -51,6 +51,7 @@ export class BrowserPage {
   private readonly pending = new Map<number, Pending>();
   private readonly waiters = new Set<(method: string, params: Record<string, unknown>) => void>();
   private nextId = 1;
+  // biome-ignore lint/style/useReadonlyClassProperties: the factory sets it once the page target is attached.
   private session = "";
 
   private constructor(connection: WebSocket) {

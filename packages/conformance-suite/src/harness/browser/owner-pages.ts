@@ -108,6 +108,13 @@ async function runCommand(
   }
 }
 
+/** The first words the page shows, so a stop can say what the product put in front of the owner. */
+async function said(page: BrowserPage): Promise<string> {
+  const text = await page.evaluate<string>("document.body ? document.body.innerText : ''").catch(() => "");
+  const words = text.replace(/\s+/gu, " ").trim().slice(0, 200);
+  return words ? ` The page said: "${words}"` : "";
+}
+
 /**
  * Take the owner through the product's pages, starting at `startUrl`, until the product sends the owner to the
  * client's address (`returned()` becomes true) or the pages stop making progress.
@@ -133,7 +140,12 @@ export async function playOwner(options: {
     const url = await page.url();
     const here = script.filter(({ match }) => addressMatches(fill(match, secrets, values), url));
     if (here.length === 0) {
-      return { kind: "stuck", captures, url, reason: "No page of the browser script matches the page the owner is on." };
+      return {
+        kind: "stuck",
+        captures,
+        url,
+        reason: `No page of the browser script matches the page the owner is on.${await said(page)}`,
+      };
     }
     const task = ["sign-in", "show", decision]
       .map((name) => here.find((candidate) => candidate.task === name))
@@ -153,7 +165,12 @@ export async function playOwner(options: {
         await runCommand(page, command, secrets, values);
       }
     } catch (error) {
-      return { kind: "stuck", captures, url, reason: error instanceof Error ? error.message : String(error) };
+      return {
+        kind: "stuck",
+        captures,
+        url,
+        reason: `${error instanceof Error ? error.message : String(error)}${await said(page)}`,
+      };
     }
     await page.waitForLoad();
     const deadline = Date.now() + 2000;

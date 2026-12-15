@@ -243,7 +243,11 @@ export class AuthorizationJourney {
     if (issued.status !== 200 || !(token && grantId)) {
       throw new ProductAnswer("issueGrant", { status: issued.status, body: issued.json });
     }
-    return { grantId, token, issuanceCapture: issued };
+    // Core returns the complete grant as the `grant` member of an authorization detail. A product that returns
+    // something else leaves no issued grant, and the cases that read it say so.
+    const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
+    const issuedGrant = issuedDetails.map((detail) => object(detail).grant).find((grant) => Object.keys(object(grant)).length > 0);
+    return { grantId, token, issuanceCapture: issued, ...(issuedGrant !== undefined && { issuedGrant }) };
   }
 
   async close(): Promise<void> {
