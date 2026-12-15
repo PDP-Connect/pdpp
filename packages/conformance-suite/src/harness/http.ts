@@ -327,7 +327,7 @@ export interface RequestOptions {
   /** Request body, for the provisioning calls an adapter makes. Not captured as
    * evidence: it may carry adapter credentials, and no conformance case asserts
    * on it. */
-  readonly body?: string;
+  readonly body?: string | Uint8Array;
   /** Adapter-provided transport, when its setup and observations share a transport. */
   readonly fetch?: typeof fetch;
   readonly headers?: Record<string, string>;
@@ -489,7 +489,7 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   });
   observedRequestUrls.set(result.evidence, url.href);
   observedRequestHeaders.set(result.evidence, new Headers(headers));
-  if (options.body !== undefined) {
+  if (typeof options.body === "string") {
     observedRequestBodies.set(result.evidence, options.body);
   }
   return result;

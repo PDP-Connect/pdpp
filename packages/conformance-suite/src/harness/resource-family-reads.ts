@@ -39,6 +39,8 @@ export interface ResourceKitParts {
   readonly grant: ResourcesFamily["grant"];
   /** What the suite observed itself, built once after the seed (see `harness/observers`). */
   readonly reviewReceipts?: NonNullable<ResourcesFamily["reviewReceipts"]>;
+  /** flip:res. The owner ending one of their connections through the product's own route (families/flip-res-owner-instance.ts). */
+  readonly disconnectOwnerInstance?: ResourcesFamily["disconnectOwnerInstance"];
 }
 
 /** Build the context for Core reads on a target configured over HTTP. */
@@ -66,6 +68,7 @@ export function resourceFamilyFromReads(
     }),
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
+    ...(kit?.disconnectOwnerInstance && { disconnectOwnerInstance: kit.disconnectOwnerInstance }),
     ...(ownerCredential && { ownerToken: ownerCredential }),
     get fixture(): ResourcesFamily["fixture"] {
       if (kit) {

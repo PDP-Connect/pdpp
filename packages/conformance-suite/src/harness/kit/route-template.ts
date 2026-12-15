@@ -25,6 +25,8 @@ export type Actor = "none" | "owner" | "secondOwner" | "grantor" | "appUser" | "
 export interface RouteTemplate {
   readonly as: Actor;
   readonly body?: unknown;
+  /** flip:res. `blobUpload` only: the body is the blob's own octets (`values.blob.bytes`), sent as they are. */
+  readonly bodyBytes?: true;
   readonly headers?: Readonly<Record<string, string>>;
   readonly method: string;
   /** JSON paths into the reply the suite extracts: `{ "clientId": "$.client_id" }`. These arrange a case; they never decide a result. */
@@ -275,12 +277,41 @@ function checkedHeaders(headers: Readonly<Record<string, string>>, values: Templ
   return out;
 }
 
+/**
+ * flip:res. The blob the suite uploads, as octets, for a route that sets `bodyBytes`. The route holds no `body` (two
+ * bodies would leave it open which one the product gets), and the suite must hold a blob to send.
+ */
+function blobOctets(route: RouteTemplate, values: TemplateValues): { readonly bytes: Uint8Array; readonly contentType: string } {
+  if (route.body !== undefined) {
+    throw kitFault("template", "route sets both `body` and `bodyBytes`; a blob upload sends one of them.");
+  }
+  const blob = values.blob;
+  const bytes = typeof blob === "object" && blob !== null ? (blob as Record<string, unknown>).bytes : undefined;
+  const contentType = typeof blob === "object" && blob !== null ? (blob as Record<string, unknown>).contentType : undefined;
+  if (!(bytes instanceof Uint8Array && typeof contentType === "string")) {
+    throw kitFault("template", "route sets `bodyBytes`, and the suite holds no blob to send here.");
+  }
+  return { bytes, contentType };
+}
+
+/**
+ * flip:res. `{sourceMethod}`: the last path segment of the product's name for the source (`sourceAlias`), which is the
+ * name a product that keeps each source behind a configured method calls it by, as against its source address.
+ */
+function withSourceMethod(values: TemplateValues): TemplateValues {
+  const alias = values.sourceAlias;
+  if (typeof alias !== "string" || Object.hasOwn(values, "sourceMethod")) return values;
+  const method = alias.split("/").filter(Boolean).pop();
+  return method === undefined ? values : { ...values, sourceMethod: method };
+}
+
 /** Send one templated route and read the values it names from the reply. */
 export async function callRoute(
   route: RouteTemplate,
-  values: TemplateValues,
+  suppliedValues: TemplateValues,
   context: RouteContext
 ): Promise<RouteReply> {
+  const values = withSourceMethod(suppliedValues);
   const url = declaredAddress(expandAddress(route.url, values, context.secrets), context.origins, `route ${route.method} ${route.url.slice(0, 60)}`);
   const renew = route.as === "none" ? undefined : context.renew;
   if (route.as !== "none" && context.credentials[route.as] === undefined && renew) {
@@ -290,13 +321,19 @@ export async function callRoute(
     throw stop.control(`identities.${route.as}`, `A credential for the ${route.as}, to send the product's own route`);
   }
   const dropped: string[] = [];
+  const octets = route.bodyBytes ? blobOctets(route, values) : undefined;
   const body = route.body === undefined ? undefined : expandTemplate(route.body, values, context.secrets, dropped);
   const headers = checkedHeaders(route.headers ?? {}, values, context.secrets, dropped);
   const text = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
   if (route.as === "owner" && context.session && new URL(url).origin === context.session.origin) {
     headers.cookie = context.session.cookie;
   }
-  if (text !== undefined && !Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
+  if (octets !== undefined) {
+    // flip:res. The blob's own media type, unless the route names a Content-Type header itself.
+    if (!Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
+      headers["content-type"] = octets.contentType;
+    }
+  } else if (text !== undefined && !Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
     headers["content-type"] = "application/json";
   }
   const send = () => {
@@ -305,7 +342,7 @@ export async function callRoute(
       method: route.method,
       headers,
       ...(token !== undefined && { token }),
-      ...(text !== undefined && { body: text }),
+      ...(octets !== undefined ? { body: octets.bytes } : text !== undefined && { body: text }),
     });
   };
   let reply = await send();
