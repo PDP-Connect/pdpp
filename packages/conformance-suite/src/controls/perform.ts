@@ -17,7 +17,7 @@ import { missingInputsV1, missingLineV1 } from "./v1.ts";
  * What a case learns from performing one operation. Every variant is a report of what happened. None is a verdict:
  * the case judges the observation, and a missing control reads as Not run, never as Fail or Error.
  *
- * An observation is whatever the kit's code returned, so it is always `kit-supplied` (ADAPTER-CONTRACT.md, section 5).
+ * An observation is whatever the kit's code returned, so it is always `kit-supplied` (docs/adapter-contract.md, "Provenance").
  * A case may use it as a go signal (the deployment is back, the declaration was staged); a value that decides a pass
  * comes from an exchange the suite captured from the product, and an evidence row built from this observation must
  * carry `origin: "kit-supplied"`, which the result builder refuses as deciding evidence.

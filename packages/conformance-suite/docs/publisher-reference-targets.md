@@ -39,7 +39,7 @@ Model: the OpenID Foundation conformance suite, Jakarta CDI TCK, Matrix Compleme
 | registry-maintainer | 3 | signed statement 2, passive 1 |
 | declaration-publisher | 1 | signed statement 1 |
 
-The catalogue also holds 29 `source-declaration` records. The plan does not count them: the data-connectors work owns that
+The catalogue also holds 29 `source-declaration` records. The plan does not count them: the source-connector work owns that
 role, and head already has 23 cases, 5 statement slots and 1 optional record for it. They are not in these tables.
 
 What decided each of the 72 on head, before this work (assessment plan with every role claimed and every artifact

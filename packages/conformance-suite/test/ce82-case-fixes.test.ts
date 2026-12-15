@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Case defects an independent review of the first product's adapter fixes found. Each test pins what a published report reader
+// Case defects an independent review of the a reference product's adapter fixes found. Each test pins what a published report reader
 // is told: a record is blamed or passed only for what the suite observed.
 
 import assert from "node:assert/strict";

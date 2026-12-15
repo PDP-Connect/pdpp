@@ -1,5 +1,5 @@
 {
-  "source": "PDPP personal server GET /pdpp/v1/owner/grants/affected?action=disconnect_client, as served to the conformance check on one run (synthetic data, no user information)",
+  "source": "A reference server GET /pdpp/v1/owner/grants/affected?action=disconnect_client, as served to the conformance check on one run (synthetic data, no user information)",
   "reviews": [
     {
       "action": "disconnect_client",

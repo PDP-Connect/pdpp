@@ -29,7 +29,7 @@ Inputs, by name:
   (`<u>` untagged and `<k>` kit-supplied deciding rows). Decide on a captured product response."
 - The result builder already refuses a kit-supplied deciding row at run time (`kitSuppliedPassRefusal`,
   `src/report/result.ts`); P1 adds the untagged and the no-capture cases, which the builder cannot refuse until every
-  row is tagged (ADAPTER-CONTRACT.md 5.2).
+  row is tagged (docs/adapter-contract.md, "Provenance").
 
 ## P2. Every arm of the Core sentence is observed, or the rule is split (group: partial-arms)
 
@@ -74,7 +74,7 @@ Inputs, by name:
   `row.controlCalls[]`.
 - Condition: when `observability` is `"internal"`, `record.evidenceMode` is `attested` and `row.outcome` is not
   `pass` on `observed` evidence. For any duty, a `pass` whose `controlCalls` include a white-box member (the dropped
-  members of ADAPTER-CONTRACT.md section 4) is refused.
+  members of docs/adapter-contract.md, "What the suite owns") is refused.
 - Refusal: "Not promoted: `<record>` states a duty on the product's internal state; it is answered by a signed
   statement, not by an observed pass." or "Not promoted: `<caseId>` passed after a white-box control (`<member>`)."
 

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The provenance rule of ADAPTER-CONTRACT.md: a pass whose deciding evidence the kit supplied is refused by the
+// The provenance rule of docs/adapter-contract.md: a pass whose deciding evidence the kit supplied is refused by the
 // result builder. The 19 rows are the audited "target-supplied" passes whose deciding value a kit member returned;
 // each is fed here as a pass decided on that member's value, and each must come back refused. The other 10 audit rows
 // (8.L2236a, RS-11b, AS-57a, D2-3, AS-29d, 8.12-27, 6.11-9, 7.15-5, RS-32a, RS-33a) decided on product captures

@@ -80,7 +80,7 @@ test("a refusal of expand[] beside metadata that still declares an expansion is 
 });
 
 test("a target that answers a has-many expansion as a list envelope is judged like one that answers an array", async () => {
-  // Core 2224 fixes only that expansions appear under `expanded`; the Personal Server answers `{ object: "list", data }`.
+  // Core 2224 fixes only that expansions appear under `expanded`; a reference server answers `{ object: "list", data }`.
   const envelope = (value: unknown): unknown =>
     Array.isArray(value) ? { object: "list", data: value, has_more: false } : value;
   const relist = (record: Record<string, unknown>) =>

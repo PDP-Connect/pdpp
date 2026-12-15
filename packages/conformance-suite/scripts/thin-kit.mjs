@@ -2,8 +2,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Move one block of a product's conformance kit to the suite (ADAPTER-MIGRATION.md section 6). The block's fragment,
-// scripts/thin-kit.blocks/<block>.json, names what moves; the rules are in that directory's README. In short: a block
+// Move one block of a product's conformance kit to the suite (a block is one slice of a kit). The block's fragment,
+// scripts/thin-kit.blocks/<block>.json, names what moves. A block
 // is a set of symbols per kit file plus their non-exported closure (every top-level declaration they reach), each
 // declaration pinned by the SHA-256 of its text. The script never edits by line number. A kit head where a pinned
 // declaration changed prints the change and stops unless the person running it passes --accept-drift <block>. A state
