@@ -24,6 +24,7 @@ test("the bundled target modules and inputs are the generic ones", () => {
     "self-test-adapter.ts",
     "self-test-families.ts",
     "self-test-server.ts",
+    "self-test-waits.ts",
   ]);
   assert.deepEqual(names("../targets/"), ["http-target.example.json", "self-test.expected.json", "site-sandbox.json"]);
 });
