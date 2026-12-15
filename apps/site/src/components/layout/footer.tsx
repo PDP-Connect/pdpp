@@ -11,7 +11,7 @@ import { ColorSchemeMenu } from "../elements/color-scheme-menu.tsx";
 import { DiscordIcon, GithubIcon, WordmarkIcon } from "../elements/icons.tsx";
 import { Text } from "../typography/text.tsx";
 
-const GITHUB_URL_SCHEME_RE = /^https?:\/\//;
+const GITHUB_URL_SCHEME_RE = /^https?:\/\//u;
 const githubDisplayText = GITHUB_REPO_URL.replace(GITHUB_URL_SCHEME_RE, "");
 
 // ONE footer, identical on every page. The owner's finding was that the footer
@@ -34,7 +34,7 @@ const githubDisplayText = GITHUB_REPO_URL.replace(GITHUB_URL_SCHEME_RE, "");
 // Underline lives on the label, not the flex <a> — otherwise the icon's box
 // drops border-b below the text content edge the other footer links use.
 const footerLinkColorClassName = cn(
-  "w-fit text-on-primary-emphasis! no-underline",
+  "text-on-primary-emphasis! w-fit no-underline",
   "hover:text-white! focus-visible:text-white!"
 );
 const footerLinkUnderlineClassName = cn(
@@ -51,8 +51,8 @@ export function PdppConceptFooter() {
     <footer
       className={cn(
         "relative",
-        "mt-24 font-sans text-[13px] text-on-primary-emphasis-soft leading-[1.7]",
-        "border-[color-mix(in_srgb,var(--primary)_55%,transparent)] border-t",
+        "text-on-primary-emphasis-soft mt-24 font-sans text-[13px] leading-[1.7]",
+        "border-t border-[color-mix(in_srgb,var(--primary)_55%,transparent)]",
         "bg-primary-emphasis"
       )}
       data-selection-ground="teal-deep"
@@ -61,7 +61,7 @@ export function PdppConceptFooter() {
       <div
         className={cn(
           // Same measure as masthead / PdppConceptPage
-          "container max-w-page",
+          "max-w-page container",
           // Stack by default; three-col row from 721px (concept surface omits md: theme)
           "flex flex-col gap-6 py-8",
           "min-[721px]:flex-row min-[721px]:flex-wrap min-[721px]:gap-y-8 min-[721px]:pt-10 min-[721px]:pb-24",
@@ -69,7 +69,7 @@ export function PdppConceptFooter() {
           "xl:gap-x-0"
         )}
       >
-        <div className={cn(colClassName, "xl:min-w-0 xl:max-w-none xl:flex-1")}>
+        <div className={cn(colClassName, "xl:max-w-none xl:min-w-0 xl:flex-1")}>
           <Link
             aria-label="PDPP, home"
             className="text-on-primary-emphasis hover:text-white! focus-visible:text-white!"
@@ -237,8 +237,8 @@ export function PdppConceptFooter() {
         )}
       </div>
 
-      <div className="container max-w-page pb-8">
-        <Text className="whitespace-normal leading-normal md:w-1/2" color="onAccentLabel" size="stamp" weight="normal">
+      <div className="max-w-page container pb-8">
+        <Text className="leading-normal whitespace-normal md:w-1/2" color="onAccentLabel" size="stamp" weight="normal">
           {LFDT_COPYRIGHT_NOTICE}. For web site terms of use, trademark policy and other project policies please see{" "}
           <a
             className={cn(footerLinkClassName, "break-words")}
