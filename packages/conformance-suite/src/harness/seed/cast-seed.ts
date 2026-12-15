@@ -16,7 +16,7 @@ import { request, requestBytes } from "../http.ts";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
-import { DEFAULT_NAMES, resourceData } from "../standins/resources-data.ts";
+import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
 
 type Fixture = ResourcesFamily["fixture"];
 type Role = "first" | "second";
@@ -25,6 +25,9 @@ interface StreamDescriptor {
   readonly consentTimeField?: string;
   readonly cursorField?: string;
   readonly name: string;
+  readonly query?: Readonly<Record<string, unknown>>;
+  readonly relationships?: readonly unknown[];
+  readonly views?: readonly unknown[];
   readonly primaryKey: readonly string[];
   readonly properties: Readonly<Record<string, unknown>>;
   readonly required: readonly string[];
@@ -80,7 +83,8 @@ function merge(shapes: readonly Record<string, unknown>[]): Record<string, unkno
 function describeStreams(
   streams: readonly ResourceStreamFixture[],
   records: readonly ClientFixtureRecord[],
-  cursorFields: Readonly<Record<string, string | undefined>>
+  cursorFields: Readonly<Record<string, string | undefined>>,
+  declared: Readonly<Record<string, DeclaredCapabilities>>
 ): StreamDescriptor[] {
   return streams.map((stream) => {
     const seen = new Map<string, Record<string, unknown>[]>(stream.fields.map((field) => [field, []]));
@@ -90,6 +94,8 @@ function describeStreams(
       }
     }
     const cursorField = cursorFields[stream.name];
+    // A product is told only what the cast declares: an empty container is left out, not sent as empty.
+    const { query, relationships, views } = declared[stream.name] ?? { query: {}, relationships: [], views: [] };
     // The fields the stream's time rules name carry the format the declaration gives them.
     const timed = new Set([stream.consentTime?.field, cursorField]);
     const properties = Object.fromEntries(
@@ -105,6 +111,9 @@ function describeStreams(
       primaryKey: ["id"],
       ...(cursorField && { cursorField }),
       ...(stream.consentTime && { consentTimeField: stream.consentTime.field }),
+      ...(Object.keys(query).length > 0 && { query }),
+      ...(relationships.length > 0 && { relationships }),
+      ...(views.length > 0 && { views }),
     };
   });
 }
@@ -167,7 +176,7 @@ export async function seedResourceCast(options: {
   const cursors = Object.fromEntries(
     planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))
   );
-  const streams = describeStreams(planned.streamFixtures, records, cursors);
+  const streams = describeStreams(planned.streamFixtures, records, cursors, planned.declared);
   // The product's own name for the source in its routes (`parameters.sourceAliases`).
   const sourceAlias = sourceAliases[sourceId] ?? sourceId;
   const caseValues = {
@@ -318,7 +327,12 @@ export async function seedResourceCast(options: {
       : [],
     cast: guardCast(seeded.cast, names.instances, readback, run.multiInstance),
     sourceId,
-    streams: seeded.streamFixtures,
+    // What the suite declared is what an owner's stream metadata must show: the expectation is the suite's own seed.
+    streams: seeded.streamFixtures.map((stream) => {
+      const capabilities = seeded.declared[stream.name];
+      return capabilities ? { ...stream, expectedOwnerMetadata: structuredClone(capabilities) } : stream;
+    }),
+    ownerQuery: { view: seeded.ownerView },
     ...(run.multiInstance ? {} : { storedInstances: [handle] }),
   };
   const originals = new Map<string, Record<string, unknown>>(

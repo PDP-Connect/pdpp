@@ -45,9 +45,20 @@ export const DEFAULT_NAMES: ResourceNames = {
 /** Two keys that differ only where code point order and UTF-16 code unit order disagree. */
 export const CODE_POINT_KEYS = { bmp: "cp-\uFF5E", supplementary: "cp-\u{10000}" } as const;
 
+/** What a stream's declaration publishes beyond its schema: query power, views and relations (Core, Source declaration). */
+export interface DeclaredCapabilities {
+  readonly query: Readonly<Record<string, unknown>>;
+  readonly relationships: readonly Readonly<Record<string, unknown>>[];
+  readonly views: readonly Readonly<Record<string, unknown>>[];
+}
+
 export interface ResourceData {
   readonly blob: ClientFixtureBlob;
   readonly cast: ResourceCast;
+  /** By stream name. Every stream the suite declares has an entry; the containers are empty where it declares nothing. */
+  readonly declared: Readonly<Record<string, DeclaredCapabilities>>;
+  /** The id of the view the primary stream's declaration publishes: its fields are the id and the title. */
+  readonly ownerView: string;
   initialRecords: () => ClientFixtureRecord[];
   readonly sources: readonly ClientFixtureSource[];
   readonly streamFixtures: readonly ResourceStreamFixture[];
@@ -75,7 +86,8 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
       consentTime: { field: "created_at", type: "date-time" },
       references: { folder: streams.related },
     },
-    { name: streams.related, fields: ["id", "name"], requiredFields: ["id"], instanceIds: both },
+    // `note_id` is the foreign key of the primary stream's declared relation to this stream.
+    { name: streams.related, fields: ["id", "name", "note_id"], requiredFields: ["id"], instanceIds: both },
     { name: streams.unrelated, fields: ["id", "label"], requiredFields: ["id"], instanceIds: [instances.first] },
     {
       name: streams.moments,
@@ -130,6 +142,27 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
     id,
     data: { id, [field]: label },
   });
+  const folder = (instance: string, id: string, name: string, noteId: string): ClientFixtureRecord => ({
+    sourceId,
+    stream: streams.related,
+    instance_id: instance,
+    id,
+    data: { id, name, note_id: noteId },
+  });
+  const ownerView = "title";
+  const none: DeclaredCapabilities = { query: {}, relationships: [], views: [] };
+  const declared: Record<string, DeclaredCapabilities> = Object.fromEntries(
+    streamFixtures.map(({ name }) => [name, none])
+  );
+  declared[streams.primary] = {
+    // The primary stream's own list can be asked for by a range over its cursor field, and its folder can be expanded.
+    query: {
+      range_filters: { created_at: ["gte", "gt", "lte", "lt"] },
+      expand: [{ name: "folder" }],
+    },
+    relationships: [{ name: "folder", stream: streams.related, foreign_key: "note_id", cardinality: "has_one" }],
+    views: [{ id: ownerView, label: "Titles", fields: ["id", "title"] }],
+  };
   const initialRecords = (): ClientFixtureRecord[] => [
     note(instances.first, records.shared, titles.sharedFirst, "2026-01-10T00:00:00Z", {
       folder: ref(streams.related, "f1"),
@@ -143,8 +176,8 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
     note(instances.first, records.invalidTime, "Echo", "not a date"),
     note(instances.second, records.shared, titles.sharedSecond, "2026-01-15T00:00:00Z"),
     note(instances.second, records.secondOnly, "Foxtrot", "2026-02-15T00:00:00Z"),
-    simple(streams.related, instances.first, "f1", "Inbox", "name"),
-    simple(streams.related, instances.first, "f2", "Work", "name"),
+    folder(instances.first, "f1", "Inbox", records.shared),
+    folder(instances.first, "f2", "Work", records.blobbed),
     simple(streams.related, instances.second, "f1", "Inbox in b", "name"),
     // The same two keys in both instances, which differ only at one position: U+FF5E is a BMP character and U+10000 a
     // supplementary one, so they order one way by Unicode code point and the other by UTF-16 code unit (Core 2245).
@@ -234,5 +267,5 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
       ],
     },
   };
-  return { blob, cast, initialRecords, sources, streamFixtures };
+  return { blob, cast, declared, initialRecords, ownerView, sources, streamFixtures };
 }
