@@ -47,6 +47,7 @@ import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../h
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "../harness/journey/api-approval-members.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
+import { declarationSubmitMember } from "../harness/seed/declaration-submit.ts";
 import { type KitRun, routeContext } from "../harness/kit/kit-config.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
@@ -213,6 +214,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly reviewExchange?: NonNullable<TargetAdapter["reviewExchange"]>;
   declare readonly reviewedStreams?: NonNullable<TargetAdapter["reviewedStreams"]>;
   declare readonly grantWithSchemaVersion?: NonNullable<TargetAdapter["grantWithSchemaVersion"]>;
+  declare readonly submitDeclaration?: NonNullable<TargetAdapter["submitDeclaration"]>;
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
@@ -225,6 +227,8 @@ export class HttpTargetAdapter implements TargetAdapter {
         session: async () => (await this.openJourney(kit)).ownerSession(),
         sourceId: () => this.seededSourceId(kit),
       });
+    const submitDeclaration = kit && declarationSubmitMember({ run: kit, session: async () => (await this.openJourney(kit)).ownerSession() });
+    if (submitDeclaration) Object.assign(this, { submitDeclaration });
     if (this.approval) {
       // Offered only when built, so a target without them keeps today's missing member and its reason.
       const { stageApproval, issueRefreshableGrant, reviewExchange, reviewedStreams, grantWithSchemaVersion } = this.approval;
