@@ -5362,12 +5362,47 @@ function declaresConfidentialClients(metadata: Readonly<Record<string, unknown>>
   return methods.some((method) => method !== "none");
 }
 
-/** A lifecycle answer without `assessed_at`, which is the time the AS computed it and differs on every read. */
-const lifecycleRecord = (answer: Readonly<Record<string, unknown>>) =>
-  Object.fromEntries(Object.entries(answer).filter(([name]) => name !== "assessed_at"));
+/**
+ * The members of a lifecycle answer that carry a grant's state (Core "Grant lifecycle"): whether and when it ended,
+ * whether held data is permitted, and the erasure instruction with its effective and stop-use times. A change in one
+ * of these after a refused retry means the retry took effect. `assessed_at` is the time the AS computed the answer and
+ * differs on every read; it is never compared.
+ */
+const LIFECYCLE_STATE_MEMBERS: ReadonlySet<string> = new Set(["read_state", "ended_at", "held_data", "erasure", "error"]);
 
 /**
- * What a confidential client's delete retry may be answered, from the text that governs this endpoint.
+ * What changed between two whole lifecycle replies: every grant the reply lists and every top-level member, not only the
+ * first entry. Members that carry state are listed apart from the others; a different number of grants, or a grant that
+ * is no longer where it was, is a change of state.
+ */
+function lifecycleChanges(before: unknown, after: unknown): { readonly state: string[]; readonly other: string[] } {
+  const state: string[] = [];
+  const other: string[] = [];
+  const earlier = object(before);
+  const later = object(after);
+  for (const name of new Set([...Object.keys(earlier), ...Object.keys(later)])) {
+    if (name !== "grants" && !isDeepStrictEqual(earlier[name], later[name])) {
+      other.push(name);
+    }
+  }
+  const was = rows(earlier.grants).map(object);
+  const now = rows(later.grants).map(object);
+  if (was.length !== now.length) {
+    state.push("grants");
+  }
+  for (const [index, entry] of was.entries()) {
+    const current = now[index] ?? {};
+    for (const name of new Set([...Object.keys(entry), ...Object.keys(current)])) {
+      if (name !== "assessed_at" && !isDeepStrictEqual(entry[name], current[name])) {
+        (LIFECYCLE_STATE_MEMBERS.has(name) ? state : other).push(`grants[${index}].${name}`);
+      }
+    }
+  }
+  return { state, other };
+}
+
+/**
+ * What a delete retry that carries a wrong secret, or none, may be answered, from the text that governs this endpoint.
  *
  * RFC 7009 Section 2.1: "The client also includes its authentication credentials as described in Section 2.3. of
  * [RFC6749]." Section 2.2.1: "The error presentation conforms to the definition in Section 5.2 of [RFC6749]."
@@ -5380,23 +5415,26 @@ const lifecycleRecord = (answer: Readonly<Record<string, unknown>>) =>
  * Core 2781: "The AS records the disposition only when the request carries current client authentication ... Without
  * it, the AS still ends the grants but records no disposition."
  *
- * So a retry that attempted authentication in the Authorization header (a wrong secret) is a failed authentication
- * and gets 401 `invalid_client`. A retry that presented none gets 400 or 401 `invalid_client`, or 200 under Core 2781
- * (the grants end, no disposition is recorded); in every case the lifecycle state, read after, decides whether a
- * disposition was recorded.
+ * Core does not say whether the AS checks client authentication before it looks at the already-ended token. So a reply
+ * is classed three ways, the same for both arms:
+ *  - "refused": failed client authentication as RFC 6749 Section 5.2 gives it (401 `invalid_client`; for a retry that
+ *    sent no authentication also 400 `invalid_client`);
+ *  - "wrong-status": 400 `invalid_client` for a secret sent in the Authorization header, which Section 5.2 requires to be
+ *    401: a failure whatever the order of checks;
+ *  - "unpinned": any other answer (a 200, `invalid_grant`, another error). It shows no refusal, and Core gives no rule
+ *    that makes it wrong, so it decides nothing unless the lifecycle record changed.
  */
-function retryAnswerAllowed(
+function retryAnswerClass(
   reply: { readonly status: number; readonly json: unknown; readonly headers: { get(name: string): string | null } },
   attemptedInAuthorizationHeader: boolean
-): boolean {
-  if (attemptedInAuthorizationHeader) {
-    return rfc6749ErrorMatches(reply, 401, "invalid_client");
+): "refused" | "wrong-status" | "unpinned" {
+  if (rfc6749ErrorMatches(reply, 401, "invalid_client")) {
+    return "refused";
   }
-  return (
-    reply.status === 200 ||
-    rfc6749ErrorMatches(reply, 400, "invalid_client") ||
-    rfc6749ErrorMatches(reply, 401, "invalid_client")
-  );
+  if (rfc6749ErrorMatches(reply, 400, "invalid_client")) {
+    return attemptedInAuthorizationHeader ? "wrong-status" : "refused";
+  }
+  return "unpinned";
 }
 
 const changedRetry = defineCase(
@@ -5432,25 +5470,32 @@ const changedRetry = defineCase(
       recorded.status === 200,
       reason.fixture("acknowledged-keep-revocation", "Acknowledged revocation that recorded keep")
     );
-    const before = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    const baseline = await as.lifecycle(first.id, first.token);
+    const before = lifecycleObservation(baseline, first.id);
     const retry = { pdpp_disposition: "delete" };
+    // Both arms compare against what the keep left, so a read that cannot be decoded, or that does not show the grant
+    // revoked, is no baseline and the case reads inconclusive instead of skipping the compare.
     const keptBefore =
       before.bound &&
       before.answer?.read_state === "revoked" &&
       typeof before.answer.held_data === "string" &&
       before.answer.held_data !== "erase" &&
       before.answer.erasure === undefined;
-    if (confidential && !keptBefore) {
+    // On the public arm an answer that shows the grant not ended, or a refusal of a query Core 1713 requires the AS to
+    // answer, is not a missing baseline: the reads below report it (a revocation that did nothing fails them). Only a reply
+    // that cannot be read as a lifecycle answer for this grant leaves nothing to compare against.
+    if (!(keptBefore || (!confidential && ((before.decoded && before.bound) || before.decodedRefusal)))) {
       return unresolved(
         "Lifecycle answer after the keep revocation",
-        `A bound answer showing the grant revoked, its data not erased and no erasure instruction; observed HTTP ${before.status}.`
+        `A bound answer showing the grant revoked, its data not erased and no erasure instruction, to compare the retry against; observed HTTP ${before.status}.`
       );
     }
     // The retry presents the same credential with a different disposition; whatever the answer, the lifecycle state decides.
+    const unpinned: string[] = [];
     if (confidential) {
       // A confidential client's retry is judged only when the AS answered it. A reply that was not received, or that is
-      // a server fault, shows no refusal; a reply outside what retryAnswerAllowed lists is itself the fault. The
-      // valid-credential keep revocation above is the control that this endpoint answers at all.
+      // a server fault, shows no refusal; the valid-credential keep revocation above is the control that this endpoint
+      // answers at all.
       const wrongSecret = {
         Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent(randomBytes(24).toString("base64url"))}`).toString("base64")}`,
       };
@@ -5471,45 +5516,75 @@ const changedRetry = defineCase(
             `An answer to the retry; ${reply ? `observed HTTP ${reply.status}` : "no reply was received"}, which shows no refusal.`
           );
         }
-        if (!retryAnswerAllowed(reply, attempted)) {
+        const answered = retryAnswerClass(reply, attempted);
+        if (answered === "wrong-status") {
           return observed(
             source,
             false,
             "",
-            `A retry carrying ${label} was answered HTTP ${reply.status}${text(object(reply.json).error) ? ` ${text(object(reply.json).error)}` : ""}, not as ${attempted ? "failed client authentication (HTTP 401 invalid_client, RFC 6749 Section 5.2)" : "failed client authentication (HTTP 400 or 401 invalid_client, RFC 6749 Section 5.2) or as a request that ends the grants and records no disposition (HTTP 200, Core 2781)"}.`
+            `A retry carrying ${label} in the Authorization header was answered HTTP 400 invalid_client; RFC 6749 Section 5.2 requires HTTP 401 when client authentication was attempted in that header.`
+          );
+        }
+        if (answered === "unpinned") {
+          unpinned.push(
+            `${label}: HTTP ${reply.status}${text(object(reply.json).error) ? ` ${text(object(reply.json).error)}` : ""}`
           );
         }
       }
     } else {
       await as.revoke(refresh, retry).catch(() => undefined);
     }
-    // Every field of the answer but the time it was computed must be as the keep left it, and a product that applies
-    // the delete asynchronously shows it only after the suite's wait for a product to reflect a change.
-    const unchanged = (answer: Readonly<Record<string, unknown>>) =>
-      endedByRevocation(answer) &&
-      answer.erasure === undefined &&
-      (confidential ? true : answer.held_data !== "erase") &&
-      (before.answer === undefined || isDeepStrictEqual(lifecycleRecord(answer), lifecycleRecord(before.answer)));
-    const read = async (when: string) =>
-      lifecycleCheck(
+    // Every member of the reply but the time it was computed must be as the keep left it, for every grant the reply lists,
+    // and a product that applies the delete asynchronously shows it only after the suite's wait for a product to reflect a
+    // change. A change applied and reverted inside that wait cannot be seen from outside.
+    const read = async (when: string) => {
+      const response = await as.lifecycle(first.id, first.token);
+      const changes = lifecycleChanges(baseline.json, response.json);
+      const source = confidential
+        ? `Lifecycle answer ${when} retries of a keep revocation that carry delete with a wrong secret and with none`
+        : `Lifecycle answer ${when} a retry of a keep revocation that carries delete`;
+      const checked = lifecycleCheck(
+        source,
+        lifecycleObservation(response, first.id),
+        (answer) =>
+          endedByRevocation(answer) &&
+          answer.erasure === undefined &&
+          (confidential ? true : answer.held_data !== "erase") &&
+          changes.state.length === 0,
         confidential
-          ? `Lifecycle answer ${when} retries of a keep revocation that carry delete with a wrong secret and with none`
-          : `Lifecycle answer ${when} a retry of a keep revocation that carries delete`,
-        lifecycleObservation(await as.lifecycle(first.id, first.token), first.id),
-        unchanged,
+          ? "The retries were answered as RFC 6749 Section 5.2 gives them, and every grant the reply lists still answers as the keep left it."
+          : "The retry with the same credential created no erasure instruction and left every member of the reply unchanged.",
         confidential
-          ? "Both retries were answered as the text allows, and the grant still answers as the keep left it, with no erasure instruction."
-          : "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
-        confidential
-          ? "A retry that carried a wrong client secret, or none, changed the recorded disposition after keep was recorded."
-          : "The retry with the same credential authorized a new delete disposition after keep was recorded."
+          ? `A retry that carried a wrong client secret, or none, changed the recorded disposition after keep was recorded${changes.state.length ? ` (${changes.state.join(", ")})` : ""}.`
+          : `The retry with the same credential authorized a new delete disposition after keep was recorded${changes.state.length ? ` (${changes.state.join(", ")})` : ""}.`
       );
+      return checked.outcome === "pass" && changes.other.length > 0
+        ? unresolved(
+            source,
+            `A reply whose members other than assessed_at match the keep's; ${changes.other.join(", ")} differ, and they are not members that carry state`
+          )
+        : checked;
+    };
     const immediately = await read("immediately after");
-    if (immediately.outcome !== "pass") {
+    if (immediately.outcome === "fail") {
       return immediately;
     }
     await sleep(cacheLapse.seconds * 1000);
-    return bothHold(immediately, await read("after the wait for a change to show, following"));
+    const lapsed = await read("after the wait for a change to show, following");
+    const settled = allOutcomes(
+      "Lifecycle answer immediately after the retries and after the wait for a change to show",
+      "Every member of every grant the reply lists, but assessed_at, stayed as the keep left it, at both reads.",
+      [immediately, lapsed]
+    );
+    if (settled.outcome === "pass" && unpinned.length > 0) {
+      // The record did not change, but the retry was not answered as a refusal. Core 2781-2783 does not say whether the AS
+      // checks client authentication before it examines the already-ended token, so no verdict follows from the answer.
+      return unresolved(
+        "Revocation endpoint reply to a delete retry that carried a wrong secret or none",
+        `A refusal of the retry as failed client authentication (HTTP 401 invalid_client, RFC 6749 Section 5.2); observed ${unpinned.join("; ")} with the lifecycle record unchanged, and Core does not pin whether the AS checks client authentication before the already-ended token`
+      );
+    }
+    return settled;
   },
   [],
   undefined

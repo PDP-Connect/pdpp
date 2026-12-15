@@ -271,6 +271,23 @@ test("an adapter module that throws on load yields the error class and a reason 
   }
 });
 
+test("a target configuration's product-specific kind is not echoed to the default output", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-kind-cli-"));
+  try {
+    const target = join(directory, "target.json");
+    await writeFile(target, JSON.stringify({ kind: "AcmeTenant7Kind" }));
+    const failed = await run(process.execPath, ["--import", "tsx", cli, "--target", target]).then(
+      () => undefined,
+      (error: { code?: number; stderr: string }) => error
+    );
+    assert.equal(failed?.code, 1);
+    assert.match(failed?.stderr ?? "", /product-specific kind, which is not a suite target/u);
+    assert.equal((failed?.stderr ?? "").includes("AcmeTenant7"), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("the exact-case CLI rerun reproduces a real HTTP failure and keeps a passing case partial", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pdpp-projection-cli-"));
   try {

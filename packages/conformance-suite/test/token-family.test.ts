@@ -386,7 +386,7 @@ test("a confidential client's retry that carries delete with a wrong or absent s
 test("a server that accepts any client secret on the retry fails the confidential retry case", async () => {
   const result = await confidentialRetry(true);
   assert.equal(result.outcome, "fail");
-  assert.match(JSON.stringify(result), /not as failed client authentication/u);
+  assert.match(JSON.stringify(result), /changed the recorded disposition/u);
 });
 
 // A product that drops or hangs the wrong-secret revocation, or answers it 200 or 5xx while changing nothing, used to pass
@@ -406,17 +406,21 @@ test("a retry the server never answered, or answered 5xx, is not a pass", async 
   }
 });
 
-test("a retry the server accepted with 200, or refused for another reason, fails though the recorded keep is unchanged", async () => {
+// Core 2781-2783 does not say whether the AS checks client authentication before it looks at the already-ended token, so a
+// product that answers the wrong-secret retry 200 or invalid_grant and records nothing is not shown to be wrong: the case
+// reads inconclusive, and the reason names the unpinned order.
+test("a wrong-secret retry answered 200 or another error with the record unchanged is inconclusive, not a fail", async () => {
   for (const [status, body] of [
     [200, "{}"],
+    [400, '{"error":"invalid_grant"}'],
     [400, '{"error":"invalid_request"}'],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own fixture.
     const result = await confidentialRetry({
       answersRetryWith: () => new Response(body, { status, headers: { "Content-Type": "application/json" } }),
     });
-    assert.equal(result.outcome, "fail", `HTTP ${status}`);
-    assert.match(JSON.stringify(result), /not as failed client authentication/u);
+    assert.equal(result.outcome, "not-verified", `HTTP ${status} ${body}: ${JSON.stringify(result)}`);
+    assert.match(JSON.stringify(result), /does not pin whether the AS checks client authentication/u);
   }
 });
 
@@ -424,10 +428,10 @@ const invalidClient = (status: number) =>
   new Response('{"error":"invalid_client"}', { status, headers: { "Content-Type": "application/json" } });
 
 // RFC 6749 Section 5.2: 401 is required when authentication was attempted in the Authorization header; with none
-// presented the reply is 400 or 401 invalid_client. Core 2781: a request without current client authentication still
-// ends the grants and records no disposition, so 200 is allowed there when the lifecycle state stays as the keep left it.
-test("a retry with no authentication may be answered 400 or 401 invalid_client, or 200 with nothing recorded", async () => {
-  for (const noAuthentication of [() => invalidClient(400), () => invalidClient(401), () => new Response(null, { status: 200 })]) {
+// presented the reply is 400 or 401 invalid_client. A 200 for the retry with none reads like a 200 for the wrong secret:
+// the same table, so the same answer cannot pass in one arm and not the other.
+test("a retry with no authentication may be answered 400 or 401 invalid_client", async () => {
+  for (const noAuthentication of [() => invalidClient(400), () => invalidClient(401)]) {
     // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own fixture.
     const result = await confidentialRetry({
       answersRetryWith: (request) => (request.headers.has("Authorization") ? invalidClient(401) : noAuthentication()),
@@ -439,7 +443,7 @@ test("a retry with no authentication may be answered 400 or 401 invalid_client, 
 test("a wrong secret in the Authorization header answered 400 invalid_client fails, as RFC 6749 requires 401", async () => {
   const result = await confidentialRetry({ answersRetryWith: () => invalidClient(400) });
   assert.equal(result.outcome, "fail");
-  assert.match(JSON.stringify(result), /HTTP 401 invalid_client/u);
+  assert.match(JSON.stringify(result), /requires HTTP 401/u);
 });
 
 test("a retry whose delete applies after the first read fails at the read that follows the wait", async () => {
@@ -465,6 +469,112 @@ test("a retry whose delete applies after the first read fails at the read that f
   });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
   assert.match(JSON.stringify(result), /changed the recorded disposition/u);
+});
+
+test("a 200 for the retry with no authentication reads like a 200 for the wrong secret", async () => {
+  const result = await confidentialRetry({
+    answersRetryWith: (request) => (request.headers.has("Authorization") ? invalidClient(401) : new Response(null, { status: 200 })),
+  });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("an answer outside what is allowed that is followed by a changed record is a fail", async () => {
+  // The wrong-secret retry is answered 200 and the delete is applied: the record changed, whatever the order of checks.
+  let applied = false;
+  const result = await confidentialRetry({
+    wrap: (native) => (input, init) => {
+      const isDelete = typeof init?.body === "string" && new URLSearchParams(init.body).get("pdpp_disposition") === "delete";
+      if (!isDelete) {
+        return native(input, init);
+      }
+      if (applied) {
+        return Promise.resolve(invalidClient(401));
+      }
+      applied = true;
+      const headers = new Headers(new Request(input, init).headers);
+      headers.set("Authorization", CONFIDENTIAL_BASIC);
+      return native(new Request(new Request(input, init).url, { method: "POST", headers, body: init.body as string }));
+    },
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+/** A lifecycle reply as the retry case reads it after the retries: `change` rewrites the body of every lifecycle answer once a delete retry was sent. */
+function laterLifecycle(change: (body: { grants: Record<string, unknown>[] } & Record<string, unknown>) => void) {
+  let retried = false;
+  return {
+    wrap: (native: typeof fetch): typeof fetch => async (input, init) => {
+      const request = new Request(input, init);
+      const isDelete = typeof init?.body === "string" && new URLSearchParams(init.body).get("pdpp_disposition") === "delete";
+      if (isDelete) {
+        retried = true;
+        return invalidClient(401);
+      }
+      const answer = await native(input, init);
+      if (!(retried && request.url.includes("lifecycle"))) {
+        return answer;
+      }
+      const body = (await answer.json()) as { grants: Record<string, unknown>[] } & Record<string, unknown>;
+      change(body);
+      return new Response(JSON.stringify(body), { status: answer.status, headers: answer.headers });
+    },
+  };
+}
+
+test("a change in a grant the reply lists besides the first, or in how many it lists, fails", async () => {
+  const result = await confidentialRetry(
+    laterLifecycle((body) => {
+      body.grants = [...body.grants, { grant_id: "grn_other", read_state: "revoked", held_data: "erase" }];
+    })
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("a difference only in a member that carries no state is inconclusive and names the member", async () => {
+  const result = await confidentialRetry(
+    laterLifecycle((body) => {
+      body.note = "changed";
+      body.grants = body.grants.map((entry) => ({ ...entry, display_hint: "changed" }));
+    })
+  );
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /display_hint/u);
+});
+
+test("a public client's retry is compared against the whole record too", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("S10-revocation-19/"));
+  assert.ok(testCase);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const nativeFetch = globalThis.fetch;
+  try {
+    assert.equal((await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } })).outcome, "pass");
+    globalThis.fetch = laterLifecycle((body) => {
+      body.grants = body.grants.map((entry) => ({ ...entry, ended_at: "2000-01-01T00:00:00Z" }));
+    }).wrap(nativeFetch);
+    assert.equal((await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } })).outcome, "fail");
+  } finally {
+    globalThis.fetch = nativeFetch;
+    await peer.close();
+  }
+});
+
+test("a lifecycle reply that cannot be read as the baseline leaves the case inconclusive on either arm", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("S10-revocation-19/"));
+  assert.ok(testCase);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const answer = await nativeFetch(input, init);
+    return new Request(input, init).url.includes("lifecycle")
+      ? new Response('{"grants":[]}', { status: 200, headers: answer.headers })
+      : answer;
+  };
+  try {
+    assert.equal((await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } })).outcome, "not-verified");
+  } finally {
+    globalThis.fetch = nativeFetch;
+    await peer.close();
+  }
 });
 
 test("a retry that changes any field of the lifecycle record, not only its state, fails", async () => {

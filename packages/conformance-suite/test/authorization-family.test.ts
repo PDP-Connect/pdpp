@@ -724,6 +724,56 @@ test("AS-27d lets a refusal carry only a request identifier and answer time per 
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
+const SELECTION_SOURCE = "https://pdpp-conformance.invalid/source/selection";
+const problem = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify({ error: "invalid_request_uri", ...body }), {
+    status: 400,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+
+test("AS-27d lets a request identifier, a nested one and an RFC 9457 instance differ per request", async () => {
+  let n = 0;
+  const result = await runLegacyFamilyCase(OWNER_DECLARATION, {
+    families: {
+      authorization: pushedAcceptedThenRefused(() => {
+        n += 1;
+        return problem({ detail: { request_id: `r-${n}` }, instance: `urn:problem:${n}` });
+      }),
+    },
+  });
+  // Consistent for every owner, so the target is Not run on the owner-accepted fixture; never an unstable baseline.
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /gave every owner the same refusal/u);
+  assert.doesNotMatch(JSON.stringify(result), /no baseline for comparing owners/u);
+});
+
+test("AS-27d fails a masked value that carries the source identifier, raw or URL-encoded, and a masked header too", async () => {
+  for (const [label, answer] of [
+    ["member", (n: number) => problem({ request_id: `r-${n}-${SELECTION_SOURCE}` })],
+    ["encoded member", (n: number) => problem({ trace_id: `${encodeURIComponent(SELECTION_SOURCE)}.${n}` })],
+    ["nested member", (n: number) => problem({ detail: { correlation_id: `c${n}:${SELECTION_SOURCE}` } })],
+    ["instance", (n: number) => problem({ instance: `${SELECTION_SOURCE}#${n}` })],
+    ["header", (n: number) => problem({}, { "X-Request-Id": `${SELECTION_SOURCE}-${n}` })],
+  ] as const) {
+    let n = 0;
+    // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own stand-in.
+    const result = await runLegacyFamilyCase(OWNER_DECLARATION, {
+      families: { authorization: pushedAcceptedThenRefused(() => answer(n++)) },
+    });
+    assert.equal(legacyOutcomeName(result.outcome), "fail", `${label}: ${JSON.stringify(result)}`);
+    assert.match(JSON.stringify(result), /carries the client or source identifier/u, label);
+  }
+});
+
+test("AS-27d does not mask Set-Cookie: a cookie that varies per request leaves the refusal without a baseline", async () => {
+  let n = 0;
+  const result = await runLegacyFamilyCase(OWNER_DECLARATION, {
+    families: { authorization: pushedAcceptedThenRefused(() => problem({}, { "Set-Cookie": `sid=${n++}` })) },
+  });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /no baseline for comparing owners/u);
+});
+
 test("AS-27d probes every entry: a leak on the pushed entry is not hidden by a clean direct entry", async () => {
   // The direct entry takes the declaration-dependent request into the owner's review, as a private acceptance does. The
   // pushed entry, the second the metadata offers, decides it before review and tells the client a reason that follows

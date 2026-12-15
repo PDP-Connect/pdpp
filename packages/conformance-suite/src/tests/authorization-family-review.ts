@@ -503,7 +503,14 @@ function trialMask(first: Trial, repeat: Trial): TrialMask {
 /**
  * What a client-visible refusal may carry per request, by name. Everything else must be the same on an identical repeat
  * by the same owner, or the refusal cannot be a baseline for comparing owners. Headers: the time the server answered and
- * request or trace identifiers. JSON members: the same identifiers. A body that is not JSON must match exactly.
+ * request or trace identifiers. JSON members, at any depth: the same identifiers and the RFC 9457 `instance` member (a
+ * URI that names this occurrence of the problem). A body that is not JSON must match exactly.
+ *
+ * Not masked, so each is a known cause of an inconclusive result for a product that varies it per request: `Set-Cookie`,
+ * `ETag`, `Location` and `WWW-Authenticate`. Each can carry owner state, and none is a plain request identifier.
+ *
+ * A masked value may differ between repeats, but it must not contain an identifier the suite knows for another party:
+ * see `maskedValueLeaks`.
  */
 const PER_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   "date",
@@ -515,7 +522,65 @@ const PER_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   "x-request-id",
   "x-trace-id",
 ]);
-const PER_REQUEST_MEMBERS: ReadonlySet<string> = new Set(["correlation_id", "request_id", "trace_id"]);
+const PER_REQUEST_MEMBERS: ReadonlySet<string> = new Set(["correlation_id", "instance", "request_id", "trace_id"]);
+
+/** A JSON value without the members named in PER_REQUEST_MEMBERS, at any depth. */
+function withoutPerRequestMembers(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withoutPerRequestMembers);
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([name]) => !PER_REQUEST_MEMBERS.has(name))
+        .map(([name, member]) => [name, withoutPerRequestMembers(member)])
+    );
+  }
+  return value;
+}
+
+/** The values of the masked members of a JSON value, at any depth, as text. */
+function perRequestValues(value: unknown, into: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    for (const member of value) {
+      perRequestValues(member, into);
+    }
+  } else if (typeof value === "object" && value !== null) {
+    for (const [name, member] of Object.entries(value)) {
+      if (PER_REQUEST_MEMBERS.has(name)) {
+        into.push(JSON.stringify(member));
+      } else {
+        perRequestValues(member, into);
+      }
+    }
+  }
+  return into;
+}
+
+/**
+ * Whether a masked header or member of the exchange carries an identifier the suite knows for another party (the client
+ * or the source of the request), raw or URL-encoded. A masked value is free to differ between repeats; it is not free to
+ * encode who or what the request was about, which would let a refusal carry the owner's state in a value the comparison
+ * set aside. A value that hides such an identifier in an encoding of its own is outside what a black-box test can see.
+ */
+function maskedValueLeaks(exchange: Exchange | undefined, known: readonly string[]): string | undefined {
+  if (!exchange) {
+    return undefined;
+  }
+  let members: string[] = [];
+  try {
+    members = perRequestValues(JSON.parse(exchange.body));
+  } catch {
+    // Not JSON: nothing in the body is masked.
+  }
+  const values = [
+    ...Object.entries(exchange.headers)
+      .filter(([name]) => PER_REQUEST_HEADERS.has(name.toLowerCase()))
+      .map(([, value]) => value),
+    ...members,
+  ];
+  return known.find((id) => id !== "" && values.some((value) => value.includes(id) || value.includes(encodeURIComponent(id))));
+}
 
 function refusalView(exchange: Exchange | undefined) {
   if (!exchange) {
@@ -525,7 +590,7 @@ function refusalView(exchange: Exchange | undefined) {
   try {
     const parsed: unknown = JSON.parse(exchange.body);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      body = Object.fromEntries(Object.entries(parsed).filter(([name]) => !PER_REQUEST_MEMBERS.has(name)));
+      body = withoutPerRequestMembers(parsed);
     }
   } catch {
     // Not JSON: the text itself is compared.
@@ -3185,6 +3250,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       let reviewedAny = false;
       let refusedAtReview: number | undefined;
       let privateRefusalOn: string | undefined;
+      let maskedLeakOn: string | undefined;
       let unstableRefusal = false;
       for (const entry of entries) {
         // biome-ignore lint/performance/noAwaitInLoops: Record the control before sending the matched variant.
@@ -3204,6 +3270,16 @@ export const AUTHORIZATION_REVIEW_CASES = [
           );
           // A refusal that is not the same on two identical requests by the same owner, apart from the members named in
           // PER_REQUEST_HEADERS and PER_REQUEST_MEMBERS, is no baseline: it cannot show that the owner's state is what moved it.
+          // A masked value may differ between requests but must not carry an identifier the suite holds for the client or the
+          // source: that would be a reason the comparison set aside.
+          const known = [family.client.id, FIXTURE.source];
+          const carried = [owner, repeat, other]
+            .flatMap((trial) => REFUSAL_PARTS.map((part) => maskedValueLeaks(trial.pre[part], known)))
+            .find((id) => id !== undefined);
+          if (carried !== undefined) {
+            maskedLeakOn ??= entry;
+            continue;
+          }
           if (!sameRefusal(owner, repeat)) {
             unstableRefusal = true;
             continue;
@@ -3225,6 +3301,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
           sameTerminal(mask, control, owner) &&
           // An optional explanation, when shown, stays on the owner-facing surface.
           !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
+      }
+      if (maskedLeakOn !== undefined) {
+        return observed(
+          "The same request refused to the client before review, for an eligible owner and for an owner with no eligible instance",
+          false,
+          "",
+          `The ${maskedLeakOn} entry refused the declaration-dependent request before review with a per-request header or member (a request or trace identifier, an RFC 9457 instance) whose value carries the client or source identifier the suite sent. A per-request value may differ between requests; it may not encode who or what the request was about (Core 1236).`
+        );
       }
       if (privateRefusalOn !== undefined) {
         return observed(
