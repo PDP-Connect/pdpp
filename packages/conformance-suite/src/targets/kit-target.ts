@@ -12,6 +12,8 @@ import { type KitParameters, type KitRun, secretOf, validateKit } from "../harne
 import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
+import { lifecycleMembersFromRoutes } from "../harness/families/flip-life-members.ts";
+import type { ProductLifecycleMembers } from "../harness/run-lifecycle-deployment.ts";
 
 type Json = Record<string, unknown>;
 const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
@@ -109,7 +111,22 @@ const readJson = (variable: string): Json => {
 export default function kitTarget(): HttpTargetAdapter {
   const kit = readJson("PDPP_RUN_KIT") as unknown as KitHandoff;
   const context = readJson("PDPP_RUN_CONTEXT");
-  return new HttpTargetAdapter(
+  return new LifecycleKitTarget(
     kitTargetConfig(kit, { values: obj(context.values), env: obj(context.env) as Record<string, string> })
   );
 }
+
+// flip:life
+/** The generic target with the lifecycle members the kit's routes give (issue, end, erase a grant); the run gives the rest. */
+class LifecycleKitTarget extends HttpTargetAdapter {
+  readonly #kit: KitRun | undefined;
+  constructor(config: HttpTargetConfig) {
+    super(config);
+    this.#kit = config.kit;
+  }
+  protected override lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
+    const run = this.#kit;
+    return Promise.resolve(run ? lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted) }) : {});
+  }
+}
+
