@@ -205,6 +205,17 @@ export class BrowserPage {
   }
 }
 
+/**
+ * The browser's socket address from its DevTools address file, or undefined while the file is not whole yet: the
+ * browser creates the file before it writes the port and its browser id (a UUID), so a read can see a part of it.
+ */
+export function devToolsEndpoint(text: string): string | undefined {
+  const [port = "", path = ""] = text.trim().split("\n");
+  return /^\d{1,5}$/u.test(port) && /^\/devtools\/browser\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(path)
+    ? `ws://127.0.0.1:${port}${path}`
+    : undefined;
+}
+
 /** One headless browser process with its own throwaway profile. */
 export class HeadlessBrowser {
   private readonly child: ChildProcess;
@@ -239,17 +250,17 @@ export class HeadlessBrowser {
     );
     const portFile = join(profile, "DevToolsActivePort");
     const deadline = Date.now() + START_MS;
-    while (!existsSync(portFile)) {
+    let endpoint: string | undefined;
+    // biome-ignore lint/performance/noAwaitInLoops: waiting for a file the browser writes once, until it is whole.
+    while (!(endpoint = existsSync(portFile) ? devToolsEndpoint(readFileSync(portFile, "utf8")) : undefined)) {
       if (Date.now() > deadline || child.exitCode !== null) {
         await stopAndRemove(child, profile);
         throw new BrowserUnavailable(`${program} did not start in ${START_MS / 1000} seconds.`);
       }
-      // biome-ignore lint/performance/noAwaitInLoops: waiting for a file the browser writes once.
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    const [port, path] = readFileSync(portFile, "utf8").trim().split("\n");
     try {
-      const page = await BrowserPage.attach(`ws://127.0.0.1:${port}${path}`);
+      const page = await BrowserPage.attach(endpoint);
       return new HeadlessBrowser(child, profile, page);
     } catch (error) {
       // The browser's own failure is the one to report; a profile it is still writing must not replace it.
