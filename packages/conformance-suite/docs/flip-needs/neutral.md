@@ -16,4 +16,4 @@ the same re-pin to the suite head that carries this change.
 | `INPUT.deployedAccount`, reason `input:deployed-account` | `INPUT.deployedBroker`, `input:deployed-broker` | the not-run reason of a record run only on the suite's model |
 | `separateAccountService` | `separateAuthorizationBroker` | `adapter-declaration-2.schema.json`; `init` answers and `pics.yaml` |
 | worksheet blank `accountService` | `authorizationBroker` | `pixit.yaml` written by `init` |
-| report words "Account model", "conditional on Account change" | "broker model", "conditional on broker change" | assessment text |
+| the product word in the qualifiers "(… model)" and "conditional on … change" | "broker model", "conditional on broker change" | assessment text |
