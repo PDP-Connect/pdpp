@@ -1311,7 +1311,15 @@ export type ConsumedGrantIssuance =
  * in-repo self-test target under `src/targets/` is one implementation and
  * carries no privileges the contract does not give every other.
  */
-/** What a family case needs of the target's own arrangement, told to it before the case begins (`beginFamilyCase`). */
+/**
+ * What a family case needs of the target's own arrangement, told to it before the case begins (`beginFamilyCase`).
+ *
+ * This is a trusted arrangement, not a blind one. Each flag is set by only a few cases (`realTime`: the case that waits a
+ * grant out; `confidentialClient`: the six cases that need a client with a secret; `ownerAcceptsDeclaration`: AS-27d), so
+ * a target that reads them can tell which case is coming. The suite relies on the target not to use that to answer
+ * differently for the case. A measured product's adapter receives them and is expected to arrange only what the flag
+ * names. The next package must replace the flags with an arrangement the target is not told about.
+ */
 export interface FamilyCaseNeeds {
   readonly realTime?: boolean;
   readonly confidentialClient?: boolean;
