@@ -79,6 +79,10 @@ export const INTROSPECTION_FAULTS = {
   "8.L1959a": none,
   // An unrecognized absolute-URI kind is treated as a client token.
   "8.3-19": none,
+  // An owner bearer whose kind is an unrecognized absolute URI is let through as an owner's.
+  "8.L1958a-owner": none,
+  // An unrecognized kind is let through on a list read, though a record read refuses it.
+  "8.L1958a-list": none,
   // An answer without pdpp_token_kind is treated as a client token.
   "8.L1961a": none,
   // Token kinds are compared without regard to case.
@@ -675,6 +679,9 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       (fault === "8.3-19" && typeof kind === "string" && kind.includes(":")) ||
       (fault === "8.L1961a" && kind === undefined);
     if (!recognized) {
+      if (kind === COMPANION_KIND && fault === "8.L1958a-list" && exchange.path.endsWith("/records")) {
+        return undefined;
+      }
       return unauthorized("The token kind is not one this resource server recognizes.");
     }
     if (kind === "owner") {
@@ -1034,7 +1041,10 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       answer = received;
       remember(token, answer, at);
     }
-    if (answer.pdpp_token_kind === "owner" && answer.active === true) {
+    // An owner's answer names no grant; a client's does.
+    const takenForOwner =
+      options.active() === "8.L1958a-owner" && answer.pdpp_token_kind === COMPANION_KIND && !grantOf(answer);
+    if ((answer.pdpp_token_kind === "owner" || takenForOwner) && answer.active === true) {
       const owner = resolveOwner(answer);
       return owner ? { owner } : { refused: grantInvalid("The owner context is invalid.") };
     }

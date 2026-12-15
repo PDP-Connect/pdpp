@@ -111,6 +111,11 @@ export interface AuthorizationReview {
   readonly retained: () => Promise<AuthorizationReviewTerms | null>;
   /** Separate owner evidence read, not populated from the rendered view or grant. */
   readonly retainedBinding?: () => Promise<ConsentBindingReceipt | null>;
+  /**
+   * The same owner evidence read again after the authorization server was stopped and started on its stored state.
+   * Absent when the target cannot restart its server; the retained-binding case then cannot show retention.
+   */
+  readonly retainedBindingAfterRestart?: () => Promise<ConsentBindingReceipt | null>;
   /** Independently captured actual request or authorized standing terms, not inferred from the issued grant. */
   readonly resolvedRecipientTerms?: ExpectedTerms;
   /**

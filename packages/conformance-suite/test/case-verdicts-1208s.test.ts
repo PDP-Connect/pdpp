@@ -316,6 +316,59 @@ test("the required-field floor in the grant is decided without retained evidence
   assert.match(missing(results["AS-51b"]), PATTERN_2);
 });
 
+/**
+ * Core 1194: the retained binding is read once after the approval and once after the authorization server restarted.
+ * The grant id comes from the introspection answer the case itself asks for before it reads either.
+ */
+test("6.11-12 passes only when the same binding is read back after a restart", async () => {
+  const caseId = "AS-51a/authorization-family-required-fields-in-review-and-results";
+  const run = async (
+    again: "same" | "floor-lost" | "stale-revision" | "unreadable" | "absent",
+    first: "same" | "floor-lost" = "same"
+  ) => {
+    let grantId = "";
+    const results = await authorization(caseId, (family) => {
+      const seen: Family = {
+        ...family,
+        introspect: async (token: string) => {
+          const answer = await family.introspect?.(token);
+          grantId = String((answer as { grant_id?: unknown } | undefined)?.grant_id ?? "");
+          return answer as never;
+        },
+      };
+      return withoutReviewInputs((review) => {
+        const receipt = (kind: "same" | "floor-lost" | "stale-revision") => ({
+          provenance: "independent-owner-readback" as const,
+          grantId,
+          subjectAlias: "fixture-owner",
+          revision: kind === "stale-revision" ? "an-earlier-revision" : review.revision,
+          floor: kind === "floor-lost" ? null : { stream: FIXTURE.stream, requiredFields: [FIXTURE.floor] },
+          terms: null,
+        });
+        return {
+          retainedBinding: async () => receipt(first),
+          ...(again === "absent"
+            ? {}
+            : { retainedBindingAfterRestart: async () => (again === "unreadable" ? null : receipt(again)) }),
+        };
+      })(seen);
+    });
+    return results["6.11-12"];
+  };
+  const probe = await run("same");
+  assert.ok(probe, "6.11-12 is not reported");
+  const outcomes = {
+    same: outcome(probe),
+    floorLost: outcome(await run("floor-lost")),
+    stale: outcome(await run("stale-revision")),
+    unreadable: outcome(await run("unreadable")),
+    absent: outcome(await run("absent")),
+  };
+  assert.deepEqual(outcomes, { same: "pass", floorLost: "fail", stale: "fail", unreadable: "not-verified", absent: "not-verified" }, JSON.stringify(outcomes));
+  assert.match(missing(await run("absent")), /read again after the authorization server restarted/u);
+  assert.match(missing(await run("unreadable")), /read again after the authorization server restarted/u);
+});
+
 const REVIEWED_TIME = "AS-28a/authorization-family-reviewed-time-meaning-and-bounds";
 const withExplanation = (timeExplanation: string | undefined) =>
   withoutReviewInputs((review) => ({ shown: review.shown && { ...review.shown, timeExplanation } }));
