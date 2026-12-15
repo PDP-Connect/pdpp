@@ -187,7 +187,7 @@ describe("the owner's pages cannot be steered once a task has begun", () => {
     }
   });
 
-  it("fills a placeholder once, so a secret that looks like one is typed as it is", { skip: !browserInstalled }, async () => {
+  it("types a secret that looks like a placeholder as it is (a guard: a validated kit never reaches a second fill pass)", { skip: !browserInstalled }, async () => {
     const product = await standIn();
     const run = runFor(product.origin);
     const kit = { ...run, secrets: { ...run.secrets, OWNER_PASSWORD: "open{actor.login}sesame" } };
@@ -409,10 +409,12 @@ describe("what a write and a refusal prove", () => {
 
   it("does not read two rows for one record as the record held as sent", async () => {
     const product = await standIn();
+    product.flags.duplicateRows = true;
     const run = runFor(product.origin);
     try {
       const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: signedIn(product.origin) });
-      assert.ok(seeded.readback.present.has("first/notes/n1"));
+      assert.ok(seeded.readback.altered.has("first/notes/n1"));
+      assert.equal(seeded.readback.present.has("first/notes/n1"), false);
     } finally {
       await product.close();
     }
