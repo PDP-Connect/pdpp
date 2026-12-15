@@ -590,6 +590,54 @@ test("AS-27d judges what the review shows when a target declares public acceptan
   assert.equal(leaking.outcome, "fail");
 });
 
+test("AS-27d fails a target that declares public acceptance but whose pre-review refusal follows the owner's state", async () => {
+  // A public declaration lets the AS refuse the request to the client before review (Core 1222), but the refusal is then the
+  // same for every owner. This one carries a reason only for an owner who has an eligible instance.
+  const stand = createAuthorizationStandIn();
+  let eligibility = "eligible";
+  const declared = {
+    ...stand,
+    controls: {
+      ...stand.controls,
+      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
+        eligibility = value;
+        await stand.controls.setEligibility(value);
+      },
+    },
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      if (response.status !== 400 || eligibility !== "eligible") {
+        return response;
+      }
+      const body = (await response.clone().json()) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({ ...body, error_description: "The stream's consent_time_field is missing from your declaration." }),
+        { status: 400, headers: response.headers }
+      );
+    },
+  };
+  const result = await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization: declared } });
+  assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /differs with the owner's own state/u);
+});
+
+test("AS-27d probes every entry: a leak on one entry is not hidden by a public refusal on the other", async () => {
+  // The direct entry refuses the declaration-dependent request before review, as a public declaration allows. The pushed
+  // entry takes it into review and tells the client why.
+  const authorization = createAuthorizationStandIn(undefined, {
+    declarationAcceptance: "owner",
+    acceptanceFault: "leaks-error",
+    acceptanceFaultEntry: "direct",
+  });
+  authorization.fault("AS-27d");
+  const declared = {
+    ...authorization,
+    declarationAcceptance: { scope: "public" as const, source: authorization.declarationAcceptance?.source ?? "stand-in" },
+  };
+  const result = await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization: declared } });
+  assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));
+});
+
 test("the case that judges a privately accepted declaration is the one that asks the target for it", () => {
   assert.deepEqual(
     AUTHORIZATION_CASES.filter((candidate) => candidate.ownerAcceptsDeclaration).map(({ caseId }) => caseId),

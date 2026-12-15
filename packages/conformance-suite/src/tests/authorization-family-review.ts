@@ -474,12 +474,6 @@ async function comparison(
   };
 }
 
-/** Whether a request got as far as the owner's review rather than being refused to the client first. */
-async function reachesOwnerReview(family: AuthorizationFamily, entry: "direct" | "pushed", detail: Detail) {
-  const trial = await comparison(family, "eligible", entry, detail, true, undefined, true);
-  return trial.terminal !== undefined || trial.reviewRefusedStatus !== undefined;
-}
-
 type Trial = Awaited<ReturnType<typeof comparison>>;
 
 /** Masks for every exchange of one comparison, from a same-owner repeat of it. */
@@ -3125,32 +3119,46 @@ export const AUTHORIZATION_REVIEW_CASES = [
         reason.input("declaration-acceptance", ACCEPTANCE_INPUT)
       );
       const entries = entryArms(await oauth(family));
-      // The declared scope only says where to look: a target that declares public acceptance but takes the request into
-      // the owner's review has private acceptance in fact, and the case judges what that review shows, as the refusal
-      // duties do for a declaration-dependent request the AS accepted (judgeRefusals). A target that declares public
-      // acceptance and refuses the request before review is consistent with its declaration, and the duty is not shown.
-      const reachedReview =
-        acceptance.scope === "owner" || (await reachesOwnerReview(family, entries[0] ?? "pushed", untimedDetail));
-      established(
-        reachedReview,
-        reason.fixture(
-          "owner-accepted-declaration",
-          "A fixture source whose declaration is accepted for the owner alone (Core 1214), the only acceptance whose failure the client must not see; this target declares public acceptance and refused the request before any owner review"
-        )
-      );
+      // The declared scope only says where to look. A target that declares public acceptance but takes a request into the
+      // owner's review has private acceptance in fact for that entry, and the case judges what that review shows, as the
+      // refusal duties do for a declaration-dependent request the AS accepted (judgeRefusals). A target that declares
+      // public acceptance and refuses the request before review is consistent with its declaration (Core 1222), but only
+      // while the refusal is the same for every owner: a refusal that differs with the owner's own state carries a reason
+      // the declaration cannot make public. Every entry is probed; no entry's probe decides for another.
+      //
       // The owner's state is not changed. The variant is a time_range on a stream whose declaration has no
       // consent_time_field: a failure that only the declaration decides (Core 1200), which Core 1214 defers to the owner's
       // review whenever the owner's acceptance of the declaration is private. It is matched with a time_range the declaration
       // supports, declined by the owner. What the client sees must not differ.
       let matches = true;
       let unproven = false;
+      let reviewedAny = false;
       let refusedAtReview: number | undefined;
+      let privateRefusalOn: string | undefined;
       for (const entry of entries) {
         // biome-ignore lint/performance/noAwaitInLoops: Record the control before sending the matched variant.
         const { first: control, mask } = await controlPair(family, entry, instantDetail, true);
         const owner = await decidingRun(() =>
           comparison(family, "eligible", entry, untimedDetail, true, undefined, true)
         );
+        const refusedBeforeReview = owner.terminal === undefined && owner.reviewRefusedStatus === undefined;
+        if (acceptance.scope === "public" && refusedBeforeReview) {
+          // Refused to the client before any review, as a public declaration allows. The refusal is compared across owner
+          // states, with a same-owner repeat marking what varies per request: a reason that follows the owner is private.
+          const repeat = await decidingRun(() =>
+            comparison(family, "eligible", entry, untimedDetail, true, undefined, true)
+          );
+          const other = await decidingRun(() =>
+            comparison(family, "no-instance", entry, untimedDetail, true, undefined, true)
+          );
+          const refusal = exchangeMask(owner.pre.prior, repeat.pre.prior);
+          unproven ||= !refusal.stable;
+          if (!sameExchange(refusal, owner.pre.prior, other.pre.prior)) {
+            privateRefusalOn ??= entry;
+          }
+          continue;
+        }
+        reviewedAny = true;
         unproven ||= !mask.stable;
         refusedAtReview ??= owner.reviewRefusedStatus;
         matches &&=
@@ -3163,6 +3171,21 @@ export const AUTHORIZATION_REVIEW_CASES = [
           // An optional explanation, when shown, stays on the owner-facing surface.
           !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
       }
+      if (privateRefusalOn !== undefined) {
+        return observed(
+          "The same request refused to the client before review, for an eligible owner and for an owner with no eligible instance",
+          false,
+          "",
+          `The target declares public acceptance, and the ${privateRefusalOn} entry refused the declaration-dependent request before review with a client-visible answer that differs with the owner's own state, so the reason is not one a public declaration makes visible (Core 1214, 1222).`
+        );
+      }
+      established(
+        reviewedAny || acceptance.scope === "owner",
+        reason.fixture(
+          "owner-accepted-declaration",
+          "A fixture source whose declaration is accepted for the owner alone (Core 1214), the only acceptance whose failure the client must not see; this target declares public acceptance, refused the request before any owner review on every entry, and gave every owner the same refusal"
+        )
+      );
       return pairVerdict(
         observed(
           "Matched time-range requests, one the declaration cannot support, for an owner whose state did not change",
