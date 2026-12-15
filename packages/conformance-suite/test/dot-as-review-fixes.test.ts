@@ -328,9 +328,12 @@ test("dot AS review fixes: a renewed grant cannot verify expiry without a succes
     assert.equal(verdict(unknown[record]), "not-verified", record);
   }
   const positive = await observeRenewal({ ...response, expires_in: 120 });
-  for (const record of ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b"]) {
+  for (const record of ["AS-35", "7-1484-4", "7-1484-4b"]) {
     assert.equal(verdict(positive[record]), "pass", record);
   }
+  // AS-35b passes only when the token's own introspected expiry agrees with the stated lifetime: a lifetime that is only
+  // stated never passes (token-family.ts, "AS-35b: a stated expires_in ..."), and this fixture introspects nothing.
+  assert.equal(verdict(positive["AS-35b"]), "not-verified", "AS-35b");
   const nondecision = await observeRenewal({ error: "temporarily_unavailable" }, 503);
   // AS-35 states the whole Core 2551 sentence (expiry and renewal), so an unobserved renewal leaves it Not verified
   // too (12741e70e5), even though the initial token's own expiry was observed.
