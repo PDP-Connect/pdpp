@@ -32,6 +32,8 @@ export interface ResourceKitParts {
   readonly beforeCase?: () => Promise<void>;
   readonly submitRecord?: ResourcesFamily["submitRecord"];
   readonly controls?: ResourcesFamily["controls"];
+  /** The controls the suite built from the product's declaration routes (resources-from-routes.ts). */
+  readonly declarationControls?: Pick<ResourcesFamily, "publishTimeRevision" | "withdrawStream">;
   readonly fixture: () => ResourcesFamily["fixture"];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly grant: ResourcesFamily["grant"];
@@ -51,6 +53,8 @@ export function resourceFamilyFromReads(
     limits: [],
     ...(kit?.controls && { controls: kit.controls }),
     ...(kit?.beforeCase && { beforeCase: kit.beforeCase }),
+    ...(kit?.declarationControls?.publishTimeRevision && { publishTimeRevision: kit.declarationControls.publishTimeRevision }),
+    ...(kit?.declarationControls?.withdrawStream && { withdrawStream: kit.declarationControls.withdrawStream }),
     ...(kit?.submitRecord && { submitRecord: kit.submitRecord }),
     // The suite's own records are the disposable ones: a case that may change them starts from the seeded cast and leaves
     // the store as it found it, so the same family serves as the isolated one.
