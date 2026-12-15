@@ -350,6 +350,7 @@ const WRITE_ALLOWED: Record<string, { calls: string[]; why: string }> = {
   "suite-executor.ts": { calls: ["openSync", "mkdirSync"], why: "the suite child's private folder and its stdout and stderr files, in the private fence, outside the result folder; what is published goes through put" },
   "flip-hosted-document-host.ts": { calls: ["mkdirSync", "writeFileSync"], why: "the client metadata documents the suite publishes on the machine's public document host, in a Root folder of that host's docroot; removed through Root" },
   "flip-collect-executor.ts": { calls: ["mkdirSync", "chmodSync"], why: "each collect call's state folder, and the read-only mode of the declaration copy, both in the private folder outside the result folder; published files go through put" },
+  "flip-zero-assemble.ts": { calls: ["writeFileSync"], why: "a folder's assembled parameters: into the run's own Root folder (0600) for a run, or to the file the operator named with `assemble --out`" },
   "flip-runtool-measure.ts": { calls: ["writeFileSync"], why: "the joined records.json and run.json of a parallel run, folded from slot folders that were each written through ResultFolder, and the timing file measure.json" },
   "flip-runtool-parallel.ts": { calls: ["mkdirSync", "writeFileSync", "openSync"], why: "a parallel run's own folder: the slot groups it hands each child run and each child's log; every slot's result folder is the child run's own ResultFolder" },
 };

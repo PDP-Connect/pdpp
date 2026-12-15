@@ -151,6 +151,11 @@ export function assembleParameters(dir: string): string {
   return `${JSON.stringify(parts === undefined ? base : overlay(base, parts), null, 2)}\n`;
 }
 
+/** Write the folder's assembled document to the file the operator named (`assemble --out`). */
+export function writeAssembled(dir: string, out: string): void {
+  writeFileSync(out, assembleParameters(dir));
+}
+
 /** The assembled document in a folder of the run's own; `dispose` removes it. */
 export interface AssembledParameters {
   readonly file: string;

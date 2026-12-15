@@ -5,7 +5,7 @@
 //   pdpp-conformance compare A B [--json] [--regressions-only]
 //   pdpp-conformance run cleanup --ledger FILE   (the ledger.json named in run.json under `fence`)
 
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compareFolders, renderComparison } from "./compare.ts";
@@ -15,7 +15,7 @@ import { collectExecutorFor } from "./flip-collect-executor.ts";
 import { readGroupFile, hintsFrom, NO_HINTS } from "./flip-runtool-group.ts";
 import { writeMeasure } from "./flip-runtool-measure.ts";
 import { runInstances } from "./flip-runtool-parallel.ts";
-import { assembleForRun, assembleParameters } from "./flip-zero-assemble.ts";
+import { assembleForRun, assembleParameters, writeAssembled } from "./flip-zero-assemble.ts";
 import { EXIT, run } from "./lifecycle.ts";
 import { printErr, printOut } from "./output.ts";
 import { sessionExecutor } from "./session-executor.ts";
@@ -218,11 +218,11 @@ function assembleCommand(argv: string[]): number {
     printOut("pdpp-conformance assemble DIR [--out FILE] — assemble DIR/parameters.base.json and DIR/parts/*.json into one parameters document (stdout, or FILE).\n");
     return values.help ? 0 : EXIT.usage;
   }
-  const text = assembleParameters(resolve(positionals[0] as string));
+  const dir = resolve(positionals[0] as string);
   if (values.out) {
-    writeFileSync(resolve(values.out), text);
+    writeAssembled(dir, resolve(values.out));
   } else {
-    printOut(text);
+    printOut(assembleParameters(dir));
   }
   return 0;
 }
