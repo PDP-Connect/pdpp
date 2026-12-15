@@ -30,9 +30,10 @@ Built in new files only. The wiring below is in files this package may not edit.
    (`*.json`, one signed item each, `kind: "declaration"`), then
    `checkStatementItems({ items, subject, trustRoot, now, observedCaseIds, testRecords: loadTestRecords() })`.
    `closed` (test id to feature) feeds the report's declared closure; `statementList(check)` is the printed list.
-   `subject` is `{ party: {id}, pins: { product, components }, declarationSha256? }` read from the kit; the digest an
-   item carries is `subjectDigest3(subject)`: sha256 of canonical JSON of party, product commit, component commits and
-   declaration digest. The signed fields and their order are the kit's `declarationPayload`, unchanged.
+   `subject` is `{ party: {id}, pins: { product, components }, declarationSha256 }` read from the kit (all required;
+   `components` is `{}` when the kit lists none); the digest an item carries is `subjectDigest3(subject)`: sha256 of
+   canonical JSON of party, product commit, component commits and declaration digest. Pass `built` from `run.json`
+   (`prepare`'s report, `built-pins.ts`): with none, or one that differs from the pins, no item is accepted. The signed fields and their order are the kit's `declarationPayload`, unchanged.
    `testsTiedTo(feature, loadTestRecords())` is the list a signer may be shown for a feature.
 4. **Absence decision** into the report (already in `docs/m9-trunk-edits.md`, step 3).
 

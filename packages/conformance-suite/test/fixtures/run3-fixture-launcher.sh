@@ -8,13 +8,15 @@
 #   --clock-wrong  `clock` moves the product's clock 10 s further than asked
 #   --fail-on-stop `up` stops the product on SIGTERM and then exits 1 (a launcher that reports a clean stop as a failure)
 #   --no-restart   a second `up` on the same state folder starts nothing and exits 1 (a product that does not restart)
+#   --built SHA    `prepare` reports SHA as the product commit it built (section 6.4); without it, it reports nothing
 # `clock --advance N` / `--set-back N` moves the clock the product reports in its Date header (section 4.8).
 set -u
-verb="" fail_on_stop=0 exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
+verb="" built="" fail_on_stop=0 exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     prepare|up|down|release|clock) verb="$1" ;;
     --config) shift; config="$1" ;;
+    --built) shift; built="$1" ;;
     --advance|--set-back) move="$1"; shift; seconds="$1" ;;
     --clock-wrong) clock_wrong=1 ;;
     --no-restart) no_restart=1 ;;
@@ -28,7 +30,12 @@ while [ "$#" -gt 0 ]; do
 done
 here="$(cd "$(dirname "$0")" && pwd)"
 case "$verb" in
-  prepare|release|down) exit 0 ;;
+  prepare)
+    echo "fixture: nothing to build"
+    if [ -n "$built" ]; then printf '{"built":{"product":"%s"}}\n' "$built"; fi
+    exit 0
+    ;;
+  release|down) exit 0 ;;
   clock)
     offset=0
     if [ -f "$PDPP_STATE_DIR/clock-offset" ]; then offset="$(cat "$PDPP_STATE_DIR/clock-offset")"; fi

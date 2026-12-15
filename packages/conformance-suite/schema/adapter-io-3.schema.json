@@ -17,6 +17,35 @@
       },
       "minProperties": 1
     },
+    "prepareOutput": {
+      "description": "The last stdout line of `prepare`: the commits it built. The run records it beside subject.pins; when it is missing or differs from a pin, no signed item is accepted (contract sections 6.4 and 8.1).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["built"],
+      "properties": {
+        "built": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["product"],
+          "properties": {
+            "product": {
+              "type": "string",
+              "pattern": "^([a-f0-9]{40}|sha256:[a-f0-9]{64})$"
+            },
+            "components": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^([a-f0-9]{40}|sha256:[a-f0-9]{64})$"
+              }
+            }
+          }
+        }
+      }
+    },
     "commandRequest": {
       "description": "The JSON the suite writes to the command driver's stdin: `driver <action>`.",
       "type": "object",

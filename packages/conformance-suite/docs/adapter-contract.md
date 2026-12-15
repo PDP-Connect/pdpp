@@ -701,6 +701,12 @@ fresh random value per case, for log correlation only), `PDPP_LISTEN_<NAME>`, `P
 every case that shares it; with no special need it is the default configuration. Exit codes: 0 done, 3 not offered
 (section 3.2), anything else failed (K4).
 
+`prepare` ends its stdout with one line that names the commits it built: `{"built": {"product": <commit>,
+"components": {<name>: <commit>}}}` (`prepareOutput` in `adapter-io-3`), with every component `subject.pins` lists.
+The run records it in `run.json` as `built`. When it is missing, or a commit differs from its pin, the run says so in
+its notes and accepts no signed item (section 8.1): a pin is the kit's word, the report is what ran, and an item binds
+only a run where the two agree.
+
 `up` writes one JSON object to `$PDPP_ENV_FILE` (`envFile` in `adapter-io-3`). Every name in it must be in
 `launcher.envNames`, and no name may start with `PDPP_`. Its values fill `${NAME}` credential references and nothing
 else: `${NAME}` may appear only in an identity `credential` or `secret` and a client or registration `secret` (D4).
@@ -916,8 +922,9 @@ release that says why no execution can observe it, and a record that some execut
 suite defect, not a product's choice. A statement binds the product at its pins, not the kit: kit files decide which
 records run, and a statement closes only a statement-list record that the run selected. Signing
 and checking use the existing mechanism (`src/report/attestation.ts`): the signer, and the reviewer when there is one,
-are in the suite's trust root; the statement binds `subjectSha256(pins)` of this subject and, for a reading, the digest
-of the exact product text; it has `issuedAt`, `expiresAt` and a maximum age; revoked keys are refused. A statement is
+are in the suite's trust root; the statement binds `subjectSha256(pins)` of this subject (the party, the product pin,
+every listed component pin and the digest of the kit's declaration file, none optional) and, for a reading, the digest
+of the exact product text; it is accepted only when `prepare` reported building exactly those pins (section 6.4); it has `issuedAt`, `expiresAt` and a maximum age; revoked keys are refused. A statement is
 `attested`, never changes an observed outcome, is in no pass count, and cannot support a Registered claim (D5). How a
 closed record counts toward readiness is in section 3.3.
 

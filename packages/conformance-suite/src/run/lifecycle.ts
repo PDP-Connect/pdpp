@@ -34,6 +34,7 @@ import { fill, unresolved, type Values } from "./fill.ts";
 import { resolveAnchors } from "./flip-decl-anchors.ts";
 import { type Contract, IntakeRefusal, intake } from "./intake.ts";
 import { fetchSubjects } from "./subject-fetch.ts";
+import { builtFromPrepare, builtProblem, pinsOf } from "./built-pins.ts";
 import { type ForegroundVerb, launcherEnv, runVerb, startForeground, type VerbResult } from "./launcher.ts";
 import { guardedFetch } from "./origin.ts";
 import { MIN_SECRET, Redactor, ResultFolder, writePrivate } from "./output.ts";
@@ -752,12 +753,22 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
 
     pendingPeers = await options.executor.peers?.(parameters);
     peerEnv = pendingPeers?.env ?? {};
+    let preparedOut = "";
     if (verbs.includes("prepare")) {
       ledger.prepared = true;
       persist();
       const wait = options.prepareTimeoutMs ?? DEFAULT_PREPARE_MS;
       const prepared = await verb("prepare", { PDPP_STATE_DIR: scratchRoot, ...peerEnv }, wait);
       refuseUnless(prepared, "prepare", wait);
+      preparedOut = prepared?.stdout ?? "";
+    }
+    // What ran against what was pinned (section 6.4): a signed item is accepted only when the two agree.
+    const pins = pinsOf(parameters.subject.pins);
+    if (pins) {
+      const read = builtFromPrepare(preparedOut);
+      const problem = read.problem ?? builtProblem(read.built, pins);
+      manifest.built = { ...(read.built && { reported: read.built }), ...(problem && { problem }) };
+      if (problem) notes.push(`${problem}: no signed item is accepted for this run`);
     }
     // A collection runtime has no product instance to start (section 4.10): its executor calls `collect` itself.
     const first = options.executor.needsProduct === false ? undefined : await bringUp();

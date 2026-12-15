@@ -4,8 +4,10 @@
 // Signed declaration items in a version 3 run (package decl). A signed item says "this deployment does not offer
 // <feature>" and lists the tests that then do not apply. The suite decides which of them it accepts:
 //
-//   - the item names the subject it was signed for, as a digest over the party and the pins `subject.pins` of the kit
-//     names (commits, never a build output: a commit fixes its tree, and the suite builds from the pin)
+//   - the item names the subject it was signed for, as a digest over the party, the pins `subject.pins` of the kit
+//     names (the product and every listed component) and the kit's declaration file; none of the three may be left out
+//   - what ran is what was pinned: the launcher's `prepare` reported the commits it built, and they equal the pins
+//     (`built-pins.ts`); with no report, or another commit, no item is accepted
 //   - the signer is trusted for that party, the signature verifies over the item's own fields, the dates hold
 //   - every listed test is one the SUITE ties to the feature: each Core record the test cites has a trigger item the
 //     feature's row below names. A test that cites an unconditional record, another item or no record is refused, never
@@ -17,6 +19,7 @@
 // `subjectSha256` is the version 3 digest (`subjectDigest3`).
 
 import { createHash, createPublicKey, verify } from "node:crypto";
+import { type Built, builtProblem } from "./built-pins.ts";
 import { legacyLinkedRecords } from "../report/plan.ts";
 import { capabilityItemOf } from "../report/result.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
@@ -183,15 +186,16 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
 
 /** What a version 3 item is signed for: the party of record and the commits `subject.pins` names. */
 export interface Subject3 {
-  /** Digest of the kit's declaration file, so an item signed for another declaration does not carry over. Optional. */
-  readonly declarationSha256?: string;
+  /** Digest of the kit's declaration file, so an item signed for another declaration does not carry over. Required. */
+  readonly declarationSha256: string;
   readonly party: { readonly id: string };
-  readonly pins: { readonly components?: Readonly<Record<string, string>>; readonly product: string };
+  /** The product and every component the kit lists (an empty object when it lists none). */
+  readonly pins: { readonly components: Readonly<Record<string, string>>; readonly product: string };
 }
 
 /** The `subjectSha256` a version 3 item carries. Commits only; the order of component names does not matter. */
 export const subjectDigest3 = ({ declarationSha256, party, pins }: Subject3): string =>
-  sha256(canonical({ party, product: pins.product, components: pins.components ?? {}, declaration: declarationSha256 ?? null }));
+  sha256(canonical({ party, product: pins.product, components: pins.components, declaration: declarationSha256 }));
 
 const ITEM_FIELDS = ["kind", "feature", "answer", "evidence", "core", "testIds", "signer", "issuedAt", "expiresAt", "subjectSha256"] as const;
 
@@ -211,6 +215,8 @@ export interface StatementCheck {
 }
 
 export interface StatementCheckInput {
+  /** What the launcher's `prepare` reported building; undefined when it reported nothing. */
+  readonly built: Built | undefined;
   readonly items: readonly unknown[];
   readonly now: Date;
   /** Test ids the run recorded a pass or a fail for. An item never replaces those. */
@@ -226,7 +232,12 @@ export function checkStatementItems(input: StatementCheckInput): StatementCheck 
   const observed = input.observedCaseIds ?? new Set<string>();
   const closed: Record<string, string> = {};
   const refused: { feature: string; reason: string }[] = [];
-  const expected = subjectDigest3(subject);
+  // A subject without its declaration digest, or a build that is not the pinned one, accepts no item at all.
+  const unbound =
+    typeof subject.declarationSha256 !== "string" || subject.declarationSha256 === ""
+      ? "the subject has no declaration digest: an item would carry over a changed declaration"
+      : builtProblem(input.built, subject.pins);
+  const expected = unbound ? "" : subjectDigest3(subject);
   for (const value of input.items) {
     const item = obj(value);
     const feature = String(item.feature ?? "");
@@ -235,6 +246,10 @@ export function checkStatementItems(input: StatementCheckInput): StatementCheck 
     const whole = ITEM_FIELDS.every((key) => item[key] !== undefined) && testIds.length > 0 && item.kind === "declaration" && typeof item.signature === "string";
     if (!whole) {
       refuse("malformed item");
+      continue;
+    }
+    if (unbound) {
+      refuse(`not accepted: ${unbound}`);
       continue;
     }
     if (item.subjectSha256 !== expected) {
