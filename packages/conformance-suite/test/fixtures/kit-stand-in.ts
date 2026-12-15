@@ -36,6 +36,8 @@ export interface StandIn {
     listStatus?: number;
     /** The detail read of one record answers this status instead of the record or "not found". */
     detailStatus?: number;
+    /** The detail read answers with another record's data (a key decoded twice). */
+    detailAnswersOther?: boolean;
     /** What the product serves for the blob it was sent. */
     blobServed?: string;
     /** The discovery document names an authorization endpoint on another origin. */
@@ -182,6 +184,7 @@ export async function standIn(): Promise<StandIn> {
           }
           return response.writeHead(204).end();
         }
+        if (state.flags.detailAnswersOther) return json(response, 200, { id: "someone-else", data: { id: "someone-else", title: "other" }, object: "record" });
         if (state.flags.detailStatus) return json(response, state.flags.detailStatus, { error: "broken" });
         const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && (!state.flags.multi || candidate.handle === handle));
         return row

@@ -86,10 +86,10 @@ export function kitResourceControls(options: {
       token: ownerToken,
       query: instanceQuery(instanceId),
     });
-  // A product that cannot answer a detail read for one test record (a server error) has not said the record is absent
-  // or present. The suite then reads the stream's list, which names every record by its key, to learn what the
+  // A product that cannot answer a detail read for one test record (a server error, or another record's data) has not
+  // said the record is absent or present. The suite then reads the stream's list, which names every record by its key, to learn what the
   // product holds. The product's failed detail read stays the product's answer for any case that reads that record.
-  const listed = async (stream: string, id: string, instanceId: string): Promise<PdppResponse | undefined> => {
+  const listed = async (stream: string, id: string, instanceId: string): Promise<PdppResponse> => {
     let cursor: string | undefined;
     for (let page = 0; page < 20; page += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: pages are read in order.
@@ -98,18 +98,22 @@ export function kitResourceControls(options: {
         query: { ...instanceQuery(instanceId), limit: "100", ...(cursor && { cursor }) },
       });
       const body = object(reply.json);
-      if (reply.status !== 200 || !Array.isArray(body.data)) return undefined;
+      if (reply.status !== 200 || !Array.isArray(body.data)) {
+        throw routeRefusal("ownerRead", `owner read of stream ${stream}`, reply);
+      }
       const row = body.data.map(object).find((candidate) => candidate.id === id);
       if (row) return { ...reply, json: row };
       cursor = typeof body.next_cursor === "string" && body.has_more !== false ? body.next_cursor : undefined;
       if (!cursor) return { ...reply, status: 404, json: undefined };
     }
-    return undefined;
+    throw stop.fixture("write-not-applied", "The record is not on the first twenty pages of its stream's list");
   };
   const ownerRead = async (stream: string, id: string, instanceId: string): Promise<PdppResponse> => {
     const detail = await readDetail(stream, id, instanceId);
-    if (detail.status < 500) return detail;
-    return (await listed(stream, id, instanceId)) ?? detail;
+    // A detail read that answers with a different record than the one asked for has not shown this record either.
+    const answeredOther = detail.status === 200 && object(detail.json).id !== id;
+    if (detail.status < 500 && !answeredOther) return detail;
+    return listed(stream, id, instanceId);
   };
 
   const touched = new Map<string, { stream: string; id: string; instanceId: string }>();
