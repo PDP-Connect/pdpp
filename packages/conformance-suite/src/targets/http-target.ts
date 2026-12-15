@@ -264,6 +264,15 @@ export class HttpTargetAdapter implements TargetAdapter {
                 if (seeded.error || !seeded.fixture) {
                   throw seeded.error;
                 }
+                // A selection that names an instance the product does not hold cannot be approved by anyone.
+                const held = seeded.fixture.storedInstances;
+                const absent = selection.flatMap((stream) => stream.instanceIds).filter((id) => held && !held.includes(id));
+                if (absent.length > 0) {
+                  throw stop.fixture(
+                    "seed-not-present",
+                    "The product holds one instance of the suite's source, and this case needs a grant that names another"
+                  );
+                }
                 this.journey ??= AuthorizationJourney.open(kit);
                 return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId });
               },

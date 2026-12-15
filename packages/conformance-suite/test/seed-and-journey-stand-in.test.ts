@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { BrowserUnavailable, findBrowser } from "../src/harness/browser/cdp-browser.ts";
 import { CaseStop } from "../src/harness/case-stop.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitParameters, KitRun } from "../src/harness/kit/kit-config.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
@@ -29,6 +30,8 @@ interface StandIn {
   changed: Set<string>;
   /** Record ids the product keeps although it was asked to remove them. */
   keeps: Set<string>;
+  /** The product refuses every authorization request with an OAuth error instead of showing a consent page. */
+  refusing: { value: boolean };
   /** What the product was sent as a blob, by the record key it was bound to. */
   readonly blobs: Map<string, { readonly bytes: string; readonly type: string; readonly path: string }>;
   readonly origin: string;
@@ -48,6 +51,7 @@ async function standIn(): Promise<StandIn> {
     dropped: new Set<string>(),
     changed: new Set<string>(),
     keeps: new Set<string>(),
+    refusing: { value: false },
     blobs: new Map<string, { bytes: string; type: string; path: string }>(),
     redirects: [] as string[],
   };
@@ -115,6 +119,7 @@ async function standIn(): Promise<StandIn> {
           const back = encodeURIComponent(`/authorize${url.search}`);
           return html(response, 200, `<form method="post" action="/login?return_to=${back}"><input id="pw" name="password"><button id="go" type="submit">Sign in</button></form>`);
         }
+        if (state.refusing.value) return json(response, 400, { error: "invalid_authorization_details" });
         const target = `${url.searchParams.get("redirect_uri")}?code=code-1&state=${url.searchParams.get("state")}`;
         return html(
           response,
@@ -338,6 +343,21 @@ describe("the owner's approval, on the product's own pages", () => {
         (error: unknown) => error instanceof CaseStop
       );
       assert.equal(product.redirects.length, 0);
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
+  it("passes the product's own refusal of the request through, instead of calling it a failure of the owner's pages", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    product.refusing.value = true;
+    const journey = await AuthorizationJourney.open(runFor(product.origin));
+    try {
+      await assert.rejects(
+        journey.grant([{ name: "notes", fields: ["id"], instanceIds: [] }], { sourceId: SOURCE }),
+        (error: unknown) => error instanceof ProductAnswer && error.status === 400
+      );
     } finally {
       await journey.close();
       await product.close();

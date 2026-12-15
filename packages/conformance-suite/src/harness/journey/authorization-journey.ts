@@ -216,6 +216,12 @@ export class AuthorizationJourney {
     const arrival = this.arrivals.get(state);
     this.arrivals.delete(state);
     if (outcome.kind !== "returned" || arrival === undefined) {
+      // A product that refuses the request itself answers with an OAuth error, not a page the owner can act on.
+      // That is the product's answer to the request, which the suite judges; it is not a failure of the owner's pages.
+      const refusal = await this.refusalShown();
+      if (refusal !== undefined) {
+        throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
+      }
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
       throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);
     }
@@ -248,6 +254,18 @@ export class AuthorizationJourney {
     const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
     const issuedGrant = issuedDetails.map((detail) => object(detail).grant).find((grant) => Object.keys(object(grant)).length > 0);
     return { grantId, token, issuanceCapture: issued, ...(issuedGrant !== undefined && { issuedGrant }) };
+  }
+
+  /** The OAuth error the product's authorization endpoint is showing in the browser, when it shows one. */
+  private async refusalShown(): Promise<Record<string, unknown> | undefined> {
+    const page = await this.page();
+    const text = await page.evaluate<string>("document.body ? document.body.innerText : ''").catch(() => "");
+    try {
+      const shown = object(JSON.parse(text));
+      return typeof shown.error === "string" ? shown : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async close(): Promise<void> {
