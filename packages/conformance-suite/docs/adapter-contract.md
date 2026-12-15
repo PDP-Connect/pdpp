@@ -1,365 +1,1677 @@
 # Adapter contract: what a product team supplies
 
-Contract id: `pdpp-conformance-controls/2`. Status: draft for PDPP Core v0.1.0. It replaces the TypeScript adapter
-interface (`TargetAdapter` and its families) as the thing a product team writes. Version 1 (`src/controls/v1.ts`)
-stays readable until the suite moves to this version.
+Contract id: `pdpp-conformance-controls/3`. Status: draft for PDPP Core v0.1.0. It replaces the TypeScript adapter
+interface (`TargetAdapter` and its families) as the thing a product team writes. Version 1 (`src/controls/v1.ts`) stays
+readable until the suite moves to this version; section 11 maps every version 1 input to its place here, and lists what
+changed from the round-2 draft (`/2`).
 
-A product team supplies a short list of duties, called slots, and two small files that describe the product. The suite
-owns everything else: the cases, the requests, the captures, the stand-in peers, the browser, the verdicts and the
-report. A slot never decides a verdict. It only puts the product into a state the suite then observes for itself.
+A product team supplies two small files, optional signed statements, and at most two executables. The suite owns
+everything else: cases, requests, captures, stand-in peers, the browser, verdicts and the report. Nothing a kit supplies
+decides a verdict. A kit only puts the product into a state that the suite then observes for itself, and the suite
+checks everything a kit supplies before it uses it (section 3). Section 2.1 says what the contract defends against, and
+section 3.5 says what a result asserts and what it does not.
 
 ## 1. Leaders this contract copies
 
+Each row copies one element from one leader. Where we do not copy a leader, a page under
+[`adapter-contract-departures/`](./adapter-contract-departures/README.md) names the leader, what we do and why. The
+programme owner approves each departure.
+
 | Element | Leader | What we copy |
 |---|---|---|
-| A closed, versioned list of duties the implementer fills | Jakarta CDI TCK porting package (5 SPI interfaces, about 14 methods, registered in one properties file, versioned with the TCK) | The slot list is closed per suite release. `parameters.json` names the executables that fill them. |
-| How to start, stop and reach the product | Matrix Complement image contract (ports, health, own storage, env injection, start may run many times) | The launcher verbs, the health address, suite-allocated ports, suite-injected peer addresses. |
-| State built through the product's own interface | Complement blueprints (users and rooms made through the ordinary client API) | `seed`, `declare`, `identities` and `clients` use the product's ordinary routes where Core defines one. |
-| One configuration file per run, with clients, aliases and browser tasks | OpenID Foundation conformance suite test-plan configuration (`server`, `client`, `client2`, `resource`, `alias`, `browser`) | `parameters.json`, the `clients` list and the page-task shape. Pages no task matches go to the tester. |
-| Product declaration and per-test information, reviewed before testing | ISO/IEC 9646 PICS and PIXIT, static conformance review; "the ICS shall never refer to the ATS" | `declaration.json` (PICS) and `parameters.json` (PIXIT). Intake reviews both before any case runs. The suite holds the selection expressions; the declaration names no test. |
-| Typed inputs, closed per suite version; a missing input skips | Inferno test kit (`optional`, `locked`, `default`; nil input skips; wait state, 300 s default) | Every slot input is named and typed. A missing one gives Not run. Awaited tester steps time out after 300 s by default. |
-| Named commands; an unimplemented one names itself | WPT testdriver (closed command list; a vendor file implements them; a missing one throws naming the command) | The command form for products with no page or route (command-line and agent-tool clients). Absent commands are reported by name. |
-| A certified run reports every skipped test | Kubernetes conformance (a certified run may not skip any test) | Every Not run stays in the report with the missing slot named. Not run never counts as a pass. |
+| A closed list of duties, versioned with the suite | Jakarta CDI TCK porting package (a fixed SPI the vendor implements, released with the TCK) | The form only: the slot and action lists are closed per suite release (section 4). We do not copy its size: CDI has about 14 methods; this contract has 11 slots and 52 actions, because PDPP Core has owner, lifecycle and client duties CDI has no equivalent for. |
+| How to start, stop and reach the product | Matrix Complement image contract (ports, health, own storage, environment injection, start may repeat) | Suite-allocated listeners, the health address, suite-injected peer addresses, all durable state in one directory. |
+| State built through the product's own interface | Complement blueprints | `identities`, `clients`, `declare` and `seed` use the product's ordinary routes. |
+| One configuration file, with two clients and browser tasks; consent is always in the browser | OpenID Foundation conformance suite plan configuration (`client`, `client2`, `browser` tasks of text, click and wait) | `parameters.json`, the `clients` list, page tasks. Owner review is a page task only; no route stands in for it. |
+| Product declaration and run parameters, reviewed before testing | ISO/IEC 9646 PICS and PIXIT, static conformance review; every PICS item derives from the standard | `declaration.json` (PICS) and `parameters.json` (PIXIT). Every capability item cites a Core line (section 7.1). Intake reviews both files before any case runs. The declaration names no test. |
+| Typed inputs; a wait state for a tester, 300 s | Inferno test kit | Every input is named and typed. Awaited tester steps time out after 300 s. |
+| Named commands for actions with no standard interface | WPT testdriver (closed command list; a vendor file implements it) | The command form for clients with no page or route (section 6.6). Unlike WPT, command output never decides a verdict (D9). |
+| A claim cannot skip a required test | Kubernetes conformance (a certified run reports every test, none skipped) | A required record that does not pass leaves the claim `incomplete` or `failed` (section 3.3). |
 
-Where this contract does not copy a leader there is one page under
-[`adapter-contract-departures/`](./adapter-contract-departures/README.md): the leader, what we do and why. There are
-seven: the `clock` slot (D1), the `restart` slot (D2), product routes for arrangement and owner actions (D3),
-credentials from the launcher (D4), signed statements as attested evidence (D5), no Registered hosted claim yet (D6)
-and hosted report expiry (D7).
+Departures, one page each: D1 clock, D2 suite-performed restart, D3 product routes, D4 credentials from the launcher,
+D5 signed statements, D6 hosted runs cannot be Registered, D8 hosted environment mark, D9 driver output never decides,
+D10 declaration answers checked and cited, D11 collection runtime, D12 procedures judged on suite inputs, D13 published
+documents with provenance, D14 client display capture, D15 suite-chosen lifetimes and separable test actors, D16 signed
+tester signal, D17 kit code the operator runs, D18 confined browser, D19 declared configurations, D20 printed result
+conditions, D21 a consent decision is the owner's act. D7 (hosted report expiry) is withdrawn.
 
 ## 2. What a product team supplies
 
-| File | Required | What it is | Leader |
+| Item | Required | What it is | Schema |
 |---|---|---|---|
-| `declaration.json` | yes | The product declaration (PICS): roles, capability answers with a source for each, limits, actions not offered. Schema: [`schema/adapter-declaration-2.schema.json`](../schema/adapter-declaration-2.schema.json). | ISO 9646 PICS |
-| `parameters.json` | yes | The run parameters (PIXIT): pins, instance kind, addresses, credentials by reference, timings, clients, routes, page tasks, the launcher and driver. Schema: [`schema/adapter-parameters-2.schema.json`](../schema/adapter-parameters-2.schema.json). | ISO 9646 PIXIT, OpenID plan configuration |
-| launcher executable | for a running product | Fills the `deployment`, `restart` and `clock` slots through verbs (section 4.1). | Complement image contract |
-| command driver executable | only for a client with no page or route | Fills `app-driver` actions as named commands (section 4.12). | WPT testdriver vendor file |
-| `statements/` | no | Signed answers for tester steps the suite cannot observe (section 4.5). | OpenID manual review uploads |
+| `declaration.json` | yes | Roles, an answer with a source for every capability item of those roles, limits, actions not offered, the client's requested selection. | [`adapter-declaration-3`](../schema/adapter-declaration-3.schema.json) |
+| `parameters.json` | yes | Pins, instance kind, launcher, listeners, addresses, peers, identities, clients, routes, page tasks, collection runs, procedures, published documents. | [`adapter-parameters-3`](../schema/adapter-parameters-3.schema.json) |
+| launcher | when the suite runs the product | One executable with the verbs in section 6.4. | [`adapter-io-3`](../schema/adapter-io-3.schema.json) `envFile` |
+| command driver | only for a client with no page or route | One executable for the app-driver actions (section 6.6). | `adapter-io-3` `commandRequest`, `commandResponse` |
+| `statements/` | no | Signed answers for records on the suite's statement list only (section 8.1). | `src/report/attestation.ts` |
 
-Nothing else. In particular a kit carries no case code, no capture code, no browser driver, no scoreboard, no admission
-gate and no report join. The [hook map](#11-what-moves-into-the-suite) shows where each of those goes.
+A kit carries no case code, capture code, browser driver, conversion step or verdict logic. Section 10 has one complete
+kit per product kind.
 
-Worked examples: [`examples/adapter-2/server/`](../examples/adapter-2/server/) and
-[`examples/adapter-2/client/`](../examples/adapter-2/client/).
+### 2.1 What this contract defends against
 
-## 3. Binding forms
+**Who writes a kit.** The product team, or a party it names; the kit is part of the team's submission. **Who runs it.**
+An operator: the team itself (a self-assessment), or a reviewer or lab that chooses to run the team's kit. The runner
+executes the kit's launcher and driver with the operator's authority. **What a result claims.** That the suite, at the
+pinned suite commit, observed the printed outcomes for the records it selected, on the instance the kit started or
+reached, under the conditions the result prints (section 3.5). It does not claim that the instance is the released
+product or that the kit is honest. The submitter answers for those.
 
-A slot action is filled in one of six forms. Each slot lists the forms it accepts.
+Two leading programmes split the work the same way. The OpenID Foundation certification programme enforces, through
+its suite, that every test in the profile ran and finished, and takes the package only from the suite: "All tests MUST
+be in the 'FINISHED' status", and certification needs "'PASSED', 'REVIEW', 'WARNING' or 'SKIPPED' results for all
+tests in the profile". It leaves the rest to the implementer's signed warranty: "OIDF relies on the veracity of
+Implementer's Certification and has no obligation to validate any of the claims made by Implementer ... and/or
+otherwise verify the accuracy of the Successful Test Results"; "Implementer warrants that the Certification of
+Conformance is correct and complete, and will be promptly updated or revoked if any material information changes"; and
+the implementer may not state or imply "a statement that OIDF or any third party has independently verified the
+conformance claims". The FIDO Alliance functional certification policy (v1.3.7) states the same split as "trust but
+verify – trust that implementers are generally honest ..., but verify that Conformance Self-Validation was performed
+according to industry best practices": its own tools run the tests and check the results are complete, and the run
+must go "from start to finish without interruption or alteration", which "prohibits rebooting (including crashing),
+reconfiguring, recompiling or otherwise changing the state of the implementation in ways that are not dictated by
+either the test tool or the test plan". Neither programme tries to stop a determined forger by test design; both make
+the forger answer for a signed claim.
 
-| Form | Who acts | Who captures | Declared in |
-|---|---|---|---|
-| `verb` | the launcher, called by the suite | the suite (exit code; then its own read-back) | `parameters.launcher` |
-| `route` | the suite sends an HTTP request built from a template | the suite | `parameters.routes` |
-| `page` | the suite drives a browser with a page task | the suite | `parameters.pages` |
-| `command` | the command driver, called by the suite | the suite (stdout JSON; then its own read-back) | `parameters.commands` |
-| `parameter` | nobody: a static value | the suite reads it | `parameters.*` |
-| `tester` | a person, after the suite asks | the suite (signed statement or awaited signal; section 7.4) | `statements/` |
+This contract names three threats and says how each is closed:
 
-### 3.1 The provenance rule
-
-A value a kit supplies never decides a result. A binding's own return is not observed evidence. The suite relies on a
-state a slot produced only after it reads that state back through Core's own interface (the `read-back` column in
-section 4). If the read-back is not possible, the dependent records are Not run, never Pass.
-
-### 3.2 Absent slots and actions
-
-A slot action is absent when `parameters.json` names no binding for it, or when `declaration.notOffered` lists it, or
-when the launcher or driver exits with code 3 for it. Absent gives Not run on each record that needs it, with the
-reason `not-run` and the missing action named (for example `restart.backup`). It never gives Fail. The exceptions are
-the three intake slots: with no `declaration`, no `parameters`, or no way to reach the product (`deployment` absent and
-no static address), intake refuses the run, because nothing can be selected or measured.
-
-A `no` on a capability item narrows which cases run. It does not excuse a Core MUST: the suite holds the selection
-expressions, and a record whose condition the declaration answers `no` is reported as not applicable only where Core
-makes the duty conditional on that capability.
-
-### 3.3 Who sends a flow route, and what it must carry
-
-The suite, not the kit, decides who sends the routes that drive a flow and which values of the case they carry. A kit
-that declares otherwise is refused before anything is sent (a stop naming the kit). The table is `ROUTE_RULES` in
-`src/harness/kit/route-rules.ts`. A value is carried when the template holds it as `{name}` (not `{name?}`); the kit may
-place it, not drop or hardcode it. Client-side actors are `none`, `client` and `appUser`: never `owner`.
-
-| Route | Sent as | The template must carry |
+| Threat | Example | How the contract closes it |
 |---|---|---|
-| `authorizeRequest` (flow `api-approval`), `pushedRequest` (flow `pushed-authorization-request`) | client-side | `clientId`, `redirectUri`, `state`, `codeChallenge`, `codeChallengeMethod`, `responseType`, `authorizationDetails` or `authorizationDetailsJson` |
-| `reviewRead` | `owner` | `sessionId` |
-| `reviewDecision` | `owner` | `sessionId`, `decision` |
-| `tokenExchange` | client-side | `code`, `codeVerifier` |
-| `instanceRegister`, `ownerTokenMint` | `owner` | `instanceId` |
-| address `consentEntry` (pushed flow) | n/a | `{requestUri}` |
+| (a) An honest author's mistake that gives a false pass | a selector that clicks the wrong control; an answer copied from an old release | a rule and a check, at intake or at run time (K1 to K4, R1 to R10); each check has a negative document (section 10.5) |
+| (b) A product that behaves differently when it can tell it is under test | a consent page that grants on load for the suite's client | a rule and a check: no case signal (K3), suite-chosen inputs, decisions bound to the owner's act (R10), cross-checks between cases |
+| (c) An author who sets out to forge a result | a launcher that starts a stand-in server; pins that name a commit that never shipped | a check where it is cheap (section 6.7: kit executables inside the kit, a kit digest, pins anchored outside the kit, a confined browser); otherwise a printed condition (section 3.5) that says what the result does not assert and who answers for it |
 
-`authorizationEntry.parameters` have no browser address in the `api-approval` and pushed flows and are refused there.
-What the suite judges is read from the product's own reply: a request reference (`request_uri`), a token (`access_token`)
-and its grant (`grant_id`) are read from the reply by their standard names; a `returns` mapping that finds nothing in a
-well-formed reply is a kit fault. A review the suite cannot read (no `reviewRead`, no streams and source in its reply) is
-not approved: the case stops as Not run with that reason.
+A finding is assigned to (c) only when section 3.5 holds a condition for it that every result prints. No (a) or (b)
+finding is closed by a condition.
+
+## 3. What decides a verdict
+
+### 3.0 The bound on everything a kit supplies
+
+This one rule governs every place where the contract lets a product supply a value: a declaration answer, a parameter,
+a template, a page task, a returned value, a discovery document, an executable's output.
+
+- **K1. Checked before use.** The suite checks each kit value against the rule this contract states for it before it
+  uses the value (section 3.4 lists every input). A value that fails at intake is a refusal: the run does not start. A
+  value that fails at run time ends the case `error`, and an `error` on a MUST record leaves the claim `incomplete`
+  (section 3.3).
+- **K2. Never vacuous.** No kit value can make a required check pass by emptying it. A check over an empty set (no
+  records seeded, read back, compared or collected; no stream; no selected record) ends `error`, never `pass`. Coverage
+  counts against the selected records, and zero selected records leaves the claim `incomplete`. Two reports are "not
+  comparable", never "the same", when their pins differ, when either has a duplicate row, or when either has no rows.
+- **K3. No case signal.** A kit value is fixed for the whole run. The suite tells the product nothing about which case
+  runs: kit labels (run names, task names) never reach the product, and every value the suite sends is a value a real
+  peer, client or owner would send in that step. Section 3.1 R7 states what the product can still notice.
+- **K4. A refusal is the product's answer.** When the suite sends a well-formed request through a binding and the
+  product refuses it or fails (an HTTP error status, a non-zero exit other than 3, a timeout, a page that shows an
+  error), the case judges that answer. The record ends `fail` when the refused step is the duty it checks, and `error`
+  when the refused step only arranges state. It never ends `not-run`. Only intake (an action not bound, listed in
+  `notOffered`, or a configuration the launcher does not build) and an exit 3 for an action the kit does not claim give
+  `not-run` (section 3.2).
+
+### 3.1 Rules
+
+- **R1. Only suite observations decide.** A pass or fail rests on something the suite observed: a Core response it
+  requested, its own peer's log, a page capture its own browser took, or its comparison of a procedure's answers with
+  the answers the suite knows for inputs it chose itself (section 4.11). The evidence mode is `observed`.
+- **R2. Kit output is `judged:maker`.** What an `appRead` or `appHeld` route or command returns, and anything a command
+  driver prints, is recorded as `judged:maker` and is in no pass count. A pass about what an app shows needs an
+  `app-show` page capture. A pass about what an app does on the wire needs the suite peer's log. This is the same for
+  the route form and the command form.
+- **R3. Statements are `attested`.** A signed statement closes only a record on the suite's statement list. It never
+  changes an observed outcome and is in no pass count (sections 3.3 and 8.1).
+- **R4. Every arrangement is read back.** After a slot acts, the suite reads the resulting state through Core with its
+  own credentials before it continues. A declaration read back must equal the one the suite supplied (JSON canonical
+  form, RFC 8785). Seeded records must equal, as a set keyed by (instance, stream, key), the records the suite
+  supplied. A read-back that differs, or that is empty when the suite supplied records, ends the case `error`, never
+  `pass`.
+- **R5. Returned ids are checked before use.** A route may return only the values in section 6.2, each by a plain path
+  that must select exactly one value (`grantIds`: one array). A Core id (`grantId`, each element of `grantIds`,
+  `clientId`) is used only after a Core read with the case's own credentials resolves it to the object the case
+  created. `grantIds` must equal, as a set, the grants Core shows for the case's owner and client: an extra or a
+  missing id ends the case `error`. Product ids (`connectionId`, `appKey`, `session`) address the product's own routes
+  and decide nothing. A returned value never replaces a suite case value: the two name lists are disjoint.
+- **R6. The kit cannot move where the suite looks.** Every route URL starts with `{as}`, `{rs}` or `{app}`. Every page
+  task matches only `{as}`, `{rs}`, `{app}` or `{request}` (the origin of the authorization request the suite itself
+  sent). Those origins are the listeners the suite checked at intake. Every endpoint in the product's discovery
+  documents must be on `{as}` or `{rs}` (intake refusal otherwise). An `authorizeUrl` a client returns must have the
+  origin and path of the suite authorization server peer's authorization endpoint; the suite follows no other. The suite
+  compares origins on parsed URLs (WHATWG URL), by exact scheme, host and port, and refuses a URL with user
+  information, a backslash or no scheme. Its HTTP client follows no redirect by itself; where a case follows one, it
+  checks each hop against the origins allowed for that step. Its browser is confined the same way (section 6.5): every
+  navigation hop, subresource, form target and connection is checked. No address, route or page pattern can take a
+  value from the environment.
+- **R7. The launcher is never told the case.** It gets a fresh random nonce per case for log correlation, never the case
+  id, and the suite runs cases in a random order per run. A case that needs a different product configuration states
+  it as typed values; the launcher gets the configuration, never the case, and every configuration also runs the
+  baseline cases (section 4.1). This stops a kit from looking a case up by name. It does not stop a product from
+  noticing that it is under test (short lifetimes, clock moves, suite peers, the requests a case sends); that residual
+  is why no kit output decides a verdict (R1, R2), and why a decision must be the owner's act (R10).
+- **R8. The declaration is checked against the product.** Every capability item of a claimed role is answered, every
+  source resolves, and an answer that narrows selection is checked (section 7).
+- **R9. A required record that does not pass blocks the claim** (section 3.3).
+- **R10. A decision is the owner's act.** For a decision page task (`approve`, `deny`, `narrow`, `set-expiry`,
+  `set-language`, `elect-identifier`, `approve-as-grantor`):
+  1. the task's last command is a click, the decision click, and intake refuses `approve` and `deny` tasks whose
+     decision clicks are the same command;
+  2. before the decision click, no authorization response (code or error) reaches the redirect URI and Core shows no
+     grant for the request; a response or grant before it ends the record `fail`;
+  3. the authorization response arrives after the decision click; the clicked element is an enabled, visible button,
+     submit input or link in the capture taken just before the click;
+  4. the grant's streams equal the requested streams whose controls are checked in the page at the decision click;
+  5. for `narrow`, `set-expiry`, `set-language` and `elect-identifier`, the control that carries the decision changes
+     between the first command and the decision click, by the task's own commands (the dropped stream goes from checked
+     to unchecked; the field takes the case value).
+
+  A failed check under 3 to 5 ends the record `fail` when the decision is the duty it checks, and `error` otherwise
+  (K4). A page that grants on load, pre-unchecks a stream, or grants on any click therefore cannot pass: `approve` and
+  `deny` for the same request must give different results from different controls. This is stricter than the OpenID
+  suite (D21).
+
+The launcher and driver are kit code the operator chooses to run (section 6.7). The suite cannot see inside them; that
+residual trust is the reason for K1 to K4 and R1 to R10, and for conditions C1 to C3 (section 3.5).
+
+### 3.2 An action that is absent, not offered, or refused
+
+An action is offered when the kit binds it: a route name, a page task, a command action, a launcher verb, a collection
+run or a procedure (section 4 says which form each action takes).
+
+| Situation | When the suite learns it | Record outcome |
+|---|---|---|
+| No binding, and not in `notOffered` | intake (listed as a gap) | `not-run`, reason names the missing binding |
+| In `notOffered` with a reason | intake | `not-run`, reason quotes the declaration |
+| Both bound and in `notOffered` | intake | refusal |
+| A configuration a case needs (section 4.1) that `configurations.builds` does not list | intake | `not-run`, reason names the configuration |
+| A verb or command exits 3 the first time the run calls that action, and the kit does not claim the action | run time | `not-run` for that action in every case of the run |
+| Exit 3 for an action the kit claims: on the required table (section 3.3), behind an item answered `true`, or advertised in discovery | run time | as a refusal (K4): `fail` when that step is the duty the record checks; otherwise `error` |
+| A verb or command exits 3 after the same action succeeded in this run | run time | `error` |
+| The product refuses a well-formed request, or fails (K4) | run time | `fail` when that step is the duty the record checks; otherwise `error` |
+| A kit value fails its check at run time (a template that cannot be filled, a returned path that selects nothing or more than one value, an `authorizeUrl` off the peer, a page that ends off its allowed origins) | run time | `error` |
+| A page that no task matches answers with an HTTP error status during the step | run time | as a refusal (K4) |
+| A page that no task matches appears with a success status | run time | an awaited tester step (section 9.3); with no tester, `error` |
+| A throwaway server kit whose launcher builds no `lifetimes` configuration and binds no `clock` | intake | refusal |
+
+`not-run`, `error` and `inconclusive` never count as a pass.
+
+### 3.3 Readiness of a claim
+
+The suite's existing readiness words apply (`src/report/governance-review.ts`). For each claimed role, over the MUST
+records the suite selects for it:
+
+- any `fail` makes the claim `failed`;
+- otherwise, any `not-run`, `error` or `inconclusive` makes it `incomplete`;
+- otherwise it is `ready-for-review`.
+
+A record on the statement list (section 8.1) is closed by a valid statement: signed in the trust root, bound to this
+subject, not expired. It then counts as closed for readiness, shows as "Attested, not reviewed" until a reviewer signs,
+and is in no pass count: the result prints it in the `attested` bucket and prints condition C8 (section 3.5). The
+readiness word is `ready-for-review`, never a pass: the review is the next step. A statement-list record with no valid
+statement is `not-run`. Statements close nothing else.
+Zero selected MUST records is `incomplete` (K2). A self-test kit (`subject.selfTest`) carries no claim and no
+readiness.
+
+The table below is a floor that intake checks early: a claim missing one of these actions is marked `incomplete`
+before any case runs. The rule above is the authority; it holds whether or not the table names an action. The next
+package generates this table from the selection expressions.
+
+| Role | Required before any case runs |
+|---|---|
+| authorization-server | `deployment.up` (throwaway), `identities.owner`, `clients.client`, `clients.client2`, `declare.submit`, `owner-review.show`, `owner-review.approve`, `owner-review.deny`, `lifecycle.end` |
+| resource-server | `deployment.up` (throwaway), `identities.owner`, `seed.ingest`, `seed.delete` |
+| client | `deployment.up` (throwaway), `identities.appUser`, `app-driver.authorize`, `app-driver.read`, `app-driver.show`, `app-driver.disconnect` |
+| collection-runtime | `collect.run`, with one run for each `source-declaration` subject |
+| profile-publisher | `procedures.verify`, on a subject of a profile kind |
+| source-declaration, declaration-publisher | a `source-declaration` subject |
+| registry-maintainer | a `registry-entry` subject |
+| conformance-report-publisher | a `conformance-report` subject |
+| specification-publisher | a `specification` subject |
+
+### 3.4 Every kit input, its check, and the outcome when the check fails
+
+| Input | What the suite checks | When the check fails |
+|---|---|---|
+| Both files | the schemas; contract id and `schemaVersion` 3 | refusal |
+| `subject.pins.suite` | equals the commit of the running suite | refusal |
+| `subject.pins.anchors` | each anchor resolves outside the kit (a tag in the named public repository, a registry digest) to the pin it names | refusal; with no anchor the result prints C2 "pins are self-declared" |
+| `launcher.command`, `commands.driver` | the first element is a path inside the kit to a regular file, not a link that leaves the kit; argv only | refusal (schema and intake); the result prints the kit digest and C3 |
+| `subject.selfTest` | — | the report is labelled self-test and carries no claim |
+| `roles` against parameters | each server role has its address; a client has `app` and `peers.registrations`, and binds no server route other than `signIn` and `revealKey`; a server binds no `app*` route; every `{listener.X}` is in `listeners` | refusal |
+| `items` | every item of a claimed role answered, none of an unclaimed role; each `false` checked as section 7.1 says | refusal at intake; a probe that contradicts the answer at run time makes the claim `incomplete` and selects the item's records as for `true` |
+| `topology`, `profiles` | against the discovery documents | refusal |
+| every `source` | resolves: the URL answers 200, the repository line exists and is not blank at the product pin, the pointer resolves | refusal |
+| `limits` | numeric, with a unit | refusal (schema); a limit never removes a record from selection, and a case whose floor exceeds a limit sends its floor (section 7.2) |
+| `notOffered` | each action listed once and not also bound | refusal |
+| `addresses` | health answers; discovery at Core's well-known paths; every discovery endpoint on `{as}` or `{rs}` (R6) | refusal |
+| `launcher.envNames`, `hosted.envNames` | every `${NAME}` is in the list for the instance kind | refusal |
+| env file | names in `envNames`, at least one, values non-empty | `error` for the case |
+| `identities` | one login and one credential reference per actor; a `header` presentation names no reserved header; at setup, distinct Core subjects | refusal; at setup, `error`; privilege is not checked (C5) |
+| `clients`, `peers.registrations` | one entry per name; redirect URIs and `jwksUri` on `{app}` | refusal |
+| `configurations.builds` | names from the closed list in section 4.1; a throwaway server kit builds `lifetimes` or binds `clock` | refusal |
+| configuration at run time | the suite observes each value it can (token `exp`, a refused read past the budget, distinct subjects, the peer log, a restart read-back) | `error` for the case |
+| `routes` | name, actor and method from the table in section 6.2; URL on a checked base; each case value only in a route and position the table in section 6.3 allows; no reserved header | refusal |
+| `returns` | a plain path that selects exactly one value; each Core id resolved through Core (R5) | `error` |
+| `authorizeUrl` | the suite peer's authorization endpoint (R6) | `error`; the suite does not follow it |
+| `pages` | one task per name; display tasks only wait; text values are case values the task may use (section 6.3); a decision task ends with its decision click, and `approve` and `deny` clicks differ (R10); `browser.extraOrigins` are `https` origins | refusal |
+| page run | every navigation hop and request on the allowed origins or `extraOrigins`; no secret leaves for an extra origin; R10 | a blocked request is logged; a step that cannot finish, or a secret sent off the allowed origins, ends the case `error`; R10 as stated there |
+| `authorizationEntry.parameters` | no name Core or OAuth defines; each value a literal with no case value | refusal (schema) |
+| `ownerReadScope` | values exactly `{source}` or `{sourceAlias}`; no name Core's query interface defines | refusal |
+| `ingestConflict` | status 400, 409, 412 or 422, a non-empty code, a key path; at run time the conjunction and the distinctness probe in section 4.5 | refusal (schema); at run time `fail` or `error` |
+| `sourceAliases` | each target is a source in the product's discovery; no two suite sources share a target | refusal |
+| `collect.runs` | one run for each `source-declaration` subject; `inputs` inside the kit; every declared stream collected at least once | refusal; empty coverage at run time leaves the claim `incomplete` |
+| `procedures` | the subject's digest equals `pins.product` or `pins.components.<subject name>`; answers compared with the suite's own (section 4.11) | refusal; wrong answers `fail` |
+| `subjects`, `https` sources | fetched under the rules in section 7.2; digest; `about` names this product; `served` only on a throwaway instance from a declared listener | refusal |
+| `hosted.tenant`, `hosted.mark` | the mark on every response (D8) | the run stops on a mismatch; the result names the tested origins and prints C4 |
+| `statements` | on the statement list, signed in the trust root, bound to this subject, not expired | the statement is ignored; the record is `not-run` |
+| command driver output, procedure output | the `adapter-io-3` schema; an accepting `attest` or `acquire` answer carries a non-empty `output` | `error`; a wrong answer `fail` |
+| `collect` output | provenance and property coverage (section 4.10) | `fail` for provenance; `incomplete` for coverage |
+| awaited tester signal | signature in the trust root, run nonce, request digest, used once | ignored; the wait times out and the step is `not-run` |
+
+### 3.5 What a result says
+
+A result is quoted in one form only. For each claimed role it prints:
+
+- the readiness word (`failed`, `incomplete`, `ready-for-review`) as the headline; never a count alone;
+- a count line over a fixed denominator, the MUST records the suite selected for the role, with every bucket printed:
+  `pass`, `fail`, `warning`, `inconclusive`, `error`, `not-run` (`notRun` in the schema), `attested`. The buckets sum
+  to the denominator.
+  SHOULD and MAY rows get their own lines in the same form;
+- the conditions below that apply to the run, word for word.
+
+"N passed", a pass percentage, or any count without its denominator and every bucket is not a quotation of a result.
+The suite's report and every `conformance-report` subject (section 8.2) use the `resultSummary` shape in
+`adapter-io-3`; intake refuses a `conformance-report` subject whose summary leaves out a bucket. This copies the
+OpenID suite, which lists every test with its result (`PASSED`, `REVIEW`, `WARNING`, `SKIPPED`, `FAILED`), and
+Kubernetes, where every required test is in the submitted results.
+
+Conditions. Each is printed when it applies; together they are what a self-assessed result does not assert:
+
+| Id | Printed when | Text |
+|---|---|---|
+| C1 | always, unless a lab signs the run | "Self-assessed. The suite observed the instance the kit started or reached. The submitter, not the suite, answers that this instance is the named product at the named pins, and that the kit was run unchanged." |
+| C2 | no pin anchor | "Pins are self-declared. Nothing outside the kit ties them to a released product." |
+| C3 | a launcher or driver ran | "The launcher and driver are kit code the operator chose to run (kit digest printed). The suite does not check that the launcher started the product it pins, or how it configured it." |
+| C4 | hosted instance | "Hosted. The result covers the origins printed here. The tenant name and its mark are the operator's word." |
+| C5 | any actor credential | "Actor credentials came from the kit or the operator. The suite checked that they are distinct subjects, not their privilege." |
+| C6 | a collection run | "Collection inputs are recordings the kit supplied. The suite checked the runtime's output against them, not that they match the live source." |
+| C7 | `browser.extraOrigins` is set | "Pages loaded from these extra origins: (list). The suite sent no test secret to them." |
+| C8 | an attested record | "Attested, not reviewed: (n) records are closed by the product's signed statement. No one has reviewed them." |
+| C9 | the runner could not confine kit executables | "The runner did not confine the network of kit executables." |
 
 ## 4. The slots
 
-Fourteen slots. Names are kept from version 1 where version 1 had one.
+Eleven slots and fifty-two actions, closed per suite release (the `slotAction` list in the declaration schema).
 
-| Slot | One line |
-|---|---|
-| `declaration` | The PICS file: roles, capability answers with sources, limits, actions not offered. |
-| `parameters` | The PIXIT file: pins, instance kind, addresses, credential references, timings, routes, pages. |
-| `statements` | Signed answers for tester steps the suite cannot observe through the product's interface. |
-| `deployment` | Prepare, start, report, reset, stop and release a product instance. |
-| `peers` | Accept the addresses of the suite's stand-in peers the product must talk to. |
-| `identities` | Give the suite a credential or a sign-in for each actor: owner, second owner, app user, operator. |
-| `clients` | Register (or name pre-registered) client apps the suite acts as. |
-| `declare` | Submit a source declaration the suite supplies, and read it back. |
-| `seed` | Put suite-supplied records into the product. |
-| `owner-review` | Carry out the owner's decision on an authorization request: show, approve, deny, narrow and so on. |
-| `lifecycle` | Carry out an owner's or operator's action on an existing grant: end, narrow, erase, list. |
-| `clock` | Move the product's time forward, or run with short declared lifetimes. |
-| `restart` | Restart, crash, back up and restore the product instance. |
-| `app-driver` | Make a client product act: authorize, sync, read, disconnect. |
-
-Trust column values: `static` (checked at intake; narrows selection only), `arranges` (puts state in place; the suite
-reads it back before relying on it), `attested` (a person's signed answer; evidence mode `attested`).
+| Slot | Actions | Binding form | What the suite observes |
+|---|---|---|---|
+| `deployment` | `up` | launcher verbs, `configurations` | health, discovery documents at Core's well-known paths, each configuration value it can observe |
+| `identities` | `owner`, `secondOwner`, `grantor`, `appUser`, `operator` | `identities` entry | a Core read with each credential; distinct subjects |
+| `clients` | `client`, `client2`, `trust` | `clients` entry, routes `clientRegister`, `clientTrust` | the authorization endpoint accepts the client |
+| `declare` | `submit`, `withdraw`, `eligibility` | routes `declarationSubmit`, `declarationWithdraw`, `eligibility` | the declaration read back equals the one supplied, or reads as withdrawn |
+| `seed` | `ingest`, `delete`, `upload` | routes `ingest`, `ingestDelete`, `blobUpload` | an owner read equals the records and blobs supplied |
+| `owner-review` | `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`, `approve-as-grantor` | page tasks only | page capture on `{request}`; the code, token and grant issued |
+| `lifecycle` | `end`, `narrow`, `erase`, `withdraw-stream`, `disable-token`, `security-end`, `client-end`, `decommission` | routes, or page tasks `end`, `erase` | Core reads: refused token, grant state, records gone |
+| | `show-ending`, `history`, `pending-actions`, `recover` | page tasks only | page capture |
+| `clock` | `advance`, `set-back` | launcher verb `clock` | the HTTP `Date` header of a Core response |
+| `app-driver` | `authorize`, `sync`, `read`, `held`, `disconnect`, `lifecycle-query`, `lifecycle-report`, `revoke`, `recover` | `app*` routes, or command actions; `disconnect` also page task `app-disconnect` | the suite peer's log; `read` and `held` are `judged:maker` |
+| | `show` | page task `app-show` | page capture |
+| `collect` | `run` | launcher verb `collect`, `collect.runs` | RECORD envelopes, compared with what the upstream peer served |
+| `procedures` | `attest`, `verify`, `acquire`, `cease` | `procedures` entry | the procedure's answers on suite-chosen inputs, compared with the suite's |
 
 ### 4.1 `deployment`
 
-| | |
-|---|---|
-| Forms | `verb`; or `parameter` alone (static addresses of an instance the team runs; section 7) |
-| Actions | `prepare` (once per run: build, databases), `up` (start one instance), `env` (print what the instance exposes), `reset` (back to the empty state), `down` (stop one instance), `release` (once per run: undo `prepare`) |
-| Inputs | Environment the suite sets for every verb: `PDPP_RUN_ID`, `PDPP_CASE_ID`, `PDPP_STATE_DIR` (an empty directory the instance must use for all its storage), `PDPP_PORT_<LISTENER>` (one per name in `parameters.listeners`; the suite allocates), `PDPP_PEER_<ROLE>_URL` (section 4.2). Flags: `--fixtures <dir>` (suite fixtures the instance boots with), `--lifetimes <file>` (section 4.10). |
-| Outputs | Exit code: 0 done, 3 not offered, other = adapter error. `env` prints one JSON object of string values on stdout; its names fill `${NAME}` in `parameters.json`. |
-| Read-back | `arranges`. The suite polls `parameters.addresses.health` until it answers 2xx, then reads the Core discovery documents itself. |
-| Absent | `up` absent and no static address: intake refuses. `reset` absent: the suite runs `down` then `up`. `prepare`/`release` absent: skipped. |
-| Duty | `up` may be called many times in one run, each time with a new state directory and ports (Complement: "CMD may run repeatedly"). |
+The suite owns the process. `up` runs in the foreground in its own process group and writes `$PDPP_ENV_FILE` once when
+the instance is ready. The suite then polls `health` (deadline `timings.startSeconds`, at most 600) and reads discovery.
+To stop, the suite sends SIGTERM to the group. To crash, it sends SIGKILL and checks that every allocated port is free.
+Backup and restore are copies of `$PDPP_STATE_DIR` the suite makes while the instance is stopped (D2). Product duties:
+keep all durable state in `$PDPP_STATE_DIR`; resume from an existing one on `up`; listen only on the allocated ports.
 
-### 4.2 `peers`
+Every case gets its own listeners, state directory and env file, so the suite may run cases at the same time and split
+them across shards; a launcher may not assume one instance per machine. A case that needs a second instance of the
+product (a restore into a new instance) starts it with its own listeners and state directory and `PDPP_INSTANCE=2`;
+`{as}`, `{rs}` and `{app}` then mean that instance's checked origins for the steps that address it.
 
-| | |
-|---|---|
-| Forms | `parameter` (which peers the product needs); the product side is its launcher mapping suite env to its own settings |
-| Inputs | `parameters.peers.roles`: the suite peers to start (`authorization-server`, `resource-server`, `client`). For a client product, `parameters.peers.client` gives the client id and redirect templates the suite peer must accept; `{app}` in a template is the product's own address, known before start because the suite allocated the port. |
-| Outputs | None from the product. The suite passes `PDPP_PEER_<ROLE>_URL` to every launcher verb. |
-| Read-back | The suite peer logs every exchange; cases judge those logs. |
-| Absent | A client product that needs a peer and names none: its client records are Not run. |
+**Configurations.** Some cases need the product configured differently: a short grant lifetime, a read budget, a
+second owner. A case never asks the kit by case id. It states what it needs as typed values from a closed list, and the
+suite passes them to `up` as `--config <json>` (`configuration` in `adapter-io-3`). The kit lists the names its launcher
+can build in `configurations.builds`; it never learns which case asks. The closed list:
 
-### 4.3 `identities`
+| Name | Type | What the instance must do | How the suite checks it |
+|---|---|---|---|
+| `lifetimes` | object of seconds: `accessToken`, `refreshToken`, `authorizationCode`, `pendingRequest`, `grant` (each 5 to 86400) | issue tokens, codes, pending requests and grants with these lifetimes | `expires_in`, `exp`, and the moment Core refuses the item |
+| `readBudget` | `{ "requests": n }`, 1 to 1000 | refuse reads past n per grant | read n + 1 is refused |
+| `secondOwner` | `true` | provision a second owner account and write its credential to the env file | a distinct Core subject at setup |
+| `confidentialClient` | `true` | accept confidential clients | token endpoint authentication methods in discovery |
+| `durable` | `true` | keep all state in `$PDPP_STATE_DIR` across a restart | a read-back after the suite restarts the instance |
+| `historyLoss` | `true` | start from a state directory whose change history is discarded while grants and records remain | Core's change reads after setup |
+| `hostedIdentity` | `true` | sign owners in through the product's own hosted identity service instead of local accounts | the sign-in page origin |
+| `introspectionPeer` | `true` | answer every token question by introspection at the suite's authorization server peer (`PDPP_PEER_AUTHORIZATION_SERVER_URL`), with the client id and secret the suite passes as `PDPP_INTROSPECTION_CLIENT_ID` and `PDPP_INTROSPECTION_CLIENT_SECRET` | the peer's introspection log |
+| `storeFault` | one of `legacy-authorization`, `field-lookup`, `unsafe-projection`, `expired-checkpoint`, `internal-fault`, `invalid-stored-time` | start with that fault in its own store | the product's answer to the case's requests |
 
-| | |
-|---|---|
-| Forms | `parameter` (a credential reference `${NAME}`), `route` (sign-in), `page` (task `sign-in`) |
-| Actors | `owner`, `secondOwner`, `appUser` (a developer or user of a client product), `operator` |
-| Inputs | `parameters.identities.<actor>`: `credential` or `signIn`. A credential is always a `${NAME}` reference; the value comes from the launcher's `env` output or from the runner's environment, never from the file. |
-| Scoped owner credentials | `routes.ownerTokenMint` (as `owner`; values `source`, `sourceAlias`, `instanceId`; returns `token`) mints an owner credential limited to one instance. With two instances the suite mints one per instance, reads a record each should reach, and supplies them to the owner-scope cases; a credential that cannot read its own record is left out and those cases are Not run. |
-| Outputs | A credential the suite holds for the case. |
-| Read-back | `arranges`. The suite calls a Core owner read (or the client's own read for `appUser`) with the credential before any case relies on it. |
-| Absent | Records that need that actor: Not run (`identities.<actor>`). |
+The suite groups cases by the configuration they need, so many cases share one configuration, and each configuration
+also runs the baseline cases (sign-in, approve, owner read, client read, grant end); a baseline result that differs
+from the default configuration's makes the claim `incomplete`. A value the suite can observe and finds not honoured
+ends the case `error`. A configuration the launcher does not build leaves the cases that need it `not-run` (section
+3.2). A throwaway server kit must build `lifetimes` or bind `clock`, because otherwise the kit would choose which
+expiry records run. A hosted kit has no launcher, so it builds no configuration (H3). The lifetimes of the default
+configuration are the suite's: 300 s for access tokens, 60 s for codes and pending requests, 3600 s for grants and
+refresh tokens. This copies the OpenID suite's test plan variants: a plan names its configuration as typed values,
+and every test in the plan runs under it (D19).
 
-### 4.4 `clients`
+Peers the product needs (`peers.needs`) start before `up`. Their addresses arrive as `PDPP_PEER_<KIND>_URL`, a second
+peer of a kind as `PDPP_PEER_<KIND>_2_URL`, where `<KIND>` is the kind in upper case with `-` written `_`. Peer kinds:
+`authorization-server`, `resource-server`, `companion-resource-server`, `upstream`, `declaration-host`,
+`downstream-holder`, `client`. A client product lists its registrations in `peers.registrations` (name, client id,
+token endpoint authentication method, secret reference or JWKS URL, redirect URIs on `{app}`). The suite's
+authorization server peer accepts exactly those redirect URIs, as an OpenID plan configuration does.
 
-| | |
-|---|---|
-| Forms | `parameter` (pre-registered: client id, secret reference, redirect URIs, metadata document URL); `route` (`clientRegister`) |
-| Inputs | `parameters.clients`: a list, at least `client`; `client2` for cases that need a second app (OpenID's `client` and `client2`). |
-| Read-back | `arranges`. The suite starts an authorization request with each client and checks the product recognises it. |
-| Absent | Records that need a client the product can recognise: Not run (`clients.<name>`). |
+### 4.2 `identities`
 
-### 4.5 `statements`
+Five actors. Each has a `credential` reference, or a `login` plus a `secret` reference with `signIn` by route
+(`signIn`) or by page task (`sign-in`), or both when the product needs an API credential and a browser session. A page
+sign-in starts at `addresses.signIn`. `presentation` says how the suite sends the credential or session later: bearer,
+cookie (named) or header (named). A product that shows its user a key after sign-in binds `revealKey`, which returns
+`appKey`; the key addresses the product's own routes only (R5). At setup the suite resolves every actor to a Core
+subject and ends the case `error` when two actors resolve to one subject. Intake refuses two actors with one login or
+one credential reference.
 
-| | |
-|---|---|
-| Forms | `tester` |
-| Inputs | A request the suite writes: the record, the exact question, the subject pins. |
-| Outputs | A signed answer in `statements/`, or, in a live run, an awaited signal (section 7.4). |
-| Read-back | `attested`. Shown as attested evidence, never as observed. |
-| Absent | Records that need it: Not run (`statements.<record>`). |
+### 4.3 `clients`
 
-A statement covers what Core asks of the product but its interface cannot show: storage behaviour after a crash,
-what a person reads on a page, what the product's own published documents say. It never covers a state a slot could
-arrange and the suite could read back.
+`clients` lists `client` and, where Core asks for a second client, `client2`, once each, each public or confidential,
+registered `preregistered` (a fixed `clientId`, and a `secret` reference for a confidential client), by the
+`clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
+returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7). `clientTrust` marks a
+client trusted where Core lets an operator do so.
 
-### 4.6 `declare`
+### 4.4 `declare`
 
-| | |
-|---|---|
-| Forms | `route` (`declarationSubmit`, `declarationRead`), `verb` (`up --fixtures`) |
-| Inputs | A source declaration the suite supplies, in Core's format. A product that takes its own format names a converter command in `parameters.declare.convert`; the suite runs it and keeps both documents. |
-| Read-back | `arranges`. The suite reads the declaration back through Core discovery and the authorization request; the Core read decides. |
-| Absent | Records that need a declaration the suite chose: Not run (`declare.submit`). |
+`declarationSubmit` sends the suite's source declaration. Its body template writes the declaration in the product's own
+form from the case values in section 6.3 (`{declaration}`, `{declaration.source.name}`, `$each` over streams); there is
+no conversion executable. The read-back through Core must equal the suite's declaration (R4): the whole declaration in
+canonical form, so a stream the product adds or drops makes it differ. A revision (a changed time field, a dropped or
+added stream, a new preset) is a second `declarationSubmit` with the suite's revised declaration; the read-back must
+equal the revision, and the suite checks that existing grants and records survive as Core says. `declarationWithdraw`
+withdraws the source's declaration; Core must then read it as withdrawn. `eligibility` sets an owner's eligibility for
+a source.
 
-### 4.7 `seed`
+### 4.5 `seed`
 
-| | |
-|---|---|
-| Forms | `route` (`ingest`, and `instanceRegister` for a product that must be told of a second instance before it takes records for it; the suite sends `instanceId`), `verb` (`up --fixtures`) |
-| Inputs | Records the suite supplies, per source and stream. `parameters.sourceAliases` maps the suite's source ids to the product's own names. |
-| Read-back | `arranges`. The suite reads the records back through the Core record read with the owner credential. |
-| Absent | Records that need data present: Not run (`seed.ingest`). |
+`ingest` sends the suite's records for one stream; `ingestDelete` removes some; `blobUpload` stores one blob a record
+refers to. The suite calls `ingestDelete` and `blobUpload` once per record or blob, with that record or blob in scope.
+Records carry an `{instance}` when the source has more than one instance; the owner read-back must equal the supplied
+set keyed by (instance, stream, key) (R4). `sourceAliases` maps a suite source name to the product's name (section
+6.3).
 
-### 4.8 `owner-review`
+Core defines no ingest wire form. For the conflict records the suite uses its reference form (409, code
+`conflict` at `$.error`, the key at `$.key`) unless the kit states `ingestConflict` (status, code path, code, key
+path). The schema allows only 400, 409, 412 and 422. A conflict check passes only when all of these hold: the first
+write was accepted and reads back through Core; the conflicting write gets the stated status, the code at the code path
+equals the stated code, and the value at the key path equals the conflicting record's key; and the stored value read
+through Core is unchanged. In the same case the suite sends the conflicting write once without a credential and once
+with a malformed body; when either answer also matches the stated form, the form cannot tell a conflict from a
+refusal, and the case ends `error`. The stored value is read back through Core, never through a kit route.
 
-| | |
-|---|---|
-| Forms | `page` (tasks `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`), `route` (`reviewDecision`) |
-| API approval | With `authorizationEntry.flow: "api-approval"` the owner decides through routes, with no page: `authorizeRequest` (returns `sessionId`), `reviewRead` (returns `streams`, `source` and optionally `reviewDigest`; without it the case is Not run), `reviewDecision` (takes `decision`; returns `code`, `grantId` or `error`) and `tokenExchange` (takes `code`, `codeVerifier`). The suite supplies `clientId`, `redirectUri`, `codeChallenge`, `authorizationDetails`. A review that differs from the request (stream set both ways, source, fields) is not approved. A deny is judged from the product's reply: a success status and its own `error`. |
-| Pushed request | With `authorizationEntry.flow: "pushed-authorization-request"` the suite first sends the request to `routes.pushedRequest` (values `clientId`, `redirectUri`, `state`, `codeChallenge`, `codeChallengeMethod`, `authorizationDetails`, `authorizationDetailsJson`; returns `requestUri`), then opens the owner at the authorization endpoint with `client_id` and `request_uri`, or at `addresses.consentEntry` (`{requestUri}`, `{clientId}`) when the consent entry is not the authorization endpoint. The owner decides on pages as in the code flow; the code is redeemed with PKCE. |
-| Inputs | An authorization request the suite started. Page tasks use the OpenID browser shape: a URL `match`, and `commands` of `text`, `click` and `wait`. |
-| Outputs | None the suite trusts. The suite captures the page it saw and the protocol exchange that followed. |
-| Read-back | `arranges` for the decision (the suite reads the result through the token and grant reads); what the page showed is judged from the suite's own capture. |
-| Absent | A page the suite reaches that no task matches is queued for the tester, as in OpenID; in an unattended run that case is Not run (`owner-review.<task>`). |
+### 4.6 `owner-review`
 
-### 4.9 `lifecycle`
+Page tasks only (Q2, settled as OpenID settles it: consent is always in the browser). The suite's browser follows the
+authorization request, runs the task's commands, checks that the final URL is on `{request}` or the client's redirect
+URI, captures the whole page, and reads the outcome through Core: the code, the token, the grant and its selection. The
+`show` capture is taken after the task's waits and before any decision; its page text must name the requesting client,
+the source, and every requested stream (by name or by the title in the declaration). A decision task is captured
+before its first command, just before the decision click, and after the decision, and R10 decides whether the
+decision was the owner's act.
 
-| | |
-|---|---|
-| Forms | `route` (`ownerGrants`, `grantEnd`, `grantNarrow`, `grantErase`, `decommission`, `history`, `pendingActions`), `page` (tasks `end`, `erase`, `recover`) |
-| Inputs | A grant the suite created in this case. |
-| Read-back | `arranges`. The suite checks the result through Core: token introspection, record reads, the owner's grant list. The grant-entry check asks no more than Core asks. |
-| Absent | Not run (`lifecycle.<action>`). |
+### 4.7 `lifecycle`
 
-### 4.10 `clock`
+Owner and operator actions on an existing grant, by route or page task, with the actor the route table allows (section
+6.2): an owner action is sent as the owning actor, an operator action as the operator. The suite judges each from Core
+state it reads itself: the token is refused, the grant reads as ended or narrowed, the records are gone. `history` and
+`pending-actions` are page tasks: what the owner sees is a page capture, never a route's answer. Each display capture
+must name what the case put there, or it ends `fail`: `history` names the client and the streams of every grant the case
+made; `pending-actions` names the client of the pending request; `show-ending` names the client, the grant's streams
+and the ending the case chose. A blank page that satisfies the wait passes nothing.
 
-| | |
-|---|---|
-| Forms | `verb` (`clock --advance <seconds>`), `parameter` (`timings.lifetimes`) |
-| Inputs | A duration. Or, with lifetimes declared short, the suite waits real time (up to `timings.waitSeconds`). |
-| Read-back | `arranges`. Expiry is judged from Core responses, never from the launcher's exit. |
-| Absent | Time-dependent records: Not run (`clock.advance`). A declared lifetime longer than `timings.waitSeconds` is Not run, not attested. |
+### 4.8 `clock`
 
-See [departure D1](./adapter-contract-departures/D1-clock.md).
+`launcher clock --advance <seconds>` or `--set-back <seconds>` moves the product's clock (D1). After a move the suite
+reads the HTTP `Date` header of a Core response and refuses the step when it moved by a different amount (tolerance
+2 s). With no `clock` verb the suite waits in real time up to its wait cap (section 5), using the short `lifetimes`
+configuration it chose (section 4.1). A throwaway server kit has one of the two. A hosted kit has neither, so its
+expiry records are `not-run` (H3).
 
-### 4.11 `restart`
+### 4.9 `app-driver`
 
-| | |
-|---|---|
-| Forms | `verb` (`restart`, `restart --hard` for a crash, `backup <dir>`, `restore <dir>`) |
-| Read-back | `arranges`. The suite reads the Core state before and after and compares. |
-| Absent | Durability records: Not run (`restart.<action>`). |
+Client products. Actions bind to routes (`appAuthorize`, `appSync`, `appRead`, `appHeld`, `appDisconnect`,
+`appLifecycleQuery`, `appLifecycleReport`, `appRevoke`, `appRecover`) or, for a client with no route or page, to command
+actions with the same names. Each action gets the case values in `actionInput` (`adapter-io-3`). `appAuthorize` returns
+a `connectionId` and an `authorizeUrl`; the URL must be the suite peer's authorization endpoint (R6), and a null
+`authorizeUrl` means the product completes the grant without a redirect, which the suite peer observes at its token
+endpoint. Output formats are in `adapter-io-3` (`authorizeOutput`, `readOutput`, `heldOutput`, `ackOutput`); a route
+response is read with the same shapes. R2 applies to `read` and `held`. The suite judges held-data duties from its
+peer's log (for example, the peer is asked for data after the disposal deadline), `app-show` captures, and what the
+client does after `clock`, restart and `down` of its own instance. A client with no page has no `app-show`; its display
+records stay `not-run` and its claim `incomplete` (section 12).
 
-See [departure D2](./adapter-contract-departures/D2-restart.md).
+### 4.10 `collect`
 
-### 4.12 `app-driver`
+Collection runtimes. The suite owns the inputs a run sees and the name it runs under:
 
-| | |
-|---|---|
-| Forms | `route` (`appAuthorize`, `appSync`, `appRead`, `appDisconnect`), `page` (tasks `app-authorize`, `app-disconnect`), `command` (same action names) |
-| Inputs | The `appUser` credential; the source and streams the suite asks for; the suite peer addresses. |
-| Outputs | For `appRead`: the data the product shows its user, as returned by its route or command. The suite compares it with what the suite peer served. |
-| Read-back | `arranges` for every action except `appRead`, whose output is the thing under test. The suite peer's own log of the exchange decides what the client did on the wire. |
-| Absent | Not run (`app-driver.<action>`). |
+- `collect.runs` lists, for each published source declaration (a `subjects` entry of kind `source-declaration`), a
+  directory of recorded upstream responses in the kit. The run name is the kit's label; the launcher never sees it.
+- For each run the suite starts its upstream peer serving that directory at `PDPP_PEER_UPSTREAM_URL`, writes a
+  read-only copy of the declaration to the path in `PDPP_SOURCE_DECLARATION`, and calls `launcher collect --run <id>`
+  with a fresh random id.
+- Beside the clean run, the suite runs the same inputs with faults it injects at the HTTP layer of its upstream peer
+  (an error status, a dropped connection, a rate limit, a truncated page), and judges how the runtime signals a failed
+  or partial collection. A fault run must end with a non-zero exit or a failure envelope; an exit 0 that reports the
+  run complete is `fail`, and no signal at all is never a pass.
+- The runtime writes RECORD envelopes as the Core collection profile defines them to stdout, or ingests to the suite's
+  resource server peer (`PDPP_PEER_RESOURCE_SERVER_URL`). Exit 0 means the run completed; any other exit means it did
+  not, and the suite judges what the runtime reported.
+- The suite compares what it captured with what its upstream peer served and with the declaration. Provenance: every
+  record's primary key value must appear in the responses the peer served in that run, or the run is `fail`; canned
+  records that never came from the upstream cannot pass. Coverage: across the clean runs every declared stream yields
+  at least one record and every declared property is non-null in at least one record; less leaves the claim
+  `incomplete` (K2). The inputs are still the kit's recordings (C6).
 
-A command driver is called as `driver <action> <json-input>` with the same environment as the launcher. It prints one
-JSON object on stdout. Exit 3 means not offered.
+### 4.11 `procedures`
+
+Executable evidence and processing profiles. Each entry names a `subjects` entry of a profile kind, a runtime and the
+operations it implements. The suite fetches the subject, checks that its digest equals `pins.product` or
+`pins.components.<subject name>`, and runs it in the sandbox in section 6.7, one `procedureRequest` per call. The
+suite chooses every input: valid items it built by the profile's own rules, and copies it changed in one property each
+(a past deadline, a changed digest, a wrong signer, a fresh random constant). It knows the right answer for each input
+and compares the procedure's `procedureResponse` with it. A procedure that accepts everything fails on the changed
+copies; the procedure is never asked to judge itself, and its output alone decides nothing. Valid and changed inputs
+cannot be told apart by form: both are serialised the same way (RFC 8785 canonical JSON), both carry fresh random
+constants, and the suite also sends valid inputs it built afresh, so "not seen before" never means "changed". An
+accepting `attest` or `acquire` answer must carry the output the operation produces, which the suite checks as it
+checks any item of that profile; an empty output is `fail`.
 
 ## 5. The run, in order
 
-1. **Intake.** Validate both files against the schemas. Then the static review (ISO 9646): every role has the slots
-   its required records need, or the gap is listed now as Not run; every route and task name is in the closed list;
-   every credential is a reference; the pins name a clean commit or a digest. Refuse on a schema error.
-2. **Prepare.** `prepare`, once.
-3. **Per case.** Allocate ports; start the suite peers; `up`; `env`; poll health; set up identities and clients;
-   `declare`; `seed`; run the case (the case calls `owner-review`, `lifecycle`, `clock`, `restart`, `app-driver` as it
-   needs); `reset` or `down`.
-4. **Release.** `release`, once.
-5. **Report.** Every record with its verdict, reasons and evidence mode. Every Not run names its missing slot action.
+1. **Intake.** Validate both files against the schemas. Run every check in section 3.4 that needs no running product,
+   then start the product once (throwaway) or reach it (hosted) for the checks that read health and discovery. List
+   every gap. A refusal stops the run before any case.
+2. **Prepare.** `launcher prepare` once per run (optional verb).
+3. **Per case**, in random order: allocate listeners and a state directory, start peers, `up`, wait for health, read
+   discovery, set up identities and clients, run the case, `down`, stop the process group.
+4. **Release.** `launcher release` once per run.
 
-## 6. The declaration and the parameters
+Suite-owned constants, not settable by a kit: clock wait cap 120 s; awaited tester step timeout 300 s; verb timeout
+120 s, except `up`, which has `timings.startSeconds`; one case at most 600 s, then `error`. A run split into shards
+selects the same records as one run, and the report merges the shards' rows.
 
-`declaration.json` says what the product is. `parameters.json` says how to reach and drive it. A fact goes in exactly
-one of them. ISO 9646 draws the same line between the PICS and the PIXIT.
+## 6. Binding forms
 
-- Declaration items are a closed list per suite release (the `items` property names in the schema). Each answer has a
-  `source`: a document address, a file and line, or a statement id. Unknown items fail intake.
-- `notOffered` lists slot actions the product does not provide, with a reason. These become Not run with that reason.
-- Parameters hold no secret. Credentials, keys and test codes are `${NAME}` references.
-- Placeholders: `${NAME}` (from the launcher's `env` output, then the runner's environment), `{app}`, `{as}`, `{rs}`
-  (the product's own listeners and discovery bases), `{peer.<role>}`, and case values the suite fills: `{grantId}`,
-  `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{connectionId}`, `{client.name}`, `{declaration}`,
-  `{records}`, `{actor.login}`, `{actor.secret}` (the actor a `sign-in` task signs in), `{decision.<field>}`. A route's
-  `returns` values (for example `connectionId`) become case values for later routes. The grammar is open question Q1.
+### 6.1 Listeners and addresses
 
-## 7. Hosted-product mode
+`listeners` names the ports the product needs (for example `HTTP`, `APP`). The suite allocates each and passes it as
+`PDPP_LISTEN_<NAME>`. `addresses` (`authorizationServer`, `resourceServer`, `app`, `health`, `signIn`) are built from
+`{listener.<NAME>}` for a throwaway instance, or a fixed `https://` origin for a hosted one; `health` and `signIn` may
+also start with `{as}`, `{rs}` or `{app}`. After intake, `{as}`, `{rs}` and `{app}` mean the checked origins of those
+addresses. The suite reads discovery at Core's well-known paths under `{as}` and `{rs}`; a kit names no discovery
+address.
 
-A hosted product is a running service the team cannot throw away and restart. OpenID tests deployed services the same
-way. This section changes the slots as follows.
+### 6.2 Routes
 
-### 7.1 Instance kinds
+Route names are a closed list. A route has `method`, `url` (starting with `{as}`, `{rs}` or `{app}`, with no `//` and
+no backslash), `as` (whose credential the suite sends), an optional JSON `body` template, `headers`, and `returns`:
+plain paths (`$`, `.name`, `[n]`, and `[*]` only as the last step) for at most these keys: `grantId`, `grantIds`,
+`clientId`, `clientSecret`, `connectionId`, `authorizeUrl`, `appKey`, `session` (R5). The suite sets authentication
+itself; a kit header may not be `Host`, `Authorization`, `Cookie`, `Content-Length` or `Transfer-Encoding`, and no
+value may hold CR or LF. Each name allows only these actors and methods (`owner` means the owning actor the case uses):
 
-`parameters.instance.kind` is one of:
-
-| Kind | Meaning | Slots that change |
+| Route | `as` | `method` |
 |---|---|---|
-| `throwaway` | The suite starts and stops it | none |
-| `staging` | A service the team runs for testing | `deployment` is `parameter` only; `reset`, `restart`, `clock` absent unless the team offers a tenant-scoped verb |
-| `production-test-tenant` | The live service, with a tenant kept for testing | as `staging`; also no `seed` route that writes outside the tenant |
-| `none` | No running instance: published documents only (for example a source declaration publisher) | only `declaration`, `parameters`, `statements`; `parameters.subjects` lists each published document with its address and digest |
+| `signIn` | `none` | POST |
+| `revealKey` | the actor signing in | GET, POST |
+| `clientRegister` | `none`, `operator` | POST |
+| `clientTrust`, `eligibility` | `operator` | POST, PUT, PATCH |
+| `declarationSubmit` | `owner`, `operator` | POST, PUT |
+| `ingest`, `blobUpload` | `owner`, `operator` | POST, PUT |
+| `ingestDelete` | `owner`, `operator` | POST, DELETE |
+| `ownerGrants` | `owner` | GET |
+| `grantEnd`, `grantErase`, `tokenDisable` | `owner` | POST, DELETE |
+| `grantNarrow` | `owner` | POST, PATCH, PUT |
+| `streamWithdraw` | `owner` | POST, DELETE, PATCH |
+| `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
+| `appRead`, `appHeld` | `appUser`, `none` | GET, POST |
+| other `app*` routes | `appUser`, `none` | GET, POST, DELETE |
 
-### 7.2 Rules
+An owner action bound as `operator` is refused: a record about what the owner can do passes only through an owner path.
+Seeding as `operator` is allowed because it only arranges state, which the suite reads back as the owner (R4).
 
-- H1. Every request the suite sends to a hosted instance carries the tenant's credential and the run id. The suite
-  never sends an owner credential that is not in `parameters.identities`.
-- H2. Every slot keeps its read-back. A hosted binding's return is not evidence.
-- H3. The instance must show the environment mark named in `parameters.hosted.mark` (a response header or a discovery
-  field). Intake reads it. A run without the mark is refused, and admission refuses a report whose captures lack it.
-- H4. Records that need `reset`, `restart`, `clock.advance` or a fresh owner are Not run unless the team supplies a
-  tenant-scoped verb for them. A declared lifetime longer than `timings.waitSeconds` is Not run.
-- H5. An awaited tester step (section 7.4) has a timeout, a single-use signal bound to the case and the request, and a
-  suite read-back after the signal.
+### 6.3 Case values and templates
 
-### 7.3 Claims
+Templates in URLs, bodies, headers and page commands may use only these case values. An unknown name is an intake
+refusal. `{{` and `}}` give a literal brace. A value that fills a whole JSON string leaf keeps its JSON type
+(`"{records}"` becomes an array); inside a longer string it is inserted as text; in a URL path or query it is
+percent-encoded.
 
-A hosted run can be reported. It cannot be a Registered claim until the programme decides how a hosted run is
-reproduced (open question Q3). See [departure D6](./adapter-contract-departures/D6-hosted-registered.md). A hosted
-report states its capture window. It expires 90 days after the last capture
-([departure D7](./adapter-contract-departures/D7-claim-expiry.md)).
+| Value | Meaning |
+|---|---|
+| `{as}`, `{rs}`, `{app}` | checked origins (section 6.1) |
+| `{request}` | origin of the authorization request the suite sent (page `match` only) |
+| `{issuer}` | the issuer of the suite authorization server peer for this step |
+| `{peer.<kind>}` | the origin of a suite peer, for example `{peer.client}` |
+| `{client.name}`, `{client.id}`, `{client.redirectUri}` | the client being registered or used |
+| `{actor.login}`, `{actor.secret}` | the actor signing in (`signIn` route and `sign-in` page task only) |
+| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | suite source name, its product alias, one or more streams, the source instance |
+| `{records}`, `{declaration}` | what the suite supplies to `ingest` and `declarationSubmit` |
+| `{declaration.source.name}` | the source's display name in the suite's declaration |
+| `{record.key}`, `{record.data}`, `{record.emittedAt}`, `{record.op?}` | one record, inside a loop over `records` or a per-record route |
+| `{stream.name}`, `{stream.properties}`, `{stream.required}`, `{stream.primaryKey}`, `{stream.cursorField?}`, `{stream.consentTimeField?}` | one stream of the declaration, inside a loop over `streams` |
+| `{blob.path}`, `{blob.contentType}`, `{blob.text}` | one blob, in `blobUpload` |
+| `{grantId}`, `{connectionId}`, `{cursor}` | ids from earlier steps (R5) |
+| `{decision.streams}`, `{decision.dropStream}`, `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | the owner decision under test |
 
-### 7.4 Awaited tester steps
+Each case value may appear only where its step needs it. Intake refuses any other place, so a secret or a decision
+cannot be put where it leaks or tells the product which case runs:
 
-When a case needs a person mid-run (a page no task matches, an operator action), the suite enters a wait state, as
-Inferno does. It shows the request and a single-use signal address bound to the case and request. Default timeout is
-300 seconds (`timings.waitSeconds`). On the signal the suite reads back the state it asked for. On timeout the case is
-Not run. A signal used twice, or for another case, is refused.
+| Case values | Allowed only in |
+|---|---|
+| `{as}`, `{rs}`, `{app}` | the start of a route URL, `addresses`, a page `match` |
+| `{request}` | a page `match` |
+| `{issuer}`, `{peer.<kind>}` | bodies of `clientRegister`, `declarationSubmit` and `app*` routes |
+| `{client.name}`, `{client.id}`, `{client.redirectUri}` | URL and body of `clientRegister` and `clientTrust` |
+| `{actor.login}`, `{actor.secret}` | the `signIn` route body; `text` commands of the `sign-in` task |
+| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`); page selectors |
+| `{records}`, `{record.*}`, loops over `records` | URL and body of `ingest` and `ingestDelete` |
+| `{declaration}`, `{declaration.source.name}`, `{stream.*}`, loops over `streams` | body of `declarationSubmit` |
+| `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
+| `{grantId}` | URL and body of `grantEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd` |
+| `{connectionId}`, `{cursor}` | URL and body of `app*` routes |
+| `{decision.streams}`, `{decision.dropStream}` | body of `grantNarrow` and `streamWithdraw`; selectors of the `narrow` task |
+| `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | `text` of `set-expiry`, `set-language`, `elect-identifier` respectively |
 
-## 8. Client products
+A route header holds no case value other than `{source}`, `{sourceAlias}`, `{instance}` and, in `blobUpload`,
+`{blob.contentType}`. `authorizationEntry.parameters` values are literals: no case value at all, since the suite sends
+the same request for every case.
 
-A client product fits the same slots. The differences are in the inputs only:
+Loops and optional values:
 
-- `peers` starts a suite authorization server and resource server. The product's launcher maps `PDPP_PEER_*_URL` to its
-  own settings.
-- `identities.appUser` signs in the product's own user (a route or a page task) and may reveal an app key.
-- `app-driver` carries the client's actions. A product with an HTTP interface uses `route`; one with only a page uses
-  `page`; a command-line or agent-tool product uses `command`.
-- `declaration.client.requestedSelection` states what the product asks for; the suite compares it with what it asked.
-- `prepare` and `release` carry run-scoped setup (a database, a build).
+- `{"$each": "records" | "streams" | "blobs", "as": "record" | "stream" | "blob", "body": <template>}` becomes a JSON
+  array with one filled `body` per element.
+- `{"$lines": "records", "as": "record", "body": <template>}` becomes a newline-delimited JSON body, one line per
+  record.
+- A value marked `?` may fill only a whole JSON string leaf. When it has no value, the member is left out, and the
+  suite lists every left-out member in the case log.
+- Loop names are only `record`, `stream` and `blob`; they cannot shadow another case value.
 
-## 9. Versioning
+`sourceAliases` maps a suite source name to the product's own name for it. Intake refuses an alias whose target is not
+a source in the product's discovery. `ownerReadScope` adds query parameters to an owner read; each value is exactly
+`{source}` or `{sourceAlias}`, and intake refuses a name Core's query interface defines. `authorizationEntry.parameters`
+adds authorization request parameters; the schema refuses every name Core or OAuth defines (`client_id`,
+`redirect_uri`, `response_type`, `scope`, `state`, `code_challenge`, `authorization_details`, `resource` and the
+others listed there), because the suite sets those itself.
 
-The contract id is `pdpp-conformance-controls/2`. It changes only with a suite release, as the CDI TCK porting package
-changes only with the TCK. Adding a slot action, route name or page task is a minor change: old kits stay valid and the
-new action is absent for them. Removing or renaming one is a new contract id. Both schemas carry `schemaVersion: 2`.
+### 6.4 Launcher
 
-## 10. Open questions prior art did not settle
+`launcher.command` is an argv array; fixed extra arguments are allowed (for example a fault switch on a suite-owned
+broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`; the suite calls
+`<command> <verb> [options]`. There is no `env` or `reset` verb: the env file replaces the one, and a new state
+directory replaces the other. The suite sets on every verb: `PDPP_STATE_DIR`, `PDPP_ENV_FILE`, `PDPP_CASE_NONCE` (a
+fresh random value per case, for log correlation only), `PDPP_LISTEN_<NAME>`, `PDPP_PEER_<KIND>_URL`, and on `collect`
+`PDPP_SOURCE_DECLARATION`. `up --config <json>` passes the configuration the case needs (section 4.1), the same for
+every case that shares it; with no special need it is the default configuration. Exit codes: 0 done, 3 not offered
+(section 3.2), anything else failed (K4).
 
-- Q1. Placeholder grammar. OpenID uses fixed keys; Complement uses env. We need route templates with case values
-  (`{grantId}`); no leader has those. The grammar in section 6 is a proposal.
-- Q2. Whether a review route (`reviewDecision`) may stand in for the browser path for records about what the owner is
-  shown. OpenID always uses the browser for consent. Proposal: a route may arrange the decision; records about the page
-  need the page.
-- Q3. How a hosted run is reproduced for a Registered claim. OpenID certifies hosted services on the submitter's logs;
-  no leader re-runs a hosted service independently.
-- Q4. Capability items with no Core line behind them (`blobs`, `self-export`, `incremental-sync`). ISO 9646 PICS items
-  come from the standard; ours partly come from the suite's scheduling. They should get a Core citation or leave the
-  declaration.
-- Q5. How an awaited tester signal is authenticated beyond single use (a person at the product team, or the programme).
-- Q6. The claim expiry window: 90 days follows the programme's signing pins; no leader in this list expires a
-  certification by time.
-- Q7. Whether `appRead` output may come from a command driver at all, since the driver is kit code. It is the thing
-  under test, so the suite cannot read it back; a page capture is stronger. Proposal: allowed, marked `judged:maker`.
+`up` writes one JSON object to `$PDPP_ENV_FILE` (`envFile` in `adapter-io-3`). Every name in it must be in
+`launcher.envNames`, and no name may start with `PDPP_`. Its values fill `${NAME}` credential references and nothing
+else: `${NAME}` may appear only in an identity `credential` or `secret` and a client or registration `secret` (D4).
+Intake refuses a reference to a name that is not in `launcher.envNames`. The suite reads the file once; nothing in it
+can change an address, a peer, a route or a page pattern.
 
-## 11. What moves into the suite
+A hosted kit has no launcher. Its `${NAME}` references are filled from a credential file the operator gives the runner
+on its command line, never from the kit and never from the runner's own environment; every name must be in
+`hosted.envNames`.
 
-The hook map (kept outside the repository, in the builder's scratch) puts each of the 345 members of the version-1
-interfaces and each file of four existing kits into one slot or into "test logic the suite must own". No duty is left
-without a slot. The first product kit's 40,318 non-test lines split as about 36,800 lines of test logic that must move
-(case families, captures, page reading, browser driving, admission gate, report joins, signing tools) and about 3,500
-lines that become slot fills, most of them `statements` and launcher code. The client kit moves about 220 lines
-(provenance, capture, peer setup, HTTP executor, run script) and keeps its launcher.
+### 6.5 Page tasks
+
+Tasks: `sign-in`, `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`,
+`approve-as-grantor`, `end`, `erase`, `recover`, `show-ending`, `history`, `pending-actions`, `app-show`,
+`app-disconnect`, at most one each. Each has `match` (R6; a trailing `*` matches any rest of the path and query) and
+`commands`: `["text", by, selector, value]`, `["click", by, selector]`, `["wait", by, selector, seconds?]` (seconds 1
+to 60, default 10), where `by` is `id`, `css` or `xpath`. A `text` value is exactly one case value, never kit-written
+text. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait: the kit
+cannot type, click or navigate before the capture. After the commands the suite checks the final URL against the
+task's allowed origins (section 3.2) and captures the whole page; a selector only says when the page is ready, never
+what counts as shown. Decision tasks follow R10.
+
+The browser is confined (D18). It allows a request only to the step's allowed origins (`{as}`, `{rs}`, `{app}`,
+`{request}`, the client's redirect URI and the suite peers) and to the `https` origins in `browser.extraOrigins`. It
+checks every top-frame navigation hop, subresource, form target, fetch, WebSocket, beacon and prefetch, and blocks and
+logs every other request. It sends no cookie to an extra origin, and blocks any request to one that carries a known
+secret (an actor secret, a session cookie value, a token, an env-file value) in its URL, headers or body. A step that
+cannot finish because a request was blocked ends `error`; a secret sent off the allowed origins ends the case `error`
+and the report names the origin. The result lists the extra origins (C7).
+
+### 6.6 Command driver
+
+For a client with no route or page. `commands.driver` is an argv; `commands.actions` lists the actions it implements.
+The suite runs `<driver> <action>` with one `commandRequest` object on stdin and reads one `commandResponse` object from
+stdout. Exit 3 with no output means not offered. All output is `judged:maker` (R2, D9).
+
+<!-- example: client/io:commandRequest -->
+```json
+{ "action": "appRead", "input": { "connectionId": "c-1", "stream": "notes", "cursor": null } }
+```
+
+<!-- example: client/io:readOutput -->
+```json
+{ "kind": "read", "ok": true, "status": 200, "records": [{ "id": "n1" }], "nextCursor": null }
+```
+
+### 6.7 How the suite runs kit executables
+
+The launcher, the command driver and procedures are kit code. The suite runs every one of them the same way:
+
+- as an argv, never through a shell, with the kit directory as the working directory. The first element of
+  `launcher.command` and `commands.driver` is a path inside the kit to a regular file; intake refuses an absolute path,
+  a name looked up on `PATH`, `..`, or a link that leaves the kit. A kit that needs an interpreter ships a script that
+  names it on its first line;
+- with an environment the suite builds from nothing: `PATH` fixed by the suite, `LANG=C.UTF-8`, `TZ=UTC`, `HOME` set to
+  the state directory, and the `PDPP_*` values of section 6.4. Nothing from the runner's own environment is passed;
+- with bounded output: one JSON object of at most 1 MiB on stdout where a JSON answer is expected, and logs cut at
+  10 MiB;
+- with the timeouts of section 5;
+- with write access only to `$PDPP_STATE_DIR` and `$PDPP_ENV_FILE`. The suite creates the env file empty and opens it
+  without following a symbolic link. Its own files (results, captures, peer logs) are outside the state directory and
+  the kit, and it never follows a symbolic link inside them.
+
+At intake the suite computes the kit digest (SHA-256 over the kit directory's sorted relative paths and file
+contents) and prints it with every result. Every verb other than `prepare` runs with network access only to the
+loopback interface, the allocated listeners and the suite peers, where the runner can enforce it; a runner that cannot
+prints C9. `prepare` may fetch what the product needs to build.
+
+The suite stops only processes it started: it records each process group's leader by process id and start time, and
+signals that group. It never stops a process found by port, name or working directory.
+
+What none of this stops: kit code the operator runs can start any program it likes and say it is the product. The
+contract does not pretend otherwise. It makes that act attributable (kit digest, pins, anchors) and prints C1 to C3,
+as OpenID and FIDO leave the same act to the submitter's signed warranty (section 2.1, D17).
+
+**Pin anchors.** `subject.pins.anchors` binds pins to something outside the kit: `{ "kind": "git-tag", "repository":
+<https URL>, "tag": <tag> }` must resolve, in that public repository, to `pins.product`; `{ "kind": "oci", "reference":
+<registry/name:tag>, "component": <name> }` must resolve, at that registry, to `pins.components.<name>`. Intake refuses
+an anchor that resolves to anything else. With no anchor the result prints C2.
+
+Secrets (env-file values, a returned `clientSecret`, an `appKey`) stay in the runner's memory. Before the suite writes
+any log, capture, HAR file or report, it replaces every known secret value with a mask. A capture it cannot mask is
+left out, and the report says so.
+
+Procedures run with more limits: no network, a read-only copy of the subject, a private empty scratch directory, the
+clock value in `procedureRequest.now`, and 30 s per call. A runner that cannot enforce these does not run procedures;
+their records are then `not-run`.
+
+## 7. The declaration
+
+### 7.1 Capability items
+
+Each item derives from a Core condition, at the lines below in the Core revision the declaration names. An item with no
+Core line is not in the list (Q4, settled as ISO 9646 settles it). Blobs, incremental sync, owner tokens, self-export
+and single-use grants were removed for that reason; the suite must observe them.
+
+Every item of a claimed role must be answered ("all" means every role). An answer `true` never narrows selection: it
+only adds records. An answer `false` narrows selection, so the suite checks it in one of three ways:
+
+- **discovery**: intake reads the named member of the product's discovery document; a contradiction is a refusal;
+- **probe**: a probe case runs in every run whatever the answer, and selection follows what it observed; a
+  contradiction makes the claim `incomplete` (section 3.4);
+- **binding**: `true` requires the named binding; `false` is checked by the probe named.
+
+Until the suite has written a probe, `false` on that item leaves the item's records `not-run`, so the claim reads
+`incomplete` (section 12 lists the probes still to write).
+
+| Item | Core lines | Roles | How the suite checks `false` |
+|---|---|---|---|
+| `separated-topology` | 107, 2581 | servers | discovery: the resource server's `authorization_servers` against the authorization server's `issuer` |
+| `multi-instance` | 914, 1398, 2336 | servers | probe: seed two instances of one source; read `instance_ids` |
+| `views` | 914 | AS | probe: request a stream by a declared view name |
+| `localized-review` | 49, 1075, 2175 | AS | discovery: `ui_locales_supported` |
+| `processing-permissions` | 143, 1146 | all | probe: request a registered processing permission |
+| `representative-approval` | 1390, 2539 | AS | binding: `identities.grantor` and page task `approve-as-grantor`; probe: request with a representative |
+| `confidential-clients` | 1714, 1717 | AS, client | AS discovery: `token_endpoint_auth_methods_supported` holds a method other than `none`; client binding: a confidential registration |
+| `refresh-tokens` | 1484, 2742 | AS | probe: the token response of the standard grant |
+| `token-revocation` | 2541, 2779 | AS | discovery: `revocation_endpoint` |
+| `extension-profiles` | 143, 2896 | all | discovery: the profiles the product names, against `profiles` |
+| `evidence-profiles` | 416, 466 | RS, client | probe: the `evidence` member of records the suite reads |
+| `provider-actions` | 1975, 1977 | RS | probe: a provider action with a PDPP data token |
+| `live-passthrough` | 231 | servers | probe: a read of a source the product holds no copy of |
+| `multiple-http-contracts` | 2482, 2492 | RS, client | probe: a request that names a later HTTP contract |
+| `non-expiring-tokens` | 2000 | servers | probe: introspection `exp` of issued tokens |
+| `multi-grant-credentials` | 1232, 2243, 2542, 2751 | servers | probe: two grants for one client, one token |
+| `expansions` | 2243 | RS | probe: an owner read with a declared `expand` |
+| `multi-resource` | 2038 | RS | discovery: the resource metadata `resource` of each listed resource |
+| `signed-blob-redirect` | 2597 | RS | probe: a blob read after `blobUpload` |
+| `owner-narrowing` | 1250 | AS | binding: page task `narrow`; probe: the consent page offers an optional stream |
+| `declaration-retrieval` | 934, 942 | AS | probe: submit a declaration pointer; the `declaration-host` peer logs a fetch |
+| `freshness-metadata` | 2175 | RS | probe: the `freshness` member of stream listings, stream metadata and record lists |
+
+### 7.2 Sources and intake checks
+
+Every answer and limit has a `source`: an `https://` URL, `repo:<path>#L<n>` (or `#L<n>-L<m>`) in the pinned product
+commit, or `discovery:<authorization-server|resource-server>#<JSON pointer>`. A statement id is not a source. Intake:
+
+- fetches each URL and reads each repository line; one that does not resolve, or a blank line, is a refusal. Every
+  intake fetch (sources, `subjects`, `jwksUri` by the suite peer) is `https` only, carries no credential or cookie,
+  refuses an address that resolves to a loopback, private, link-local or suite-owned network, follows at most three
+  redirects and checks each hop the same way, and stops at 10 MiB or 10 s;
+- for a `discovery:` source, refuses an answer that differs from whether the pointer resolves to a present, non-empty
+  value;
+- refuses `topology: co-located` when the resource server's `authorization_servers` does not name the product's own
+  issuer, and `separate` when it does; `topology` is required exactly when a server role is claimed;
+- refuses `profiles` that differ, in either direction, from the profiles the discovery documents name;
+- refuses a `client` role with no `client.requestedSelection`.
+
+A source shows where the product states its answer. It is not proof: the checks in section 7.1 are (D10).
+
+`limits` are numbers with a unit (`records`, `seconds`, `bytes`, `requests`). A limit never removes a record from
+selection; it only sizes the suite's requests above each case's floor. Every case has a floor the suite sets (for
+example, a pagination case reads at least three pages of at least two records); a limit below the floor does not lower
+it. Where a case needs a value beyond a limit, the case sends it and judges the product's answer against Core (K4).
+
+`notOffered` lists slot actions, each once and with a reason (section 3.2). `recommendationDepartures` lists Core
+SHOULD lines the product departs from, each with the product's reason; the report shows them as the product's word, and
+they select no test and close no record.
+
+## 8. Statements and published documents
+
+### 8.1 Statements
+
+A statement closes only a record on the suite's statement list (`src/requirements/statements.ts`): a duty no execution
+can observe, such as how a product protects a secret at rest. Intake ignores a statement for any other record. The list
+is part of the suite release (`pins.suite`), and the result prints its version; a record enters it only in a suite
+release that says why no execution can observe it, and a record that some execution can observe on the list is a
+suite defect, not a product's choice. A statement binds the product at its pins, not the kit: kit files decide which
+records run, and a statement closes only a statement-list record that the run selected. Signing
+and checking use the existing mechanism (`src/report/attestation.ts`): the signer, and the reviewer when there is one,
+are in the suite's trust root; the statement binds `subjectSha256(pins)` of this subject and, for a reading, the digest
+of the exact product text; it has `issuedAt`, `expiresAt` and a maximum age; revoked keys are refused. A statement is
+`attested`, never changes an observed outcome, is in no pass count, and cannot support a Registered claim (D5). How a
+closed record counts toward readiness is in section 3.3.
+
+### 8.2 Published documents
+
+`subjects` lists documents the product publishes. Kinds: `source-declaration`, `client-metadata`, `evidence-profile`,
+`processing-profile`, `profile-observation`, `feature-inventory`, `runtime-output`, `registry-entry`,
+`conformance-report`, `conformance-report-shareable`, `assessment`, `specification`. Each has a unique name, a version,
+URL, digest, `about` (the product name and version it is about; intake refuses one that is not this product) and
+`origin`. `published` means fetched from its `https://` URL: the publisher's word, which decides only records about the
+document itself. `served` means read from a throwaway instance the suite started, at one of its declared listeners
+(`{listener.<NAME>}`): it shows that the running pinned product produced the document, not that its content is true
+(D13). A hosted or document-only kit has no `served` subject. `inventory` links a profile to its feature inventory.
+The suite fetches each document and checks its digest before it reads it. A `conformance-report` subject must carry a
+`resultSummary` (section 3.5) with every bucket; intake refuses one that does not. Pins and `about` are the
+publisher's word unless anchored (C2).
+
+## 9. Hosted mode
+
+### 9.1 Instance kinds
+
+| Kind | Launcher | Addresses | Notes |
+|---|---|---|---|
+| `throwaway` | required, with `up` or `collect` | `{listener.*}` | the suite runs the product |
+| `staging`, `production-test-tenant` | forbidden | `https://` origins | `hosted` required; credentials from the operator's file (section 6.4) |
+| `none` | forbidden | forbidden | published documents only |
+
+### 9.2 Rules
+
+- H1. `hosted.tenant` names the tenant; `hosted.mark` names a header or discovery field and its value. The suite checks
+  the mark on every response and stops on a mismatch (D8). The mark catches an operator's mistake (threat (a)): the
+  wrong tenant configured. It is a value the kit chose, so it cannot stop a product that echoes it from the wrong
+  tenant (threat (c)). The result therefore names the origins it tested, not the tenant, and prints C4.
+- H1a. Operator credentials. The credential file holds only the names in `hosted.envNames`. The suite checks that each
+  actor resolves to a distinct Core subject, not what the credential may do; the result prints C5.
+- H2. Every rule in section 3 applies unchanged.
+- H3. With no launcher there is no restart, crash, backup, restore or `clock`; records that need them are `not-run`,
+  and the claim is `incomplete` when one is a MUST (section 3.3).
+- H4. A hosted run cannot be Registered (D6). Every claim carries the pins and the run date and does not expire by time
+  (Q6).
+
+### 9.3 Awaited tester steps
+
+When a page appears that no task matches, the suite waits up to 300 s for a tester. The answer (`awaitedSignal` in
+`adapter-io-3`) is signed with a key in the suite's trust root, names the run nonce and the SHA-256 of the exact
+request, and is used once. The suite then reads the state back as for any other step (Q5, settled after Inferno and
+OpenID: the signal comes from an authenticated identity; signing it is stricter than both, D16).
+
+<!-- example: server/io:awaitedSignal -->
+```json
+{
+  "runNonce": "q3Vn0bVxQ2m8Zk1yT4aR7w",
+  "requestSha256": "9f2c1d7a0b4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4",
+  "signer": "tester:example-lab",
+  "signedAt": "2026-12-14T18:00:00Z",
+  "signature": "base64url-signature"
+}
+```
+
+## 10. Worked kits
+
+One minimal kit per product kind. Each block is the file of the same name under `examples/adapter-3/`; the example
+check validates every block against the schemas and fails when a block differs from its file.
+
+### 10.1 Server (authorization and resource server in one process)
+
+<!-- example: server/declaration -->
+```json
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "declaration",
+  "schemaVersion": 3,
+  "coreRevision": "v0.1.0",
+  "product": {
+    "name": "example-data-server",
+    "version": "1.4.0",
+    "publisher": "Example Co",
+    "repository": "https://git.example.test/example-data-server"
+  },
+  "roles": ["authorization-server", "resource-server"],
+  "topology": "co-located",
+  "items": {
+    "separated-topology": {
+      "answer": false,
+      "source": "repo:docs/deploy.md#L5"
+    },
+    "multi-instance": {
+      "answer": true,
+      "source": "repo:docs/sources.md#L14"
+    },
+    "views": {
+      "answer": false,
+      "source": "repo:docs/api.md#L40"
+    },
+    "localized-review": {
+      "answer": false,
+      "source": "discovery:authorization-server#/ui_locales_supported"
+    },
+    "processing-permissions": {
+      "answer": false,
+      "source": "repo:docs/api.md#L61"
+    },
+    "representative-approval": {
+      "answer": false,
+      "source": "repo:docs/owner.md#L30"
+    },
+    "confidential-clients": {
+      "answer": false,
+      "source": "discovery:authorization-server#/token_endpoint_auth_methods_supported"
+    },
+    "refresh-tokens": {
+      "answer": true,
+      "source": "discovery:authorization-server#/grant_types_supported"
+    },
+    "token-revocation": {
+      "answer": true,
+      "source": "discovery:authorization-server#/revocation_endpoint"
+    },
+    "extension-profiles": {
+      "answer": false,
+      "source": "repo:docs/api.md#L70"
+    },
+    "evidence-profiles": {
+      "answer": false,
+      "source": "repo:docs/api.md#L72"
+    },
+    "provider-actions": {
+      "answer": false,
+      "source": "repo:docs/api.md#L75"
+    },
+    "live-passthrough": {
+      "answer": false,
+      "source": "repo:docs/sources.md#L20"
+    },
+    "multiple-http-contracts": {
+      "answer": false,
+      "source": "repo:docs/api.md#L12"
+    },
+    "non-expiring-tokens": {
+      "answer": false,
+      "source": "repo:src/auth/token.ts#L21"
+    },
+    "multi-grant-credentials": {
+      "answer": false,
+      "source": "repo:src/auth/token.ts#L40"
+    },
+    "expansions": {
+      "answer": true,
+      "source": "repo:docs/api.md#L95-L110"
+    },
+    "multi-resource": {
+      "answer": false,
+      "source": "repo:docs/deploy.md#L9"
+    },
+    "signed-blob-redirect": {
+      "answer": false,
+      "source": "repo:docs/api.md#L120"
+    },
+    "owner-narrowing": {
+      "answer": true,
+      "source": "repo:docs/owner.md#L12"
+    },
+    "declaration-retrieval": {
+      "answer": true,
+      "source": "repo:src/declarations/fetch.ts#L30"
+    },
+    "freshness-metadata": {
+      "answer": true,
+      "source": "repo:docs/api.md#L88"
+    }
+  },
+  "limits": {
+    "maxPageSize": {
+      "value": 500,
+      "unit": "records",
+      "source": "repo:docs/api.md#L88"
+    },
+    "accessTokenLifetime": {
+      "value": 3600,
+      "unit": "seconds",
+      "source": "repo:src/auth/token.ts#L21"
+    }
+  },
+  "notOffered": [
+    {
+      "action": "lifecycle.erase",
+      "reason": "Erase on grant end is not built."
+    }
+  ]
+}
+```
+
+<!-- example: server/parameters -->
+```json
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "example-data-server",
+    "pins": {
+      "suite": "0000000000000000000000000000000000000001",
+      "product": "1111111111111111111111111111111111111111",
+      "anchors": [
+        {
+          "kind": "git-tag",
+          "repository": "https://example.test/data-server.git",
+          "tag": "v2.4.0"
+        }
+      ]
+    }
+  },
+  "instance": {
+    "kind": "throwaway"
+  },
+  "launcher": {
+    "command": ["./launch"],
+    "verbs": ["prepare", "up", "down", "release", "clock"],
+    "envNames": ["OWNER_TOKEN", "OPERATOR_TOKEN", "SECOND_OWNER_PASSWORD"]
+  },
+  "configurations": {
+    "builds": ["lifetimes", "secondOwner", "durable"]
+  },
+  "listeners": ["HTTP"],
+  "addresses": {
+    "authorizationServer": "{listener.HTTP}",
+    "resourceServer": "{listener.HTTP}",
+    "health": "{as}/health",
+    "signIn": "{as}/login"
+  },
+  "peers": {
+    "needs": ["client", "declaration-host"]
+  },
+  "identities": {
+    "owner": {
+      "credential": "${OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      }
+    },
+    "secondOwner": {
+      "signIn": "page",
+      "login": "owner2@example.test",
+      "secret": "${SECOND_OWNER_PASSWORD}"
+    },
+    "operator": {
+      "credential": "${OPERATOR_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      }
+    }
+  },
+  "clients": [
+    {
+      "name": "client",
+      "type": "public",
+      "registration": "route"
+    },
+    {
+      "name": "client2",
+      "type": "public",
+      "registration": "metadata-document"
+    }
+  ],
+  "ownerReadScope": {
+    "connector_id": "{sourceAlias}"
+  },
+  "sourceAliases": {
+    "example-notes": "notes"
+  },
+  "authorizationEntry": {
+    "flow": "authorization-code",
+    "pkce": true
+  },
+  "routes": {
+    "clientRegister": {
+      "method": "POST",
+      "url": "{as}/register",
+      "as": "none",
+      "body": {
+        "client_name": "{client.name}",
+        "redirect_uris": ["{client.redirectUri}"]
+      },
+      "returns": {
+        "clientId": "$.client_id"
+      }
+    },
+    "declarationSubmit": {
+      "method": "POST",
+      "url": "{as}/admin/manifests",
+      "as": "operator",
+      "body": "{declaration}"
+    },
+    "ingest": {
+      "method": "POST",
+      "url": "{rs}/v1/ingest/{sourceAlias}/{stream}",
+      "as": "owner",
+      "body": {
+        "$lines": "records",
+        "as": "record",
+        "body": {
+          "stream": "{stream}",
+          "key": "{record.key}",
+          "data": "{record.data}",
+          "emitted_at": "{record.emittedAt}"
+        }
+      },
+      "headers": {
+        "content-type": "application/x-ndjson"
+      }
+    },
+    "ingestDelete": {
+      "method": "POST",
+      "url": "{rs}/v1/ingest/{sourceAlias}/{stream}/delete",
+      "as": "owner",
+      "body": {
+        "keys": {
+          "$each": "records",
+          "as": "record",
+          "body": "{record.key}"
+        }
+      }
+    },
+    "ownerGrants": {
+      "method": "GET",
+      "url": "{as}/v1/owner/grants",
+      "as": "owner",
+      "returns": {
+        "grantIds": "$.data[*].id"
+      }
+    },
+    "grantEnd": {
+      "method": "POST",
+      "url": "{as}/v1/owner/grants/{grantId}/end",
+      "as": "owner"
+    },
+    "grantNarrow": {
+      "method": "POST",
+      "url": "{as}/v1/owner/grants/{grantId}/narrow",
+      "as": "owner",
+      "body": {
+        "streams": "{decision.streams}"
+      }
+    }
+  },
+  "pages": [
+    {
+      "task": "sign-in",
+      "match": "{as}/login*",
+      "commands": [
+        ["text", "id", "email", "{actor.login}"],
+        ["text", "id", "password", "{actor.secret}"],
+        ["click", "css", "button[type=submit]"]
+      ]
+    },
+    {
+      "task": "show",
+      "match": "{request}/consent*",
+      "commands": [["wait", "id", "consent-summary", 10]]
+    },
+    {
+      "task": "approve",
+      "match": "{request}/consent*",
+      "commands": [["click", "id", "approve"]]
+    },
+    {
+      "task": "deny",
+      "match": "{request}/consent*",
+      "commands": [["click", "id", "deny"]]
+    },
+    {
+      "task": "narrow",
+      "match": "{request}/consent*",
+      "commands": [
+        ["click", "css", "input[name=stream][value='{decision.dropStream}']"],
+        ["click", "id", "approve"]
+      ]
+    },
+    {
+      "task": "history",
+      "match": "{as}/owner/history*",
+      "commands": [["wait", "id", "history-list", 10]]
+    }
+  ],
+  "timings": {
+    "startSeconds": 90
+  },
+  "statements": {
+    "dir": "statements"
+  }
+}
+```
+
+What `up` writes to `$PDPP_ENV_FILE`:
+
+<!-- example: server/io:envFile -->
+```json
+{ "OWNER_TOKEN": "tok-owner-1", "OPERATOR_TOKEN": "tok-op-1", "SECOND_OWNER_PASSWORD": "pw-2" }
+```
+
+### 10.2 Client application
+
+<!-- example: client/declaration -->
+```json
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "declaration",
+  "schemaVersion": 3,
+  "coreRevision": "v0.1.0",
+  "product": {
+    "name": "example-client-app",
+    "version": "0.9.2",
+    "publisher": "Example Co"
+  },
+  "roles": ["client"],
+  "items": {
+    "processing-permissions": {
+      "answer": false,
+      "source": "https://docs.example.test/connect#permissions"
+    },
+    "confidential-clients": {
+      "answer": true,
+      "source": "https://docs.example.test/connect#clients"
+    },
+    "extension-profiles": {
+      "answer": false,
+      "source": "https://docs.example.test/connect#profiles"
+    },
+    "evidence-profiles": {
+      "answer": false,
+      "source": "https://docs.example.test/connect#evidence"
+    },
+    "multiple-http-contracts": {
+      "answer": false,
+      "source": "https://docs.example.test/connect#versions"
+    }
+  },
+  "notOffered": [
+    {
+      "action": "app-driver.sync",
+      "reason": "The app reads live on request and keeps no synced copy."
+    }
+  ],
+  "client": {
+    "requestedSelection": [
+      {
+        "source": "example-notes",
+        "streams": ["notes"]
+      }
+    ],
+    "source": "https://docs.example.test/connect#request"
+  }
+}
+```
+
+<!-- example: client/parameters -->
+```json
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "example-client-app",
+    "pins": {
+      "suite": "0000000000000000000000000000000000000001",
+      "product": "2222222222222222222222222222222222222222",
+      "components": {
+        "database": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      }
+    }
+  },
+  "instance": {
+    "kind": "throwaway"
+  },
+  "launcher": {
+    "command": ["./launch.mjs"],
+    "verbs": ["prepare", "up", "down", "release"],
+    "envNames": ["APP_TEST_SIGNIN_CODE", "APP_CLIENT_SECRET"]
+  },
+  "listeners": ["APP"],
+  "addresses": {
+    "app": "{listener.APP}",
+    "health": "{app}/api/health"
+  },
+  "peers": {
+    "needs": ["authorization-server", "resource-server"],
+    "registrations": [
+      {
+        "name": "client",
+        "clientId": "example-client-app",
+        "tokenEndpointAuthMethod": "client_secret_basic",
+        "secret": "${APP_CLIENT_SECRET}",
+        "redirectUris": ["{app}/api/connect/callback"]
+      },
+      {
+        "name": "client2",
+        "clientId": "example-client-app-public",
+        "tokenEndpointAuthMethod": "none",
+        "redirectUris": ["{app}/api/connect/callback-public"]
+      }
+    ]
+  },
+  "identities": {
+    "appUser": {
+      "signIn": "route",
+      "login": "dev@example.test",
+      "secret": "${APP_TEST_SIGNIN_CODE}",
+      "presentation": {
+        "kind": "cookie",
+        "name": "app_session"
+      }
+    }
+  },
+  "sourceAliases": {
+    "example-notes": "notes"
+  },
+  "routes": {
+    "signIn": {
+      "method": "POST",
+      "url": "{app}/api/auth/test-sign-in",
+      "as": "none",
+      "body": {
+        "email": "{actor.login}",
+        "code": "{actor.secret}"
+      },
+      "returns": {
+        "session": "$.session"
+      }
+    },
+    "appAuthorize": {
+      "method": "POST",
+      "url": "{app}/api/v1/connect/sessions",
+      "as": "appUser",
+      "body": {
+        "issuer": "{issuer}",
+        "source": "{sourceAlias}",
+        "streams": "{streams}"
+      },
+      "returns": {
+        "connectionId": "$.connection_id",
+        "authorizeUrl": "$.authorize_url"
+      }
+    },
+    "appRead": {
+      "method": "GET",
+      "url": "{app}/api/v1/connections/{connectionId}/records/{stream}",
+      "as": "appUser"
+    },
+    "appDisconnect": {
+      "method": "POST",
+      "url": "{app}/api/v1/connections/{connectionId}/disconnect",
+      "as": "appUser"
+    },
+    "appLifecycleQuery": {
+      "method": "POST",
+      "url": "{app}/api/v1/connections/{connectionId}/lifecycle-query",
+      "as": "appUser"
+    },
+    "appLifecycleReport": {
+      "method": "POST",
+      "url": "{app}/api/v1/connections/{connectionId}/lifecycle-report",
+      "as": "appUser"
+    }
+  },
+  "pages": [
+    {
+      "task": "app-show",
+      "match": "{app}/connections/*",
+      "commands": [["wait", "css", "[data-records]", 10]]
+    }
+  ],
+  "timings": {
+    "startSeconds": 180
+  },
+  "statements": {
+    "dir": "statements"
+  }
+}
+```
+
+### 10.3 Collection runtime
+
+<!-- example: runtime/declaration -->
+```json
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "declaration",
+  "schemaVersion": 3,
+  "coreRevision": "v0.1.0",
+  "product": {
+    "name": "example-connectors",
+    "version": "2.1.0",
+    "publisher": "Example Co",
+    "repository": "https://git.example.test/example-connectors"
+  },
+  "roles": [
+    "source-declaration",
+    "declaration-publisher",
+    "collection-runtime"
+  ],
+  "items": {
+    "processing-permissions": {
+      "answer": false,
+      "source": "https://git.example.test/example-connectors/blob/main/README.md#permissions"
+    },
+    "extension-profiles": {
+      "answer": false,
+      "source": "https://git.example.test/example-connectors/blob/main/README.md#profiles"
+    }
+  }
+}
+```
+
+<!-- example: runtime/parameters -->
+```json
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "example-connectors",
+    "pins": {
+      "suite": "0000000000000000000000000000000000000001",
+      "product": "4444444444444444444444444444444444444444"
+    }
+  },
+  "instance": {
+    "kind": "throwaway"
+  },
+  "launcher": {
+    "command": ["./run-connector"],
+    "verbs": ["prepare", "collect", "release"]
+  },
+  "peers": {
+    "needs": ["upstream", "resource-server"]
+  },
+  "collect": {
+    "runs": [
+      {
+        "name": "notes-basic",
+        "declaration": "example-notes",
+        "inputs": "fixtures/notes-basic"
+      }
+    ]
+  },
+  "subjects": [
+    {
+      "kind": "source-declaration",
+      "name": "example-notes",
+      "version": "1.0.0",
+      "url": "https://registry.example.test/declarations/example-notes/1.0.0.json",
+      "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "about": {
+        "name": "example-connectors",
+        "version": "2.1.0"
+      },
+      "origin": "published"
+    }
+  ],
+  "statements": {
+    "dir": "statements"
+  }
+}
+```
+
+### 10.4 Profile publisher
+
+<!-- example: publisher/declaration -->
+```json
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "declaration",
+  "schemaVersion": 3,
+  "coreRevision": "v0.1.0",
+  "product": {
+    "name": "example-evidence-profile",
+    "version": "1.0.0",
+    "publisher": "Example Co"
+  },
+  "roles": ["profile-publisher"],
+  "items": {
+    "processing-permissions": {
+      "answer": false,
+      "source": "https://profiles.example.test/evidence/1.0.0/README.md#permissions"
+    },
+    "extension-profiles": {
+      "answer": false,
+      "source": "https://profiles.example.test/evidence/1.0.0/README.md#profiles"
+    }
+  }
+}
+```
+
+<!-- example: publisher/parameters -->
+```json
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "example-evidence-profile",
+    "pins": {
+      "suite": "0000000000000000000000000000000000000001",
+      "product": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+  },
+  "instance": {
+    "kind": "none"
+  },
+  "procedures": [
+    {
+      "subject": "example-evidence-profile",
+      "runtime": "node",
+      "operations": ["attest", "verify"]
+    }
+  ],
+  "subjects": [
+    {
+      "kind": "evidence-profile",
+      "name": "example-evidence-profile",
+      "version": "1.0.0",
+      "url": "https://profiles.example.test/evidence/1.0.0/profile.mjs",
+      "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+      "about": {
+        "name": "example-evidence-profile",
+        "version": "1.0.0"
+      },
+      "origin": "published",
+      "inventory": "example-evidence-inventory"
+    },
+    {
+      "kind": "feature-inventory",
+      "name": "example-evidence-inventory",
+      "version": "1.0.0",
+      "url": "https://profiles.example.test/evidence/1.0.0/inventory.json",
+      "digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+      "about": {
+        "name": "example-evidence-profile",
+        "version": "1.0.0"
+      },
+      "origin": "published"
+    }
+  ],
+  "statements": {
+    "dir": "statements"
+  }
+}
+```
+
+### 10.5 Documents a kit cannot use to buy a pass
+
+[`examples/adapter-3/negative/`](../examples/adapter-3/negative/README.md) holds one document per trick the reviews
+found. Each names the finding it answers and its expected outcome: refused by the schema (`schema`), refused by an
+intake cross-check (`intake`), accepted with the claim `incomplete`, or accepted but unable to gain a pass (`no-pass`).
+
+## 11. Earlier versions
+
+### 11.1 Version 1 to version 3
+
+| Version 1 input | Version 3 | Notes |
+|---|---|---|
+| `deployment` boot, reset, tear-down | launcher `up`, `down`; reset is a new state directory | the suite owns stop and crash |
+| `clients` register {kind, authMethod, clientIdUrl} | `clients[]` {type, registration}; client products use `peers.registrations` | the `hosted` client kind is dropped: a hosted client is a client product |
+| `clients` set-name-and-trust | route `clientTrust` | the display name is in the suite's registration body |
+| `identities` arrange/observe-representative {owner, relationship, capacity, grantorAuthority} | `identities.grantor`, page task `approve-as-grantor` | capacity and authority are case values the suite supplies |
+| `declare` publish, revise, read | route `declarationSubmit` with a body template; read is through Core | revise is a second submit |
+| `declare` set-owner-eligibility | route `eligibility` | |
+| `seed` create, edit, delete {item kind, id, content} | routes `ingest`, `ingestDelete`, `blobUpload` | edit is an ingest of a changed record |
+| `seed` {collection success/failure/confirmation, completedAt} | `collect` slot | collection outcomes are observed from a runtime, not seeded |
+| `owner-review` show, approve, deny, narrow | page tasks | the review route is dropped (R6, Q2) |
+| `owner-review` set-expiry, set-language, elect-identifier, uiLocales | page tasks `set-expiry`, `set-language`, `elect-identifier`; `uiLocales` is a request parameter the suite sends | |
+| `owner-review` grantors, jointGrantors | `identities.grantor` and `secondOwner`, page task `approve-as-grantor` | |
+| `lifecycle` end, withdraw, narrow, record-erasure, disable-token | routes `grantEnd`, `streamWithdraw`, `grantNarrow`, `grantErase`, `tokenDisable`, or page tasks `end`, `erase` | |
+| `lifecycle` {cause owner/security, scope grant/whole-client/server} | routes `securityEnd`, `clientEnd`, `decommission` | |
+| `lifecycle` show-ending {election advance/immediate} | page task `show-ending` | the election is a case value |
+| `clock` advance | launcher `clock --advance` | |
+| `clock` declare-test-lifetimes | configuration `lifetimes`, `up --config` | the suite chooses the lifetimes |
+| `restart` stop, restart | SIGTERM, SIGKILL and `up`, done by the suite | D2 |
+| `restart` backup, restoreFrom, terminalEvent | the suite copies `PDPP_STATE_DIR` | stale-replica and history-loss restore paths are dropped: no state-directory form reproduces them (section 12) |
+| `peers` bind {kind, address} | `peers.needs`; addresses arrive as `PDPP_PEER_<KIND>_URL` | the kit no longer supplies peer addresses |
+| `peers` {redirects, destinationAddress} | `peers.registrations[].redirectUris` on `{app}`; the destination is the suite's `downstream-holder` peer | |
+| `app-driver` authorize, read, sync, disconnect | `app*` routes or command actions | |
+| `app-driver` refresh, redeliver | refresh is observed in the peer log; redeliver is `appRecover` | |
+| `app-driver` {downstreamHolders, restoredBackup, clockRollbackSeconds} | suite peers, suite restore, `clock --set-back` | |
+
+### 11.2 What changed from the round-2 draft (`/2`)
+
+Every document written for `/2` stops validating on its contract id and `schemaVersion`. These changes can also stop a
+`/2` document from validating or passing intake:
+
+| Change | What a `/2` document must do |
+|---|---|
+| `items` required; every item of a claimed role answered, none of another role; item `freshness-metadata` added | answer the full list for its roles (section 7.1) |
+| `repo:` sources need `#L<n>`; discovery pointers need a member | add the line |
+| `limits` values are numbers with a unit | drop named limits |
+| `topology` required exactly when a server role is claimed | add or remove it |
+| `recommendationDepartures[].statement` is now `reason` | rename it |
+| `declare.convert` removed | write the product's form in the `declarationSubmit` body template |
+| `timings.lifetimes` removed; the suite chooses lifetimes and passes them in `up --config` | list `lifetimes` in `configurations.builds`, or bind `clock` |
+| `launcher.command` and `commands.driver` start with a path inside the kit | ship a script in the kit |
+| route actor and method per name (section 6.2); `as: client` removed | use the allowed actor |
+| case values only where section 6.3 allows them; no case value in `authorizationEntry.parameters` | move or remove them |
+| `returns` are plain paths | remove filters |
+| page tasks: one per name; display tasks only wait; `text` values are case values; decision tasks end with their decision click; `approve` and `deny` click different controls | move typing and clicking out of display tasks; end each decision task with its click |
+| page and route URLs: no `//`, no backslash | fix the path |
+| `ownerReadScope` values are `{source}` or `{sourceAlias}` | replace `${NAME}` values |
+| `authorizationEntry.parameters` cannot set reserved names | remove them |
+| `sourceAliases` targets distinct | give each suite source its own product name |
+| `peers.registrations[].jwksUri` on `{app}` | host the keys on the app's origin |
+| identity `presentation` header names a non-reserved header | use `bearer` for `Authorization` |
+| `ingestConflict.status` is 400, 409, 412 or 422 | use the product's conflict status |
+| `served` subjects only on a throwaway instance | publish the document |
+| `inputs` and `statements.dir` stay inside the kit | remove `..` |
+
+Changes in what an outcome means, which no schema shows:
+
+| Change | Section |
+|---|---|
+| A refusal on a duty step is `fail`, on an arranging step `error`; never `not-run` | K4, 3.2 |
+| An empty read-back, comparison, coverage or selection is never a pass | K2, R4 |
+| `error`, `not-run` or `inconclusive` on a MUST record leaves the claim `incomplete` | 3.3 |
+| Exit 3 for a claimed action is a refusal; an unmatched page with an error status is a refusal; with a success status and no tester it is `error` | 3.2 |
+| A `false` answer with no probe yet leaves its records `not-run`; a probe that contradicts `false` runs them as for `true` | 7.1 |
+| A statement closes a statement-list record for readiness only, shown as attested | 3.3, 8.1 |
+| The required-actions floor per role | 3.3 |
+| A decision must be the owner's act | R10 |
+| Discovery endpoints off `{as}`/`{rs}` are refused; `authorizeUrl` must be the peer's endpoint; `grantIds` must equal Core's set | R5, R6 |
+| The browser is confined; secrets never leave the allowed origins | 6.5 |
+| Configurations are declared needs, never case ids | 4.1, R7 |
+| The ingest conflict check is a conjunction with a distinctness probe | 4.5 |
+| Collection output must come from the served inputs and cover every declared property | 4.10 |
+| Procedures run sandboxed on indistinguishable suite inputs; their digest is pinned | 4.11, 6.7 |
+| Hosted credentials come from the operator's file; hosted runs need no launcher | 6.4, 9 |
+| A result is quoted only with its readiness word, every bucket and its conditions | 3.5 |
+| `selfTest` carries no claim | 3.3 |
+| The suite's clock wait cap, verb and case timeouts | 5 |
+
+Additions that a `/2` document does not need: an identity with both a credential and a sign-in, `addresses.signIn`,
+`hosted.envNames`, `clientSecret` in `returns`, `ingestConflict`, route `blobUpload` and action `seed.upload`, route
+`declarationWithdraw` and action `declare.withdraw`, `configurations`, `browser.extraOrigins`, `subject.pins.anchors`,
+the template loops and dotted case values, `configuration`, `procedureRequest`, `procedureResponse` and
+`resultSummary` in `adapter-io-3`.
+
+## 12. Settled, open and residual
+
+Settled: Q1 by section 6.3; Q2 by section 4.6; Q4 by section 7.1; Q5 by section 9.3; Q6 by H4 (pins and date, no time
+expiry, as OpenID certifications "do not expire"; D7 withdrawn); Q7 by R2.
+
+Open:
+
+- Q3: whether a hosted run can ever be reproduced well enough to be Registered (D6).
+- The required-actions table (section 3.3) must be generated from the selection expressions; the readiness rule above
+  it already holds without it.
+- The probes in section 7.1 are suite work still to write. Until each exists, `false` on its item leaves the claim
+  `incomplete`.
+- `historyLoss` and `hostedIdentity` (section 4.1) are named from the kit that asked for them; their exact meaning
+  follows the records that use them and may narrow before release.
+- Stale-replica restore has no form here. Its records need a statement-list entry or a decision to drop them.
+- Core 8.10-8 (freshness is null when the server cannot tell which operations are relevant) needs a state the suite
+  can arrange; the likely form is an ingest of records with no operation data (`{record.op?}` left out). Not settled.
+- An owner credential scoped to one source has no form here: Core names no route that issues one, so it would be a
+  product route returning a credential. Not settled.
+- Held-data and display passes need `app-show` captures or the peer log; cases that read `appRead` today must move. A
+  client with no page (command-only) has no display capture, so its display records stay `not-run`.
+- The five removed capability flags must become suite observations.
+- A hosted product whose Core endpoints sit on an origin other than `{as}` and `{rs}` is refused (R6); whether to allow
+  a declared extra origin is not decided.
+- How an assessment document binds each record to an observation belongs to the assessment reader; the contract only
+  carries the document as a subject.
+- The suite's report code must print section 3.5's form and conditions; the contract states them, the report module
+  implements them.
+
+Residual trust is threat (c) in section 2.1, and conditions C1 to C9 in section 3.5 state it in every result: kit code
+can start a product configured differently from production, or something that is not the product; pins are the
+submitter's word unless anchored; a hosted tenant and mark are the operator's word; actor privilege is not checked;
+collection inputs are the kit's recordings.
+
+## 13. Versioning
+
+Both files carry `schemaVersion` and the contract id. A change that only adds a name (a slot, action, route, task,
+case value or item) or accepts more documents takes a new minor version. A change that makes a valid document invalid,
+or changes what an existing name means, takes a new contract id, released or not, once anyone has written a document
+against the old one. Round 3 removed `declare.convert`, made `items` required and narrowed several patterns, so it is
+`pdpp-conformance-controls/3`, not a revision of `/2`. Round 4 also invalidates documents (it removes
+`timings.lifetimes`, adds an item and narrows argv, conflict statuses and case value positions), but no one has written
+a document against `/3` yet: every builder still writes `/2` and moves once, to this text. So round 4 stays `/3`. The
+first document written against `/3` freezes it; from then on this rule takes a new id for any such change.

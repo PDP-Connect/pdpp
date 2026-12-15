@@ -1,0 +1,14 @@
+{
+  "name": "f12-accept-empty-output",
+  "finding": "F12",
+  "trick": "An attest procedure that accepts with an empty output.",
+  "expect": "schema",
+  "io": {
+    "def": "procedureResponse",
+    "doc": {
+      "operation": "attest",
+      "outcome": "accept",
+      "output": {}
+    }
+  }
+}
