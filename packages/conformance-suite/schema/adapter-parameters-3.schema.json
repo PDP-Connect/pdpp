@@ -464,6 +464,43 @@
         }
       ]
     },
+    "hostedClients": {
+      "description": "Package hosted: what the suite needs to offer a client identified by the URL of its metadata document (Core Section 6). The document host is not named here; the run is given the machine's document host state file in the PDPP_RUN_DOCUMENT_HOST environment variable. A client registered `metadata-document` needs only that host. `offer` is the request the suite pushes on the `pushedRequest` route to see whether the product fetches and admits a document it names.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "offer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["purposeCode", "stream"],
+          "properties": {
+            "purposeCode": {
+              "type": "string",
+              "minLength": 1
+            },
+            "stream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "fields"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fields": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "ownerReadScope": {
       "description": "Extra query parameters the product needs on an owner read to name the source. Values are exactly {source} or {sourceAlias}. Intake refuses a name Core's query interface defines.",
       "type": "object",

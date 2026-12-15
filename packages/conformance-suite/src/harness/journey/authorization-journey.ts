@@ -23,6 +23,8 @@ import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/r
 import { ProductAnswer } from "../product-answer.ts";
 import { approveByApi } from "./api-approval.ts";
 import { pushedStartUrl } from "./pushed-request.ts";
+// flip:hosted
+import { type HostedClients, registerMetadataClients } from "../families/flip-hosted-clients.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
 const FORM = "application/x-www-form-urlencoded";
@@ -48,6 +50,8 @@ export class AuthorizationJourney {
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
   private readonly discoveryUrl: string;
+  // flip:hosted
+  private readonly hosted: HostedClients | undefined;
 
   private constructor(init: {
     arrivalLog: URLSearchParams[];
@@ -58,6 +62,7 @@ export class AuthorizationJourney {
     listener: Server;
     run: KitRun;
     tokenUrl: string;
+    hosted?: HostedClients | undefined;
   }) {
     this.run = init.run;
     this.arrivals = init.arrivals;
@@ -67,6 +72,7 @@ export class AuthorizationJourney {
     this.listener = init.listener;
     this.authorizeUrl = init.authorizeUrl;
     this.tokenUrl = init.tokenUrl;
+    this.hosted = init.hosted;
   }
 
   /** Open the suite's loopback listener, read the authorization server's metadata and register the suite's client. */
@@ -141,10 +147,14 @@ export class AuthorizationJourney {
         }
         clientId = text(registered.returned.clientId);
       }
+      // flip:hosted: a client registered by a metadata document is the document's own address, published on the run's host.
+      const hosted = await registerMetadataClients(run, `${origin}/callback`);
+      clientId = hosted?.byName.get("client")?.clientId ?? clientId;
       if (clientId === undefined) {
+        await hosted?.close();
         throw stop.control("clients.client", "A registered client id for the suite's client app");
       }
-      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, discoveryUrl: observed ? discovery : "", listener, run, tokenUrl });
+      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, hosted, discoveryUrl: observed ? discovery : "", listener, run, tokenUrl });
     } catch (error) {
       listener.close();
       throw error;
@@ -489,6 +499,7 @@ export class AuthorizationJourney {
   async close(): Promise<void> {
     await this.browser?.close();
     this.browser = undefined;
+    await this.hosted?.close();
     this.listener.closeAllConnections();
     await new Promise<void>((resolve) => this.listener.close(() => resolve()));
   }
