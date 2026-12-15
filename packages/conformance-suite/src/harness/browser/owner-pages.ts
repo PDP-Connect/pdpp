@@ -306,13 +306,11 @@ export async function signInOwner(options: {
   }
   await page.waitForLoad();
   // A session cookie is not enough: a tracking cookie and an error page would pass. The owner must also be left on a
-  // page of a declared origin that is not the sign-in page again.
+  // page of a declared origin. The address is not compared with the sign-in page's: a product returns an owner who
+  // signed in at its sign-in address to that same address, so the field the first command typed into is the proof.
   const ended = await page.url().catch(() => "");
   if (!onDeclared(ended, origins)) {
     return result(false, `The sign-in ended on ${originOf(ended)}, which is not one of the origins the product declared.`);
-  }
-  if (addressMatches(fill(task.match, undefined, values), ended)) {
-    return result(false, "The sign-in ended on the sign-in page again.");
   }
   const [, by, selector] = task.commands[0] as PageCommand;
   const stillAsking = await page.evaluate<boolean>(`${finder(by, selector)} !== null`).catch(() => false);
