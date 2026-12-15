@@ -74,6 +74,28 @@ A `no` on a capability item narrows which cases run. It does not excuse a Core M
 expressions, and a record whose condition the declaration answers `no` is reported as not applicable only where Core
 makes the duty conditional on that capability.
 
+### 3.3 Who sends a flow route, and what it must carry
+
+The suite, not the kit, decides who sends the routes that drive a flow and which values of the case they carry. A kit
+that declares otherwise is refused before anything is sent (a stop naming the kit). The table is `ROUTE_RULES` in
+`src/harness/kit/route-rules.ts`. A value is carried when the template holds it as `{name}` (not `{name?}`); the kit may
+place it, not drop or hardcode it. Client-side actors are `none`, `client` and `appUser`: never `owner`.
+
+| Route | Sent as | The template must carry |
+|---|---|---|
+| `authorizeRequest` (flow `api-approval`), `pushedRequest` (flow `pushed-authorization-request`) | client-side | `clientId`, `redirectUri`, `state`, `codeChallenge`, `codeChallengeMethod`, `responseType`, `authorizationDetails` or `authorizationDetailsJson` |
+| `reviewRead` | `owner` | `sessionId` |
+| `reviewDecision` | `owner` | `sessionId`, `decision` |
+| `tokenExchange` | client-side | `code`, `codeVerifier` |
+| `instanceRegister`, `ownerTokenMint` | `owner` | `instanceId` |
+| address `consentEntry` (pushed flow) | n/a | `{requestUri}` |
+
+`authorizationEntry.parameters` have no browser address in the `api-approval` and pushed flows and are refused there.
+What the suite judges is read from the product's own reply: a request reference (`request_uri`), a token (`access_token`)
+and its grant (`grant_id`) are read from the reply by their standard names; a `returns` mapping that finds nothing in a
+well-formed reply is a kit fault. A review the suite cannot read (no `reviewRead`, no streams and source in its reply) is
+not approved: the case stops as Not run with that reason.
+
 ## 4. The slots
 
 Fourteen slots. Names are kept from version 1 where version 1 had one.
@@ -178,7 +200,7 @@ arrange and the suite could read back.
 | | |
 |---|---|
 | Forms | `page` (tasks `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`), `route` (`reviewDecision`) |
-| API approval | With `authorizationEntry.flow: "api-approval"` the owner decides through routes, with no page: `authorizeRequest` (returns `sessionId`), optional `reviewRead` (returns `reviewDigest` and `streams`), `reviewDecision` (takes `decision`; returns `code`, `grantId` or `error`) and `tokenExchange` (takes `code`, `codeVerifier`). The suite supplies `clientId`, `redirectUri`, `codeChallenge`, `authorizationDetails`. A review that omits a requested stream is not approved. |
+| API approval | With `authorizationEntry.flow: "api-approval"` the owner decides through routes, with no page: `authorizeRequest` (returns `sessionId`), `reviewRead` (returns `streams`, `source` and optionally `reviewDigest`; without it the case is Not run), `reviewDecision` (takes `decision`; returns `code`, `grantId` or `error`) and `tokenExchange` (takes `code`, `codeVerifier`). The suite supplies `clientId`, `redirectUri`, `codeChallenge`, `authorizationDetails`. A review that differs from the request (stream set both ways, source, fields) is not approved. A deny is judged from the product's reply: a success status and its own `error`. |
 | Pushed request | With `authorizationEntry.flow: "pushed-authorization-request"` the suite first sends the request to `routes.pushedRequest` (values `clientId`, `redirectUri`, `state`, `codeChallenge`, `codeChallengeMethod`, `authorizationDetails`, `authorizationDetailsJson`; returns `requestUri`), then opens the owner at the authorization endpoint with `client_id` and `request_uri`, or at `addresses.consentEntry` (`{requestUri}`, `{clientId}`) when the consent entry is not the authorization endpoint. The owner decides on pages as in the code flow; the code is redeemed with PKCE. |
 | Inputs | An authorization request the suite started. Page tasks use the OpenID browser shape: a URL `match`, and `commands` of `text`, `click` and `wait`. |
 | Outputs | None the suite trusts. The suite captures the page it saw and the protocol exchange that followed. |

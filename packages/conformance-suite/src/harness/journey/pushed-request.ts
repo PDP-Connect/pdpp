@@ -8,6 +8,7 @@
 
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, expandAddress, kitFault } from "../kit/route-template.ts";
+import { jsonObjectOf, text } from "../kit/reply-reading.ts";
 import { ProductAnswer } from "../product-answer.ts";
 
 export interface PushedRequestInput {
@@ -24,6 +25,7 @@ export interface PushedRequestInput {
 /** Push the request and return the address the owner's browser starts at. */
 export async function pushedStartUrl(input: PushedRequestInput): Promise<string> {
   const { run } = input;
+  // `validateKit` has refused a kit without the route, or that sends it as the owner, or leaves out a value of the request.
   const push = run.parameters.routes?.pushedRequest;
   if (!push) {
     throw kitFault("routes", 'parameters declare no "pushedRequest" route, which the pushed-authorization-request flow needs.');
@@ -33,15 +35,18 @@ export async function pushedStartUrl(input: PushedRequestInput): Promise<string>
     clientId: input.clientId,
     redirectUri: input.redirectUri,
     state: input.state,
+    responseType: "code",
     codeChallenge: input.codeChallenge,
     codeChallengeMethod: "S256",
     authorizationDetails: input.authorizationDetails,
     authorizationDetailsJson: JSON.stringify(input.authorizationDetails),
   };
   const pushed = await callRoute(push, values, routeContext(run));
-  const requestUri = typeof pushed.returned.requestUri === "string" && pushed.returned.requestUri !== "" ? pushed.returned.requestUri : undefined;
-  if (pushed.reply.status < 200 || pushed.reply.status >= 300 || requestUri === undefined) {
-    // The product refused the pushed request: its answer, which the suite judges.
+  // The reference is the product's own `request_uri` (RFC 9126), read from its reply by the suite, not a kit mapping.
+  const reply = jsonObjectOf(pushed.reply, "pushedRequest");
+  const requestUri = text(reply.request_uri);
+  const expiresIn = reply.expires_in;
+  if (requestUri === undefined || (expiresIn !== undefined && !(typeof expiresIn === "number" && expiresIn > 0))) {
     throw new ProductAnswer("pushedRequest", { status: pushed.reply.status, body: pushed.reply.json });
   }
   const entry = run.parameters.addresses?.consentEntry;

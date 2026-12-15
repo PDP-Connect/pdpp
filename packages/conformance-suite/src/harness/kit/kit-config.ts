@@ -6,6 +6,7 @@
 // answer and judges. Nothing here answers a question for the product.
 
 import type { PageTask } from "../browser/owner-pages.ts";
+import { checkRouteRules } from "./route-rules.ts";
 import { type Actor, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
 
 export interface KitIdentity {
@@ -169,6 +170,8 @@ export function validateKit(run: KitRun): void {
       );
     }
   }
+  // Who sends each flow route and which case values it must carry are the suite's rules, not the kit's.
+  checkRouteRules(run.parameters);
 }
 
 /** The kit's owner-read scope filled from what the suite seeded. Run `validateKit` first. */

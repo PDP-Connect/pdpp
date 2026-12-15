@@ -109,18 +109,21 @@ export class AuthorizationJourney {
       // A product whose owner approves by its own routes names its endpoints in those routes, not in a metadata document.
       let authorizeUrl = "";
       let tokenUrl = "";
-      if (!byApi) {
+      // Where such a kit declares a metadata address, the suite fetches and judges it as in the page flow (the endpoints
+      // are then optional); where it does not, no metadata was observed and nothing below pretends it was.
+      const observed = !byApi || addresses.authorizationServerDiscovery !== undefined;
+      if (observed) {
         const metadata = await request(discovery, "");
         const document = object(metadata.json);
         authorizeUrl = text(document.authorization_endpoint) ?? "";
         tokenUrl = text(document.token_endpoint) ?? "";
-        if (metadata.status !== 200 || !authorizeUrl || !tokenUrl) {
+        if (metadata.status !== 200 || (!byApi && !(authorizeUrl && tokenUrl))) {
           throw new ProductAnswer("authorizationServerMetadata", { status: metadata.status });
         }
         // The product's discovery document is the product's own, but the suite sends the owner and the client's code
         // only to origins the kit declared for this product.
-        declaredEndpoint(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
-        declaredEndpoint(tokenUrl, origins, "token endpoint named by the product's discovery document");
+        if (authorizeUrl) declaredEndpoint(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
+        if (tokenUrl) declaredEndpoint(tokenUrl, origins, "token endpoint named by the product's discovery document");
       }
       const client = clients.find(({ name }) => name === "client");
       let clientId = client?.clientId;
@@ -142,7 +145,7 @@ export class AuthorizationJourney {
       if (clientId === undefined) {
         throw stop.control("clients.client", "A registered client id for the suite's client app");
       }
-      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, discoveryUrl: discovery, listener, run, tokenUrl });
+      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, discoveryUrl: observed ? discovery : "", listener, run, tokenUrl });
     } catch (error) {
       listener.close();
       throw error;
@@ -193,11 +196,17 @@ export class AuthorizationJourney {
 
   /** Where the product's authorization server publishes its RFC 8414 metadata, as the product's parameters name it. */
   metadataUrl(): string {
+    if (this.discoveryUrl === "") {
+      throw stop.control("authorization-server-metadata", "the kit's address of the authorization server's metadata (addresses.authorizationServerDiscovery); none was fetched");
+    }
     return this.discoveryUrl;
   }
 
   /** The address the owner's browser is sent to for an authorization request. */
   authorizationEndpoint(): string {
+    if (this.authorizeUrl === "") {
+      throw stop.control("authorization-endpoint", "an authorization endpoint named by the product's metadata; none was observed");
+    }
     return this.authorizeUrl;
   }
 

@@ -31,6 +31,8 @@ function pushedRun(product: StandIn, withoutPush = false): KitRun {
         redirect_uri: "{redirectUri}",
         state: "{state}",
         code_challenge: "{codeChallenge}",
+        code_challenge_method: "{codeChallengeMethod}",
+        response_type: "{responseType}",
         authorization_details: "{authorizationDetails}",
       },
       returns: { requestUri: "$.request_uri" },
@@ -82,14 +84,12 @@ describe("a grant for a product that takes the request by push", () => {
     }
   });
 
-  it("names the kit, and sends nothing, when the push route is not declared", { skip: !browserInstalled }, async () => {
+  it("names the kit, and sends nothing, when the push route is not declared", async () => {
     const product = await standIn();
-    const journey = await AuthorizationJourney.open(pushedRun(product, true));
     try {
-      await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), (error: unknown) => error instanceof CaseStop && /pushedRequest/u.test(error.message));
+      await assert.rejects(AuthorizationJourney.open(pushedRun(product, true)), (error: unknown) => error instanceof CaseStop && /pushedRequest/u.test(error.message));
       assert.equal(product.pushes.length, 0);
     } finally {
-      await journey.close();
       await product.close();
     }
   });
@@ -117,6 +117,79 @@ describe("a grant for a product that takes the request by push", () => {
       assert.equal(product.redirects.length, 0);
     } finally {
       if (journey instanceof AuthorizationJourney) await journey.close();
+      await product.close();
+    }
+  });
+
+  describe("what the kit must send", () => {
+    for (const placeholder of ["clientId", "redirectUri", "state", "codeChallenge", "codeChallengeMethod", "responseType", "authorizationDetails"]) {
+      it(`refuses a kit whose pushedRequest leaves out {${placeholder}}, naming it and sending nothing`, async () => {
+        const product = await standIn();
+        const run = pushedRun(product);
+        const route = run.parameters.routes?.pushedRequest as NonNullable<typeof run.parameters.routes>[string];
+        const edited = { ...route, body: JSON.parse(JSON.stringify(route.body).replaceAll(`{${placeholder}}`, "x")) };
+        try {
+          await assert.rejects(
+            AuthorizationJourney.open({ ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, pushedRequest: edited } } }),
+            (error: unknown) => error instanceof CaseStop && new RegExp(placeholder, "u").test(error.message)
+          );
+          assert.equal(product.pushes.length, 0);
+        } finally {
+          await product.close();
+        }
+      });
+    }
+
+    it("refuses a kit that pushes the client's request as the owner", async () => {
+      const product = await standIn();
+      const run = pushedRun(product);
+      const route = run.parameters.routes?.pushedRequest as NonNullable<typeof run.parameters.routes>[string];
+      try {
+        await assert.rejects(
+          AuthorizationJourney.open({ ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, pushedRequest: { ...route, as: "owner" } } } }),
+          (error: unknown) => error instanceof CaseStop && /pushedRequest/u.test(error.message) && /as "owner"/u.test(error.message)
+        );
+      } finally {
+        await product.close();
+      }
+    });
+
+    it("refuses a consent entry that does not carry the reference the product gave", async () => {
+      const product = await standIn();
+      const run = pushedRun(product);
+      try {
+        await assert.rejects(
+          AuthorizationJourney.open({ ...run, parameters: { ...run.parameters, addresses: { ...run.parameters.addresses, consentEntry: "{as}/authorize?client_id={clientId}" } } }),
+          (error: unknown) => error instanceof CaseStop && /requestUri/u.test(error.message)
+        );
+      } finally {
+        await product.close();
+      }
+    });
+
+    it("refuses entry parameters instead of dropping them", async () => {
+      const product = await standIn();
+      const run = pushedRun(product);
+      try {
+        await assert.rejects(
+          AuthorizationJourney.open({ ...run, parameters: { ...run.parameters, authorizationEntry: { flow: "pushed-authorization-request", parameters: { ui_locales: "fr" } } } }),
+          (error: unknown) => error instanceof CaseStop && /parameters/u.test(error.message)
+        );
+      } finally {
+        await product.close();
+      }
+    });
+  });
+
+  it("takes the product's own reference: a success reply with none is the product's answer, whatever the kit maps", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    product.flags.pushNoReference = true;
+    const journey = await AuthorizationJourney.open(pushedRun(product));
+    try {
+      await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), (error: unknown) => error instanceof ProductAnswer && error.member === "pushedRequest");
+      assert.equal(product.redirects.length, 0);
+    } finally {
+      await journey.close();
       await product.close();
     }
   });

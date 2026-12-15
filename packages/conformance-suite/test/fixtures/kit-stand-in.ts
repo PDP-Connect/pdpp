@@ -76,6 +76,8 @@ export interface StandIn {
     registerStatus?: number;
     /** The product keeps every instance under the first one's handle. */
     foldsInstances?: boolean;
+    /** The push route answers a success without a request reference. */
+    pushNoReference?: boolean;
     /** The push route answers this status instead of a request reference. */
     pushStatus?: number;
   };
@@ -178,6 +180,7 @@ export async function standIn(): Promise<StandIn> {
       if (path === "/par") {
         state.pushes.push(body);
         if (state.flags.pushStatus) return json(response, state.flags.pushStatus, { error: "invalid_request" });
+        if (state.flags.pushNoReference) return json(response, 201, { expires_in: 60 });
         return json(response, 201, { request_uri: `urn:fixture:request:${state.pushes.length}`, expires_in: 60 });
       }
       if (path === "/connectors") {
