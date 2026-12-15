@@ -20,6 +20,7 @@ import { request } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import { approveByApi } from "./api-approval.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
 const FORM = "application/x-www-form-urlencoded";
@@ -73,10 +74,11 @@ export class AuthorizationJourney {
     const arrivalLog: URLSearchParams[] = [];
     const authorizationServer = run.bases.as;
     const { routes = {}, clients = [], addresses = {}, authorizationEntry } = run.parameters;
-    if (authorizationServer === undefined || run.parameters.pages === undefined) {
+    const byApi = authorizationEntry?.flow === "api-approval";
+    if (authorizationServer === undefined || (run.parameters.pages === undefined && !byApi)) {
       throw stop.control("owner-review", "The product's authorization server address and its page tasks");
     }
-    if (authorizationEntry !== undefined && authorizationEntry.flow !== "authorization-code") {
+    if (authorizationEntry !== undefined && authorizationEntry.flow !== "authorization-code" && !byApi) {
       throw stop.control("owner-review", `An authorization entry the suite can start (${authorizationEntry.flow} is not built yet)`);
     }
     const listener = createServer((incoming, outgoing) => {
@@ -103,17 +105,22 @@ export class AuthorizationJourney {
         origins,
         "authorization server discovery address"
       );
-      const metadata = await request(discovery, "");
-      const document = object(metadata.json);
-      const authorizeUrl = text(document.authorization_endpoint);
-      const tokenUrl = text(document.token_endpoint);
-      if (metadata.status !== 200 || !authorizeUrl || !tokenUrl) {
-        throw new ProductAnswer("authorizationServerMetadata", { status: metadata.status });
+      // A product whose owner approves by its own routes names its endpoints in those routes, not in a metadata document.
+      let authorizeUrl = "";
+      let tokenUrl = "";
+      if (!byApi) {
+        const metadata = await request(discovery, "");
+        const document = object(metadata.json);
+        authorizeUrl = text(document.authorization_endpoint) ?? "";
+        tokenUrl = text(document.token_endpoint) ?? "";
+        if (metadata.status !== 200 || !authorizeUrl || !tokenUrl) {
+          throw new ProductAnswer("authorizationServerMetadata", { status: metadata.status });
+        }
+        // The product's discovery document is the product's own, but the suite sends the owner and the client's code
+        // only to origins the kit declared for this product.
+        declaredEndpoint(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
+        declaredEndpoint(tokenUrl, origins, "token endpoint named by the product's discovery document");
       }
-      // The product's discovery document is the product's own, but the suite sends the owner and the client's code
-      // only to origins the kit declared for this product.
-      declaredEndpoint(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
-      declaredEndpoint(tokenUrl, origins, "token endpoint named by the product's discovery document");
       const client = clients.find(({ name }) => name === "client");
       let clientId = client?.clientId;
       if (client?.registration === "route") {
@@ -300,6 +307,17 @@ export class AuthorizationJourney {
   ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | { readonly kind: "refused"; readonly error: string; readonly description?: string }> {
     const { run } = this;
     const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
+    if (run.parameters.authorizationEntry?.flow === "api-approval") {
+      return approveByApi(selection, {
+        clientId: this.clientId,
+        decision: options.decision ?? "approve",
+        redirectUri: `${origin}/callback`,
+        run,
+        session: await this.ownerSession(),
+        sourceId: options.sourceId,
+        handlesOf: grantedHandles,
+      });
+    }
     const state = randomBytes(12).toString("base64url");
     const verifier = randomBytes(32).toString("base64url");
     const details = [

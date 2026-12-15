@@ -28,7 +28,7 @@ export interface KitParameters {
   /** `authorizationServerDiscovery`, and `ownerSignIn`: where an owner starts signing in, when the product's owner routes need a signed-in session. */
   readonly addresses?: Readonly<Record<string, string>>;
   readonly authorizationEntry?: {
-    readonly flow: "authorization-code" | "pushed-authorization-request" | "device";
+    readonly flow: "authorization-code" | "pushed-authorization-request" | "device" | "api-approval";
     readonly parameters?: Readonly<Record<string, string>>;
     readonly pkce?: boolean;
   };

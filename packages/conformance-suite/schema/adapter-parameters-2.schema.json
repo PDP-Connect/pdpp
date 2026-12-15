@@ -147,7 +147,7 @@
       "additionalProperties": false,
       "required": ["flow"],
       "properties": {
-        "flow": { "enum": ["authorization-code", "pushed-authorization-request", "device"] },
+        "flow": { "enum": ["authorization-code", "pushed-authorization-request", "device", "api-approval"] },
         "pkce": { "type": "boolean" },
         "parameters": { "type": "object", "additionalProperties": { "type": "string" } }
       }

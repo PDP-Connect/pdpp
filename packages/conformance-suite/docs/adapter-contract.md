@@ -177,6 +177,7 @@ arrange and the suite could read back.
 | | |
 |---|---|
 | Forms | `page` (tasks `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`), `route` (`reviewDecision`) |
+| API approval | With `authorizationEntry.flow: "api-approval"` the owner decides through routes, with no page: `authorizeRequest` (returns `sessionId`), optional `reviewRead` (returns `reviewDigest` and `streams`), `reviewDecision` (takes `decision`; returns `code`, `grantId` or `error`) and `tokenExchange` (takes `code`, `codeVerifier`). The suite supplies `clientId`, `redirectUri`, `codeChallenge`, `authorizationDetails`. A review that omits a requested stream is not approved. |
 | Inputs | An authorization request the suite started. Page tasks use the OpenID browser shape: a URL `match`, and `commands` of `text`, `click` and `wait`. |
 | Outputs | None the suite trusts. The suite captures the page it saw and the protocol exchange that followed. |
 | Read-back | `arranges` for the decision (the suite reads the result through the token and grant reads); what the page showed is judged from the suite's own capture. |
