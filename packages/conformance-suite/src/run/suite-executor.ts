@@ -1,30 +1,45 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The `suite` executor: the suite's own command line (src/cli.ts) against a target module, in a child process of its own.
-// The target module receives the running product through PDPP_RUN_CONTEXT, a private JSON file with the addresses and the
-// launcher's `env` output. Until the suite builds a target from the contract's files itself, the product's team supplies
-// the module; the run command and the result folder do not change when it does.
+// The `suite` executor: the suite's own command line (src/cli.ts) against a target, in a child process of its own. The
+// target receives the running product through PDPP_RUN_CONTEXT, a private JSON file with the addresses and the values the
+// launcher gave. For a version 3 kit with no `--target`, the target is the suite's own (src/targets/kit-target.ts), built
+// from the declaration and parameters intake checked, handed over in PDPP_RUN_KIT. `--target` still overrides it.
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, lstatSync } from "node:fs";
-import { join, relative } from "node:path";
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, lstatSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import type { Executor, ExecContext, ExecResult } from "./executor.ts";
 import { readSuiteRevision } from "../suite-revision.ts";
 import { checkAssessment } from "./assessment-check.ts";
 import { launcherEnv } from "./launcher.ts";
+import { writePrivate } from "./output.ts";
 import type { RecordRow } from "./result-folder.ts";
 
 const SUITE_DIR = new URL("../../", import.meta.url).pathname;
+const V3 = "pdpp-conformance-controls/3";
+/** The families the suite builds from a kit itself; the generic target has no other way to get them. */
+const SUITE_BUILT = { PDPP_CONFORMANCE_SUITE_AUTHORIZATION: "suite", PDPP_CONFORMANCE_SUITE_RESOURCES: "suite", PDPP_CONFORMANCE_SUITE_TOKENS: "suite" };
+
+/**
+ * The checkout the kit folder sits in: the nearest folder upward with a `.git` entry, read without running anything in
+ * the product's checkout. A kit outside any checkout is its own root.
+ */
+export function productRootOf(kitDir: string): string {
+  for (let dir = kitDir; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    if (dirname(dir) === dir) return kitDir;
+  }
+}
 const GRACE_MS = 5000;
 
 export interface SuiteExecutorOptions {
   /** Extra arguments for the suite's command line, after the ones this executor sets. */
   readonly extraArgs: readonly string[];
   readonly suiteDir?: string;
-  /** A module path or a JSON target config, as the suite's `--target` takes. */
-  readonly target: string;
+  /** A module path or a JSON target config, as the suite's `--target` takes. Absent: the suite's own target for a /3 kit. */
+  readonly target?: string;
 }
 
 /** Options the executor sets itself. An extra argument may not set them again: the last one would win. */
@@ -56,11 +71,16 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       const assessment = join(work, `${randomBytes(8).toString("hex")}.json`);
       const markdown = join(work, `${randomBytes(8).toString("hex")}.md`);
       const evidence = join(work, `${randomBytes(8).toString("hex")}-evidence`);
+      const own = options.target === undefined ? handOverKit(context, work, suiteDir) : undefined;
+      if (own && "failed" in own) {
+        return { exit: 2, rows: [], notes: [own.failed], failed: own.failed };
+      }
+      const target = own?.target ?? (options.target as string);
       const startedAt = Date.now();
       const args = [
         "--import", "tsx", join(suiteDir, "src/cli.ts"),
         ...options.extraArgs,
-        "--target", options.target,
+        "--target", target,
         "--assessment-json", assessment,
         "--assessment-markdown", markdown,
         "--evidence-pack", evidence,
@@ -78,6 +98,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
           PDPP_RUN_CONTEXT: context.instance().contextFile,
           PDPP_RUN_ID: context.runId,
           PDPP_RUN_TOKEN: context.token,
+          ...own?.env,
         },
         stdio: ["ignore", stdout, stderr],
       });
@@ -141,6 +162,19 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       return { exit: code, rows: checked.rows, notes, verified: checked.checks };
     },
   };
+}
+
+/**
+ * Hand a version 3 kit to the suite's own target: the declaration and parameters as intake checked them (not the files
+ * again, which the product could have changed since), and the product's checkout, written to a private file of the run.
+ */
+function handOverKit(context: ExecContext, work: string, suiteDir: string): { target: string; env: Record<string, string> } | { failed: string } {
+  if (context.parameters.contract !== V3 || !context.declaration || !context.kitDir) {
+    return { failed: `the suite builds its own target only from a ${V3} kit; give --target for this one` };
+  }
+  const kit = join(work, `${randomBytes(8).toString("hex")}-kit.json`);
+  writePrivate(kit, JSON.stringify({ declaration: context.declaration, parameters: context.parameters, productRoot: productRootOf(context.kitDir) }));
+  return { target: join(suiteDir, "src/targets/kit-target.ts"), env: { ...SUITE_BUILT, PDPP_RUN_KIT: kit } };
 }
 
 const MAX_FILE = 64 * 1024 * 1024;

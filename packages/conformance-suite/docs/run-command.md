@@ -6,7 +6,7 @@ result folder. It cleans up when a case, the launcher or the suite process itsel
 compares two result folders per record and gives an exit status a CI job can gate on.
 
 ```
-pdpp-conformance run --product DIR --out OUT [--executor suite --target T | --executor session]
+pdpp-conformance run --product DIR --out OUT [--executor suite [--target T] | --executor session]
                      [--select a,b] [--skip a,b] [--case-timeout S] [--run-timeout S] [--accept-unoffered]
                      [--pass-env NAME]...
 pdpp-conformance compare A B [--json] [--regressions-only] [--allow-suite-change] [--allow-product-change]
@@ -30,7 +30,12 @@ not start or a result was refused as not measured (below), 75 cleanup could not 
   it is never turned into "not run" rows. An executor that decides only some of the catalogue (the `session` executor
   decides two records) is a slice: `coverage.decidedRecords` and `coverage.catalogueRecords` say how many, `everyRecordRan`
   and `everyOfferedRecordRan` are false, and a note says so. The exit still says that what the executor decided passed.
-- **The suite executor's assessment.** Its child runs a target module the product's team supplies, so `assessment.json` is a
+- **The suite executor's target.** For a version 3 kit with no `--target`, the child runs the suite's own target
+  (`src/targets/kit-target.ts`): the generic HTTP target built from the declaration and parameters as intake read them, the
+  values `up` wrote to `$PDPP_ENV_FILE`, the addresses the suite allocated, and the product's checkout (the nearest folder
+  above the kit with a `.git` entry) for the lines the declaration cites. The suite builds the authorization, tokens and
+  resources families from the kit itself. `--target T` overrides it; a version 2 kit still needs one.
+- **The suite executor's assessment.** Its child may run a target module the product's team supplies, so `assessment.json` is a
   claim until checked (`src/run/assessment-check.ts`). The run command checks:
   *schema* (it validates against `schema/assessment-3.schema.json`);
   *digest* (the suite name and revision, clean or changed, are this checkout's; the Core text shipped with the suite still
@@ -40,9 +45,8 @@ not start or a result was refused as not measured (below), 75 cleanup could not 
   is a case the suite has; a row that says Pass, Warning or Fail names at least one case).
   Any problem refuses the whole file: status `failed`, exit 70, no rows. `run.json` `verified` lists the checks that passed.
   **Not proved:** that a case named in a Pass row ran against the product and saw what the row says. A target module that
-  writes a complete, consistent file of its own passes these checks, because it runs in the suite's child. Until the suite
-  builds the target from the contract's files itself, a result from the `suite` executor is as trustworthy as the target
-  module's authors.
+  writes a complete, consistent file of its own passes these checks, because it runs in the suite's child. A result from a
+  run with `--target` is as trustworthy as the target module's authors; one from the suite's own target is not.
 - **Coverage.** An empty run is neither `everyRecordRan` nor `everyOfferedRecordRan`. A `control:<name>` reason counts as an
   action the kit does not offer only when the run can show it: the launcher does not list the verb, the verb answered exit 3
   in this run, or the declaration lists the action in `notOffered`. Any other `control:` gap is counted as `notRunOther`, and

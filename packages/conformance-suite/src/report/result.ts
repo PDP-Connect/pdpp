@@ -842,9 +842,11 @@ function decideAggregates(rows: readonly RecordResult[], entries: readonly Plann
   });
   // A required duty observed failing contradicts the aggregate, whether the level fold files it as a Fail or as the
   // suite's error for a statement the governing MUST should carry.
-  const failing = members
-    .filter((row) => row.state === "selected" && (row.verdict === "fail" || (row.violations?.length ?? 0) > 0))
-    .map(({ record }) => record.id);
+  const failingRows = members.filter((row) => row.state === "selected" && (row.verdict === "fail" || (row.violations?.length ?? 0) > 0));
+  const failing = failingRows.map(({ record }) => record.id);
+  // The aggregate is decided by the cases that decided its members, so it names them: a decided row with no case is
+  // something a reader (and the run command's check of a child's assessment) cannot trace to an observation.
+  const casesOf = (decidedBy: readonly RecordResult[]) => [...new Set(decidedBy.flatMap((row) => (row.state === "selected" ? row.caseIds : [])))].sort();
   const undecided = members.filter(
     (row) =>
       !failing.includes(row.record.id) &&
@@ -853,7 +855,7 @@ function decideAggregates(rows: readonly RecordResult[], entries: readonly Plann
   );
   const decide = (row: RecordResult): RecordResult => {
     if (failing.length > 0) {
-      return selectedRecord(row.record, [], [
+      return selectedRecord(row.record, casesOf(failingRows), [
         {
           verdict: "fail",
           reason: reason.violation(`Contradicted by observed required Section 8 records: ${failing.join(", ")}.`),
@@ -873,7 +875,7 @@ function decideAggregates(rows: readonly RecordResult[], entries: readonly Plann
       return selectedRecord(row.record, [], [first as Contribution, ...rest]);
     }
     return members.length > 0
-      ? selectedRecord(row.record, [], [{ verdict: "pass" }])
+      ? selectedRecord(row.record, casesOf(members), [{ verdict: "pass" }])
       : uncoveredRecord(row.record, "no-case", AGGREGATE_GAP);
   };
   return rows.map((row, at) => (entries[at]?.kind === "aggregate" ? decide(row) : row));
