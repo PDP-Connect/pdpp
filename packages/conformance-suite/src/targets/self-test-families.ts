@@ -31,6 +31,10 @@ export const SELF_TEST_LIMIT =
 
 /** The synthetic start time the authorization stand-in also uses; the token stand-in advances from it on request. */
 const SYNTHETIC_START = Date.parse("2026-12-01T00:00:00Z");
+
+/** The token stand-in's clock: held at one instant, or the running clock for a case that waits for a grant to end. */
+export const tokenClockOptions = (realTime?: boolean): { readonly clock?: () => number } =>
+  realTime ? {} : { clock: () => SYNTHETIC_START };
 /** A registered client that authenticates at the token endpoint, as a deployment's own client would; a case that needs one says so. */
 const CONFIDENTIAL_CLIENT = { clientId: "fixture-client", clientSecret: "synthetic + secret" };
 
@@ -90,7 +94,7 @@ export class SelfTestFamilies {
         options.confidentialClient ? CONFIDENTIAL_CLIENT : undefined,
         undefined,
         undefined,
-        options.realTime ? {} : { clock: () => SYNTHETIC_START }
+        tokenClockOptions(options.realTime)
       );
       this.closers.tokens = () => peer.close();
       // The owner-lifecycle fixture is a second server with its own clock. A real-time case needs that one on the real

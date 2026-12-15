@@ -128,6 +128,17 @@ describe("target inputs", () => {
     }
   });
 
+  it("asks the implementer's statement for rule 8.10-8, and the suite holds no gap for it", () => {
+    // Core 2187: whether a server can establish which collections are relevant is internal to it. A suite gap would end
+    // as a suite error, which says the suite broke; the statement ends Not run and names what decides the rule.
+    const need = TARGET_INPUTS["8.10-1/freshness-lists-each-authorized-instance-once"]?.["8.10-8"];
+    assert.equal(need?.code, `input:${INPUT.statementList}`);
+    assert.equal(
+      Object.values(SUITE_INPUT_GAPS).some((gaps) => "8.10-8" in gaps),
+      false
+    );
+  });
+
   it("leaves an input no adapter member accepts to the suite, not the target", () => {
     // No real target can supply an input the adapter has no way to accept, so the gap is the suite's.
     for (const [caseId, inputs] of Object.entries(TARGET_INPUTS)) {

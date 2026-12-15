@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { assessFamilies } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
-import { SELF_TEST_LIMIT, SelfTestFamilies } from "../src/targets/self-test-families.ts";
+import { SELF_TEST_LIMIT, SelfTestFamilies, tokenClockOptions } from "../src/targets/self-test-families.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
 import { TOKEN_LIFECYCLE_CASES as WINDOW_CASES } from "../src/tests/token-lifecycle.ts";
@@ -29,26 +29,13 @@ test("the assessment subject carries a target's own limits with no family suppli
   assert.deepEqual(report.subject.limits, ["Subject limit."]);
 });
 
-// The token stand-in's clock is held at one instant, which a grant that has to end by the clock never reaches. The
-// fixture refuses to move its clock back, so asking it for the held instant tells the two clocks apart.
-const HELD_INSTANT = Date.parse("2026-12-01T00:00:00Z");
-
-async function tokenClockIsHeld(options?: { readonly realTime?: boolean }): Promise<boolean> {
-  const families = new SelfTestFamilies();
-  try {
-    await families.begin("tokens", options);
-    await families.families.tokens?.controls?.advanceTo?.(HELD_INSTANT);
-    return true;
-  } catch {
-    return false;
-  } finally {
-    await families.close();
-  }
-}
-
-test("the token stand-in holds its clock, except for a case that waits for a grant to end by the clock", async () => {
-  assert.equal(await tokenClockIsHeld(), true);
-  assert.equal(await tokenClockIsHeld({ realTime: true }), false);
+// The token stand-in's clock is held at one instant, which a grant that has to end by the clock never reaches. A case that
+// waits for one to end runs on the running clock. Neither answer depends on the date the test runs.
+test("the token stand-in holds its clock, except for a case that waits for a grant to end by the clock", () => {
+  const held = tokenClockOptions().clock;
+  assert.ok(held);
+  assert.equal(held(), held());
+  assert.equal(tokenClockOptions(true).clock, undefined);
 });
 
 test("the case that waits for a grant to expire asks for the running clock", () => {
@@ -115,6 +102,9 @@ test("the owner-lifecycle fixture runs on the running clock only for a real-time
   assert.equal(await ahead({ realTime: true }), true);
 });
 
+/** Any starting instant will do: the deployment's clock is its own. */
+const HELD_START = Date.now();
+
 test("the lifecycle stand-in starts on short real lifetimes for the three cases that wait one out, and for no other", async () => {
   const deployment = new SelfTestAdapter(undefined, undefined, { families: true }).lifecycleDeployment;
   assert.ok(deployment?.realTimeFor);
@@ -127,8 +117,8 @@ test("the lifecycle stand-in starts on short real lifetimes for the three cases 
     assert.ok(deployment.realTimeFor(id), id);
   }
   assert.equal(deployment.realTimeFor("AS-10/first-single-use-token-has-bounded-expiry"), undefined);
-  const ordinary = await deployment.open(Date.parse("2026-12-01T00:00:00Z"));
-  const short = await deployment.open(Date.parse("2026-12-01T00:00:00Z"), deployment.realTimeFor(ids[0] as string));
+  const ordinary = await deployment.open(HELD_START);
+  const short = await deployment.open(HELD_START, deployment.realTimeFor(ids[0] as string));
   try {
     assert.equal(ordinary?.lifetimes, undefined);
     assert.equal(short?.lifetimes?.accessTokenSeconds, 4);
