@@ -29,6 +29,7 @@ import { type DeclaredInapplicability, inapplicabilityProblem } from "../require
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { capabilityItemOf } from "../report/result.ts";
 import { type ReadRepoFile, type ResolvedCitation, checkCitations } from "./citations-3.ts";
+import { PROCEDURE_PROBES } from "./flip-decl-probes.ts"; // flip:decl
 
 type Json = Record<string, unknown>;
 const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
@@ -70,18 +71,30 @@ export interface ProbeWorld {
     readonly stream?: string;
     readonly tokenResponse?: AbsenceProbeAnswer;
   };
+  /**
+   * flip:decl. Probes whose answer takes more than one request (a second instance, two grants, a selection request the
+   * product may refuse): each is one named procedure the run built from the kit's routes and the target's members. It
+   * returns the request that decides and the answer to judge, or undefined when the run cannot make the arrangement.
+   * Run once per probe, before any case; nothing a procedure needs is kept after it returns.
+   */
+  readonly procedures?: Readonly<Record<string, ProbeProcedure>>;
   /** Send one request as the suite and return the product's answer. The credential is a kind; the run holds the value. */
-  readonly send: (request: AbsenceProbeRequest & { readonly headers?: Readonly<Record<string, string>> }) => Promise<AbsenceProbeAnswer>;
+  readonly send: (request: AbsenceProbeRequest & { readonly body?: string; readonly headers?: Readonly<Record<string, string>> }) => Promise<AbsenceProbeAnswer>;
 }
 
-type Needs = "none" | "stream" | "record" | "blob" | "token-response";
+/** One arrangement of several requests, answered as the single answer its probe's checks judge (run/flip-decl-procedures.ts). */
+export type ProbeProcedure = () => Promise<{ readonly answer: AbsenceProbeAnswer; readonly request: AbsenceProbeRequest } | undefined>;
 
-interface ProbeSpec {
+type Needs = "none" | "stream" | "record" | "blob" | "token-response" | "procedure";
+
+export interface ProbeSpec {
   readonly checks: readonly [AbsenceCheck, ...AbsenceCheck[]];
   readonly credential: AbsenceProbeRequest["credential"];
   readonly headers?: Readonly<Record<string, string>>;
   readonly label: string;
   readonly needs: Needs;
+  /** The name of the world's procedure, when `needs` is `procedure`. */
+  readonly procedure?: string;
   /** `{stream}`, `{id}` and `{instance}` are filled in from the arrangement. */
   readonly path: string;
   readonly target: "as" | "rs";
@@ -97,6 +110,7 @@ const issuedToken: AbsenceCheck = { role: "control", kind: "member-present", pat
  * the way Core describes, with controls that show the answer is a real reading.
  */
 const PROBES: Readonly<Record<string, readonly ProbeSpec[]>> = {
+  ...PROCEDURE_PROBES, // flip:decl
   "freshness-metadata": [
     {
       label: "a stream listing carries no freshness array",
@@ -241,12 +255,16 @@ export function recordsForItem(item: string, records: readonly RequirementRecord
 
 function filled(spec: ProbeSpec, world: ProbeWorld): string | undefined {
   const { arrangement = {}, addresses } = world;
+  if (spec.needs === "procedure") {
+    return spec.procedure !== undefined && world.procedures?.[spec.procedure] !== undefined ? spec.path : undefined;
+  }
   const need: Readonly<Record<Needs, string | undefined>> = {
     none: "",
     stream: arrangement.stream,
     record: arrangement.recordId !== undefined && arrangement.stream !== undefined ? "" : undefined,
     blob: arrangement.blobFetchUrl,
     "token-response": arrangement.tokenResponse === undefined ? undefined : "",
+    procedure: "",
   };
   if (need[spec.needs] === undefined) {
     return undefined;
@@ -277,6 +295,17 @@ async function sendProbe(
   if (url === undefined) {
     const why = `the run arranged nothing this request needs (${spec.needs})`;
     return { state: "unobserved", detail: why, row: { kind: "unsent", label: spec.label, why, ...meta } };
+  }
+  if (spec.needs === "procedure") {
+    // flip:decl
+    const made = await world.procedures?.[spec.procedure ?? ""]?.();
+    if (made === undefined) {
+      const why = `the run could not make the arrangement ${spec.procedure} needs`;
+      return { state: "unobserved", detail: why, row: { kind: "unsent", label: spec.label, why, ...meta } };
+    }
+    const row: RequestedAbsenceProbe = { kind: "request", label: spec.label, request: made.request, answer: made.answer, checks: spec.checks, ...meta };
+    const { state, detail } = judgeAbsenceProbe(row);
+    return { state, detail, row };
   }
   const request: AbsenceProbeRequest = { credential: spec.credential, method: "GET", url };
   const answer = spec.needs === "token-response" ? (world.arrangement?.tokenResponse as AbsenceProbeAnswer) : await world.send({ ...request, ...(spec.headers && { headers: spec.headers }) });
