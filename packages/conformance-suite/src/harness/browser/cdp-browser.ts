@@ -252,6 +252,11 @@ export class HeadlessBrowser {
     const exited = new Promise<void>((resolve) => this.child.once("exit", () => resolve()));
     this.child.kill();
     await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))]);
-    rmSync(this.profile, { recursive: true, force: true });
+    // The browser's helper processes may still be writing for a moment after the main process is gone.
+    try {
+      rmSync(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      // A profile directory left under the scratch folder is harmless; the run must not fail because of it.
+    }
   }
 }

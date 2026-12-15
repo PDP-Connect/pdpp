@@ -14,7 +14,7 @@ import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceCast, ResourceStreamFixture, ResourcesFamily } from "../families/resources.ts";
 import { request } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
-import { callRoute, expandAddress, type RouteContext } from "../kit/route-template.ts";
+import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { DEFAULT_NAMES, resourceData } from "../standins/resources-data.ts";
 
 type Fixture = ResourcesFamily["fixture"];
@@ -136,7 +136,8 @@ export async function seedResourceCast(options: {
   if (ownerToken === undefined) {
     throw stop.control("identities.owner", "An owner credential, to read the seeded records back");
   }
-  const sourceId = DEFAULT_SOURCE;
+  // The product's own name for the suite's source (`parameters.sourceAliases`) is the identity every read shows.
+  const sourceId = sourceAliases[DEFAULT_SOURCE] ?? DEFAULT_SOURCE;
   const planned = resourceData(DEFAULT_NAMES, sourceId);
   const first = DEFAULT_NAMES.instances.first;
   const roleOf = (instance: string): Role => (instance === first ? "first" : "second");
@@ -147,10 +148,10 @@ export async function seedResourceCast(options: {
   const streams = describeStreams(planned.streamFixtures, records, cursors);
   const caseValues = {
     ...baseValues(run),
-    source: sourceId,
-    sourceAlias: sourceAliases[sourceId] ?? sourceId,
+    source: DEFAULT_SOURCE,
+    sourceAlias: sourceId,
     streams,
-    declaration: { source: { id: sourceId, name: "PDPP conformance fixture" }, streams },
+    declaration: { source: { id: DEFAULT_SOURCE, name: "PDPP conformance fixture" }, streams },
   };
 
   const declared = await callRoute(declare, caseValues, context);
@@ -167,7 +168,7 @@ export async function seedResourceCast(options: {
   }
 
   const scope = Object.fromEntries(
-    Object.entries(ownerReadScope).map(([name, value]) => [name, expandAddress(value, caseValues, run.secrets)])
+    Object.entries(ownerReadScope).map(([name, value]) => [name, String(expandTemplate(value, caseValues, run.secrets))])
   );
   const readBack = new Map<string, readonly Record<string, unknown>[]>();
   for (const stream of streams) {
