@@ -46,7 +46,8 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // template carries the scope it uses; the probe of rule K-e, not the template, decides what the credential reaches.
   ownerTokenMint: { actors: ["owner"], requires: [["instanceId", "source", "sourceAlias"]] },
   // Controls read back through Core (section 2.1, 2.2): what the suite changes is in the template.
-  viewChange: { actors: ["owner"], requires: [["view"], ["fields"]] },
+  // flip:res — a product may take its declaration route, which carries the view, with the operator's credential.
+  viewChange: { actors: ["owner", "operator"], requires: [["view"], ["fields"]] },
   instanceDisconnect: { actors: ["owner"], requires: [["instanceId"]] },
   // Section 6.2: the retained approval is read for one grant; an owner's client-wide ending names the client.
   grantConsent: { actors: ["owner"], requires: [["grantId"]] },

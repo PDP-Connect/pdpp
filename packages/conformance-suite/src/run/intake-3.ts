@@ -89,6 +89,12 @@ const CASE_VALUES = new Set([
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
   "grantId", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
   "decision.language", "decision.identifier", "reason",
+  // flip:res — the product's method for a source, the declaration version the suite sends, and the stream descriptors'
+  // declared capabilities (docs/flip-needs/res.md item 1).
+  "sourceMethod", "version", "declaration.source.version", "stream.selection?", "stream.query?", "stream.relationships?",
+  "stream.views?",
+  // flip:pages — the grant an owner ends or erases on a page, and the disposition and timing the case chose.
+  "decision.grantId", "decision.disposition", "decision.timing",
 ]);
 // Round 5 (CONTRACT-ROUND5 sections 1.10, 2 and 3): the flow routes' and controls' values.
 const ROUND5_VALUES = new Set([
@@ -112,9 +118,20 @@ const SERVER_ROUTES = new Set([
 ]);
 const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
-const SCOPE = new Set(["source", "sourceAlias", "stream", "streams", "instance", "instanceId"]);
-const LOOPS: Readonly<Record<string, readonly string[]>> = { records: ["ingest", "ingestDelete"], streams: ["declarationSubmit"], blobs: ["blobUpload"] };
+const SCOPE = new Set(["source", "sourceAlias", "sourceMethod", "stream", "streams", "instance", "instanceId"]);
+/** The routes that send a whole declaration: its submission, its withdrawal and a view change are each that result. */
+const DECLARATION_ROUTES = new Set(["declarationSubmit", "declarationWithdraw", "viewChange"]);
+const LOOPS: Readonly<Record<string, readonly string[]>> = { records: ["ingest", "ingestDelete"], streams: [...DECLARATION_ROUTES], blobs: ["blobUpload"] };
 const DECISION_TASKS = ["approve", "deny", "narrow", "set-expiry", "set-language", "elect-identifier", "approve-as-grantor"];
+/** The decision values a task may put in a selector, for a product whose controls are per value (flip:pages). */
+const SELECTOR_FOR: Readonly<Record<string, readonly string[]>> = {
+  narrow: ["decision.streams", "decision.dropStream"],
+  end: ["decision.grantId", "decision.disposition"],
+  erase: ["decision.grantId", "decision.timing"],
+  "set-expiry": ["decision.expiresAt"],
+  "set-language": ["decision.language"],
+  "elect-identifier": ["decision.identifier"],
+};
 const TEXT_FOR: Readonly<Record<string, readonly string[]>> = {
   "sign-in": ["actor.login", "actor.secret"],
   "set-expiry": ["decision.expiresAt"],
@@ -157,6 +174,8 @@ function pointer(document: unknown, path: string): unknown {
 function allowedAt(name: string, route: string, position: "url-start" | "url" | "body" | "header"): boolean {
   const app = route.startsWith("app");
   if (FLOW_ROUTES.has(route) && ROUND5_VALUES.has(name)) return position !== "url-start";
+  // The declaration version the suite sends travels with the declaration it versions.
+  if (name === "version" || name === "declaration.source.version") return position === "body" && (route === "declarationSubmit" || route === "declarationWithdraw");
   // Any other parameter of the client's own request, carried on the played entry route (journey/api-approval-entry.ts).
   if (name.startsWith("request.")) return route === "authorizeRequest" && position !== "url-start";
   if (name === "as" || name === "rs" || name === "app") return position === "url-start";
@@ -171,7 +190,7 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
     return route !== "signIn" && route !== "revealKey" && (position === "url" || position === "body" || (position === "header" && name !== "stream" && name !== "streams"));
   }
   if (name === "records" || name.startsWith("record.")) return (position === "url" || position === "body") && (route === "ingest" || route === "ingestDelete");
-  if (name === "declaration" || name === "declaration.source.name" || name.startsWith("stream.")) return position === "body" && route === "declarationSubmit";
+  if (name === "declaration" || name === "declaration.source.name" || name.startsWith("stream.")) return position === "body" && DECLARATION_ROUTES.has(route);
   if (name.startsWith("blob.")) return (position === "url" || position === "body" || (position === "header" && name === "blob.contentType")) && route === "blobUpload";
   if (name === "grantId") return (position === "url" || position === "body") && LIFECYCLE_GRANT.has(route);
   if (name === "connectionId" || name === "cursor") return (position === "url" || position === "body") && app;
@@ -206,6 +225,9 @@ function contextRefusals(parameters: Json): string[] {
     for (const loop of loopsOf(route.body)) {
       if (!(LOOPS[loop] ?? []).includes(name)) bad.push(`a loop over ${loop} not allowed in route ${name} (section 6.3)`);
     }
+    // flip:res — raw bytes are a blob upload's body and nothing else's, and replace a JSON body rather than join it.
+    if ("bodyBytes" in route && name !== "blobUpload") bad.push(`route ${name} sends bodyBytes, which only blobUpload may (section 6.3)`);
+    if ("bodyBytes" in route && "body" in route) bad.push(`route ${name} has both body and bodyBytes`);
   }
   const pages = list(parameters.pages).map(obj);
   for (const page of pages) {
@@ -217,7 +239,7 @@ function contextRefusals(parameters: Json): string[] {
         }
       }
       for (const value of caseNames(command[2])) {
-        if (!(SCOPE.has(value) || (task === "narrow" && (value === "decision.streams" || value === "decision.dropStream")))) {
+        if (!(SCOPE.has(value) || (SELECTOR_FOR[task] ?? []).includes(value))) {
           bad.push(`selector value {${value}} not allowed in task ${task} (section 6.3)`);
         }
       }

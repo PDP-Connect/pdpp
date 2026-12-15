@@ -112,9 +112,12 @@ export interface KitParameters {
   readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly pages?: readonly PageTask[];
+  /** The prefix the product gives the instance ids the suite's passive records open (flip:passive). */
+  readonly passive?: { readonly instanceIdPrefix?: string };
   readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;
   /** Streams and rows the product needs beside the suite's cast; written through `ingest` and read back, never a verdict. */
-  readonly seed?: { readonly extra?: SeedExtra };
+  /** `foreign`: one record of another source the owner holds, written with that source's own credential (flip:res). */
+  readonly seed?: { readonly extra?: SeedExtra; readonly foreign?: { readonly stream: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> } };
   readonly sourceAliases?: Readonly<Record<string, string>>;
 }
 

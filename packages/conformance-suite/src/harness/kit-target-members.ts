@@ -27,6 +27,8 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
    * seed, and the fixture members are left out.
    */
   readonly legacy?: () => Promise<LegacyFixtures | undefined>;
+  /** The product's Core query base path, where discovery gave one (flip:passive). */
+  readonly queryBase?: () => string | undefined;
 }
 
 const GRANT_MEMBERS = ["issueGrant", "issueRefreshableGrant", "stageApproval", "reviewExchange", "reviewedStreams", "revokeGrant", "grantWithSchemaVersion"] as const;
@@ -71,7 +73,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     // flip:hosted
     ...hostedClientMembers({ run, sourceId: parts.sourceId }),
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
-    ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId })),
+    ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }) })),
     ...flipAuthMembers(parts),
   };
 }

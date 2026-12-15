@@ -15,6 +15,7 @@ import { readSuiteRevision } from "../suite-revision.ts";
 import { checkAssessment } from "./assessment-check.ts";
 import { launcherEnv } from "./launcher.ts";
 import { CASE_CHANNEL_VARIABLE, openCaseChannel } from "./case-channel.ts";
+import { DOCUMENT_HOST_ENV } from "./flip-hosted-document-host.ts";
 import { writePrivate } from "./output.ts";
 import type { RecordRow } from "./result-folder.ts";
 
@@ -103,6 +104,8 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
           PDPP_RUN_TOKEN: context.token,
           ...own?.env,
           [CASE_CHANNEL_VARIABLE]: channel.address,
+          // flip:hosted — the state file of the machine's public document host, read by the case child (never by intake).
+          ...(process.env[DOCUMENT_HOST_ENV] && { [DOCUMENT_HOST_ENV]: process.env[DOCUMENT_HOST_ENV] }),
         },
         stdio: ["ignore", stdout, stderr],
       });

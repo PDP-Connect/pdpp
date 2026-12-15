@@ -31,6 +31,7 @@ import {
   writeLedger,
 } from "./fence.ts";
 import { fill, unresolved, type Values } from "./fill.ts";
+import { resolveAnchors } from "./flip-decl-anchors.ts";
 import { type Contract, IntakeRefusal, intake } from "./intake.ts";
 import { type ForegroundVerb, launcherEnv, runVerb, startForeground, type VerbResult } from "./launcher.ts";
 import { guardedFetch } from "./origin.ts";
@@ -142,6 +143,16 @@ async function startWatchdog(ledgerPath: string, fenceDir: string, passEnv: read
  * Run the contract against a product and write the result folder. An error that leaves this function reaches the command
  * line, so its text passes through the run's redactor first: no secret the run knew leaves in an error message.
  */
+/** The parameters file as JSON, or undefined when it cannot be read (intake then refuses it with its own reason). */
+function parametersJson(file: string | undefined): unknown {
+  if (file === undefined) return undefined;
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 export async function run(options: RunOptions): Promise<number> {
   const redact = new Redactor();
   try {
@@ -189,9 +200,12 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     return EXIT.refused;
   }
   const revision = readSuiteRevision();
+  // flip:decl — the kit's release anchors, read before intake; a kit with no anchor leaves intake's C2 condition.
+  const resolveAnchor = await resolveAnchors(parametersJson(options.parametersFile));
   let contract: Contract;
   try {
     contract = intake({
+      ...(resolveAnchor && { resolveAnchor }),
       declarationFile: options.declarationFile,
       parametersFile: options.parametersFile,
       ...(options.launcherCwd ? { launcherCwd: options.launcherCwd } : {}),
@@ -875,7 +889,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     } else {
       rows = result.rows;
       const decided = new Set([...(result.decided ?? []), ...rows.flatMap((row) => [row.id, ...(row.cases ?? [])])]);
-      unmatched = options.select.filter((id) => !decided.has(id));
+      // An id given as `--cases` takes it (`legacy:<case>`, `family:<case>`) matches the case it names (flip:runtool).
+      unmatched = options.select.filter((id) => !(decided.has(id) || decided.has(id.replace(/^(legacy|family):/u, ""))));
       const derived = rows.some((row) => row.verdict === "fail") ? 1 : rows.some((row) => row.verdict !== "pass") ? 2 : 0;
       exit = Math.max(result.exit, derived, unmatched.length > 0 ? 2 : 0);
       if (unmatched.length > 0) {

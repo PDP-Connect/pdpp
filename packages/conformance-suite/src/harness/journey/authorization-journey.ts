@@ -14,6 +14,9 @@ import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
 import { type OwnerDecision, type OwnerOutcome, type PageCapture, playOwner } from "../browser/owner-pages.ts";
 import { signOwnerIn } from "../browser/owner-sign-in.ts";
+import { installOwnerSigner } from "../browser/owner-signer.ts";
+// flip:pages — the owner's page session, presented before the owner is taken to a request.
+import { presentOwnerSession } from "../browser/flip-pages-owner-browser.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
@@ -260,10 +263,10 @@ export class AuthorizationJourney {
 
   private async playOwnerOn(startUrl: string | undefined, decision: OwnerDecision | "none", arrivedBefore: number): Promise<OwnerOutcome> {
     const owner = this.run.parameters.identities?.owner;
-    return playOwner({
+    return await this.asOwner((page) => playOwner({
       decision,
       origins: declaredOrigins(this.run),
-      page: await this.page(),
+      page,
       returned: () => this.arrivalLog.length > arrivedBefore,
       script: this.run.parameters.pages ?? [],
       secrets: this.run.secrets,
@@ -274,12 +277,21 @@ export class AuthorizationJourney {
         "actor.login": owner?.login ?? "",
         "actor.secret": secretOf(owner?.secret, this.run.secrets) ?? "",
       },
-    });
+    }));
   }
 
   /** What the product last sent the owner back to the client with, as the suite's listener received it. */
   lastArrival(): URLSearchParams | undefined {
     return this.arrivalLog.at(-1);
+  }
+
+  /**
+   * The addresses the owner's page fetched since it last loaded, oldest first (the browser's resource timing). A product
+   * whose page reads its review from a route with the session in the path names the session only here (flip:auth).
+   */
+  async pageAddresses(): Promise<readonly string[]> {
+    const page = await this.page();
+    return await page.evaluate<string[]>("performance.getEntriesByType('resource').map((entry) => entry.name)").catch(() => []);
   }
 
   /** The OAuth error the product's page is showing in the browser, when it shows one. */
@@ -323,6 +335,38 @@ export class AuthorizationJourney {
   private async page(): Promise<BrowserPage> {
     this.browser ??= await HeadlessBrowser.launch();
     return this.browser.page;
+  }
+
+  #ownerPresented = false;
+  /**
+   * The browser the owner acts in: the kit's page session put on it once, before the owner is taken to a request
+   * (flip:pages). A session the product does not take refuses the kit's pages, as a refused page sign-in does.
+   */
+  private async ownerPage(): Promise<BrowserPage> {
+    const page = await this.page();
+    if (!this.#ownerPresented) {
+      this.#ownerPresented = true;
+      const presented = await presentOwnerSession(page, this.run);
+      if (presented && !presented.signedIn) {
+        throw kitFault("pages", presented.reason);
+      }
+    }
+    return page;
+  }
+
+  /** The owner's pages played with the run's signer shown to them, when the run has one, and taken away after. */
+  private async asOwner<T>(play: (page: BrowserPage) => Promise<T>): Promise<T> {
+    const page = await this.ownerPage();
+    const signer = this.run.signer;
+    if (!signer) {
+      return await play(page);
+    }
+    const installed = await installOwnerSigner({ origins: declaredOrigins(this.run), page, signer });
+    try {
+      return await play(page);
+    } finally {
+      await installed.stop();
+    }
   }
 
   private async authorize(
@@ -387,10 +431,10 @@ export class AuthorizationJourney {
             state,
           })
         : `${this.authorizeUrl}?${parameters}`;
-    const outcome = await playOwner({
+    const outcome = await this.asOwner((page) => playOwner({
       decision,
       origins: declaredOrigins(run),
-      page: await this.page(),
+      page,
       returned: () => this.arrivals.has(state),
       script: run.parameters.pages ?? [],
       secrets: run.secrets,
@@ -401,7 +445,7 @@ export class AuthorizationJourney {
         "actor.login": owner?.login ?? "",
         "actor.secret": secretOf(owner?.secret, run.secrets) ?? "",
       },
-    });
+    }));
     const arrival = this.arrivals.get(state);
     this.arrivals.delete(state);
     if (outcome.kind !== "returned" || arrival === undefined) {

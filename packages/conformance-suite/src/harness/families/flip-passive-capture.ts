@@ -109,8 +109,7 @@ interface Disposable {
 /** The members the passive records need, for one kit: `read` is the adapter's `passiveOperatorEvidence`. */
 export function kitPassiveEvidence(parts: PassiveCaptureParts) {
   const { run } = parts;
-  const parameters = run.parameters as Json;
-  const prefix = typeof object(parameters.passive).instanceIdPrefix === "string" ? String(object(parameters.passive).instanceIdPrefix) : "";
+  const prefix = run.parameters.passive?.instanceIdPrefix ?? "";
   const rs = (run.bases.rs ?? run.bases.as ?? "").replace(/\/$/u, "");
   const failures: string[] = [];
   let last = 0;

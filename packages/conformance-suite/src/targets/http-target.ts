@@ -290,6 +290,8 @@ export class HttpTargetAdapter implements TargetAdapter {
           run: kit,
           client: async () => (await this.openJourney(kit)).client(),
           session: async () => (await this.openJourney(kit)).ownerSession(),
+          // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
+          pushedOwner: () => this.openJourney(kit),
           sourceId: () => this.seededSourceId(kit),
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));
@@ -297,6 +299,8 @@ export class HttpTargetAdapter implements TargetAdapter {
             return seeded && { instanceId: seeded.seeded.instanceId };
           },
           legacy: () => this.legacy(),
+          // flip:passive — the query base discovery found, so the passive capture skips its own metadata read.
+          queryBase: () => this.queryBase,
         })
       : fixtureMembers(() => this.legacy());
     // Offered only when built, so a target without them keeps today's missing member and its reason. issueGrant and
