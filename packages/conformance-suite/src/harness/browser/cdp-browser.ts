@@ -195,6 +195,14 @@ export class BrowserPage {
     const { data } = (await this.send("Page.captureScreenshot", { format: "png" })) as { data: string };
     return Buffer.from(data, "base64");
   }
+
+  /** Hear every protocol event of this page (a `Network.*` event once `Network.enable` was sent) until the returned stop is called. */
+  onEvent(listener: (method: string, params: Record<string, unknown>) => void): () => void {
+    this.waiters.add(listener);
+    return () => {
+      this.waiters.delete(listener);
+    };
+  }
 }
 
 /** One headless browser process with its own throwaway profile. */

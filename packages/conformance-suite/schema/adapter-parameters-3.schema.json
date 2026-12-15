@@ -2186,6 +2186,28 @@
         "signIn": {
           "enum": ["route", "page", "signer"]
         },
+        "pageSession": {
+          "description": "Package pages: the owner's session on the product's own pages, as a cookie the product's bring-up issued. The suite sets it host-only on the origin of `at` (default {app}) in its browser, and takes it only if the product then shows the owner a page that is not its sign-in page. It may be given with signerKey: a product may keep the session in a cookie and still ask the owner's wallet to sign.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "credential"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+$"
+            },
+            "credential": {
+              "$ref": "#/$defs/reference"
+            },
+            "at": {
+              "$ref": "#/$defs/url"
+            }
+          }
+        },
+        "signerKey": {
+          "description": "Package pages: a reference to the owner's wallet key, which the launcher writes to the env file. The suite builds the owner's signer from it (personal_sign on secp256k1) and shows a page a wallet only through its own signing policy. It never logs, keeps or shows the key.",
+          "$ref": "#/$defs/reference"
+        },
         "presentation": {
           "description": "How the suite sends this actor's credential or session on later requests.",
           "type": "object",

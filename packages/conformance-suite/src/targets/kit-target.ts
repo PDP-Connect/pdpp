@@ -12,6 +12,10 @@ import { type KitParameters, type KitRun, secretOf, validateKit } from "../harne
 import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
+// flip:pages
+import { OwnerPages, ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
+import { withOwnerPages } from "../harness/families/flip-pages-owner-members.ts";
+import type { ProductLifecycleMembers } from "../harness/run-lifecycle-deployment.ts";
 
 type Json = Record<string, unknown>;
 const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
@@ -77,6 +81,8 @@ export function kitTargetConfig(kit: KitHandoff, context: RunContext): HttpTarge
     multiInstance: answered(declaration, "multi-instance"),
     parameters,
     secrets: { ...context.env },
+    // flip:pages — the owner's signer from identities.owner.signerKey (flip-pages-owner-browser.ts), before the lists are checked.
+    ...ownerSignerEntry(parameters, context.env),
   };
   // The closed lists again, before anything is sent: a name outside them is something the suite would silently not do.
   validateKit(run);
@@ -109,7 +115,43 @@ const readJson = (variable: string): Json => {
 export default function kitTarget(): HttpTargetAdapter {
   const kit = readJson("PDPP_RUN_KIT") as unknown as KitHandoff;
   const context = readJson("PDPP_RUN_CONTEXT");
-  return new HttpTargetAdapter(
+  // flip:pages — the owner acts on the product's own pages where the kit names a task for it (flip-pages-owner-members.ts).
+  return new OwnerPagesTarget(
     kitTargetConfig(kit, { values: obj(context.values), env: obj(context.env) as Record<string, string> })
   );
+}
+
+// flip:pages
+/**
+ * The generic target with the owner's page tasks in front of the lifecycle members the kit's routes give. The owner's
+ * pages get a browser of their own, opened on first use and closed at teardown.
+ */
+class OwnerPagesTarget extends HttpTargetAdapter {
+  readonly #kit: KitRun | undefined;
+  readonly #pages: OwnerPages | undefined;
+
+  constructor(config: HttpTargetConfig) {
+    super(config);
+    this.#kit = config.kit;
+    this.#pages = config.kit && (config.kit.parameters.pages ?? []).length > 0 ? new OwnerPages(config.kit) : undefined;
+  }
+
+  protected override async lifecycleProductMembers(time: number): Promise<ProductLifecycleMembers> {
+    const product = await super.lifecycleProductMembers(time);
+    const kit = this.#kit;
+    if (this.#pages === undefined || kit === undefined) return product;
+    // The seeded source the owner's pages list grants under. HttpTargetAdapter keeps it private; docs/flip-needs/pages.md
+    // asks the trunk for a protected accessor.
+    const seeded = this as unknown as { seededSourceId(run: KitRun): Promise<string> };
+    const scope = async () => {
+      const source = await seeded.seededSourceId(kit);
+      return { source, sourceAlias: kit.parameters.sourceAliases?.[source] ?? source };
+    };
+    return withOwnerPages(product, { pages: this.#pages, scope });
+  }
+
+  override async teardown(): Promise<void> {
+    await this.#pages?.close();
+    await super.teardown();
+  }
 }
