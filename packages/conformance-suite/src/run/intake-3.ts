@@ -9,6 +9,8 @@
 // The checks are the reference intake the contract's refusal set (examples/adapter-3/negative) was judged with, ported
 // one for one. test/intake-3.test.ts runs the whole set through them.
 
+import { notRunReason } from "./absence-3.ts";
+
 type Json = Record<string, unknown>;
 
 const SERVERS = new Set(["authorization-server", "resource-server"]);
@@ -445,7 +447,7 @@ function worldChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   }
   for (const [item, answerValue] of Object.entries(obj(declaration.items))) {
     if (obj(answerValue).answer === false && PROBE_ITEMS.includes(item) && !world.probesWritten.has(item)) {
-      gaps.push(`item ${item} answered false and its probe is not written: records not-run (section 7.1)`);
+      gaps.push(notRunReason(item));
     }
   }
   return { bad, gaps };

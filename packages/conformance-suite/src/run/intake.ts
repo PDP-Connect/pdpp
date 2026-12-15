@@ -8,7 +8,8 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, resolve } from "node:path";
 import Ajv from "ajv/dist/2020.js";
-import { type Discovery, PROBE_ITEMS, reviewContract3 } from "./intake-3.ts";
+import { PROBES_WRITTEN } from "./absence-3.ts";
+import { type Discovery, reviewContract3 } from "./intake-3.ts";
 import { RETURN_NAMES } from "./origin.ts";
 
 const SCHEMAS = new URL("../../schema/", import.meta.url);
@@ -149,8 +150,7 @@ export function intake(input: IntakeInput): Contract {
       ...(input.resolveAnchor && { resolveAnchor: input.resolveAnchor }),
       isKitFile: kitFile(cwd),
       statementList: new Set(),
-      // Departure: the suite has no registry of written probes yet; intake takes every probe of section 7.1 as written.
-      probesWritten: new Set(PROBE_ITEMS),
+      probesWritten: PROBES_WRITTEN,
     });
     reasons.push(...review.refusals);
     conditions = review.conditions;

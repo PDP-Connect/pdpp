@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -110,7 +111,7 @@ describe("version 3 intake", () => {
 
 describe("intake reads the contract round a kit names", () => {
   const kit = (parameters: Json, declaration: Json) => {
-    const directory = mkdtempSync(join(process.env.HOME ?? ".", ".tmp", "intake3-"));
+    const directory = mkdtempSync(join(tmpdir(), "intake3-"));
     writeFileSync(join(directory, "parameters.json"), JSON.stringify(parameters));
     writeFileSync(join(directory, "declaration.json"), JSON.stringify(declaration));
     writeFileSync(join(directory, "launch"), "#!/bin/sh\nexit 0\n");
