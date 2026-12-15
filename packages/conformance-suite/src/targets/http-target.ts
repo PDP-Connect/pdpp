@@ -45,6 +45,7 @@ import { request } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
+import { type ApiApprovalMembers, apiApprovalMembers } from "../harness/journey/api-approval-members.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import type { KitRun } from "../harness/kit/kit-config.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
@@ -202,9 +203,30 @@ export class HttpTargetAdapter implements TargetAdapter {
   private readonly config: HttpTargetConfig;
   private journey: Promise<AuthorizationJourney> | undefined;
   private seeding: ReturnType<HttpTargetAdapter["seed"]> | undefined;
+  /** The members built from a kit whose owner approves by the product's own routes; absent otherwise. */
+  private readonly approval: ApiApprovalMembers | undefined;
+  declare readonly stageApproval?: NonNullable<TargetAdapter["stageApproval"]>;
+  declare readonly issueRefreshableGrant?: NonNullable<TargetAdapter["issueRefreshableGrant"]>;
+  declare readonly reviewExchange?: NonNullable<TargetAdapter["reviewExchange"]>;
+  declare readonly reviewedStreams?: NonNullable<TargetAdapter["reviewedStreams"]>;
+  declare readonly grantWithSchemaVersion?: NonNullable<TargetAdapter["grantWithSchemaVersion"]>;
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
+    const kit = config.kit;
+    this.approval =
+      kit &&
+      apiApprovalMembers({
+        run: kit,
+        client: async () => (await this.openJourney(kit)).client(),
+        session: async () => (await this.openJourney(kit)).ownerSession(),
+        sourceId: () => this.seededSourceId(kit),
+      });
+    if (this.approval) {
+      // Offered only when built, so a target without them keeps today's missing member and its reason.
+      const { stageApproval, issueRefreshableGrant, reviewExchange, reviewedStreams, grantWithSchemaVersion } = this.approval;
+      Object.assign(this, { stageApproval, issueRefreshableGrant, reviewExchange, reviewedStreams, ...(grantWithSchemaVersion && { grantWithSchemaVersion }) });
+    }
     this.targetId = config.targetId;
     this.targetVersion = config.targetVersion;
     this.baseUrl = config.baseUrl;
@@ -348,6 +370,23 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   /** The authorization fixture source is put into the product once per run; a refusal is kept and handed to the cases. */
+  private openJourney(kit: KitRun): Promise<AuthorizationJourney> {
+    this.journey ??= AuthorizationJourney.open(kit);
+    return this.journey;
+  }
+
+  /** The source the suite seeded into the product: every grant a member asks for names it. */
+  private async seededSourceId(kit: KitRun): Promise<string> {
+    if (!(this.queryBase && isQueryBasePath(this.queryBase))) {
+      throw stop.control("queryBase", "The product's query base, under which the suite seeds the source its grants name");
+    }
+    const seeded = await this.seedOnce(kit, new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, ""));
+    if (seeded.error || !seeded.fixture) {
+      throw seeded.error ?? stop.fixture("seed", "The suite's source was not seeded into the product");
+    }
+    return seeded.fixture.sourceId;
+  }
+
   private async selectionSeed(journey: AuthorizationJourney) {
     const { kit } = this.config;
     if (!(kit && this.queryBase && isQueryBasePath(this.queryBase))) {
@@ -480,9 +519,9 @@ export class HttpTargetAdapter implements TargetAdapter {
 
     const endpoint = this.config.grants?.issueEndpoint;
     if (!endpoint) {
-      // No way to obtain this grant shape. The case records Not verified, naming the
-      // gap, rather than being silently dropped.
-      return null;
+      // The owner approves on the product's own routes when the kit says so. Otherwise there is no way to obtain this
+      // grant shape: the case records Not verified, naming the gap, rather than being silently dropped.
+      return this.approval ? this.approval.issueGrant(wanted) : null;
     }
 
     const response = await this.arrange(endpoint, JSON.stringify(wanted));
@@ -516,6 +555,10 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   async revokeGrant(grantId: string): Promise<void> {
     const endpoint = this.config.grants?.revokeEndpoint;
+    if (!endpoint && this.approval?.revokeGrant) {
+      // The owner ends the grant on the product's own ending route.
+      return this.approval.revokeGrant(grantId);
+    }
     if (!endpoint) {
       // Without a revocation path the AS-8 case cannot establish its precondition
       // and reports Not verified. A silent return would let it judge a grant that was
