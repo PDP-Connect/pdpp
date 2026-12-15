@@ -11,6 +11,59 @@ This release uses the October 27 Core v0.1.0 text at commit `2553c73117642b8038f
 
 The report records a SHA-256 digest for the suite code, workspace validator sources, deterministic fixture code, locked spec and dependency lockfile. Keep the target adapter revision and deployment evidence with the run.
 
+## Quickstart: run one example kit
+
+This runs the suite against a small example product, the suite's reference client, through its kit (the
+[adapter contract](docs/adapter-contract.md) files plus a launcher). You need git, Node 24.15 or later, and the pnpm
+version named in the root `package.json` (`corepack enable` installs it). No account or key is needed; only the install step uses the network.
+
+1. Clone the repository and install its dependencies from the lockfile:
+
+   ```sh
+   git clone https://github.com/PDP-Connect/pdpp.git
+   cd pdpp
+   pnpm install --frozen-lockfile
+   cd packages/conformance-suite
+   ```
+
+2. Run the example kit. `--out` names a result folder that must be new or empty; put it outside the checkout.
+
+   ```sh
+   node --import tsx src/cli.ts run \
+     --declaration targets/self-test-client.declaration.json \
+     --parameters targets/self-test-client.parameters.json \
+     --launcher-cwd src/targets/reference-client \
+     --out ~/pdpp-run-clean
+   echo "exit $?"
+   ```
+
+   It prints `exit 0`. The run starts the example product, runs its cases, stops it and confirms nothing is left
+   running. `~/pdpp-run-clean/records.json` shows record `7.3-7` as `pass`, and `run.json` shows `"status": "complete"`.
+
+3. Run the broken twin of the same product, which reads a stream it was not granted:
+
+   ```sh
+   node --import tsx src/cli.ts run \
+     --declaration targets/self-test-client.declaration.json \
+     --parameters targets/self-test-client-ungranted.parameters.json \
+     --launcher-cwd src/targets/reference-client \
+     --out ~/pdpp-run-twin
+   echo "exit $?"
+   ```
+
+   It prints `exit 1`, and `records.json` shows `7.3-7` as `fail` with the reason `observed:ungranted-stream-requested`.
+
+4. Compare the two runs. They are two variants of the product, so the comparison needs `--allow-product-change`;
+   without it, compare names what differs and exits 2. It prints only the record that changed and exits 1:
+
+   ```sh
+   node --import tsx src/cli.ts compare --allow-product-change ~/pdpp-run-clean ~/pdpp-run-twin
+   ```
+
+To run your own product, write its kit to the [adapter contract](docs/adapter-contract.md) and use
+`node --import tsx src/cli.ts run --product DIR --out OUT`, where `DIR` holds `declaration.json`, `parameters.json`
+and the launcher. `run --help` lists every option and exit status.
+
 ## Published product controls
 
 [`pdpp-conformance-controls/1`](src/controls/README.md) lists the suite-owned operations a product can supply as automated bindings or documented tester steps. A missing operation or input is Not run, not a failure of the product. The contract and the adapter mapping are additive; existing adapters and cases still use their current arrangement paths.
