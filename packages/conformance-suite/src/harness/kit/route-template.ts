@@ -20,7 +20,7 @@ import type { CaseStop } from "../case-stop.ts";
 import type { PdppResponse } from "../http.ts";
 import { request } from "../http.ts";
 
-export type Actor = "none" | "owner" | "secondOwner" | "appUser" | "operator" | "client";
+export type Actor = "none" | "owner" | "secondOwner" | "grantor" | "appUser" | "operator" | "client" | "ownerNarrow" | "ownerForeign";
 
 export interface RouteTemplate {
   readonly as: Actor;
@@ -42,6 +42,11 @@ export interface RouteContext {
   /** The origins the product declared (`as`, `rs`, `app`, `peer.*`). A route to any other origin is never sent. */
   readonly origins: ReadonlySet<string>;
   readonly secrets: Readonly<Record<string, string>>;
+  /**
+   * Get the actor a fresh credential, when the kit says how (an identity that signs in by route). True when it did.
+   * The suite calls it when it holds no credential for the actor, and once when the product answers 401 to one it sent.
+   */
+  readonly renew?: (actor: Actor) => Promise<boolean>;
 }
 
 /** A fault in what the kit supplied: the case stops, naming the kit, and the product is not judged. */
@@ -266,8 +271,11 @@ export async function callRoute(
   context: RouteContext
 ): Promise<RouteReply> {
   const url = declaredAddress(expandAddress(route.url, values, context.secrets), context.origins, `route ${route.method} ${route.url.slice(0, 60)}`);
-  const token = route.as === "none" ? undefined : context.credentials[route.as];
-  if (route.as !== "none" && token === undefined) {
+  const renew = route.as === "none" ? undefined : context.renew;
+  if (route.as !== "none" && context.credentials[route.as] === undefined && renew) {
+    await renew(route.as);
+  }
+  if (route.as !== "none" && context.credentials[route.as] === undefined) {
     throw stop.control(`identities.${route.as}`, `A credential for the ${route.as}, to send the product's own route`);
   }
   const dropped: string[] = [];
@@ -280,12 +288,20 @@ export async function callRoute(
   if (text !== undefined && !Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
     headers["content-type"] = "application/json";
   }
-  const reply = await request(url, "", {
-    method: route.method,
-    headers,
-    ...(token !== undefined && { token }),
-    ...(text !== undefined && { body: text }),
-  });
+  const send = () => {
+    const token = route.as === "none" ? undefined : context.credentials[route.as];
+    return request(url, "", {
+      method: route.method,
+      headers,
+      ...(token !== undefined && { token }),
+      ...(text !== undefined && { body: text }),
+    });
+  };
+  let reply = await send();
+  // A credential that expired during a long run is renewed once, the way the kit says; the second answer stands.
+  if (reply.status === 401 && renew && route.as !== "none" && (await renew(route.as))) {
+    reply = await send();
+  }
   const returned = Object.fromEntries(
     Object.entries(route.returns ?? {}).map(([name, where]) => [name, jsonPath(reply.json, where)])
   );

@@ -8,7 +8,7 @@
 //
 // The table below is the one place these rules live. docs/adapter-contract.md §3.3 quotes it.
 
-import type { KitParameters } from "./kit-config.ts";
+import type { KitParameters, KitRouteName } from "./kit-config.ts";
 import { type Actor, kitFault, type RouteTemplate } from "./route-template.ts";
 
 /** An actor that is never the owner: client requests (authorize, push, token) carry no owner credential. */
@@ -31,18 +31,23 @@ const REQUEST_VALUES: readonly (readonly string[])[] = [
   ["authorizationDetails", "authorizationDetailsJson"],
 ];
 
-export const ROUTE_RULES: Readonly<Record<string, RouteRule>> = {
+export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   authorizeRequest: { actors: CLIENT_SIDE, requires: REQUEST_VALUES },
   pushedRequest: { actors: CLIENT_SIDE, requires: REQUEST_VALUES },
   reviewRead: { actors: ["owner"], requires: [["sessionId"]] },
   reviewDecision: { actors: ["owner"], requires: [["sessionId"], ["decision"]] },
   tokenExchange: { actors: CLIENT_SIDE, requires: [["code"], ["codeVerifier"]] },
   instanceRegister: { actors: ["owner"], requires: [["instanceId"]] },
-  ownerTokenMint: { actors: ["owner"], requires: [["instanceId"]] },
+  // A product may scope an owner credential by instance or by source (round-5 section 1.8: ownerNarrow, ownerForeign). The
+  // template carries the scope it uses; the probe of rule K-e, not the template, decides what the credential reaches.
+  ownerTokenMint: { actors: ["owner"], requires: [["instanceId", "source", "sourceAlias"]] },
+  // Controls read back through Core (section 2.1, 2.2): what the suite changes is in the template.
+  viewChange: { actors: ["owner"], requires: [["view"], ["fields"]] },
+  instanceDisconnect: { actors: ["owner"], requires: [["instanceId"]] },
 };
 
 /** The routes a flow cannot start without. */
-const FLOW_ROUTES: Readonly<Record<string, readonly string[]>> = {
+const FLOW_ROUTES: Readonly<Record<string, readonly KitRouteName[]>> = {
   "api-approval": ["authorizeRequest", "reviewDecision", "tokenExchange"],
   "pushed-authorization-request": ["pushedRequest"],
 };
@@ -107,7 +112,7 @@ export function checkRouteRules(parameters: KitParameters): void {
       throw kitFault("routes", `parameters declare no "${name}" route, which the ${flow} flow needs.`);
     }
   }
-  for (const [name, rule] of Object.entries(ROUTE_RULES)) {
+  for (const [name, rule] of Object.entries(ROUTE_RULES) as [KitRouteName, RouteRule][]) {
     const route = routes[name];
     if (!route) continue;
     if (!rule.actors.includes(route.as)) {
@@ -119,7 +124,7 @@ export function checkRouteRules(parameters: KitParameters): void {
       }
     }
   }
-  for (const [name, rule] of Object.entries(ROUTE_RULES)) {
+  for (const [name, rule] of Object.entries(ROUTE_RULES) as [KitRouteName, RouteRule][]) {
     const route = routes[name];
     if (!route) continue;
     const required = new Set(rule.requires.flat());

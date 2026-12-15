@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
-import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import type { KitRouteName, KitRun } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { browserInstalled, type StandIn, SOURCE, parametersFor, runFor, standIn } from "./fixtures/kit-stand-in.ts";
 
@@ -20,7 +20,7 @@ const SELECTION = [{ name: "notes", fields: ["id"], instanceIds: [] as string[] 
 function pushedRun(product: StandIn, withoutPush = false): KitRun {
   const base = runFor(product.origin);
   const parameters = parametersFor();
-  const routes = { ...parameters.routes } as Record<string, NonNullable<typeof parameters.routes>[string]>;
+  const routes = { ...parameters.routes } as Record<string, NonNullable<NonNullable<typeof parameters.routes>[KitRouteName]>>;
   if (!withoutPush) {
     routes.pushedRequest = {
       method: "POST",
@@ -126,7 +126,7 @@ describe("a grant for a product that takes the request by push", () => {
       it(`refuses a kit whose pushedRequest leaves out {${placeholder}}, naming it and sending nothing`, async () => {
         const product = await standIn();
         const run = pushedRun(product);
-        const route = run.parameters.routes?.pushedRequest as NonNullable<typeof run.parameters.routes>[string];
+        const route = run.parameters.routes?.pushedRequest as NonNullable<NonNullable<typeof run.parameters.routes>[KitRouteName]>;
         const edited = { ...route, body: JSON.parse(JSON.stringify(route.body).replaceAll(`{${placeholder}}`, "x")) };
         try {
           await assert.rejects(
@@ -143,7 +143,7 @@ describe("a grant for a product that takes the request by push", () => {
     it("refuses a kit that pushes the client's request as the owner", async () => {
       const product = await standIn();
       const run = pushedRun(product);
-      const route = run.parameters.routes?.pushedRequest as NonNullable<typeof run.parameters.routes>[string];
+      const route = run.parameters.routes?.pushedRequest as NonNullable<NonNullable<typeof run.parameters.routes>[KitRouteName]>;
       try {
         await assert.rejects(
           AuthorizationJourney.open({ ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, pushedRequest: { ...route, as: "owner" } } } }),

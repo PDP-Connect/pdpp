@@ -1,19 +1,76 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The part of a product's `parameters.json` (adapter contract `pdpp-conformance-controls/2`) that the seed and the
+// The part of a product's `parameters.json` (adapter contract `pdpp-conformance-controls/3`) that the seed and the
 // authorization journey read, with the run's private values resolved. The suite sends every request, reads every
 // answer and judges. Nothing here answers a question for the product.
 
 import type { PageTask } from "../browser/owner-pages.ts";
+import type { SeedExtra } from "../seed/cast-seed.ts";
 import { checkRouteRules } from "./route-rules.ts";
-import { type Actor, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
+import { type Actor, callRoute, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
+
+/** Adapter contract /3 section 1.6, with round 5's consent and contract document addresses: the only address names. */
+export const KIT_ADDRESS_NAMES = ["authorizationServer", "resourceServer", "app", "health", "signIn", "consentEntry", "contractDocument"] as const;
+export type KitAddressName = (typeof KIT_ADDRESS_NAMES)[number];
+/** The base addresses. On a throwaway instance each is a suite-allocated listener; on a hosted one a fixed https origin. */
+const BASE_ADDRESS_NAMES: ReadonlySet<string> = new Set(["authorizationServer", "resourceServer", "app"]);
+
+/** Adapter contract /3 section 6.2's 28 route names, and the nine round 5 adds (section 1.10). No other name is read. */
+export const KIT_ROUTE_NAMES = [
+  "signIn",
+  "revealKey",
+  "clientRegister",
+  "clientTrust",
+  "declarationSubmit",
+  "eligibility",
+  "ingest",
+  "ingestDelete",
+  "blobUpload",
+  "ownerGrants",
+  "grantEnd",
+  "grantNarrow",
+  "grantErase",
+  "streamWithdraw",
+  "tokenDisable",
+  "securityEnd",
+  "clientEnd",
+  "decommission",
+  "appAuthorize",
+  "appSync",
+  "appRead",
+  "appHeld",
+  "appDisconnect",
+  "appLifecycleQuery",
+  "appLifecycleReport",
+  "appRevoke",
+  "appRecover",
+  "declarationWithdraw",
+  "authorizeRequest",
+  "pushedRequest",
+  "reviewRead",
+  "reviewDecision",
+  "tokenExchange",
+  "instanceRegister",
+  "ownerTokenMint",
+  "viewChange",
+  "instanceDisconnect",
+] as const;
+export type KitRouteName = (typeof KIT_ROUTE_NAMES)[number];
+
+/** The actors of /3 section 4.2, and round 5's two owner-scope actors (section 1.8). */
+export const KIT_ACTOR_NAMES = ["owner", "secondOwner", "grantor", "appUser", "operator", "ownerNarrow", "ownerForeign"] as const;
+export type KitActorName = (typeof KIT_ACTOR_NAMES)[number];
+/** The actors whose credential the suite may mint through `ownerTokenMint` and probe before use (rule K-e). */
+const MINTABLE_ACTORS: ReadonlySet<string> = new Set(["ownerNarrow", "ownerForeign"]);
 
 export interface KitIdentity {
-  /** A `${NAME}` reference to a bearer the suite sends. */
+  /** A `${NAME}` reference to a bearer the suite sends, or `"mint"` for an owner-scope actor the suite mints. */
   readonly credential?: string;
   readonly login?: string;
-  /** A `${NAME}` reference to the secret a `sign-in` page task types. */
+  /** How the suite sends the credential or session later (/3 section 4.2). */
+  readonly presentation?: { readonly kind: "bearer" | "cookie" | "header"; readonly name?: string };
+  /** A `${NAME}` reference to the secret a `sign-in` page task or the `signIn` route sends. */
   readonly secret?: string;
   readonly signIn?: "route" | "page";
 }
@@ -23,21 +80,29 @@ export interface KitClient {
   readonly name: "client" | "client2";
   readonly redirectUris?: readonly string[];
   readonly registration: "preregistered" | "route" | "metadata-document";
+  readonly secret?: string;
+  readonly type?: "public" | "confidential";
 }
 
+/**
+ * The part of a `/3` parameters document the seed, the journey and the controls read: a typed view of
+ * `schema/adapter-parameters-3.schema.json` with nothing added. Intake validates the whole document; `validateKit`
+ * refuses again, before anything is sent, every name outside the contract's closed lists.
+ */
 export interface KitParameters {
-  /** `authorizationServerDiscovery`, and `ownerSignIn`: where an owner starts signing in, when the product's owner routes need a signed-in session. */
-  readonly addresses?: Readonly<Record<string, string>>;
+  readonly addresses?: Readonly<Partial<Record<KitAddressName, string>>>;
   readonly authorizationEntry?: {
     readonly flow: "authorization-code" | "pushed-authorization-request" | "device" | "api-approval";
     readonly parameters?: Readonly<Record<string, string>>;
     readonly pkce?: boolean;
   };
   readonly clients?: readonly KitClient[];
-  readonly identities?: Readonly<Partial<Record<"owner" | "secondOwner" | "appUser" | "operator", KitIdentity>>>;
+  readonly identities?: Readonly<Partial<Record<KitActorName, KitIdentity>>>;
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly pages?: readonly PageTask[];
-  readonly routes?: Readonly<Record<string, RouteTemplate>>;
+  readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;
+  /** Streams and rows the product needs beside the suite's cast; written through `ingest` and read back, never a verdict. */
+  readonly seed?: { readonly extra?: SeedExtra };
   readonly sourceAliases?: Readonly<Record<string, string>>;
 }
 
@@ -59,16 +124,35 @@ export function secretOf(reference: string | undefined, secrets: Readonly<Record
   return name === undefined ? undefined : secrets[name];
 }
 
-/** The credential each actor sends on a route, from `identities`. */
+/**
+ * The credential each actor sends on a route, from `identities`, and how the suite renews it. An actor that signs in by
+ * route (`signIn: "route"`, presented as a bearer) gets its credential from the product's `signIn` route when it has
+ * none, and again when the product answers 401: owner credentials expire, and a run is long. The renewed credential
+ * only arranges the request; what the product answers to it is still the product's answer.
+ */
 export function routeContext(run: KitRun, session?: RouteContext["session"]): RouteContext {
   const credentials: Partial<Record<Actor, string>> = {};
-  for (const [actor, identity] of Object.entries(run.parameters.identities ?? {})) {
-    const value = secretOf(identity.credential, run.secrets);
+  const identities: Readonly<Partial<Record<string, KitIdentity>>> = run.parameters.identities ?? {};
+  for (const [actor, identity] of Object.entries(identities)) {
+    const value = secretOf(identity?.credential, run.secrets);
     if (value !== undefined) {
       credentials[actor as Actor] = value;
     }
   }
-  return { credentials, origins: declaredOrigins(run), secrets: run.secrets, ...(session && { session }) };
+  const origins = declaredOrigins(run);
+  const signIn = run.parameters.routes?.signIn;
+  const renew = async (actor: Actor): Promise<boolean> => {
+    const identity = identities[actor];
+    if (!(signIn && identity?.signIn === "route" && (identity.presentation?.kind ?? "bearer") === "bearer")) return false;
+    const secret = secretOf(identity.secret, run.secrets);
+    if (identity.login === undefined || secret === undefined) return false;
+    const sent = await callRoute(signIn, { ...baseValues(run), actor: { login: identity.login, secret } }, { credentials: {}, origins, secrets: run.secrets });
+    const value = sent.returned.session;
+    if (sent.reply.status < 200 || sent.reply.status >= 300 || typeof value !== "string" || value === "") return false;
+    credentials[actor] = value;
+    return true;
+  };
+  return { credentials, origins, secrets: run.secrets, renew, ...(session && { session }) };
 }
 
 /** The origins of the addresses the product declared (`as`, `rs`, `app`, `peer.*`). The suite sends nothing anywhere else. */
@@ -85,6 +169,8 @@ export function declaredOrigins(run: KitRun): ReadonlySet<string> {
 }
 
 const DECLARED_START = /^\{(?:as|rs|app)\}/u;
+/** /3 `$defs.base`: a listener the suite allocates, or a fixed https origin, with an optional path. */
+const BASE_FORM = /^(?:\{listener\.[A-Z][A-Z0-9_]*\}|https:\/\/[^\s/${}]+)(?:\/[^\s${}]*)?$/u;
 const PAGE_START = /^\{(?:as|rs|app|request)\}/u;
 
 /**
@@ -126,7 +212,28 @@ const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}"])
  * Every refusal is a stop that names the kit; the product is not judged.
  */
 export function validateKit(run: KitRun): void {
-  const { addresses = {}, authorizationEntry, pages = [], ownerReadScope = {}, routes = {} } = run.parameters;
+  const { addresses = {}, authorizationEntry, identities = {}, pages = [], ownerReadScope = {}, routes = {} } = run.parameters;
+  // The contract's lists are closed: a name outside them is never read, so a kit that writes one meant something the suite
+  // would silently not do.
+  for (const [where, names, list] of [
+    ["addresses", Object.keys(addresses), KIT_ADDRESS_NAMES],
+    ["routes", Object.keys(routes), KIT_ROUTE_NAMES],
+    ["identities", Object.keys(identities), KIT_ACTOR_NAMES],
+  ] as const) {
+    const unknown = names.find((name) => !(list as readonly string[]).includes(name));
+    if (unknown !== undefined) {
+      throw kitFault(where, `${where} name "${unknown.slice(0, 40)}", which the contract does not define (it defines ${list.join(", ")}).`);
+    }
+  }
+  for (const [actor, identity] of Object.entries(identities)) {
+    if (identity?.credential !== "mint") continue;
+    if (!MINTABLE_ACTORS.has(actor)) {
+      throw kitFault("identities", `identity "${actor}" is minted; only ${[...MINTABLE_ACTORS].join(" and ")} may be, and the suite probes each before use.`);
+    }
+    if (!routes.ownerTokenMint) {
+      throw kitFault("identities", `identity "${actor}" is minted, but the parameters declare no "ownerTokenMint" route.`);
+    }
+  }
   // Adapter contract D4: a `${NAME}` credential reference is allowed only in an identity's credential or secret and a
   // client's secret. In a route, an address, a page task or an entry parameter it would send a credential somewhere
   // the suite did not choose (another actor's secret on an owner route, a secret in a URL).
@@ -144,8 +251,13 @@ export function validateKit(run: KitRun): void {
     }
   }
   for (const [name, address] of Object.entries(addresses)) {
-    if (!DECLARED_START.test(address)) {
-      throw kitFault("origin", `address "${name}" does not start at {as}, {rs} or {app}.`);
+    if (BASE_ADDRESS_NAMES.has(name) ? !BASE_FORM.test(address) : !DECLARED_START.test(address)) {
+      throw kitFault(
+        "origin",
+        BASE_ADDRESS_NAMES.has(name)
+          ? `address "${name}" is neither a suite-allocated listener ({listener.NAME}) nor a fixed https origin.`
+          : `address "${name}" does not start at {as}, {rs} or {app}.`
+      );
     }
   }
   for (const [name, route] of Object.entries(routes)) {

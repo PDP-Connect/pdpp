@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
-import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import type { KitRouteName, KitRun } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
 import { parametersFor, runFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
@@ -104,7 +104,7 @@ describe("seeding a second stored instance", () => {
     const product = await standIn();
     try {
       const run = twoInstanceRun(product);
-      const bad = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, instanceRegister: { ...(run.parameters.routes?.instanceRegister as NonNullable<typeof run.parameters.routes>[string]), as: "none" as const } } } };
+      const bad = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, instanceRegister: { ...(run.parameters.routes?.instanceRegister as NonNullable<NonNullable<typeof run.parameters.routes>[KitRouteName]>), as: "none" as const } } } };
       await assert.rejects(seed(product, bad), (error: unknown) => error instanceof CaseStop && /instanceRegister/u.test(error.message));
       assert.deepEqual(product.registered, []);
     } finally {

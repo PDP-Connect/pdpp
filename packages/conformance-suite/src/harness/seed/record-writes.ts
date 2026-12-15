@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The store control that changes the suite's own test records (adapter contract: slot `seed`, routes `ingest` and
-// `recordRemove`). A case that needs a record added, changed or removed asks for it here. The suite sends the change
+// `ingestDelete`). A case that needs a record added, changed or removed asks for it here. The suite sends the change
 // through the product's declared routes and then reads the record back through the owner read: a change the product
 // did not apply is "fixture not present", never a pass or a fail of the case that asked for it.
 
@@ -73,10 +73,13 @@ export function kitResourceControls(options: {
   const { queryBase, run, session, originals = new Map(), storedInstances, removedByCases = [] } = options;
   validateKit(run);
   const { routes = {}, sourceAliases = {} } = run.parameters;
-  const { ingest, recordRemove } = routes;
+  const { ingest, ingestDelete } = routes;
   const context = routeContext(run, session);
-  const ownerToken = context.credentials.owner;
-  if (!(ingest && ownerToken)) {
+  // The owner's credential is read at each request, not once: a product's owner credential may expire during a run, and
+  // an owner that signs in by route is signed in again on a 401 (routeContext).
+  const owner = run.parameters.identities?.owner;
+  const ownerReachable = context.credentials.owner !== undefined || (owner?.signIn === "route" && routes.signIn !== undefined);
+  if (!(ingest && ownerReachable)) {
     return undefined;
   }
   const values = {
@@ -91,11 +94,14 @@ export function kitResourceControls(options: {
   // that instance. A product that ignores the instance in the query would otherwise show another instance's copy.
   const isRecord = (row: Record<string, unknown>, id: string, instanceId: string) =>
     row.id === id && (!run.multiInstance || row.instance_id === instanceId);
+  const ownerRequest = async (url: string, query: Readonly<Record<string, string>>): Promise<PdppResponse> => {
+    if (context.credentials.owner === undefined) await context.renew?.("owner");
+    const ask = () => request(queryBase, url, { token: context.credentials.owner ?? "", query });
+    const reply = await ask();
+    return reply.status === 401 && context.renew && (await context.renew("owner")) ? ask() : reply;
+  };
   const readDetail = (stream: string, id: string, instanceId: string) =>
-    request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
-      token: ownerToken,
-      query: instanceQuery(instanceId),
-    });
+    ownerRequest(`${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, instanceQuery(instanceId));
   // A product that cannot answer a detail read for one test record (a server error, or another record's data) has not
   // said the record is absent or present. The suite then reads the stream's list, which names every record by its key, to learn what the
   // product holds. The product's failed detail read stays the product's answer for any case that reads that record.
@@ -103,9 +109,10 @@ export function kitResourceControls(options: {
     let cursor: string | undefined;
     for (let page = 0; page < 20; page += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: pages are read in order.
-      const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
-        token: ownerToken,
-        query: { ...instanceQuery(instanceId), limit: "100", ...(cursor && { cursor }) },
+      const reply = await ownerRequest(`${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
+        ...instanceQuery(instanceId),
+        limit: "100",
+        ...(cursor && { cursor }),
       });
       const body = object(reply.json);
       if (reply.status !== 200 || !Array.isArray(body.data)) {
@@ -139,12 +146,14 @@ export function kitResourceControls(options: {
       return reply;
     };
     if (change.kind === "remove") {
-      if (!recordRemove) {
+      if (!ingestDelete) {
         throw stop.control("seed.remove", "A route that removes one test record");
       }
-      const sent = await callRoute(recordRemove, caseValues, context);
+      // Adapter contract /3 section 6: the suite calls ingestDelete once per record, with that record in scope.
+      const record = { id: change.id, key: change.id };
+      const sent = await callRoute(ingestDelete, { ...caseValues, record, records: [record] }, context);
       if (!accepted(sent.reply.status)) {
-        throw routeRefusal("recordRemove", "record removal route", sent.reply, recordRemove.as !== "none");
+        throw routeRefusal("ingestDelete", "record removal route", sent.reply, ingestDelete.as !== "none");
       }
       const after = check(await ownerRead(change.stream, change.id, change.instanceId));
       if (after.status !== 404) {

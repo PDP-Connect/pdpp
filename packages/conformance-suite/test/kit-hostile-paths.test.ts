@@ -66,13 +66,60 @@ describe("what a kit may not steer, refused before anything is sent", () => {
     });
     assert.throws(() => validateKit(route), (error: unknown) => kitFault(error, "origin", /route "ingest"/u));
     const address = withParameters(run, (parameters) => {
-      parameters.addresses = { authorizationServerDiscovery: "https://elsewhere.invalid/.well-known/x" };
+      parameters.addresses = { signIn: "https://elsewhere.invalid/signin" };
     });
-    assert.throws(() => validateKit(address), (error: unknown) => kitFault(error, "origin", /address/u));
+    assert.throws(() => validateKit(address), (error: unknown) => kitFault(error, "origin", /address "signIn"/u));
+    // A base is a suite-allocated listener or a fixed https origin; an address filled from the run's environment could
+    // move after intake (round-2 finding P1-3).
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+    for (const base of ["http://127.0.0.1:${PDPP_PORT_HTTP}", "http://127.0.0.1:8080", "{as}/v1"]) {
+      const moved = withParameters(run, (parameters) => {
+        parameters.addresses = { authorizationServer: base };
+      });
+      assert.throws(() => validateKit(moved), (error: unknown) => kitFault(error, "origin") || kitFault(error, "template"), base);
+    }
     const page = withParameters(run, (parameters) => {
       parameters.pages[0].match = "*";
     });
     assert.throws(() => validateKit(page), (error: unknown) => kitFault(error, "origin", /page task/u));
+  });
+
+  it("refuses a name outside the contract's closed lists of addresses, routes and actors, sending nothing", () => {
+    for (const [where, edit] of [
+      ["addresses", (parameters: Editable) => (parameters.addresses = { authorizationServerDiscovery: "{as}/.well-known/x" })],
+      ["routes", (parameters: Editable) => (parameters.routes.recordRemove = { method: "DELETE", url: "{rs}/x/{id}", as: "owner" })],
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      ["identities", (parameters: Editable) => (parameters.identities.admin = { credential: "${OWNER_TOKEN}" })],
+    ] as const) {
+      assert.throws(() => validateKit(withParameters(run, edit)), (error: unknown) => kitFault(error, where, /does not define/u), where);
+    }
+  });
+
+  it("mints only the narrow and foreign owners, and only through a declared mint route", () => {
+    const owner = withParameters(run, (parameters: Editable) => {
+      parameters.identities.owner = { credential: "mint" };
+    });
+    assert.throws(() => validateKit(owner), (error: unknown) => kitFault(error, "identities", /only ownerNarrow and ownerForeign/u));
+    const noRoute = withParameters(run, (parameters: Editable) => {
+      parameters.identities.ownerNarrow = { credential: "mint" };
+    });
+    assert.throws(() => validateKit(noRoute), (error: unknown) => kitFault(error, "identities", /ownerTokenMint/u));
+    const minted = withParameters(run, (parameters: Editable) => {
+      parameters.identities.ownerNarrow = { credential: "mint" };
+      parameters.routes.ownerTokenMint = { method: "POST", url: "{as}/owner/token", as: "owner", body: { source: "{source}" }, returns: { token: "$.token" } };
+    });
+    assert.doesNotThrow(() => validateKit(minted));
+    // The scope is the product's: by instance or by source. A mint route that carries neither mints for no case.
+    for (const body of [{ instance: "{instanceId}" }, { source: "{sourceAlias}" }]) {
+      const scoped = withParameters(run, (parameters: Editable) => {
+        parameters.routes.ownerTokenMint = { method: "POST", url: "{as}/owner/token", as: "owner", body, returns: { token: "$.token" } };
+      });
+      assert.doesNotThrow(() => validateKit(scoped), JSON.stringify(body));
+    }
+    const unscoped = withParameters(run, (parameters: Editable) => {
+      parameters.routes.ownerTokenMint = { method: "POST", url: "{as}/owner/token", as: "owner", body: { scope: "everything" }, returns: { token: "$.token" } };
+    });
+    assert.throws(() => validateKit(unscoped), (error: unknown) => kitFault(error, "routes", /\{instanceId\} or \{source\} or \{sourceAlias\}/u));
   });
 
   it("refuses an owner-read scope that is a Core query member, a literal, or a secret", () => {

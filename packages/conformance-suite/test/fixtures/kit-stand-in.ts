@@ -354,7 +354,7 @@ export async function standIn(): Promise<StandIn> {
 
 export function parametersFor(): KitParameters {
   return {
-    addresses: { ownerSignIn: "{as}/signin" },
+    addresses: { authorizationServer: "{listener.HTTP}", resourceServer: "{listener.HTTP}", signIn: "{as}/signin" },
     authorizationEntry: { flow: "authorization-code", pkce: true },
     clients: [{ name: "client", registration: "route" }],
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
@@ -377,9 +377,9 @@ export function parametersFor(): KitParameters {
         headers: { "content-type": "{blob.contentType}" },
         body: "{blob.text}",
       },
-      recordRemove: {
+      ingestDelete: {
         method: "DELETE",
-        url: "{rs}/v1/streams/{stream}/records/{id}?connector_id={sourceAlias}",
+        url: "{rs}/v1/streams/{stream}/records/{record.key}?connector_id={sourceAlias}",
         as: "owner",
       },
       ingest: {

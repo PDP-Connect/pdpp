@@ -14,6 +14,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import { type KitParameters, validateKit } from "../src/harness/kit/kit-config.ts";
 
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")) as Record<string, unknown>;
 
@@ -169,6 +170,7 @@ describe("the version 3 schemas with the round-5 additions", () => {
       },
     };
     accepted(parameters);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     parameters.seed.extra.rows[0].data.label = "${OWNER_TOKEN}";
     refused(parameters);
   });
@@ -177,5 +179,25 @@ describe("the version 3 schemas with the round-5 additions", () => {
     const event = { time: "2026-12-15T18:00:00Z", kind: "storage-fault", request_id: "0af7651916cd43dd8448eb211c80319c" };
     assert.deepEqual(errorsOf("io", { def: "operatorEvent", doc: event }), []);
     assert.ok(errorsOf("io", { def: "operatorEvent", doc: { ...event, verdict: "pass" } }).length > 0);
+  });
+});
+
+// The kit form (src/harness/kit/kit-config.ts) is a typed view of the parameters schema with nothing added: every example
+// kit the schema accepts is one the kit form reads, and its closed lists name nothing the schema does not.
+describe("the kit form as a view of the version 3 parameters", () => {
+  for (const kit of KITS) {
+    it(`reads the ${kit} example kit`, () => {
+      const parameters = read(`../examples/adapter-3/${kit}/parameters.json`) as KitParameters;
+      assert.doesNotThrow(() => validateKit({ bases: { as: "https://as.example.test", rs: "https://rs.example.test" }, multiInstance: false, parameters, secrets: {} }));
+    });
+  }
+
+  it("names exactly the schema's addresses, routes and actors", async () => {
+    const { KIT_ADDRESS_NAMES, KIT_ROUTE_NAMES, KIT_ACTOR_NAMES } = await import("../src/harness/kit/kit-config.ts");
+    const schema = read("../schema/adapter-parameters-3.schema.json") as { properties: Record<string, { properties: Record<string, unknown> }> };
+    const names = (member: string) => Object.keys(schema.properties[member]?.properties ?? {}).sort();
+    assert.deepEqual([...KIT_ADDRESS_NAMES].sort(), names("addresses"));
+    assert.deepEqual([...KIT_ROUTE_NAMES].sort(), names("routes"));
+    assert.deepEqual([...KIT_ACTOR_NAMES].sort(), names("identities"));
   });
 });

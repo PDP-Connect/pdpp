@@ -74,7 +74,7 @@ export class AuthorizationJourney {
     const arrivals = new Map<string, URLSearchParams>();
     const arrivalLog: URLSearchParams[] = [];
     const authorizationServer = run.bases.as;
-    const { routes = {}, clients = [], addresses = {}, authorizationEntry } = run.parameters;
+    const { routes = {}, clients = [], authorizationEntry } = run.parameters;
     const byApi = authorizationEntry?.flow === "api-approval";
     if (authorizationServer === undefined || (run.parameters.pages === undefined && !byApi)) {
       throw stop.control("owner-review", "The product's authorization server address and its page tasks");
@@ -100,20 +100,18 @@ export class AuthorizationJourney {
     const origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
     try {
       const origins = declaredOrigins(run);
-      const discovery = declaredAddress(
-        addresses.authorizationServerDiscovery?.replace("{as}", authorizationServer) ??
-          `${authorizationServer.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`,
-        origins,
-        "authorization server discovery address"
-      );
+      // Adapter contract /3 section 1.6: discovery is read at the RFC 8414 well-known path under the issuer; a kit names
+      // no discovery address.
+      const discovery = declaredAddress(`${authorizationServer.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`, origins, "authorization server discovery address");
       // A product whose owner approves by its own routes names its endpoints in those routes, not in a metadata document.
       let authorizeUrl = "";
       let tokenUrl = "";
-      // Where such a kit declares a metadata address, the suite fetches and judges it as in the page flow (the endpoints
-      // are then optional); where it does not, no metadata was observed and nothing below pretends it was.
-      const observed = !byApi || addresses.authorizationServerDiscovery !== undefined;
+      // The suite reads the well-known metadata in every flow. In the page flow it must be there. A product that approves
+      // by its own routes need not publish it: when it answers no document, no metadata was observed and nothing below
+      // pretends it was (rule K-d). A document it does publish is judged as in the page flow, the endpoints then optional.
+      const metadata = await request(discovery, "");
+      const observed = !byApi || (metadata.status === 200 && Object.keys(object(metadata.json)).length > 0);
       if (observed) {
-        const metadata = await request(discovery, "");
         const document = object(metadata.json);
         authorizeUrl = text(document.authorization_endpoint) ?? "";
         tokenUrl = text(document.token_endpoint) ?? "";
@@ -153,7 +151,7 @@ export class AuthorizationJourney {
   }
 
   /**
-   * The owner's signed-in session, from the product's own sign-in page, when the run names one (`addresses.ownerSignIn`).
+   * The owner's signed-in session, from the product's own sign-in page, when the run names one (`addresses.signIn`).
    * Undefined when the product's owner routes take the bearer alone.
    */
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
@@ -164,7 +162,7 @@ export class AuthorizationJourney {
 
   private async signInOwnerPage(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
     const { run } = this;
-    const entry = run.parameters.addresses?.ownerSignIn;
+    const entry = run.parameters.addresses?.signIn;
     const authorizationServer = run.bases.as;
     if (entry === undefined || authorizationServer === undefined) {
       return;
@@ -197,7 +195,7 @@ export class AuthorizationJourney {
   /** Where the product's authorization server publishes its RFC 8414 metadata, as the product's parameters name it. */
   metadataUrl(): string {
     if (this.discoveryUrl === "") {
-      throw stop.control("authorization-server-metadata", "the kit's address of the authorization server's metadata (addresses.authorizationServerDiscovery); none was fetched");
+      throw stop.control("authorization-server-metadata", "the authorization server's metadata at its well-known address; the product published none");
     }
     return this.discoveryUrl;
   }
