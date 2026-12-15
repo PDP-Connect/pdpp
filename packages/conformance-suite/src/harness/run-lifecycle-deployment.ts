@@ -43,6 +43,14 @@ export function runOffersLifecycle(abilities: CaseChannelAbilities): boolean {
   return abilities.crash && abilities.startAgain;
 }
 
+/**
+ * A kit that builds no `lifetimes` and binds no `clock` gives the suite no way to set or move a lifetime. Every case that
+ * needs one stops on this one reason, so all of them are not-run together and the kit chooses none (departure from the
+ * refusal the contract first wrote, after OpenID's skipped test-plan variants).
+ */
+const noLifetimeControl = (text: string) =>
+  stop.control("no-lifetime-control", `no lifetime control: the launcher builds no lifetimes configuration and binds no clock verb, so ${text}`);
+
 const missing = (member: string, text: string) => () => {
   throw stop.control(`lifecycleDeployment.open.${member}`, text);
 };
@@ -67,8 +75,14 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
     operationSurfaces: ["run command: crash, stop, start again, state copy, clock"],
     storageSurfaces: ["$PDPP_STATE_DIR"],
     open: async (time, lifetimes) => {
+      if (lifetimes && !abilities.lifetimes) {
+        // Section 4.1: a configuration the launcher does not build leaves the case not-run, naming it.
+        throw abilities.clock
+          ? stop.control("deployment.configurations.lifetimes", "A launcher that builds the lifetimes configuration this case asks for")
+          : noLifetimeControl("the short lifetimes this case asks for cannot be set");
+      }
       const configuration = configurationFor(lifetimes);
-      if (lifetimes) {
+      if (lifetimes && abilities.lifetimes) {
         // The instance starts again with the asked lifetimes, on its own state folder.
         await stopOrCrash();
         await channel.startAgain(configuration);
@@ -96,6 +110,9 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             await channel.moveClock({ advance: move });
             offsetMs += move * 1000;
             return;
+          }
+          if (ahead > REAL_WAIT_CAP_MS && !abilities.lifetimes) {
+            throw noLifetimeControl(`a move of ${Math.ceil(ahead / 1000)} s cannot be made`);
           }
           if (ahead > REAL_WAIT_CAP_MS) {
             throw stop.control(

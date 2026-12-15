@@ -55,7 +55,7 @@ test("a case crashes, restarts, stops, copies and restores state, moves the cloc
     }),
   );
   assert.equal(result.exit, 0, result.stderr);
-  assert.deepEqual(seen.abilities, { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, secondInstance: true });
+  assert.deepEqual(seen.abilities, { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: true });
   // A version 3 crash kills the `up` group first, so the sweep after it may find nothing more: the count can be 0. That the
   // server went down is what the channel checked before it answered.
   assert.equal(typeof (seen.crash as { killed: number }).killed, "number");

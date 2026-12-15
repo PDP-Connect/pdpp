@@ -189,7 +189,7 @@ run or a procedure (section 4 says which form each action takes).
 | A kit value fails its check at run time (a template that cannot be filled, a returned path that selects nothing or more than one value, an `authorizeUrl` off the peer, a page that ends off its allowed origins) | run time | `error` |
 | A page that no task matches answers with an HTTP error status during the step | run time | as a refusal (K4) |
 | A page that no task matches appears with a success status | run time | an awaited tester step (section 9.3); with no tester, `error` |
-| A throwaway server kit whose launcher builds no `lifetimes` configuration and binds no `clock` | intake | refusal |
+| A throwaway server kit whose launcher builds no `lifetimes` configuration and binds no `clock` | intake and run | every expiry record `not-run` with the reason "no lifetime control"; the claim stays `incomplete` |
 
 `not-run`, `error` and `inconclusive` never count as a pass.
 
@@ -246,7 +246,7 @@ package generates this table from the selection expressions.
 | env file | names in `envNames`, at least one, values non-empty | `error` for the case |
 | `identities` | one login and one credential reference per actor; a `header` presentation names no reserved header; at setup, distinct Core subjects | refusal; at setup, `error`; privilege is not checked (C5) |
 | `clients`, `peers.registrations` | one entry per name; redirect URIs and `jwksUri` on `{app}` | refusal |
-| `configurations.builds` | names from the closed list in section 4.1; a throwaway server kit builds `lifetimes` or binds `clock` | refusal |
+| `configurations.builds` | names from the closed list in section 4.1 | refusal; a throwaway server kit that builds no `lifetimes` and binds no `clock` is `incomplete` (no lifetime control) |
 | configuration at run time | the suite observes each value it can (token `exp`, a refused read past the budget, distinct subjects, the peer log, a restart read-back) | `error` for the case |
 | `routes` | name, actor and method from the table in section 6.2; URL on a checked base; each case value only in a route and position the table in section 6.3 allows; no reserved header | refusal |
 | `returns` | a plain path that selects exactly one value; each Core id resolved through Core (R5) | `error` |
@@ -351,8 +351,9 @@ The suite groups cases by the configuration they need, so many cases share one c
 also runs the baseline cases (sign-in, approve, owner read, client read, grant end); a baseline result that differs
 from the default configuration's makes the claim `incomplete`. A value the suite can observe and finds not honoured
 ends the case `error`. A configuration the launcher does not build leaves the cases that need it `not-run` (section
-3.2). A throwaway server kit must build `lifetimes` or bind `clock`, because otherwise the kit would choose which
-expiry records run. A hosted kit has no launcher, so it builds no configuration (H3). The lifetimes of the default
+3.2). A throwaway server kit that builds no `lifetimes` and binds no `clock` still runs: every case that needs a set or
+moved lifetime stops on the one reason "no lifetime control", so all expiry records are `not-run` together and the
+claim cannot be complete. The kit cannot choose which expiry records run, and the product stays measurable. A hosted kit has no launcher, so it builds no configuration (H3). The lifetimes of the default
 configuration are the suite's: 300 s for access tokens, 60 s for codes and pending requests, 3600 s for grants and
 refresh tokens. This copies the OpenID suite's test plan variants: a plan names its configuration as typed values,
 and every test in the plan runs under it (D19).
@@ -1717,6 +1718,16 @@ the template loops and dotted case values, `configuration`, `procedureRequest`, 
 `resultSummary` in `adapter-io-3`.
 
 ## 12. Settled, open and residual
+
+Departures recorded on the trunk:
+
+- No lifetime control (section 4.1): the contract first refused a throwaway server kit with neither `lifetimes` nor
+  `clock`. It now runs, and every expiry record is `not-run` with that one reason, so the claim stays `incomplete`.
+  This follows the OpenID suite, whose test plans skip the tests of a variant a product does not support and show
+  them as skipped instead of refusing the plan.
+- Loopback query base (local throwaway runs only): an advertised `pdpp_core_query_base` that names the resource server
+  by another loopback name (`localhost`, `127.0.0.1`, `[::1]`) with the same scheme and port is taken as the same
+  server, and the run notes it. Issuer, redirect and audience checks stay exact.
 
 Settled: Q1 by section 6.3; Q2 by section 4.6; Q4 by section 7.1; Q5 by section 9.3; Q6 by H4 (pins and date, no time
 expiry, as OpenID certifications "do not expire"; D7 withdrawn); Q7 by R2.

@@ -73,6 +73,7 @@ export function channelAbilities(context: ChannelContext): ChannelAbilities {
     stopProduct: version3,
     state: true,
     clock: version3 && (context.parameters.launcher?.verbs.includes("clock") ?? false),
+    lifetimes: !version3 || (((context.parameters as { configurations?: { builds?: readonly string[] } }).configurations?.builds ?? []).includes("lifetimes")),
     secondInstance: version3,
   };
 }

@@ -14,7 +14,7 @@ import type { InstanceView } from "../src/run/executor.ts";
 import { Root } from "../src/run/safe-remove.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 
-const ALL: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, secondInstance: true };
+const ALL: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: true };
 
 /** A channel client that records what a member asked the run for. */
 function recordingChannel(): { readonly calls: string[]; readonly channel: CaseChannelClient } {
@@ -79,6 +79,25 @@ test("without a clock verb a long move is a missing input, and the product's mem
   assert.equal(await notRunCode(() => fixture.issue({})), "control:lifecycleDeployment.open.issue");
   assert.equal(await notRunCode(() => fixture.ownerEnd(["g"], {})), "control:lifecycleDeployment.open.ownerEnd");
   assert.equal(await notRunCode(() => fixture.ownerErase("g", "now")), "control:lifecycleDeployment.open.ownerErase");
+});
+
+test("with no lifetime control (no lifetimes build, no clock verb) every expiry case is not-run for that one reason, and nothing is restarted", async () => {
+  const { calls, channel } = recordingChannel();
+  const deployment = runLifecycleDeployment({ abilities: { ...ALL, clock: false, lifetimes: false }, adapterId: "t", channel, metadataUrl: "http://as/m" });
+  assert.equal(await notRunCode(() => deployment.open(Date.now(), { accessTokenSeconds: 30 })), "control:no-lifetime-control");
+  assert.deepEqual(calls, [], "no restart was asked for a configuration the launcher does not build");
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture);
+  assert.equal(await notRunCode(() => fixture.advanceTo(Date.now() + REAL_WAIT_CAP_MS + 60_000)), "control:no-lifetime-control");
+});
+
+test("broken twin: a launcher that builds lifetimes but binds no clock still restarts with them, and a long move keeps the clock's own reason", async () => {
+  const { calls, channel } = recordingChannel();
+  const deployment = runLifecycleDeployment({ abilities: { ...ALL, clock: false }, adapterId: "t", channel, metadataUrl: "http://as/m" });
+  const fixture = await deployment.open(Date.now(), { accessTokenSeconds: 30 });
+  assert.ok(fixture);
+  assert.ok(calls.some((call) => call.startsWith("start ")));
+  assert.equal(await notRunCode(() => fixture.advanceTo(Date.now() + REAL_WAIT_CAP_MS + 60_000)), "control:lifecycleDeployment.open.advanceTo");
 });
 
 async function reachableTarget() {

@@ -18,6 +18,8 @@ export interface CaseChannelAbilities {
   readonly stopProduct: boolean;
   readonly state: boolean;
   readonly clock: boolean;
+  /** The launcher builds the `lifetimes` configuration (version 3); a version 1 or 2 kit restarts with them as before. */
+  readonly lifetimes: boolean;
   readonly secondInstance: boolean;
 }
 
@@ -100,7 +102,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     abilities: async () => {
       const said = await call("abilities");
       const on = (name: keyof CaseChannelAbilities) => said[name] === true;
-      return { crash: on("crash"), startAgain: on("startAgain"), stopProduct: on("stopProduct"), state: on("state"), clock: on("clock"), secondInstance: on("secondInstance") };
+      return { crash: on("crash"), startAgain: on("startAgain"), stopProduct: on("stopProduct"), state: on("state"), clock: on("clock"), lifetimes: on("lifetimes"), secondInstance: on("secondInstance") };
     },
     crash: async () => ({ killed: Number((await call("crash")).killed) }),
     startAgain: async (configuration) => {

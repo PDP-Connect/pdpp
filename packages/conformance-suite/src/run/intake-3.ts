@@ -352,9 +352,10 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   bad.push(...contextRefusals(parameters));
   const verbs = list(obj(parameters.launcher).verbs).map(str);
   const builds = list(obj(parameters.configurations).builds).map(str);
-  if (kind === "throwaway" && [...roles].some((role) => SERVERS.has(role)) && !builds.includes("lifetimes") && !verbs.includes("clock")) {
-    bad.push("a throwaway server kit builds no lifetimes configuration and binds no clock (section 4.1)");
-  }
+  // No lifetime control: every expiry record goes not-run together at run time, so the claim cannot be complete
+  // (section 4.1; departure from the earlier refusal, after OpenID's skipped test-plan variants).
+  const noLifetimeControl =
+    kind === "throwaway" && [...roles].some((role) => SERVERS.has(role)) && !builds.includes("lifetimes") && !verbs.includes("clock");
   const routes = new Set(Object.keys(obj(parameters.routes)));
   const addresses = obj(parameters.addresses);
   if (kind !== "none") {
@@ -442,6 +443,7 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
     if (bound[action]) bad.push(`${action} is both bound and not offered (section 3.2)`);
   }
   const gaps = new Set<string>();
+  if (noLifetimeControl) gaps.add("no lifetime control: the kit builds no lifetimes configuration and binds no clock; every expiry record is not-run (section 4.1)");
   for (const role of roles) {
     for (const action of REQUIRED[role] ?? []) {
       if (notOffered.includes(action) || !bound[action]) gaps.add(`${role}: ${action}`);
