@@ -46,10 +46,20 @@ interface Faults {
   echoesOtherState?: boolean;
   /** The authorize reply is well formed but names no session under the key the kit maps. */
   authorizeNamesNoSession?: boolean;
+  /** No reply hands the suite's state back. */
+  dropsState?: boolean;
+  /** The token route redeems a code with any verifier: no PKCE. */
+  acceptsAnyVerifier?: boolean;
+  /** A refused redemption spends the code, so the right verifier is refused after it. */
+  spendsCodeOnRefusal?: boolean;
+  /** The review names the source by the kit's alias, not by the id the case asked for. */
+  reviewNamesAlias?: boolean;
+  /** The review lists no fields for a stream whose fields the request narrows. */
+  reviewOmitsFields?: boolean;
 }
 
 async function product(faults: Faults = {}) {
-  const seen = { challenge: "", decisions: [] as string[], authorize: [] as string[], token: [] as string[] };
+  const seen = { challenge: "", decisions: [] as string[], authorize: [] as string[], token: [] as string[], spent: false };
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -66,18 +76,22 @@ async function product(faults: Faults = {}) {
         seen.challenge = asked.code_challenge;
         return send(201, {
           [faults.authorizeNamesNoSession ? "other" : "session"]: "s-1",
-          ...(faults.echoesOtherState ? { state: "not-the-suites-state" } : asked.state ? { state: asked.state } : {}),
+          ...(faults.echoesOtherState ? { state: "not-the-suites-state" } : asked.state && !faults.dropsState ? { state: asked.state } : {}),
         });
       }
       if (path === "/api/review") {
         return send(200, {
           digest: "d-1",
-          source: faults.reviewOtherSource ? "https://elsewhere.invalid/source" : SOURCE,
+          source: faults.reviewOtherSource ? "https://elsewhere.invalid/source" : faults.reviewNamesAlias ? "fixture-alias" : SOURCE,
           ...(faults.reviewNoStreams
             ? {}
             : {
                 streams: [
-                  { name: "notes", fields: faults.reviewWidensFields ? ["id", "title", "secret"] : ["id", "title"], instance_ids: ["inst-a"] },
+                  {
+                    name: "notes",
+                    ...(!faults.reviewOmitsFields && { fields: faults.reviewWidensFields ? ["id", "title", "secret"] : ["id", "title"] }),
+                    instance_ids: ["inst-a"],
+                  },
                   ...(faults.reviewAddsStream ? [{ name: "payments", fields: ["id"] }] : []),
                 ],
               }),
@@ -96,7 +110,11 @@ async function product(faults: Faults = {}) {
         seen.token.push(body);
         const form = new URLSearchParams(body);
         const verifier = form.get("code_verifier") ?? "";
-        if (createHash("sha256").update(verifier).digest("base64url") !== seen.challenge) return send(400, { error: "invalid_grant" });
+        if (seen.spent) return send(400, { error: "invalid_grant" });
+        if (!faults.acceptsAnyVerifier && createHash("sha256").update(verifier).digest("base64url") !== seen.challenge) {
+          if (faults.spendsCodeOnRefusal) seen.spent = true;
+          return send(400, { error: "invalid_grant" });
+        }
         return send(200, {
           access_token: "client-token",
           ...(faults.tokenOmitsGrantId ? {} : { grant_id: "grt_1" }),
@@ -175,6 +193,7 @@ function runFor(origin: string, edit: Edit = {}): KitRun {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
       identities: { owner: { credential: "${OWNER_TOKEN}" }, appUser: { credential: "${OWNER_TOKEN}" } },
       routes,
+      sourceAliases: { [SOURCE]: "fixture-alias" },
     },
     secrets: { OWNER_TOKEN },
   };
@@ -273,6 +292,18 @@ describe("a grant for a product whose owner approves by its own routes", () => {
         assert.deepEqual(live.seen.decisions, []);
       }));
 
+    it("is not approved when it names the source by the kit's alias: the alias says what to send, not what the review may show", () =>
+      withJourney({ reviewNamesAlias: true }, {}, async (journey, live) => {
+        await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), refusesWith(/reviewMismatch/u));
+        assert.deepEqual(live.seen.decisions, []);
+      }));
+
+    it("is not approved, and the case is not run, when it does not show the fields the request narrows", () =>
+      withJourney({ reviewOmitsFields: true }, {}, async (journey, live) => {
+        await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), kitFault(/fields of notes/u));
+        assert.deepEqual(live.seen.decisions, []);
+      }));
+
     it("stops the case as not run, with the reason, when the kit declares no way to read the review", () =>
       withJourney({}, { routes: { reviewRead: undefined } }, async (journey, live) => {
         await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), kitFault(/review/u));
@@ -309,6 +340,18 @@ describe("a grant for a product whose owner approves by its own routes", () => {
         }
       });
     }
+
+    it("refuses a kit that carries a placeholder but sends a governed field with a value of its own, sending nothing", async () => {
+      const live = await product();
+      try {
+        const route = ROUTES.authorizeRequest as RouteTemplate;
+        const fixed = { ...route, url: `${route.url}?s={state}`, body: { ...(route.body as Record<string, unknown>), state: "kit-state" } };
+        await assert.rejects(AuthorizationJourney.open(runFor(live.origin, { routes: { authorizeRequest: fixed } })), kitFault(/"state" without \{state\}/u));
+        assert.deepEqual(live.seen.authorize, []);
+      } finally {
+        await live.close();
+      }
+    });
 
     it("refuses entry parameters, which have no browser address to go on, instead of dropping them", async () => {
       const live = await product();
@@ -363,6 +406,23 @@ describe("a grant for a product whose owner approves by its own routes", () => {
     it("include the state the product echoes: another state is the product's answer", () =>
       withJourney({ echoesOtherState: true }, {}, async (journey) => {
         await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), refusesWith(/state/iu));
+      }));
+
+    it("include the suite's own state handed back: a product that returns none is the product's answer", () =>
+      withJourney({ dropsState: true }, {}, async (journey) => {
+        await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), refusesWith(/state/iu));
+      }));
+
+    it("include a refused redemption with another verifier first: a product that redeems it enforces no PKCE", () =>
+      withJourney({ acceptsAnyVerifier: true }, {}, async (journey, live) => {
+        await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), refusesWith(/pkceVerifier/u));
+        assert.equal(live.seen.token.length, 1, "the right verifier was never sent after the product took another");
+      }));
+
+    it("decide nothing when the product spends the code on the refused redemption: the case is not run", () =>
+      withJourney({ spendsCodeOnRefusal: true }, {}, async (journey, live) => {
+        await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), (error: unknown) => error instanceof CaseStop && !(error instanceof ProductAnswer));
+        assert.equal(live.seen.token.length, 2);
       }));
 
     it("are not blamed on the product when its well-formed reply is not found where the kit said", () =>
