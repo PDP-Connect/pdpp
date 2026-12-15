@@ -11,7 +11,7 @@
 import type { TargetAdapter } from "./adapter.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
-import { declarationSubmitMember } from "./seed/declaration-submit.ts";
+import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
 import { type PushedOwner, pushedApprovalMembers } from "./families/flip-auth-pushed-approval.ts";
 import { pushedSelectionMembers } from "./families/flip-auth-pushed-selection.ts";
 import { pushedPrivacyFixture } from "./families/flip-auth-privacy.ts";
@@ -43,7 +43,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -65,10 +65,12 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId });
   const selection = selectionMembers(parts);
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
+  const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
   return {
     ...(approval && { ...approval }),
     ...selection,
     ...(submitDeclaration && { submitDeclaration }),
+    ...(submitDeclarationDocument && { submitDeclarationDocument }),
     ...(parts.legacy && fixtureMembers(parts.legacy)),
     // flip:hosted
     ...hostedClientMembers({ run, sourceId: parts.sourceId }),

@@ -84,7 +84,7 @@ const REQUIRED: Readonly<Record<string, readonly string[]>> = {
 /** Case values the suite supplies (section 6.3). */
 const CASE_VALUES = new Set([
   "as", "rs", "app", "request", "issuer", "client.name", "client.id", "client.redirectUri", "actor.login", "actor.secret",
-  "source", "sourceAlias", "stream", "streams", "instance", "records", "declaration", "declaration.source.name",
+  "source", "sourceAlias", "stream", "streams", "instance", "records", "declaration", "declaration.source.name", "document",
   "record.key", "record.data", "record.emittedAt", "record.op?", "stream.name", "stream.properties", "stream.required",
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
   "grantId", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
@@ -114,7 +114,7 @@ const FLOW_ROUTES = new Set([
 ]);
 const CORE_QUERY = new Set(["limit", "cursor", "order", "fields", "expand", "expand_limit", "filter", "changes_since", "since", "until", "stream", "streams", "source"]);
 const SERVER_ROUTES = new Set([
-  "clientRegister", "clientTrust", "declarationSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
+  "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
   "grantConsent", "ownerClientEnd",
 ]);
@@ -179,6 +179,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   // One member of the authorization details by its path (`authorizationDetails.0.source.id`), where the whole goes.
   if (name.startsWith("authorizationDetails.")) return FLOW_ROUTES.has(route) && position !== "url-start";
   if (name === "timing" || name === "advance") return position === "body" && route === "grantErase";
+  // The exact declaration document a case wrote is the whole body of its own route (section 4.4).
+  if (name === "document") return position === "body" && route === "declarationDocumentSubmit";
   // The declaration version the suite sends travels with the declaration it versions.
   if (name === "version" || name === "declaration.source.version") return position === "body" && (route === "declarationSubmit" || route === "declarationWithdraw");
   // Any other parameter of the client's own request, carried on the played entry route (journey/api-approval-entry.ts).

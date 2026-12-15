@@ -238,6 +238,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly reviewedStreams?: NonNullable<TargetAdapter["reviewedStreams"]>;
   declare readonly grantWithSchemaVersion?: NonNullable<TargetAdapter["grantWithSchemaVersion"]>;
   declare readonly submitDeclaration?: NonNullable<TargetAdapter["submitDeclaration"]>;
+  declare readonly submitDeclarationDocument?: NonNullable<TargetAdapter["submitDeclarationDocument"]>;
   declare readonly submitSelection?: NonNullable<TargetAdapter["submitSelection"]>;
   declare readonly submitRetentionSelection?: NonNullable<TargetAdapter["submitRetentionSelection"]>;
   declare readonly selectionFixture?: NonNullable<TargetAdapter["selectionFixture"]>;

@@ -656,6 +656,27 @@
             }
           ]
         },
+        "declarationDocumentSubmit": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner", "operator"]
+                },
+                "method": {
+                  "enum": ["POST", "PUT"]
+                },
+                "body": {
+                  "const": "{document}"
+                }
+              },
+              "required": ["body"]
+            }
+          ]
+        },
         "declarationSubmit": {
           "allOf": [
             {

@@ -103,3 +103,30 @@ export function declarationSubmitMember(input: {
     };
   };
 }
+
+/**
+ * The `submitDeclarationDocument` member, or undefined when the kit declares no `declarationDocumentSubmit` route. The
+ * route's whole body is `{document}` (route-rules.ts), so the product receives the exact document the case wrote, every
+ * member included, the one under test among them. The answer is the product's own: its status and error code.
+ */
+export function declarationDocumentMember(input: {
+  readonly run: KitRun;
+  readonly session?: () => Promise<RouteContext["session"]>;
+}): ((document: Readonly<Record<string, unknown>>) => Promise<DeclarationOutcome | null>) | undefined {
+  const { run } = input;
+  const route = run.parameters.routes?.declarationDocumentSubmit;
+  if (route === undefined) return undefined;
+  return async (document) => {
+    const sent = await callRoute(route, { ...baseValues(run), document }, routeContext(run, await input.session?.()));
+    const { status, json } = sent.reply;
+    const body = plainObject(json);
+    const errorCode = text(body.error) ?? text(plainObject(body.error).code);
+    return {
+      accepted: status >= 200 && status < 300,
+      status,
+      body: json,
+      request: sentRequestOf(sent),
+      ...(errorCode !== undefined && { errorCode }),
+    };
+  };
+}

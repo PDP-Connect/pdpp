@@ -422,6 +422,11 @@ equal the revision, and the suite checks that existing grants and records surviv
 withdraws the source's declaration; Core must then read it as withdrawn. `eligibility` sets an owner's eligibility for
 a source.
 
+`declarationDocumentSubmit` sends one Core declaration document exactly as a case wrote it, unknown members and invalid
+values included: its whole body is `{document}` and a kit may not rebuild it (the suite refuses any other body). The
+admission cases that judge a product's answer to a document member use it. A kit may point it at the same URL as
+`declarationSubmit` when the product takes Core documents there.
+
 `submitDeclaration` offers a case's candidate declaration on the same route, with the case's version and presets in
 `{declaration}`; a template that writes the streams by descriptor instead carries neither, and such a case is not run.
 Where the reply names the version the product admitted, the kit maps it as `returns.declarationVersion`; the suite reads
@@ -586,6 +591,7 @@ value may hold CR or LF. Each name allows only these actors and methods (`owner`
 | `clientRegister` | `none`, `operator` | POST |
 | `clientTrust`, `eligibility` | `operator` | POST, PUT, PATCH |
 | `declarationSubmit` | `owner`, `operator` | POST, PUT |
+| `declarationDocumentSubmit` | `owner`, `operator` | POST, PUT |
 | `ingest`, `blobUpload` | `owner`, `operator` | POST, PUT |
 | `ingestDelete` | `owner`, `operator` | POST, DELETE |
 | `ownerGrants` | `owner` | GET |
@@ -655,6 +661,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`); page selectors |
 | `{records}`, `{record.*}`, loops over `records` | URL and body of `ingest` and `ingestDelete`; `{record.key}` also in `blobUpload`, naming the record the blob belongs to |
 | `{declaration}`, `{declaration.source.name}`, `{stream.*}`, loops over `streams` | body of `declarationSubmit` |
+| `{document}` | the whole body of `declarationDocumentSubmit`, and nothing else |
 | `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
 | `{grantId}` | URL and body of `grantEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd`, `grantConsent` |
 | `{reason}` | body of `securityEnd` |
@@ -1790,6 +1797,11 @@ stays `incomplete` while it is selected. A product may supply its own fault thro
 from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
 and `durable` through `up --config` are unchanged.
 
+Settled: a whole declaration document has its own route, `declarationDocumentSubmit` (section 4.4), whose body is the
+one value `{document}`. A case that judges how a product answers a member of the document needs the product to receive
+that exact member; a template that rebuilds the declaration from parts would drop an unknown member or repair an
+invalid one.
+
 Settled: collection provenance and fault signalling close no catalogue record. The catalogue holds Core duties; Core
 defines no ingest path (Core section 3), and the fault signal (a failed `DONE`, a non-zero exit) is a duty of the
 Collection Profile (5.5, 5.8), which Core calls informative for its own conformance. Both checks in section 4.10 reach
@@ -1826,7 +1838,6 @@ Open:
 - Alias costs: a kit that maps several suite sources to one product source weakens the placement checks; how much is
   not stated.
 - A retained grant has no introspection route (`routes.introspect`) and no operator route to revise a declaration.
-- A route that takes the whole declaration document (`{declaration}` alone) has no name yet.
 - Ineligibility: how a seeded owner with no eligible instance is arranged, how the product ends that review, and a
   two-instance seed for the privacy fixture are not settled.
 - Owner-history views (instruction ledger, history currency, offer, decommission) have no route or URL binding per

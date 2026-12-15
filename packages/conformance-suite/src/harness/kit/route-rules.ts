@@ -21,6 +21,8 @@ interface RouteRule {
   readonly requires: readonly (readonly string[])[];
   /** Other actors the suite itself may send the kit's template as, for a case that names that actor. The kit cannot choose them. */
   readonly suiteSendsAs?: readonly Actor[];
+  /** The one value the whole body must be, so the product receives it as the suite wrote it. */
+  readonly wholeBody?: string;
 }
 
 const REQUEST_VALUES: readonly (readonly string[])[] = [
@@ -48,6 +50,8 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // Controls read back through Core (section 2.1, 2.2): what the suite changes is in the template.
   // flip:res — a product may take its declaration route, which carries the view, with the operator's credential.
   viewChange: { actors: ["owner", "operator"], requires: [["view"], ["fields"]] },
+  // Section 4.4: the exact declaration document a case wrote, unknown members included; nothing in the kit rebuilds it.
+  declarationDocumentSubmit: { actors: ["owner", "operator"], requires: [["document"]], wholeBody: "document" },
   instanceDisconnect: { actors: ["owner"], requires: [["instanceId"]] },
   // Section 6.2: the retained approval is read for one grant; an owner's client-wide ending names the client.
   grantConsent: { actors: ["owner"], requires: [["grantId"]] },
@@ -125,6 +129,9 @@ export function checkRouteRules(parameters: KitParameters): void {
     if (!route) continue;
     if (!rule.actors.includes(route.as)) {
       throw kitFault("routes", `route "${name}" is sent as "${route.as}"; the suite sends it only as ${rule.actors.map((actor) => `"${actor}"`).join(" or ")}.`);
+    }
+    if (rule.wholeBody !== undefined && route.body !== `{${rule.wholeBody}}`) {
+      throw kitFault("routes", `route "${name}" must send exactly {${rule.wholeBody}} as its body, so the product receives the document as the suite wrote it.`);
     }
     for (const alternatives of rule.requires) {
       if (!alternatives.some((placeholder) => carries(route, placeholder))) {
