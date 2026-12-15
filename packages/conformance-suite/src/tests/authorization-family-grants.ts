@@ -256,13 +256,12 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
       `The review's time explanation omits the declared meaning of the time field. Review time explanation: ${shownReviewText(wording)}`
     );
   }
-  const wordingNotMatched = (lacks: string): AssertionOutcome => ({
-    outcome: "not-run" as const,
-    reason: reason.input(
-      "review:owner-temporal-explanation",
-      `A human reading of the review's time explanation: ${lacks} Core asks that the review convey it, not that it use set words.`
-    ),
-  });
+  const wordingNotMatched = (lacks: string): AssertionOutcome =>
+    readingPending({
+      kind: "owner review time bounds",
+      text: maskedText(wording),
+      asks: `Does the review's time explanation convey the declared meaning of the time field, the exact inclusive lower bound and the exact exclusive upper bound? The suite could not decide it: ${lacks}`,
+    });
   switch (sampleReviewBounds(wording, DATE_RANGE, "date")) {
     case "wrong-bound":
       return observed(
@@ -3975,13 +3974,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         return observed(source, false, "", `The review denies that ${what}: ${quote(judged.denied)}. ${read}`);
       }
       if (cues.test(ownerShown)) {
-        return {
-          outcome: "not-run" as const,
-          reason: reason.input(
-            "review:owner-temporal-explanation",
-            `A human reading of whether the review discloses that ${what}: the suite found no sentence that states it, and other words can convey it.`
-          ),
-        };
+        return readingPending({
+          kind: `owner review time disclosure, ${kind}`,
+          text: maskedText(ownerShown),
+          asks: `Does the review disclose that ${what}? The suite found no sentence that states it, and other words can convey it.`,
+        });
       }
       return observed(source, false, "", `The review does not disclose in any wording that ${what}. ${read}`);
     };

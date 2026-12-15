@@ -28,6 +28,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
   identityNamesFor,
 } from "../src/harness/selection-fixture.ts";
+import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { isUndecidedOutcome } from "../src/report/verdict.ts";
 import { compareConsentTimes } from "../src/source/consent-time.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
@@ -1893,5 +1894,78 @@ it("AS-28 instant review still fails a differing instant on the grant or on a re
     // biome-ignore lint/performance/noAwaitInLoops: Each run uses its own consent fixture.
     const result = await runCase(caseUnderTest, makeContext(adapter, []));
     assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
+  }
+});
+
+// Wording the suite cannot recognise is handed to a person with the exact captured text and the clause asked. A known
+// misstatement and a missing fact never become a reading.
+const TIME_READING_TRIALS = [
+  ["period-review-explains-content-beyond-the-bound", "generic-english-wording"],
+  ["continuous-review-explains-fixed-start-and-movement", "alternative-time-wording"],
+  ["period-review-explains-content-beyond-the-bound", "reviewer-either-side-wording"],
+  ["owner-review-shows-declared-budget-date-meaning", "localized-date"],
+] as const;
+
+for (const [suffix, defect] of TIME_READING_TRIALS) {
+  it(`${suffix}: unrecognised wording (${defect}) waits for a reading of the captured words`, async () => {
+    const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+    assert.ok(testCase);
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    const result = await runCase(testCase, makeContext(adapter, []));
+    const outcome = result as { readings?: readonly { kind: string; text: string; asks: string; sha256: string }[] };
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.equal(outcome.readings?.length, 1, JSON.stringify(result).slice(0, 400));
+    const [reading] = outcome.readings ?? [];
+    assert.equal(reading?.kind, "owner review time explanation");
+    assert.ok(reading.text.length > 0 && reading.asks.length > 0 && /^[0-9a-f]{64}$/u.test(reading.sha256));
+  });
+}
+
+it("an instant wording the suite cannot recognise waits for a reading of the captured words", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith("instant-review-and-artifact-preserve-exact-boundaries"));
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  adapter.selectionFixture = async () => fixture("alternative-instant-wording");
+  const result = await runCase(testCase, makeContext(adapter, []));
+  const outcome = result as { readings?: readonly { kind: string }[] };
+  assert.equal(outcome.readings?.[0]?.kind, "owner review time explanation", JSON.stringify({ o: result.outcome, r: (result as {reason?: unknown}).reason, rd: (result as {readings?: unknown}).readings }));
+});
+
+it("a known misstatement or a missing fact never becomes a reading", async () => {
+  for (const [suffix, defect] of [
+    ["period-review-explains-content-beyond-the-bound", "omit-matched-day"],
+    ["period-review-explains-content-beyond-the-bound", "claim-strict-period"],
+    ["period-review-explains-content-beyond-the-bound", "omit-period-bounds"],
+    ["continuous-review-explains-fixed-start-and-movement", "omit-future-arrivals"],
+    ["continuous-review-explains-fixed-start-and-movement", "omit-window-exit"],
+  ] as const) {
+    const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+    assert.ok(testCase);
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate capture.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
+    assert.equal("readings" in result, false, defect);
+  }
+});
+
+it("a period wording waiting for a reading reaches the records of the case with its words and clause", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("period-review-explains-content-beyond-the-bound")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  adapter.selectionFixture = async () => fixture("generic-english-wording");
+  const result = await runCase(testCase, makeContext(adapter, []));
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const waiting = legacyAssertionResults(plan, [result]).filter(
+    (item) => item.outcome === "not-run" && "readings" in item && (item.readings?.length ?? 0) > 0
+  );
+  assert.ok(waiting.length > 0, "at least one record of the case waits for a reading");
+  for (const item of waiting) {
+    assert.ok("observedPass" in item && item.observedPass === true);
+    assert.equal("readings" in item && item.readings?.[0]?.kind, "owner review time explanation");
   }
 });

@@ -1433,7 +1433,13 @@ export type TypedCaseVerdict = { readonly evidence?: readonly Evidence[] } & (
   | { readonly outcome: "warning"; readonly reason: Reason<"should-departure"> }
   | { readonly outcome: "inconclusive"; readonly reason: Reason<RerunCode> }
   | { readonly outcome: "not-run"; readonly reason: Reason<BlockedByCode>; readonly violation: BlockingViolation }
-  | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode>; readonly observedPass?: true }
+  | {
+      readonly outcome: "not-run";
+      readonly reason: Reason<NeedCode>;
+      readonly observedPass?: true;
+      /** The exact product text the case captured and could not judge, as on an assertion's Not run. */
+      readonly readings?: readonly ReadingToSign[];
+    }
   | { readonly outcome: "error"; readonly reason: Reason<ErrorCode> }
 );
 
@@ -1447,6 +1453,8 @@ export interface CaseVerdictForRecord {
   /** The record's own provenance, when it differs from the case's (a pass bound to the build that answered). */
   readonly observation?: ObservationProvenance;
   readonly observedPass?: true;
+  /** The exact product text this duty captured and could not judge; see the assertion's `readings`. */
+  readonly readings?: readonly ReadingToSign[];
   readonly outcome: Outcome;
   /** The typed reason of a Warning, Inconclusive, Not run or Error outcome. Absent for the others. */
   readonly reason?: Reason;

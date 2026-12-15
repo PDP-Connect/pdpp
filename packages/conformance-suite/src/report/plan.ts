@@ -694,6 +694,7 @@ function undecidedOutcome(
         outcome: "not-run",
         reason: stopped as Reason<NeedCode>,
         ...(residue && { observedPass: true as const, evidence: observed }),
+        ...(residue && result.readings && result.readings.length > 0 && { readings: result.readings }),
       };
     }
   }

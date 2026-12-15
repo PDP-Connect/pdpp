@@ -27,8 +27,10 @@ import {
   selectionSubmissionOutcome,
 } from "../harness/selection-fixture.ts";
 import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
+import type { ReadingToSign } from "../report/readings.ts";
+import { maskedText, readingPending } from "./reading-statement.ts";
 import type { Evidence } from "../report/result.ts";
-import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { readDateMeaning, readStatementPeriod } from "./review-temporal-wording.ts";
 import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
@@ -955,12 +957,20 @@ const OPEN_FUTURE = `Includes records since ${SINCE}, inclusive, as new records 
 const CAN_LEAVE = "The client can see records leave this window when their dates change.";
 const ROLLING_WINDOW = "The client sees a rolling window of the last 30 days.";
 
+const INSTANT_ASKS =
+  "Does the owner-facing explanation state the exact approved start and end instants, and whether each is included?";
+const DATE_MEANING_ASKS =
+  "Does the owner-facing explanation state the declared meaning of the date the period is counted by?";
+const TEMPORAL_ASKS =
+  "Does the owner-facing explanation tell the owner the period the approved grant covers, including which date the period is counted by and whether each bound is included?";
+
 function checkTemporalWording(
   text: string | null | undefined,
   witness: readonly Evidence[],
   expected: readonly string[],
   contradictions: readonly string[],
-  additionalWording: readonly string[] = []
+  additionalWording: readonly string[] = [],
+  asks: string = TEMPORAL_ASKS
 ) {
   if (text === undefined) {
     return notRun(
@@ -977,13 +987,16 @@ function checkTemporalWording(
   }
   if (lines.some((line) => !(expected.includes(line) || additionalWording.includes(line)))) {
     // Core 5.R879 lets the AS use any phrasing. Wording the suite does not recognise is never a failure:
-    // only an exact known misstatement (above) fails; everything else needs a person to read it.
-    return notRun(
-      reason.input(
-        "review:owner-temporal-explanation",
-        `The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording. Shown: ${JSON.stringify(text)}`
-      )
-    );
+    // only an exact known misstatement (above) fails. Everything else waits for a person's signed reading of
+    // these exact words, so the run keeps the text and the clause asked.
+    const pending = readingPending({ kind: "owner review time explanation", text: maskedText(text ?? ""), asks });
+    return {
+      outcome: "not-run" as const,
+      reason: { ...pending.reason, text: `Human review of the wording: ${pending.reason.text}` },
+      evidence: witness,
+      observedPass: true as const,
+      ...(pending.readings && { readings: pending.readings }),
+    };
   }
   return expected.every((line) => lines.includes(line))
     ? pass(witness)
@@ -1148,7 +1161,7 @@ function instantWording(
   if (misstated) {
     return fail("The displayed date-time bound differs from the exact approved instant.");
   }
-  const exact = checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING]);
+  const exact = checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING], INSTANT_ASKS);
   if (!(isUndecidedOutcome(exact) && text)) {
     return exact;
   }
@@ -1214,6 +1227,11 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
   ] as const;
   let missing: CaseVerdict | undefined = bindingFault;
   const witness = decisive(result.decision.outcome);
+  // Every surface the wording left undecided names the exact words a person is to read. Readings are offered only when
+  // nothing else is missing: a surface with no reading to give, or an earlier gap, leaves the case plainly not run.
+  const readings: ReadingToSign[] = [];
+  const gaps: string[] = [];
+  let everyGapReadable = bindingFault === undefined;
   for (const [label, terms, expected] of wording) {
     const verdict = instantWording(terms, witness, expected);
     if (verdict.outcome === "fail") {
@@ -1221,9 +1239,24 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
     }
     if (isUndecidedOutcome(verdict)) {
       missing ??= notRun(reason.input("capability:live-passthrough", `${label}: ${verdict.reason.text}`));
+      gaps.push(`${label}: ${verdict.reason.text}`);
+      const given = "readings" in verdict ? verdict.readings : undefined;
+      if (given && given.length > 0) {
+        readings.push(...given);
+      } else {
+        everyGapReadable = false;
+      }
     }
   }
-  return missing ?? pass(witness);
+  return missing && everyGapReadable && readings.length > 0
+    ? {
+        outcome: "not-run" as const,
+        reason: reason.input(INPUT.statementList, gaps.join(" ")),
+        evidence: witness,
+        observedPass: true as const,
+        readings,
+      }
+    : (missing ?? pass(witness));
 }
 
 /**
@@ -1570,7 +1603,7 @@ export const SELECTION_RESOLUTION_CASES = [
       // it can only hand the wording to a person, the explanation is read by sentence for the meaning alone.
       const expected = meaning ?? "The date the source records.";
       const wrong = meaning === null ? [ownerEntered] : [];
-      const exact = checkTemporalWording(timeExplanation, witness, [expected], wrong, []);
+      const exact = checkTemporalWording(timeExplanation, witness, [expected], wrong, [], DATE_MEANING_ASKS);
       if (!(isUndecidedOutcome(exact) && timeExplanation)) {
         return exact;
       }
