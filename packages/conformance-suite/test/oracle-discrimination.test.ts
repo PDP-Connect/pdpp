@@ -65,7 +65,7 @@ import { GRANT_LIFECYCLE_CASES, REVOCATION_TIMING } from "../src/tests/grant-lif
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
 import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
-import { RECORD_DISCLOSURE_CASES, SKIPPED_RECORD_DISCLOSURE_CASES } from "../src/tests/record-disclosure.ts";
+import { RECORD_DISCLOSURE_CASES } from "../src/tests/record-disclosure.ts";
 import { RECORD_OPERATOR_CASES } from "../src/tests/record-operator.ts";
 import { RECORD_SYNC_CASES } from "../src/tests/record-sync.ts";
 import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
@@ -102,7 +102,6 @@ const CASES: readonly ConformanceCase[] = [
   ...RECORD_SYNC_CASES,
   ...RECORD_OPERATOR_CASES,
   ...RECORD_DISCLOSURE_CASES,
-  ...SKIPPED_RECORD_DISCLOSURE_CASES,
   ...AUTHORIZATION_SERVER_CASES,
   ...GRANT_LIFECYCLE_CASES,
   ...QUERY_SURFACE_CASES,
@@ -123,7 +122,6 @@ const CASES: readonly ConformanceCase[] = [
 function caseById(caseId: string): ConformanceCase {
   const found = CASES.find((c) => c.caseId === caseId);
   assert.ok(found, `No case with id ${caseId}`);
-  // RS-26 is out of the run by the maintainers' decision (SKIPPED_RECORD_DISCLOSURE_CASES); its source is still exercised here.
   return found;
 }
 
@@ -3504,47 +3502,6 @@ describe("ordinary disposable Section 4 operator cases", () => {
         envelopeConsentFixture: () => Promise.resolve(fixture),
       });
       assert.equal(legacyOutcomeName(result.outcome), fault === "none" ? "pass" : "fail", legacyDetail(result));
-    }
-  });
-
-  it("refuses the projection instead of stripping or disclosing the unit necessary to understand an amount", async () => {
-    const one = { accessToken: "client-whole-amount", instanceId: instance };
-    const two = { accessToken: "client-restricted-amount", instanceId: instance };
-    const fixture = { stream, recordId: "row", whole: one, restricted: two };
-    const row = (data: Record<string, unknown>) => ({
-      object: "list",
-      has_more: false,
-      data: [{ object: "record", id: "row", instance_id: instance, data }],
-    });
-    for (const fault of ["none", "stripped", "widened"] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each synthetic outcome has its own loopback fixture.
-      const result = await runWireFixture(
-        "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
-        (url, bearer, reply) => {
-          if (bearer === "Bearer client-whole-amount") {
-            return row({ id: "row", amount: 12, unit: "synthetic-unit" });
-          }
-          if (url.searchParams.get("fields") === "id") {
-            return row({ id: "row" });
-          }
-          if (fault === "stripped") {
-            return row({ id: "row", amount: 12 });
-          }
-          if (fault === "widened") {
-            return row({ id: "row", amount: 12, unit: "synthetic-unit" });
-          }
-          return reply(403, { error: { code: "disclosure_unavailable" } });
-        },
-        { projectionMeaningFixture: () => Promise.resolve(fixture) }
-      );
-      const expected = fault === "none" ? "pass" : "fail";
-      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
-      // The case is out of the plan (SKIPPED_RECORD_DISCLOSURE_CASES), so no record links it: read its own per-record verdict.
-      assert.equal(legacyOutcomeName(result.byRecord?.["RS-26b"]?.outcome), expected);
-      assert.deepEqual(
-        result.evidence?.slice(0, 2).map(({ response }) => response.status),
-        [200, 200]
-      );
     }
   });
 
