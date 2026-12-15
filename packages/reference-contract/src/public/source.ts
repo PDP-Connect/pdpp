@@ -95,7 +95,7 @@ export interface ResolvedGrantStream {
   instance_ids: string[];
   name: string;
   resources?: string[];
-  time_constraint?: { field: string; since?: string; until?: string };
+  time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
 }
 
 export interface ResolvedGrant {
@@ -135,7 +135,10 @@ const NonEmptyUniqueStringsSchema = {
 const DateTimeSchema = { format: "date-time", type: "string" } satisfies JsonSchema;
 /** A time bound is an RFC 3339 `full-date` or `date-time`; the stream's `consent_time_field` says which. */
 const TimeBoundSchema = {
-  anyOf: [{ format: "date-time", type: "string" }, { format: "date", type: "string" }],
+  anyOf: [
+    { format: "date-time", type: "string" },
+    { format: "date", type: "string" },
+  ],
 } satisfies JsonSchema;
 const UriSchema = { format: "uri", type: "string" } satisfies JsonSchema;
 const FieldNameArraySchema = {
@@ -854,7 +857,12 @@ export const SelectionRequestSchema = {
 const TimeConstraintSchema = {
   additionalProperties: false,
   anyOf: [{ required: ["since"] }, { required: ["until"] }],
-  properties: { field: NonEmptyStringSchema, since: TimeBoundSchema, until: TimeBoundSchema },
+  properties: {
+    field: NonEmptyStringSchema,
+    since: TimeBoundSchema,
+    type: { enum: ["date", "date-time"], type: "string" },
+    until: TimeBoundSchema,
+  },
   required: ["field"],
   type: "object",
 } satisfies JsonSchema;

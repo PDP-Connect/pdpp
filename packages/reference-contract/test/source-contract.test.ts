@@ -455,6 +455,10 @@ test("a time bound is a date-time or a plain date, and nothing else", () => {
   });
   assertValid(grantValidate, grantWithConstraint({ field: "day", since: "2026-03-01", until: "2026-03-03" }));
   assertInvalid(grantValidate, grantWithConstraint({ field: "day", since: "03/01/2026" }));
+  // The grant freezes the field's type beside the bounds; it is one of the two bound types.
+  assertValid(grantValidate, grantWithConstraint({ field: "day", since: "2026-03-01", type: "date" }));
+  assertValid(grantValidate, grantWithConstraint({ field: "at", since: "2026-03-01T00:00:00Z", type: "date-time" }));
+  assertInvalid(grantValidate, grantWithConstraint({ field: "day", since: "2026-03-01", type: "timestamp" }));
 });
 
 test("resolved grants require explicit frozen stream authorization facts", () => {
