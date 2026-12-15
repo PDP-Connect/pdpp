@@ -11,7 +11,7 @@ Written for the trunk builder. Everything here is outside the files package `lif
   configuration did not give.
 - `src/targets/kit-target.ts`, block `// flip:life`: `LifecycleKitTarget` overrides `lifecycleProductMembers`; the module's
   default export builds it. No kit module is needed for these three members.
-- A `grantErase` route may carry `{timing}` (`now` or `at-end`) and may map `instructionId` and `instructionAcceptedAt` in
+- A `grantErase` route may carry `{timing}` (`now` or `at-end`) or `{advance}` (the same as a boolean, true for `at-end`) and may map `instructionId` and `instructionAcceptedAt` in
   `returns`; both are optional. Without `{timing}` an erase `at-end` stops `not-run`.
 
 ## Needs from the trunk

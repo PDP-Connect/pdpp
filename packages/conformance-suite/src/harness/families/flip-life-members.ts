@@ -189,10 +189,11 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (!grantErase) {
       throw stop.control("grantErase", "A route that ends the grant and erases what the client holds (parameters.routes.grantErase)");
     }
-    if (timing === "at-end" && !carries(grantErase, "timing")) {
-      throw stop.control("grantErase.timing", "A grantErase route that carries {timing}, to ask for the erasure at the end of the grant");
+    if (timing === "at-end" && !(carries(grantErase, "timing") || carries(grantErase, "advance"))) {
+      throw stop.control("grantErase.timing", "A grantErase route that carries {timing} or {advance}, to ask for the erasure at the end of the grant");
     }
-    const sent = await send(grantErase, { grantId, timing });
+    // `advance` is the same choice as a boolean, for a route whose body asks for one; `timing` is the case's word for it.
+    const sent = await send(grantErase, { grantId, timing, advance: timing === "at-end" });
     const acceptedAt = instantOf(sent.returned.instructionAcceptedAt);
     const id = text(sent.returned.instructionId);
     return {
