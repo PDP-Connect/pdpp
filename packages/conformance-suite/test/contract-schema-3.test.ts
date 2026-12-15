@@ -150,6 +150,18 @@ describe("the version 3 schemas with the round-5 additions", () => {
     refused(parameters);
   });
 
+  it("accept an owner who signs in with an injected signer, and a cookie only with its name", () => {
+    const parameters = server();
+    parameters.identities.owner = { signIn: "signer" };
+    accepted(parameters);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+    parameters.identities.owner = { credential: "${OWNER_TOKEN}", presentation: { kind: "cookie" } };
+    refused(parameters);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+    parameters.identities.owner = { credential: "${OWNER_TOKEN}", presentation: { kind: "bearer", name: "session" } };
+    refused(parameters);
+  });
+
   it("accept a capture command only in a display task", () => {
     const parameters = server();
     parameters.pages = [

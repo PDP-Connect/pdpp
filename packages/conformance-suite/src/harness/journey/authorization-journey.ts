@@ -12,7 +12,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
-import { type OwnerDecision, type OwnerOutcome, type PageCapture, playOwner, signInOwner } from "../browser/owner-pages.ts";
+import { type OwnerDecision, type OwnerOutcome, type PageCapture, playOwner } from "../browser/owner-pages.ts";
+import { signOwnerIn } from "../browser/owner-sign-in.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
@@ -162,31 +163,36 @@ export class AuthorizationJourney {
 
   private async signInOwnerPage(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
     const { run } = this;
+    const owner = run.parameters.identities?.owner;
+    const cookie = owner?.presentation?.kind === "cookie";
     const entry = run.parameters.addresses?.signIn;
-    const authorizationServer = run.bases.as;
-    if (entry === undefined || authorizationServer === undefined) {
+    if (entry === undefined && !cookie) {
       return;
     }
-    const owner = run.parameters.identities?.owner;
     const origins = declaredOrigins(run);
-    const startUrl = declaredAddress(entry.replace("{as}", authorizationServer), origins, "owner sign-in address");
+    const fill = (address: string) => address.replace(/^\{(as|rs|app)\}/u, (whole, base: string) => run.bases[base] ?? whole);
+    const signInAddress = entry === undefined ? undefined : declaredAddress(fill(entry), origins, "owner sign-in address");
+    // A cookie session is presented on the app's own origin; a page or signer sign-in starts at the sign-in address.
+    const address = cookie ? (run.bases.app ?? run.bases.as ?? "") : (signInAddress ?? "");
     const signIn = this.queue.then(async () => {
       const page = await this.page();
-      const outcome = await signInOwner({
+      const result = await signOwnerIn({
+        address,
+        identity: owner,
         origins,
         page,
         script: run.parameters.pages ?? [],
         secrets: run.secrets,
-        startUrl,
+        signInAddress,
+        ...(run.signer && { signer: run.signer }),
         values: { ...run.bases, "actor.login": owner?.login ?? "", "actor.secret": secretOf(owner?.secret, run.secrets) ?? "" },
       });
-      if (!outcome.signedIn) {
-        throw kitFault(
-          "pages",
-          `sign-in task did not sign the owner in on the product's own page: ${outcome.reason ?? "the page did not move on"} (browser ended on ${outcome.finalOrigin}).`
-        );
+      if (result.kind === "refused") {
+        throw result.method === "page"
+          ? kitFault("pages", `sign-in task did not sign the owner in on the product's own page: ${result.reason}`)
+          : kitFault("identities", result.reason);
       }
-      return { cookie: await page.cookieHeader(startUrl), origin: new URL(startUrl).origin };
+      return result.kind === "signed-in" ? result.session : undefined;
     });
     this.queue = signIn.catch(() => undefined);
     return signIn;
