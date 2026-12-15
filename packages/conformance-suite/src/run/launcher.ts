@@ -13,7 +13,14 @@ const KEEP = 64 * 1024;
 const GRACE_MS = 3000;
 const DRAIN_MS = 250;
 
-export type VerbStatus = "done" | "not-offered" | "error" | "timeout" | "aborted" | "spawn-failed";
+/** A shell reports a child ended by SIGTERM as 128 + 15. */
+const SIGTERM_EXIT = 143;
+
+/**
+ * `stopped` and `killed` are a foreground verb the suite ended itself: on its SIGTERM (by that signal, exit 0, or 143 as a
+ * shell reports it), or on its SIGKILL (a crash, or a stop SIGTERM did not finish).
+ */
+export type VerbStatus = "done" | "not-offered" | "error" | "timeout" | "aborted" | "spawn-failed" | "stopped" | "killed";
 
 export interface VerbResult {
   readonly exit: number | null;
@@ -22,6 +29,8 @@ export interface VerbResult {
   readonly stderr: string;
   readonly stdout: string;
   readonly verb: string;
+  /** A foreground verb the suite ended itself: `stop` (SIGTERM first) or `kill` (SIGKILL). */
+  readonly endedBy?: "stop" | "kill";
 }
 
 export interface VerbCall {
@@ -253,6 +262,8 @@ export function startForeground(call: Omit<VerbCall, "timeoutMs">): ForegroundVe
     stdout: stdout.value(),
     stderr: stderr.value(),
   });
+  /** What the suite did to end it, set before the signal is sent. */
+  let ending: "stop" | "kill" | undefined;
   const exited = new Promise<VerbResult>((resolve) => {
     if (!child) {
       stderr.addText(spawnError ?? "");
@@ -272,7 +283,10 @@ export function startForeground(call: Omit<VerbCall, "timeoutMs">): ForegroundVe
         if (code === null) {
           stderr.addText(`ended by ${signal}\n`);
         }
-        resolve(result(code === 0 ? "done" : code === NOT_OFFERED ? "not-offered" : "error", code));
+        const stopped = ending === "stop" && (code === 0 || code === SIGTERM_EXIT || signal === "SIGTERM");
+        const status: VerbStatus =
+          ending === "kill" ? "killed" : stopped ? "stopped" : code === 0 ? "done" : code === NOT_OFFERED ? "not-offered" : "error";
+        resolve({ ...result(status, code), ...(ending && { endedBy: ending }) });
       }, DRAIN_MS);
     });
   });
@@ -284,15 +298,18 @@ export function startForeground(call: Omit<VerbCall, "timeoutMs">): ForegroundVe
     pid,
     exited,
     async stop(graceMs = GRACE_MS) {
+      ending = "stop";
       killGroup(pid, "SIGTERM");
       const clean = await groupGone(pid, graceMs);
       if (!clean) {
+        ending = "kill";
         killGroup(pid, "SIGKILL");
         await groupGone(pid, GRACE_MS);
       }
       return { clean };
     },
     async kill() {
+      ending = "kill";
       killGroup(pid, "SIGKILL");
       return { gone: await groupGone(pid, GRACE_MS) };
     },

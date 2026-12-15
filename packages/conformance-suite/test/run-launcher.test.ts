@@ -85,7 +85,8 @@ test("a foreground verb keeps running until the suite stops its group; a clean s
   const early = await Promise.race([up.exited.then(() => "exited"), new Promise((done) => setTimeout(() => done("running"), 300))]);
   assert.equal(early, "running");
   assert.deepEqual(await up.stop(), { clean: true });
-  assert.equal((await up.exited).status, "done");
+  // The suite ended it: `stopped`, not `done`, so a run tells a stop it asked for from a verb that finished on its own.
+  assert.equal((await up.exited).status, "stopped");
 });
 
 test("a foreground group that ignores SIGTERM is not a clean stop, and is killed", async () => {
@@ -98,12 +99,13 @@ test("a foreground group that ignores SIGTERM is not a clean stop, and is killed
   });
   await new Promise((done) => setTimeout(done, 200));
   assert.deepEqual(await up.stop(300), { clean: false });
-  await up.exited;
+  assert.equal((await up.exited).status, "killed");
 });
 
 test("a crash kills the whole foreground group at once", async () => {
   const up = startForeground({ command: [script("crash.sh", "sleep 30 & sleep 30 & wait")], cwd: dir, env: process.env, flags: [], verb: "up" });
   await new Promise((done) => setTimeout(done, 200));
   assert.deepEqual(await up.kill(), { gone: true });
-  assert.equal((await up.exited).status, "error");
+  // A crash the suite caused is `killed`, not an `error` of the product.
+  assert.equal((await up.exited).status, "killed");
 });

@@ -62,6 +62,9 @@ const HEALTH_INTERVAL_MIN_MS = 100;
 const HEALTH_INTERVAL_MAX_MS = 5000;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const SIGNAL_EXIT: Record<string, number> = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
+/** The verbs that bring a product up and down (section 4.1); one that fails makes the run `failed`. */
+const LIFECYCLE_VERBS = new Set(["prepare", "up", "down", "release"]);
+const FAILED_STEP = new Set(["error", "timeout", "spawn-failed"]);
 
 export interface RunOptions {
   readonly caseTimeoutMs?: number;
@@ -581,7 +584,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       void up.exited.then((ended) => {
         window.to = uptimeMs();
         persist();
-        steps.push({ n: step, verb: "up", instance: n, status: ended.status, exit: ended.exit, ms: ended.ms });
+        steps.push({ n: step, verb: "up", instance: n, status: ended.status, exit: ended.exit, ms: ended.ms, ...(ended.endedBy && { endedBy: ended.endedBy }) });
         keepRaw(`${String(step).padStart(2, "0")}-up`, "up", ended);
       });
       given = await awaitEnvFile(envFile, up, began + startMs);
@@ -927,6 +930,20 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   if (caught) {
     exit = SIGNAL_EXIT[caught] ?? 130;
     status = "interrupted";
+  }
+  // A lifecycle verb that failed leaves the run's evidence about a product that did not start or stop as the contract says
+  // (section 4.1): such a run is never complete, whatever its records say.
+  // A foreground `up` counts only for how it answered the suite's stop: one that ended on its own is the product's
+  // behaviour, which the case that started it observes (a restart that fails, for one).
+  const brokenSteps = steps.filter(
+    (step) => LIFECYCLE_VERBS.has(String(step.verb)) && FAILED_STEP.has(String(step.status)) && (!foreground || step.verb !== "up" || step.endedBy === "stop")
+  );
+  if (status === "complete" && brokenSteps.length > 0) {
+    status = "failed";
+    exit = EXIT.refused;
+    for (const step of brokenSteps) {
+      notes.push(`the launcher's \`${String(step.verb)}\` (step ${String(step.n)}) ended ${String(step.status)} with exit ${String(step.exit)}: a run with a failed lifecycle verb is not complete`);
+    }
   }
   if (!report.ok) {
     exit = EXIT.cleanupUnconfirmed;

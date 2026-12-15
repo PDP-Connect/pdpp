@@ -54,8 +54,11 @@ async function up() {
     },
     stdio: "inherit",
   });
-  child.on("exit", (code) => process.exit(code ?? 1));
+  // A stop the suite asked for (its SIGTERM) ends `up` with exit 0; the app ending on its own is the app's exit code.
+  let stopping = false;
+  child.on("exit", (code) => process.exit(stopping ? 0 : (code ?? 1)));
   process.on("SIGTERM", () => {
+    stopping = true;
     child.kill("SIGTERM");
   });
   // Ready means the app wrote this run's nonce to the file; a file left by another process does not count. A wait the suite's

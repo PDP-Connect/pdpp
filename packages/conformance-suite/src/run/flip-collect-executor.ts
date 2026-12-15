@@ -69,7 +69,7 @@ interface Call {
   readonly ms: number;
   readonly printed: Printed;
   readonly served: readonly Served[];
-  readonly status: "done" | "not-offered" | "error" | "timeout" | "aborted" | "spawn-failed";
+  readonly status: import("./launcher.ts").VerbStatus;
 }
 
 interface RunPlan {

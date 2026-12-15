@@ -6,10 +6,11 @@
 #   --short-secret `up` writes FIXTURE_SECRET as a 2-character string
 #   --ignore-term  the product ignores SIGTERM, so only SIGKILL ends it
 #   --clock-wrong  `clock` moves the product's clock 10 s further than asked
+#   --fail-on-stop `up` stops the product on SIGTERM and then exits 1 (a launcher that reports a clean stop as a failure)
 #   --no-restart   a second `up` on the same state folder starts nothing and exits 1 (a product that does not restart)
 # `clock --advance N` / `--set-back N` moves the clock the product reports in its Date header (section 4.8).
 set -u
-verb="" exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
+verb="" fail_on_stop=0 exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     prepare|up|down|release|clock) verb="$1" ;;
@@ -18,6 +19,7 @@ while [ "$#" -gt 0 ]; do
     --clock-wrong) clock_wrong=1 ;;
     --no-restart) no_restart=1 ;;
     --exit-early) exit_early=1 ;;
+    --fail-on-stop) fail_on_stop=1 ;;
     --no-env-file) no_env_file=1 ;;
     --short-secret) short_secret=1 ;;
     --ignore-term) ignore_term=1 ;;
@@ -45,6 +47,7 @@ case "$verb" in
     if [ "$ignore_term" = 1 ]; then trap '' TERM; fi
     PORT="$PDPP_LISTEN_APP" IGNORE_TERM="$ignore_term" "$(command -v node)" "$here/run3-fixture-server.mjs" >server.log 2>&1 < /dev/null &
     product=$!
+    if [ "$fail_on_stop" = 1 ]; then trap 'kill "$product" 2>/dev/null; wait "$product"; exit 1' TERM; fi
     if [ "$no_env_file" = 0 ]; then
       for _ in $(seq 1 100); do
         if grep -q listening server.log 2>/dev/null; then break; fi

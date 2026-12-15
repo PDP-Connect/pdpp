@@ -347,7 +347,9 @@ Eleven slots and fifty-two actions, closed per suite release (the `slotAction` l
 
 The suite owns the process. `up` runs in the foreground in its own process group and writes `$PDPP_ENV_FILE` once when
 the instance is ready. The suite then polls `health` (deadline `timings.startSeconds`, at most 600) and reads discovery.
-To stop, the suite sends SIGTERM to the group. To crash, it sends SIGKILL and checks that every allocated port is free.
+To stop, the suite sends SIGTERM to the group; `up` then ends by that signal or exits 0 (a shell's 143 counts as the
+signal). Any other exit after the suite's SIGTERM, or a failed `prepare`, `down` or `release`, makes the run `failed`,
+never `complete`. To crash, it sends SIGKILL and checks that every allocated port is free.
 Backup and restore are copies of `$PDPP_STATE_DIR` the suite makes while the instance is stopped (D2). Product duties:
 keep all durable state in `$PDPP_STATE_DIR`; resume from an existing one on `up`; listen only on the allocated ports.
 
