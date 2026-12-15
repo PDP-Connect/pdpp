@@ -24,6 +24,8 @@ export interface KitTokensParts {
   /** The source and the stream, with the fields, the suite seeded and may ask a grant for. */
   readonly fixture: { readonly fields: readonly string[]; readonly sourceId: string; readonly stream: string };
   readonly queryBase: string;
+  /** The owner's ending of one grant, when the product declares a route for it. */
+  readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
 }
 
 /** The per-family switch: the tokens family comes from the suite, not the kit, when the run says so. */
@@ -61,6 +63,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
     ],
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
+    ...(parts.endGrant && { controls: { endGrant: parts.endGrant } }),
     approve,
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
     introspect: () => {

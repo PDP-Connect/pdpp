@@ -48,6 +48,7 @@ import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/familie
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import type { KitRun } from "../harness/kit/kit-config.ts";
 import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
@@ -316,6 +317,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               metadataUrl: journey.metadataUrl(),
               ...(kit.parameters.authorizationEntry && { entryFlow: kit.parameters.authorizationEntry.flow }),
               queryBase,
+              ...endGrantOf(kit),
               fixture: { sourceId: seeded.fixture.sourceId, stream: primary.name, fields: primary.fields },
             }),
           };
@@ -505,4 +507,9 @@ function isQueryBasePath(value: string): boolean {
  */
 export function httpTargetFromConfig(config: HttpTargetConfig): HttpTargetAdapter {
   return new HttpTargetAdapter(config);
+}
+
+function endGrantOf(kit: KitRun): { readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void> } {
+  const endGrant = kitEndGrant(kit);
+  return endGrant ? { endGrant } : {};
 }
