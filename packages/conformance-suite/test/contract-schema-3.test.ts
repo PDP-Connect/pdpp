@@ -111,7 +111,7 @@ describe("the version 3 schemas with the round-5 additions", () => {
     accepted(parameters);
   });
 
-  for (const [name, actor] of [["authorizeRequest", "owner"], ["tokenExchange", "owner"], ["pushedRequest", "operator"], ["reviewRead", "appUser"], ["reviewDecision", "none"], ["instanceRegister", "operator"], ["ownerTokenMint", "appUser"], ["viewChange", "operator"], ["instanceDisconnect", "appUser"]] as const) {
+  for (const [name, actor] of [["authorizeRequest", "owner"], ["tokenExchange", "owner"], ["pushedRequest", "operator"], ["reviewRead", "appUser"], ["reviewDecision", "none"], ["instanceRegister", "operator"], ["ownerTokenMint", "appUser"], ["viewChange", "appUser"], ["instanceDisconnect", "appUser"]] as const) {
     it(`refuse ${name} sent as ${actor}`, () => {
       const parameters = server();
       parameters.routes[name] = { ...FLOW_ROUTES[name], as: actor };

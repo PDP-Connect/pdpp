@@ -104,8 +104,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
           PDPP_RUN_TOKEN: context.token,
           ...own?.env,
           [CASE_CHANNEL_VARIABLE]: channel.address,
-          // flip:hosted — the state file of the machine's public document host, read by the case child (never by intake).
-          ...(process.env[DOCUMENT_HOST_ENV] && { [DOCUMENT_HOST_ENV]: process.env[DOCUMENT_HOST_ENV] }),
+          ...suiteChildSettings(process.env),
         },
         stdio: ["ignore", stdout, stderr],
       });
@@ -177,6 +176,17 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       return { exit: code, rows: checked.rows, notes, verified: checked.checks };
     },
   };
+}
+
+/**
+ * The operator's settings for the suite's own child: which browser to start and whether it may run without its sandbox,
+ * where scratch folders go, and the state file of the machine's public document host (flip:hosted). They are the
+ * suite's settings, not the product's, so they are passed whatever `--pass-env` says; no credential is among them.
+ */
+const SUITE_CHILD_SETTINGS = ["PDPP_CONFORMANCE_BROWSER", "PDPP_CONFORMANCE_BROWSER_NO_SANDBOX", "PDPP_CONFORMANCE_SCRATCH", DOCUMENT_HOST_ENV];
+
+export function suiteChildSettings(env: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(SUITE_CHILD_SETTINGS.flatMap((name) => (env[name] ? [[name, env[name]]] : [])));
 }
 
 /**

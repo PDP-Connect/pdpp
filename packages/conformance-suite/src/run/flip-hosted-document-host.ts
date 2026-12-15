@@ -18,9 +18,9 @@
 // leaving out requests that carry the readiness-probe header; `fetches` counts those lines. A count is the host's
 // record that the product fetched a document, never a verdict.
 
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { Root, unlinkEntry } from "./safe-remove.ts";
 
 /** The environment variable that names the state file of the machine's document host. */
 export const DOCUMENT_HOST_ENV = "PDPP_RUN_DOCUMENT_HOST";
@@ -82,9 +82,12 @@ export function currentDocumentOrigin(stateFile: string): string | undefined {
 }
 
 function hostFor(state: HostState): DocumentHost {
-  const id = randomUUID();
-  const directory = join(state.docroot, "r", id);
-  mkdirSync(directory, { recursive: true });
+  // The run's documents live in a folder made by Root, so the only recursive delete is Root's own (safe-remove.ts).
+  const parent = join(state.docroot, "r");
+  mkdirSync(parent, { recursive: true });
+  const root = Root.make("doc-", undefined, parent);
+  const id = basename(root.path);
+  const directory = root.path;
   const logs: string[] = [];
   let next = 0;
   return {
@@ -102,11 +105,17 @@ function hostFor(state: HostState): DocumentHost {
       const file = join(directory, name);
       logs.push(fetchLogName(state.docroot, path));
       writeFileSync(file, body);
-      return { path, url: `${state.origin}${path}`, set: (value) => writeFileSync(file, value), drop: () => rmSync(file, { force: true }) };
+      return { path, url: `${state.origin}${path}`, set: (value) => writeFileSync(file, value), drop: () => root.remove(name) };
     },
     close: async () => {
-      rmSync(directory, { recursive: true, force: true });
-      for (const log of logs) rmSync(log, { force: true });
+      root.dispose();
+      for (const log of logs) {
+        try {
+          unlinkEntry(dirname(log), basename(log));
+        } catch {
+          // A log the machine's server never wrote is not there to remove.
+        }
+      }
     },
   };
 }
