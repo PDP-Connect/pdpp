@@ -196,7 +196,7 @@ const isMeasuredAbsentPath = (value: AssessedAssertion): boolean =>
  */
 function casesPass(
   id: string,
-  cases: readonly { caseId: string; requirement: PlannedRecord["record"] }[],
+  cases: readonly { caseId: string; failsOnly?: true; requirement: PlannedRecord["record"] }[],
   byCase: ReturnType<typeof indexedAssertions>
 ): boolean {
   let decided = false;
@@ -204,6 +204,10 @@ function casesPass(
     const hits = byCase.get(`${id}/${planned.caseId}`);
     const hit = hits?.[0];
     const value = hit?.row;
+    if (planned.failsOnly && !(value && (value.outcome === "fail" || value.outcome === "error"))) {
+      // An alongside case that did not fail decides nothing, whether or not the report lists it (AssertionPlanItem.failsOnly).
+      return true;
+    }
     if (
       !(
         hits?.length === 1 &&
@@ -438,13 +442,16 @@ function statementResidueCloses(
   const each = entry.cases.every((planned) => {
     const hits = byCase.get(`${id}/${planned.caseId}`);
     const hit = hits?.[0];
+    if (planned.failsOnly && !(hit && (hit.row.outcome === "fail" || hit.row.outcome === "error"))) {
+      return true;
+    }
     if (
       !(hits?.length === 1 && hit?.bucket === "required" && isDeepStrictEqual(hit.row.requirement, planned.requirement))
     ) {
       return false;
     }
-    items.push(hit.row);
     const value = hit.row;
+    items.push(value);
     if (value.outcome === "not-run") {
       return true;
     }

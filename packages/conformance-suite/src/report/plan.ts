@@ -164,13 +164,15 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
   if (!LEGACY_ROLES.includes(record.role) || record.evidenceMethod === "signed-statement") {
     return [];
   }
-  const explicit = LEGACY_RECORD_CASES[record.id] ?? LEGACY_RECORD_ALONGSIDE_FAMILY[record.id];
+  const alongside = LEGACY_RECORD_CASES[record.id] === undefined ? LEGACY_RECORD_ALONGSIDE_FAMILY[record.id] : undefined;
+  const explicit: { caseIds: readonly string[]; sample?: string } | undefined = LEGACY_RECORD_CASES[record.id] ?? alongside;
   if (explicit) {
     return explicit.caseIds
       .filter((caseId) => caseRole(caseId) === record.role)
       .map((caseId) => ({
         caseId: `${caseId}@${record.id}`,
         requirement: record,
+        ...(alongside && { failsOnly: true as const }),
         legacy: {
           caseId,
           perRecord: true,
@@ -280,8 +282,8 @@ function regularEntry(
     return { kind: "statement-slot", record };
   }
   const cases = candidates.filter((item) => !item.hostedClientOnly);
-  // A legacy case named in LEGACY_RECORD_ALONGSIDE_FAMILY observes the record in a state the family case does not stage; the
-  // record then needs both to pass.
+  // A legacy case named in LEGACY_RECORD_ALONGSIDE_FAMILY observes the record in a state the family case does not stage. It can
+  // fail the record and never decides it otherwise (AssertionPlanItem.failsOnly).
   const alongside = LEGACY_RECORD_ALONGSIDE_FAMILY[record.id] ? legacyPlanItems(record) : [];
   return cases.length ? { kind: "cases", record, cases: [...cases, ...alongside] } : uncoveredEntry(record, reasons);
 }
