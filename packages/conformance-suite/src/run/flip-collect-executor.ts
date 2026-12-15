@@ -127,6 +127,19 @@ async function callCollect(context: ExecContext, input: { readonly declarationFi
 }
 
 /**
+ * The rows of every record outside this executor's role, so the run reports the whole catalogue: a role the declaration
+ * does not claim is not applicable (`role:<role>`, as a report states a role the subject does not claim); a role it claims
+ * that this executor has no case for is not run, naming that (flip-needs collect item 6).
+ */
+export function otherRoleRows(claimed: readonly string[]): RecordRow[] {
+  return CORE_RECORDS.filter((record) => record.role !== ROLE).map((record) =>
+    claimed.includes(record.role)
+      ? { id: record.id, role: record.role, verdict: "not-run", reasons: [`control:collect-executor.${record.role}`], cases: [] }
+      : { id: record.id, role: record.role, verdict: "not-applicable", reasons: [`role:${record.role}`], cases: [] }
+  );
+}
+
+/**
  * How a run under a fault ended, judged: a failure signal is a non-zero exit or a failed DONE. A SKIP_RESULT is not one:
  * Collection Profile 5.5 calls it "an intentional omission", and 5.8 has a failed run emit failed DONE and exit
  * non-zero, so a run that skips and then ends DONE succeeded with exit 0 reported itself complete (contract 4.10: fail).
@@ -328,9 +341,10 @@ export function collectExecutor(): Executor {
         const reason = record.id === "4.6-1b" ? "blocked-by:4.6-1a" : record.evidenceMethod === "signed-statement" ? "input:signed-statement" : "control:ingest";
         rows.push({ id: record.id, role: ROLE, verdict: "not-run", reasons: [reason], cases: [] });
       }
+      rows.push(...otherRoleRows(list(obj(context.declaration).roles).map(str)));
       const wantedRows = rows.filter((row) => context.select.length === 0 || context.select.includes(row.id) || (row.cases ?? []).some((name) => context.select.includes(name)));
       const kept = wantedRows.filter((row) => !context.skip.includes(row.id));
-      notes.push(`only the ${rows.length} collection-runtime record(s) of the catalogue were decided: this executor starts no product, so no other role has a case here`);
+      notes.push("this executor starts no product: records of roles the declaration does not claim are not applicable, and its other claimed roles are not run here");
       return { exit: Math.max(exit, kept.some((row) => row.verdict === "fail") ? 1 : 0), notes, rows: kept, verified };
     },
   };
