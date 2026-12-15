@@ -1,0 +1,36 @@
+record	bucket	fault_count	faults
+4.2-2a	tested-pass	1	runtime-ingest/ingest-accepts-conflicting-write-silently
+4.2-2b	tested-pass	1	runtime-ingest/ingest-hides-conflict-from-owner
+4.6-1a	tested-pass	1	runtime-output/delete-without-key-field
+4.6-2	tested-pass	1	runtime-output/key-component-not-a-string
+4.6-5a	tested-pass	3	runtime-output/empty-key runtime-output/key-component-not-a-string runtime-output/key-normalized
+4.6-9a	tested-pass	4	runtime-output/delete-without-key-field runtime-output/key-component-not-a-string runtime-output/key-normalized runtime-output/key-order-swapped
+4.7-5	tested-pass	2	evidence-profile/issuer-not-bound evidence-profile/owner-and-client-contexts-merged
+4.7-6	tested-pass	1	evidence-profile/owner-and-client-contexts-merged
+4.7-7	tested-pass	1	evidence-profile/identifiers-without-namespace
+4.7-34	tested-pass	2	evidence-profile/covers-pointer-not-authenticated evidence-profile/type-not-authenticated
+4.7-30a	tested-pass	1	evidence-profile/no-canonical-form
+4.7-30b	tested-pass	2	evidence-profile/hidden-value-in-proof evidence-profile/no-canonical-form
+4.7-30c	tested-pass	1	evidence-profile/shared-record-counter
+4.7-30d	tested-pass	2	evidence-profile/hidden-value-in-proof evidence-profile/shared-record-counter
+4.7-30h	tested-pass	1	evidence-profile/owner-reads-unanswered
+6.8-9	tested-pass	1	processing-profile/cessation-over-one-hour
+6.8-10	tested-pass	1	processing-profile/deadline-checked-once
+6.8-12a	tested-pass	1	processing-profile/acquisition-grant-not-checked
+7.3-11	not-yet-tested	1	profile-7.3-11/child-dispatched-under-the-other-grant
+7.8-2	not-yet-tested	1	profile-7.8-2/signed-url-still-allowed-at-the-deadline
+8.17-2	not-yet-tested	1	profile-8.17-2/companion-discloses-outside-the-grant
+C2-2	tested-pass	1	report-full/observed-stop-names-no-cessation-point
+C2-3	tested-pass	1	report-full/observed-stop-records-no-cancellation-time
+C7-2	tested-pass	2	report-full/processing-assertion-reported-as-passed report-shareable/processing-assertion-reported-as-passed
+C7-6	tested-pass	1	registry-entry/cessation-over-one-hour
+C8-4	tested-pass	1	report-full/observed-backup-names-no-recovery-path
+C8-5	tested-pass	1	report-full/backup-path-unobserved-reported-as-passed
+O9a-1	tested-pass	4	report-full/not-applicable-case-reported-as-passed report-full/not-applicable-without-evidence report-shareable/not-applicable-case-reported-as-passed report-shareable/not-applicable-without-evidence
+HD-report-1	tested-pass	2	report-shareable/assertion-misclassified report-shareable/subcase-dropped
+HD-report-2	tested-pass	5	report-full/backup-path-unobserved-reported-as-passed report-full/processing-assertion-reported-as-passed report-full/unverified-assertion-reported-as-passed report-shareable/processing-assertion-reported-as-passed report-shareable/unverified-assertion-reported-as-passed
+HD-report-3	tested-pass	1	report-full/observed-pass-names-no-failure-domain
+HD-test-1	tested-pass	2	report-full/subcase-dropped report-shareable/subcase-dropped
+HD-test-2	tested-pass	4	report-full/not-applicable-case-reported-as-passed report-full/not-applicable-without-evidence report-shareable/not-applicable-case-reported-as-passed report-shareable/not-applicable-without-evidence
+IR-report-1	tested-pass	1	report-shareable/disclosure-assertion-misclassified
+IR-report-2	tested-pass	4	report-full/not-applicable-case-reported-as-passed report-full/unverified-disclosure-assertion-reported-as-passed report-shareable/not-applicable-case-reported-as-passed report-shareable/unverified-disclosure-assertion-reported-as-passed
