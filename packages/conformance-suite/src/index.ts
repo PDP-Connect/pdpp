@@ -70,6 +70,10 @@ export type { SeedExtra, SeededResources } from "./harness/seed/cast-seed.ts";
 export { seedResourceCast } from "./harness/seed/cast-seed.ts";
 export type { SignedOutEntry } from "./harness/journey/signed-out-entry.ts";
 export { signedOutEntry } from "./harness/journey/signed-out-entry.ts";
+export type { PublicEntryParts } from "./harness/journey/public-entry.ts";
+export { publicEntryFromKit } from "./harness/journey/public-entry.ts";
+export type { KitOwnerEndings } from "./harness/seed/owner-ending-routes.ts";
+export { ownerEndingsFromKit } from "./harness/seed/owner-ending-routes.ts";
 export type { KitRun } from "./harness/kit/kit-config.ts";
 // ---- Reads a kit used to make itself, over Core routes (ADAPTER-MIGRATION.md B7, first slice) ------------------
 export type { OwnerRecordCountObservation, RecordReadMembers } from "./harness/core-route-reads.ts";

@@ -194,15 +194,26 @@ export function expandAddress(
   );
 }
 
+/**
+ * A plain path into a reply: `$`, `.name`, `[n]` and `[*]` (the contract's forms). `[*]` takes every member of an array;
+ * steps after it are read from each member, so `$.data[*].id` is the list of ids. A path that leaves the reply is undefined.
+ */
 function jsonPath(body: unknown, path: string): unknown {
-  let current = body;
-  for (const part of path.replace(/^\$\.?/u, "").split(".").filter(Boolean)) {
+  const steps = [...path.replace(/^\$/u, "").matchAll(/\.([^.[\]]+)|\[(\d+|\*)\]/gu)].map((match) => match[1] ?? match[2] ?? "");
+  const read = (current: unknown, rest: readonly string[]): unknown => {
+    const [step, ...after] = rest;
+    if (step === undefined) {
+      return current;
+    }
+    if (step === "*") {
+      return Array.isArray(current) ? current.map((member) => read(member, after)).filter((member) => member !== undefined) : undefined;
+    }
     if (typeof current !== "object" || current === null) {
       return undefined;
     }
-    current = (current as Record<string, unknown>)[part];
-  }
-  return current;
+    return read((current as Record<string, unknown>)[step], after);
+  };
+  return read(body, steps);
 }
 
 export interface RouteReply {
