@@ -36,6 +36,8 @@ export type TemplateValues = Readonly<Record<string, unknown>>;
 export interface RouteContext {
   /** The credential each actor sends, resolved from the run's secrets. */
   readonly credentials: Readonly<Partial<Record<Actor, string>>>;
+  /** The owner's signed-in browser session, for a product whose owner routes need it with the bearer. Sent to its own origin only. */
+  readonly session?: { readonly cookie: string; readonly origin: string };
   readonly secrets: Readonly<Record<string, string>>;
 }
 
@@ -157,6 +159,9 @@ export async function callRoute(
     Object.entries(route.headers ?? {}).map(([name, value]) => [name, String(expandTemplate(value, values, context.secrets))])
   );
   const text = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+  if (route.as === "owner" && context.session && new URL(url).origin === context.session.origin) {
+    headers.cookie = context.session.cookie;
+  }
   if (text !== undefined && !Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
     headers["content-type"] = "application/json";
   }

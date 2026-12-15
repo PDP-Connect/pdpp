@@ -25,6 +25,7 @@ export interface KitClient {
 }
 
 export interface KitParameters {
+  /** `authorizationServerDiscovery`, and `ownerSignIn`: where an owner starts signing in, when the product's owner routes need a signed-in session. */
   readonly addresses?: Readonly<Record<string, string>>;
   readonly authorizationEntry?: {
     readonly flow: "authorization-code" | "pushed-authorization-request" | "device";
@@ -58,7 +59,7 @@ export function secretOf(reference: string | undefined, secrets: Readonly<Record
 }
 
 /** The credential each actor sends on a route, from `identities`. */
-export function routeContext(run: KitRun): RouteContext {
+export function routeContext(run: KitRun, session?: RouteContext["session"]): RouteContext {
   const credentials: Partial<Record<Actor, string>> = {};
   for (const [actor, identity] of Object.entries(run.parameters.identities ?? {})) {
     const value = secretOf(identity.credential, run.secrets);
@@ -66,7 +67,7 @@ export function routeContext(run: KitRun): RouteContext {
       credentials[actor as Actor] = value;
     }
   }
-  return { credentials, secrets: run.secrets };
+  return { credentials, secrets: run.secrets, ...(session && { session }) };
 }
 
 /** The value of every route placeholder that is not about a case: the product's own base addresses. */

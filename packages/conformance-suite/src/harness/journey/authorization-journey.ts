@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
-import { type OwnerDecision, playOwner } from "../browser/owner-pages.ts";
+import { type OwnerDecision, playOwner, signInOwner } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
@@ -117,6 +117,37 @@ export class AuthorizationJourney {
       listener.close();
       throw error;
     }
+  }
+
+  /**
+   * The owner's signed-in session, from the product's own sign-in page, when the run names one (`addresses.ownerSignIn`).
+   * Undefined when the product's owner routes take the bearer alone.
+   */
+  async ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
+    const { run } = this;
+    const entry = run.parameters.addresses?.ownerSignIn;
+    const authorizationServer = run.bases.as;
+    if (entry === undefined || authorizationServer === undefined) {
+      return;
+    }
+    const owner = run.parameters.identities?.owner;
+    const startUrl = entry.replace("{as}", authorizationServer);
+    const signIn = this.queue.then(async () => {
+      const page = await this.page();
+      const outcome = await signInOwner({
+        page,
+        script: run.parameters.pages ?? [],
+        secrets: run.secrets,
+        startUrl,
+        values: { ...run.bases, "actor.login": owner?.login ?? "", "actor.secret": secretOf(owner?.secret, run.secrets) ?? "" },
+      });
+      if (!outcome.signedIn) {
+        throw stop.control("identities.owner", `The owner could not sign in on the product's own page: ${outcome.reason ?? "the page did not move on"}`);
+      }
+      return { cookie: await page.cookieHeader(startUrl), origin: new URL(startUrl).origin };
+    });
+    this.queue = signIn.catch(() => undefined);
+    return signIn;
   }
 
   /** Get one grant by ordinary authorization: the owner approves on the product's own pages. */

@@ -14,7 +14,7 @@ import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceCast, ResourceStreamFixture, ResourcesFamily } from "../families/resources.ts";
 import { request } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
-import { callRoute, expandAddress } from "../kit/route-template.ts";
+import { callRoute, expandAddress, type RouteContext } from "../kit/route-template.ts";
 import { DEFAULT_NAMES, resourceData } from "../standins/resources-data.ts";
 
 type Fixture = ResourcesFamily["fixture"];
@@ -123,11 +123,12 @@ const accepted = (status: number) => status >= 200 && status < 300;
 export async function seedResourceCast(options: {
   readonly queryBase: string;
   readonly run: KitRun;
+  readonly session?: RouteContext["session"];
 }): Promise<SeededResources> {
-  const { queryBase, run } = options;
+  const { queryBase, run, session } = options;
   const { routes = {}, sourceAliases = {}, ownerReadScope = {} } = run.parameters;
   const { declarationSubmit: declare, ingest } = routes;
-  const context = routeContext(run);
+  const context = routeContext(run, session);
   const ownerToken = context.credentials.owner;
   if (!(declare && ingest)) {
     throw stop.control("seed", "The declaration and ingest routes, to load the suite's test records");

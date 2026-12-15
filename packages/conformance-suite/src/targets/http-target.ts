@@ -275,7 +275,9 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** Seed the suite's cast. A failure is kept and thrown by each case that needs the cast, so it reads Not run. */
   private async seed(kit: KitRun, queryBase: string) {
     try {
-      return { ...(await seedResourceCast({ queryBase, run: kit })), error: undefined };
+      this.journey ??= AuthorizationJourney.open(kit);
+      const session = await (await this.journey).ownerSession();
+      return { ...(await seedResourceCast({ queryBase, run: kit, session })), error: undefined };
     } catch (error) {
       return {
         fixture: undefined,

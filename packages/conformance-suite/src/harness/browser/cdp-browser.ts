@@ -182,6 +182,14 @@ export class BrowserPage {
     return this.evaluate<string>("document.documentElement.outerHTML");
   }
 
+  /** The `Cookie` header the browser would send to `url`, including HttpOnly cookies. */
+  async cookieHeader(url: string): Promise<string> {
+    const { cookies } = (await this.send("Network.getCookies", { urls: [url] })) as {
+      cookies: { name: string; value: string }[];
+    };
+    return cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
+  }
+
   async screenshot(): Promise<Buffer> {
     const { data } = (await this.send("Page.captureScreenshot", { format: "png" })) as { data: string };
     return Buffer.from(data, "base64");

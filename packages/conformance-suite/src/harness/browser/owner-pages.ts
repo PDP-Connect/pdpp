@@ -163,3 +163,33 @@ export async function playOwner(options: {
   }
   return { kind: returned() ? "returned" : "stuck", captures, url: await page.url(), reason: "The pages used up the task limit." } as OwnerOutcome;
 }
+
+/**
+ * Sign the owner in on the product's own sign-in page and stop there. A product whose owner routes need the owner's
+ * signed-in session as well as a bearer is then reached with that session (see `AuthorizationJourney.ownerSession`).
+ */
+export async function signInOwner(options: {
+  readonly page: BrowserPage;
+  readonly script: BrowserScript;
+  readonly secrets: Readonly<Record<string, string>>;
+  readonly startUrl: string;
+  readonly values: Readonly<Record<string, string>>;
+}): Promise<{ readonly signedIn: boolean; readonly reason?: string }> {
+  const { page, script, secrets, startUrl, values } = options;
+  await page.navigate(startUrl);
+  const url = await page.url();
+  const task = script.find(({ task: name, match }) => name === "sign-in" && addressMatches(fill(match, secrets, values), url));
+  if (!task) {
+    return { signedIn: false, reason: "No sign-in page task matches the page the owner is on." };
+  }
+  try {
+    for (const command of task.commands) {
+      // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
+      await runCommand(page, command, secrets, values);
+    }
+  } catch (error) {
+    return { signedIn: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+  await page.waitForLoad();
+  return { signedIn: (await page.url()) !== url };
+}
