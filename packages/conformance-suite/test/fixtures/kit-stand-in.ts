@@ -54,6 +54,8 @@ export interface StandIn {
     consentOn?: string;
     /** The consent page names nothing the owner is being asked about. */
     consentOmits?: boolean;
+    /** The list answers every stored record whatever instance the query names. */
+    listIgnoresInstance?: boolean;
     /** The list answers every record twice. */
     duplicateRows?: boolean;
     /** The consent page names the stream and source only in a script, a comment and an attribute, never in text. */
@@ -276,7 +278,10 @@ export async function standIn(): Promise<StandIn> {
         state.listQueries.push(url.searchParams);
         if (state.flags.listStatus) return json(response, state.flags.listStatus, { error: "broken" });
         const stream = decodeURIComponent(path.split("/")[3] ?? "");
-        const data = rowsOf(stream).map((row) => ({ id: row.id.split("\u0000")[1], data: row.data, instance_id: row.handle }));
+        const named = url.searchParams.get("instance_id");
+        const data = rowsOf(stream)
+          .filter((row) => named === null || state.flags.listIgnoresInstance || row.handle === named)
+          .map((row) => ({ id: row.id.split("\u0000")[1], data: row.data, instance_id: row.handle }));
         return json(response, 200, { object: "list", data: state.flags.duplicateRows ? [...data, ...data] : data, has_more: false });
       }
       if (path === "/signin") {

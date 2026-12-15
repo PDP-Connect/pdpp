@@ -51,6 +51,25 @@ export interface SeededResources {
   readonly ownerReadScope: Readonly<Record<string, string>>;
 }
 
+/**
+ * Streams and rows a product's own target asks the seed to put in beside the suite's cast. The suite declares the
+ * streams, sends the rows under the named instance, and reads each back itself (they appear in `readback`).
+ */
+export interface SeedExtra {
+  readonly rows: readonly {
+    readonly data: Record<string, unknown>;
+    readonly id: string;
+    readonly instance: Role;
+    readonly stream: string;
+  }[];
+  readonly streams: readonly {
+    readonly cursorField?: string;
+    readonly fields: readonly string[];
+    readonly name: string;
+    readonly requiredFields?: readonly string[];
+  }[];
+}
+
 const itemKey = (role: Role, stream: string, id: string) => `${role}/${stream}/${id}`;
 const originalKey = (instance: string, stream: string, id: string) => `${instance}\u0000${stream}\u0000${id}`;
 
@@ -154,8 +173,9 @@ export async function seedResourceCast(options: {
   readonly queryBase: string;
   readonly run: KitRun;
   readonly session?: RouteContext["session"];
+  readonly extra?: SeedExtra;
 }): Promise<SeededResources> {
-  const { queryBase, run, session } = options;
+  const { queryBase, run, session, extra } = options;
   validateKit(run);
   const { routes = {}, sourceAliases = {} } = run.parameters;
   const { declarationSubmit: declare, ingest } = routes;
@@ -172,11 +192,22 @@ export async function seedResourceCast(options: {
   const first = DEFAULT_NAMES.instances.first;
   const second = DEFAULT_NAMES.instances.second;
   const roleOf = (instance: string): Role => (instance === first ? "first" : "second");
-  const records = planned.initialRecords().filter((record) => run.multiInstance || record.instance_id === first);
-  const cursors = Object.fromEntries(
-    planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))
-  );
-  const streams = describeStreams(planned.streamFixtures, records, cursors, planned.declared);
+  // A target's own streams and rows go in beside the cast; a second instance's rows go in only where the product keeps two.
+  const extraRecords: ClientFixtureRecord[] = (extra?.rows ?? [])
+    .filter(({ instance }) => run.multiInstance || instance === "first")
+    .map(({ data, id, instance, stream }) => ({ data, id, instance_id: instance === "first" ? first : second, sourceId: DEFAULT_SOURCE, stream }));
+  const extraFixtures: ResourceStreamFixture[] = (extra?.streams ?? []).map(({ fields, name, requiredFields }) => ({
+    fields,
+    instanceIds: [],
+    name,
+    requiredFields: requiredFields ?? ["id"],
+  }));
+  const records = [...planned.initialRecords(), ...extraRecords].filter((record) => run.multiInstance || record.instance_id === first);
+  const cursors = {
+    ...Object.fromEntries(planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))),
+    ...Object.fromEntries((extra?.streams ?? []).map(({ cursorField, name }) => [name, cursorField] as const)),
+  };
+  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, planned.declared);
   // The product's own name for the source in its routes (`parameters.sourceAliases`).
   const sourceAlias = sourceAliases[sourceId] ?? sourceId;
   const caseValues = {
@@ -306,7 +337,7 @@ export async function seedResourceCast(options: {
   const present = new Set<string>();
   const missing = new Set<string>();
   const altered = new Set<string>();
-  for (const record of planned.initialRecords()) {
+  for (const record of [...planned.initialRecords(), ...extraRecords]) {
     const role = roleOf(record.instance_id);
     const key = itemKey(role, record.stream, record.id);
     const stored = run.multiInstance || record.instance_id === first;
@@ -336,7 +367,22 @@ export async function seedResourceCast(options: {
       throw stop.fixture("seed-blob", "The product does not serve the suite's blob under the name its upload route returned, so a case that reads the blob cannot be judged");
     }
   }
+  // The instances the owner may read in each stream: the handles the owner's list showed, each read again by itself with
+  // the suite's own credential. A product that answers an instance's read with another instance's rows confirms none.
+  const authorized: Record<string, string[]> = {};
+  for (const stream of streams) {
+    const shown = [...new Set((readBack.get(stream.name) ?? []).map((row) => row.instance_id).filter((id): id is string => typeof id === "string"))];
+    const confirmed: string[] = [];
+    for (const handle of shown) {
+      if (!roleOfHandle.has(handle)) continue;
+      // biome-ignore lint/performance/noAwaitInLoops: one instance's read, then the next.
+      const rows = run.multiInstance ? await listStream(queryBase, ownerToken, stream.name, { ...scope, instance_id: handle }) : (readBack.get(stream.name) ?? []);
+      if (rows.length > 0 && rows.every((row) => row.instance_id === handle)) confirmed.push(handle);
+    }
+    if (confirmed.length > 0) authorized[stream.name] = confirmed;
+  }
   const fixture: Fixture = {
+    ...(Object.keys(authorized).length > 0 && { ownerAuthorizedInstances: authorized }),
     blobs: storedBlob
       ? [
           {
