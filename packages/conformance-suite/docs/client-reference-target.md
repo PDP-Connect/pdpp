@@ -13,8 +13,8 @@ the relying party; a verdict is read from what the suite's own peer received.
 
 | Bucket | Records | What it means |
 |---|---|---|
-| **peer-pass** | **9** | No case that decides the record takes any value from the client, in the conforming run or in the run of a seeded fault that fails it, and each exchange the verdict rests on is named in the record's basis (method, path, status). The client passes, and a seeded fault that breaks only that duty fails it. **This is the only count that says what a product could earn today.** |
-| oracle-pass | 131 | The same, but a case that decides the record consumes at least one value the client gave the suite (a held-data deployment member, the client's stored copy, the ids it says it read, or only the `ok` or `status` of an action it was asked to take). A check of the suite's oracle on its own stand-in, not a pass a product can earn. Never added to peer-pass. |
+| **peer-pass** | **6** | No case that decides the record takes any value from the client, in the conforming run or in the run of a seeded fault that fails it, and each exchange the verdict rests on is named in the record's basis (method, path, status). The client passes, and a seeded fault that breaks only that duty fails it. **This is the only count that says what a product could earn today.** |
+| oracle-pass | 134 | The same, but a case that decides the record consumes at least one value the client gave the suite (a held-data deployment member, the client's stored copy, the ids it says it read, or only the `ok` or `status` of an action it was asked to take). A check of the suite's oracle on its own stand-in, not a pass a product can earn. Never added to peer-pass. |
 | tested-fail | 0 | A case decides the record and the client fails it. |
 | statement-only | 66 | The catalog's method is a signed statement. Each row gives its own reason no case can decide it. |
 | out-of-role | 14 | The rule grants a freedom, or binds a client that does something the reference client does not. For a permission: only when the case named for it, run alone, is failed by a seeded fault. |
@@ -24,13 +24,13 @@ Verdict words hidden inside the buckets, so no one has to look for them: 5 `erro
 not-yet-tested; 9 `uncovered` and 5 `not-run` rows are in out-of-role; all 66 statement-only rows are `not-run` (their
 verdict is the product's signed answer).
 
-**The number a product could earn today is 9.** Of the 140 records the suite shows able to fail, 131 (94%) are decided in
-part from what the client says about itself and 9 only from what the peer recorded. An earlier count said 52; it counted
+**The number a product could earn today is 6.** Of the 140 records the suite shows able to fail, 134 (96%) are decided in
+part from what the client says about itself and 6 only from what the peer recorded. An earlier count said 52; it counted
 a record as peer-observed unless the case read a member that reports on the client's own account. A case that read the
 `ok` or `status` of an action, or `recordIds`, counted as peer. That was the wrong way round, and round 3 reverses it.
 The rule now: **a record is peer-pass only when nothing a deciding case consumes came from the client, and the exchanges
-it rests on are named.** Every other passing record is oracle-pass. Of the 52, 43 moved to oracle-pass; the 9 that
-stayed are listed below. By what the case takes from the client (each record counted once, in the first that applies): 69
+it rests on are named.** Every other passing record is oracle-pass. Of the 52, 46 moved to oracle-pass (43 in round 3, 3 in round 4: 7.3-6, 7.3-7, CL-13b, which read a value the round 3 log did not
+see); the 6 that stayed are listed below. The split that follows is the round 3 split and was not recomputed. By what the case takes from the client (each record counted once, in the first that applies): 69
 the held-data deployment or the disconnect flow (what the client holds, when it disposes, what it reports); 13 the
 client's stored copy; 28 the records or ids it says it read; 21 only the `ok`, `status` or refusal of an action it was
 asked to take. These move to peer-observed when the contract gives a slot that reads what a client holds
@@ -40,14 +40,14 @@ a page capture of what the application shows (the contract's `app-show` task), o
 disposal deadline, for the data the client should have deleted (the peer's own log).
 
 How a case is placed. `src/targets/self-test-client-readback.ts` wraps each client the suite opens so that every value a
-case reads from it is logged: a defined primitive; a member under a call result; whether a field is absent; whether a
+case reads from it is logged (round 4 closed the bypasses of that claim; see "Round 4"): a defined primitive; a member under a call result; whether a field is absent; whether a
 call result has a member; a non-plain object (Map, class instance) the moment the case receives it. Objects the suite
 handed to the client are not counted when they come back. Running the case alone with the log on gives the same verdict
-as running it with the log off (checked over all 263 records), so the log changes nothing it measures. A case whose log is
+as running it with the log off (checked once over the records when the log was written; not enforced by a test), so the log changes nothing it measures. A case whose log is
 empty is `peer-pass` only if its results also name at least one exchange the verdict rests on, and the record's basis
 lists them. A case whose log is empty in the conforming run but not in the run of a defect that fails it is read from
 the defect's run too (a case can take a value from the client only on the path a defect opens); that gives oracle-pass.
-The nine peer-pass records are: 7.3-6, 7.3-7 and CL-13b (the client does not infer a grant from a token's form), 8.12-1
+The six peer-pass records are: 8.12-1
 (cursors are forwarded as given), 8.L2247c (a continuation keeps its cursor's context), 8.L2442b and 8.17-19 (one
 version field line, kept through pagination), CL-2 and S10-revocation-22 (no further request after a revoked grant).
 
@@ -160,14 +160,14 @@ On the strict reading 140 of the 174 passing records have an on-duty fault. Coun
 
 ## What each remaining "partly" does not prove
 
-- **The nine peer-passes.** The readback sees what a case reads through the client's interface. It does not see a case that
+- **The six peer-passes.** The readback sees what a case reads through the client's interface. It does not see a case that
   takes a value from the stand-in by another path (a shared object, module state). The verdict-equality check (log on
-  versus off, 263 records) and the deciding exchanges named in each basis are the evidence; neither shows that no such path
-  exists. A product-form run of these nine would read each from the peer's request log; none has been run that way here.
+  versus off, checked once when it was written and not enforced by a test) and the deciding exchanges named in each basis are the evidence; neither shows that no such path
+  exists. A product-form run of these six would read each from the peer's request log; none has been run that way here.
 - **The deciding exchanges.** The basis names every exchange the case's results mark as deciding (rows not marked as
   context). A case could also rely on an exchange its results do not list. The names are what the results state, not an
   independent capture.
-- **The 131 oracle-passes.** Each is shown able to fail on the suite's own stand-in. A product could not earn any of them,
+- **The 134 oracle-passes.** Each is shown able to fail on the suite's own stand-in. A product could not earn any of them,
   and the table does not say it would pass them.
 - **The fault table.** A defect is on-duty when it turns the duty's record to a fail and leaves no passing record unrun,
   in a group run of only the cases that decide passing records. The long run is what shows a group run equals a full run;
@@ -222,7 +222,7 @@ singly and pass.
 | `peers.registrations` with a second registration (public client) | Not done: the app has no public-client session. One registration, confidential. |
 | `app-show` page task | Not done: the app has no page. |
 | `appRevoke`, `appRecover`, `appHeld` | Not done: the app has no such routes. |
-| Cases that read `appRead` / `appHeld` output move to a capture or the peer's log | Not done: they are in the 131 oracle-pass records as measured; the contract says that output counts toward no pass. |
+| Cases that read `appRead` / `appHeld` output move to a capture or the peer's log | Not done: they are in the oracle-pass records as measured; the contract says that output counts toward no pass. |
 
 ## Departures from the OpenID model
 
@@ -238,3 +238,36 @@ Settled by the contract's round 2, and this work follows it: a driver's output (
 return) is `judged:maker` and counts toward no pass. A pass about what an app shows needs a page capture the suite took; a
 pass about what it does on the wire needs the suite peer's log. Bucket oracle-pass is that line applied to the suite's own
 reference client.
+
+## Round 4: the read log's bypasses, and the stated limits
+
+Read 3 (`bea8c67514`) found three serious faults. Each red test is in `test/self-test-client-readback.test.ts` (the log) or
+`test/self-test-client-fault-table.test.ts` (the baseline); the log tests fail on the round 3 wrapper (6 of 7) and pass now.
+
+| Finding | Status |
+|---|---|
+| P1-1 (a) key names, key count, array length read unlogged | Closed: the proxy over a call's result notes `ownKeys` (`Object.keys`, for-in, spread, JSON) and an array's `length`. |
+| P1-1 (b) a function-valued member, an undefined return | Closed: a function member of a call result is noted when read; an undefined return is noted (the client saying nothing is a signal). Every case that calls a void method now has that read, so it is oracle-pass. |
+| P1-1 (c) throws and rejections | Closed: a throw or rejection of a call is noted, then rethrown. |
+| P1-1 (d) objects the suite handed in | Closed for a change made during a call: the arguments are snapshotted and compared when the call settles; a change is noted. |
+| P1-2 reads measured alone, verdicts in a group | Part closed: the deployment citation is now read from the run being measured, also under a defect. Disputed for the rest: every client case gets a fresh target from the factory (`src/suite.ts:241`) and every held-data case a fresh stand-in (`src/targets/self-test-client.ts:94`), so an earlier case cannot prime a later one through the client; module-level state is the limit below. |
+| P1-3 no defect-free baseline | Closed: `deriveFaultRows` runs the same group with no defect (`measureBaselineVerdicts`) and `faultRow` counts a record that does not pass there as unrun, never as the defect's fail. A timeout scored as a fail is not told apart from a fail (limit). |
+| P2-1 missing fault-read entry defaults to none | Not changed; `measureEvidence` fills every confirmed defect (limit). |
+| P2-2 deciding exchanges thin | Limit: the basis names method, path and status, not the cursor or version values the verdict turns on. |
+| P2-3 product form | Limit: the runner has no case runner or verdict mapper; `name in routes` counts an inherited name as bound; a bound route whose fetch fails throws. |
+| P2-4 doc can go stale | Limit: no test compares this document's numbers with the tables. Change the document with the tables. |
+| P3-1 unenforced 263-record claim | Fixed: the claim now says it was checked once and is not enforced. |
+
+Limits this round leaves, stated as limits:
+
+- A change to a handed-in object made after the call has settled (a timer in the client) is not seen. The top-level
+  `fixture` is the suite's own peer and is returned unwatched; a client that returned a suite object other than through
+  `fixture` after changing it is seen only if the change happened inside a call.
+- State shared between cases through module variables is invisible to the log. The cases run against a fresh client each,
+  so only module-level state outside the client could carry over.
+- A defect whose effect is a timeout shows as a fail in the group run.
+- Round 4 moved 7.3-6, 7.3-7 and CL-13b from peer-pass to oracle-pass: their cases read a returned array's length or a
+  key listing. The other three results rows changed only in the read names their basis lists.
+
+Round 4 results: 278 records = 6 peer-pass, 134 oracle-pass, 66 statement-only, 14 out-of-role, 58 not-yet-tested, 0
+tested-fail. The fault table did not change (107 on-duty, 25 breaks-upstream, 3 no-effect).

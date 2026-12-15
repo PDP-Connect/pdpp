@@ -195,11 +195,25 @@ export function faultKind(fails: readonly string[], unrun: readonly string[]): F
   return fails.length > 0 ? "on-duty" : "no-effect";
 }
 
-export function faultRow(defect: string, clean: ClientVerdicts, faulty: ClientVerdicts): FaultRow {
+/**
+ * `baseline` is the same group of cases run with no defect, in the same context as `faulty`. A record that does not pass
+ * there fails or goes missing for a reason that is not the defect (setup, order, timing), so it is never credited to the
+ * defect: it is counted unrun.
+ */
+export function faultRow(
+  defect: string,
+  clean: ClientVerdicts,
+  faulty: ClientVerdicts,
+  baseline: ClientVerdicts = clean
+): FaultRow {
   const fails: string[] = [];
   const unrun: string[] = [];
   for (const [id, verdict] of clean) {
     if (verdict !== "pass") {
+      continue;
+    }
+    if (baseline.get(id) !== "pass") {
+      unrun.push(id);
       continue;
     }
     // A record with no verdict under the defect was not decided: it is unrun, never a pass left to count as untouched.

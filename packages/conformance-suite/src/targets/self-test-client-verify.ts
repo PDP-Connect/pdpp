@@ -21,6 +21,7 @@ import {
   clientVerdicts,
   decidingExchanges,
   mapConcurrent,
+  measureBaselineVerdicts,
   measureCaseReads,
   measureFaultFailures,
   measureFaultVerdicts,
@@ -42,8 +43,10 @@ function passingCases(clean: CleanRun): Set<string> {
 export function deriveFaultRows(clean: CleanRun): Promise<FaultRow[]> {
   const verdicts = clientVerdicts(clean.assessment);
   const caseIds = passingCases(clean);
-  return mapConcurrent(FAULT_DEFECTS, TABLE_CONCURRENCY, async (defect) =>
-    faultRow(defect, verdicts, await measureFaultVerdicts(defect, caseIds))
+  return measureBaselineVerdicts(caseIds).then((baseline) =>
+    mapConcurrent(FAULT_DEFECTS, TABLE_CONCURRENCY, async (defect) =>
+      faultRow(defect, verdicts, await measureFaultVerdicts(defect, caseIds), baseline)
+    )
   );
 }
 

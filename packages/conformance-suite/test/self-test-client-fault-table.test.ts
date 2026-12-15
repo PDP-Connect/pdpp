@@ -75,3 +75,18 @@ test("a record with no verdict under a defect is unrun, so the defect cannot be 
   assert.equal(faultRow(duty, clean, new Map([["R-1", "fail"], ["R-2", "pass"]])).kind, "on-duty");
   assert.equal(faultRow(duty, clean, clean).kind, "no-effect");
 });
+
+test("a record that fails in the defect-free group run is never credited to a defect", () => {
+  const clean = new Map([
+    ["R-1", "pass"],
+    ["R-2", "pass"],
+  ]);
+  const duty = Object.keys(FAULT_DUTIES)[0] as string;
+  const faulty = new Map([
+    ["R-1", "fail"],
+    ["R-2", "fail"],
+  ]);
+  // R-2 fails in the group context with no defect at all (setup, order, timing): that failure is not the defect's.
+  const row = faultRow(duty, clean, faulty, new Map([["R-1", "pass"], ["R-2", "fail"]]));
+  assert.deepEqual({ fails: row.fails, kind: row.kind, unrun: row.unrun }, { fails: ["R-1"], kind: "breaks-upstream", unrun: ["R-2"] });
+});

@@ -73,8 +73,8 @@ export function resultIdsOfRecords(assessment: AssessmentReport): Map<string, re
   return ids;
 }
 
-function citesOwnAccount(clean: CleanRun, caseId: string): boolean {
-  const family = clean.observations.family.find((unit) => unit.caseId === caseId);
+function citesOwnAccount(observations: SuiteObservations, caseId: string): boolean {
+  const family = observations.family.find((unit) => unit.caseId === caseId);
   return (
     family?.results.some((result) => {
       const { evidence = [] } = result as { evidence?: readonly { source?: string }[] };
@@ -86,11 +86,16 @@ function citesOwnAccount(clean: CleanRun, caseId: string): boolean {
 async function groupRun(defects: readonly string[], caseIds: readonly string[], log?: ReadbackLog) {
   const createClientTarget = newTarget(defects, log);
   const group = { family: new Set(caseIds), legacy: new Set(caseIds) };
-  const { assessment } = await runAssessedSuite(createClientTarget(), ALL_CASES, { createClientTarget, group }, true);
+  const { assessment, observations } = await runAssessedSuite(createClientTarget(), ALL_CASES, { createClientTarget, group }, true);
   if (!assessment) {
     throw new Error("The client self-test did not produce an assessment for a group run.");
   }
-  return assessment;
+  return { assessment, observations };
+}
+
+/** The verdicts of a group run with no defect, the baseline a defect's group run is compared with. */
+export async function measureBaselineVerdicts(caseIds: Iterable<string>): Promise<Map<string, string>> {
+  return clientVerdicts((await groupRun([], [...new Set(caseIds)])).assessment);
 }
 
 /**
@@ -106,8 +111,9 @@ export async function measureCaseReads(
   const ids = [...new Set(caseIds)];
   const measured = await mapConcurrent(ids, 8, async (caseId) => {
     const log = new ReadbackLog();
-    await groupRun(defects, [caseId], log);
-    return [caseId, defects.length === 0 && citesOwnAccount(clean, caseId) ? [...log.used, "cited-deployment-readback"] : log.used] as const;
+    // The citation is read from the run that is measured, under a defect too: a case can cite the deployment only there.
+    const run = await groupRun(defects, [caseId], log);
+    return [caseId, citesOwnAccount(run.observations, caseId) ? [...log.used, "cited-deployment-readback"] : log.used] as const;
   });
   return new Map(measured);
 }
@@ -171,7 +177,7 @@ export async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn
 
 /** The verdict of every client record when only `caseIds` run, under `defect`. Records of cases left out are absent. */
 export async function measureFaultVerdicts(defect: string, caseIds: Iterable<string>): Promise<Map<string, string>> {
-  return clientVerdicts(await groupRun([defect], [...new Set(caseIds)]));
+  return clientVerdicts((await groupRun([defect], [...new Set(caseIds)])).assessment);
 }
 
 /** What a record's verdict is under `defect`, asked of the cases that decide the records alone. */
@@ -181,7 +187,7 @@ export async function measureFaultFailures(
   casesOf: ReadonlyMap<string, readonly string[]>
 ): Promise<Map<string, string>> {
   const caseIds = new Set(recordIds.flatMap((id) => casesOf.get(id) ?? []));
-  const assessment = await groupRun([defect], [...caseIds]);
+  const { assessment } = await groupRun([defect], [...caseIds]);
   const verdicts = clientVerdicts(assessment);
   return new Map(recordIds.map((id) => [id, verdicts.get(id) ?? "absent"]));
 }

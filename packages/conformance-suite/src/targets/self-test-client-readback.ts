@@ -68,10 +68,32 @@ function observedResult(value: unknown, path: string, log: ReadbackLog): unknown
   if (typeof value === "object" && value !== null) {
     return observedData(value, path, log);
   }
-  if (value !== undefined) {
-    log.note(path);
-  }
+  // An undefined return is the client saying nothing, which a case can branch on; a defined plain value is a read.
+  log.note(value === undefined ? `${path} (undefined)` : path);
   return value;
+}
+
+/** What `value` holds now, as text: a client that changes an object the suite handed it shows as a different text. */
+function snapshotOf(value: unknown, seen = new WeakSet<object>()): string {
+  if (typeof value === "function") {
+    return "[function]";
+  }
+  if (typeof value !== "object" || value === null) {
+    return String(typeof value) + JSON.stringify(value ?? null);
+  }
+  if (seen.has(value)) {
+    return "[cycle]";
+  }
+  seen.add(value);
+  if (value instanceof Map) {
+    return `map(${[...value].map(([key, item]) => `${snapshotOf(key, seen)}=${snapshotOf(item, seen)}`).join(",")})`;
+  }
+  if (value instanceof Set) {
+    return `set(${[...value].map((item) => snapshotOf(item, seen)).join(",")})`;
+  }
+  return `{${Reflect.ownKeys(value)
+    .map((key) => `${String(key)}:${snapshotOf(Reflect.get(value, key), seen)}`)
+    .join(",")}}`;
 }
 
 /** Every object inside `value`, so an identity check on a value handed back still holds. */
@@ -85,16 +107,50 @@ function markHandedIn(value: unknown, log: ReadbackLog): void {
   }
 }
 
+/**
+ * A call to the client. Noted as reads: a throw or a rejection (the client's own error is a signal a case can branch on),
+ * and a change to any object the suite handed in as an argument (the case holds that object and would read the change).
+ */
 function observedFunction(fn: Fn, thisArg: unknown, path: string, log: ReadbackLog): Fn {
   return (...args) => {
     markHandedIn(args, log);
-    return observedResult(Reflect.apply(fn, thisArg, args), `${path}()`, log);
+    const before = snapshotOf(args);
+    const mutated = () => {
+      if (snapshotOf(args) !== before) {
+        log.note(`${path}() (changed an argument)`);
+      }
+    };
+    const failed = (error: unknown): never => {
+      log.note(`${path}() (threw)`);
+      mutated();
+      throw error;
+    };
+    let returned: unknown;
+    try {
+      returned = Reflect.apply(fn, thisArg, args);
+    } catch (error) {
+      return failed(error);
+    }
+    if (isPromiseLike(returned)) {
+      return Promise.resolve(returned).then(
+        (resolved) => {
+          mutated();
+          return observedResult(resolved, `${path}()`, log);
+        },
+        (error: unknown) => failed(error)
+      );
+    }
+    mutated();
+    return observedResult(returned, `${path}()`, log);
   };
 }
 
 /** A member of an observed value, as the caller receives it. `underCall`: the value came back from a call. */
 function observedMember(value: unknown, owner: object, path: string, underCall: boolean, log: ReadbackLog): unknown {
   if (typeof value === "function") {
+    if (underCall) {
+      log.note(`${path} (function)`);
+    }
     return observedFunction(value as Fn, owner, path, log);
   }
   if (typeof value === "object" && value !== null) {
@@ -139,10 +195,21 @@ function observedData(value: object, path: string, log: ReadbackLog, topLevel = 
   }
   const watched = new Proxy(copy, {
     get(target, key, receiver) {
-      if (typeof key === "string" && underCall && !IGNORED_PROBES.has(key) && !Reflect.has(target, key)) {
-        log.note(`${pathOf(path, key)} (absent)`);
+      if (typeof key === "string" && underCall && !IGNORED_PROBES.has(key)) {
+        if (!Reflect.has(target, key)) {
+          log.note(`${pathOf(path, key)} (absent)`);
+        } else if (key === "length" && Array.isArray(target)) {
+          log.note(`${path}.length`);
+        }
       }
       return Reflect.get(target, key, receiver);
+    },
+    // Listing the keys (Object.keys, for-in, spread, JSON) reads the names and the count the client chose.
+    ownKeys(target) {
+      if (underCall) {
+        log.note(`${path} (keys)`);
+      }
+      return Reflect.ownKeys(target);
     },
     has(target, key) {
       if (typeof key === "string" && underCall && !IGNORED_PROBES.has(key)) {
