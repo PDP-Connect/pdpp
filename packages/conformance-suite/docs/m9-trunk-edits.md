@@ -51,3 +51,13 @@ contradicts discovery, and their Not applicable records are a separate step.
 4. `lifecycle.ts`: send the probes before any step that revokes or ends the grant whose token the probes use.
 5. `route-rules.ts`: no change expected; the probes use the routes `/v1/streams` and `/v1/streams/{stream}/records`
    directly. If the trunk binds those names through route aliases, `ProbeSpec.path` is the one place to map them.
+
+## Edits 2-4 done in `targets/http-target.ts`
+
+`setup()` now calls `probeAbsence` after the seed, the grant helper and `observeReceipts`, so every probe runs before a
+case. It takes the grant for the primary seeded stream only when an item answered `false` has a probe written, builds the
+`ProbeWorld` (`run/probe-world-3.ts`), and sets `adapter.absenceProbes()`, `adapter.declarations.inapplicable` and
+`adapter.absenceDecision` (contradictions, declaration failures, not-run reasons; each is also written to stderr).
+`HttpTargetConfig` gained `declaration` (the parsed `/3` declaration) and `readRepoFile`
+(`repoFileReader(<checkout at the product pin>)`). The run that builds the config owes feeding both; with neither,
+`setup()` probes nothing. Reading `absenceDecision` into the readiness word and exit code is the report step's.
