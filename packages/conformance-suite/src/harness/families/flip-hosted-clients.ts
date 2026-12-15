@@ -1,0 +1,164 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Clients identified by the URL of a client metadata document (Core Section 6), for a version 3 kit:
+//
+//  1. `clients` registration `metadata-document`: the suite writes the client's document into the document host the run
+//     was given (run/flip-hosted-document-host.ts) and uses the document's URL as the client's id. The document names
+//     the suite's own redirect address, so the product reads the redirect from the document it fetched. Nothing is sent
+//     to a registration route.
+//  2. The two members that judge a hosted identity (clauses 6.1-2, 6.1-4): `openUrlHostedClientDocument` hands out a
+//     document address the case writes, and `offerUrlHostedClientIdentity` pushes a request naming it on the kit's
+//     `pushedRequest` route and reports what the product answered and whether the host saw the product's own fetch.
+//
+// What is reported is observed, never decided here: the status and error of the product's reply, and the host's fetch
+// count. No error code is mapped to another. A run given no document host stops naming that input; it never falls back
+// to a client registered by another means.
+
+import { createHash } from "node:crypto";
+import { stop } from "../case-stop.ts";
+import type { TargetAdapter } from "../adapter.ts";
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { callRoute } from "../kit/route-template.ts";
+import { DOCUMENT_HOST_ENV, documentHostStateFile, type DocumentHost, SharedDocumentHost } from "../../run/flip-hosted-document-host.ts";
+
+type Json = Record<string, unknown>;
+type Offer = Parameters<NonNullable<TargetAdapter["offerUrlHostedClientIdentity"]>>[0];
+type Outcome = NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["offerUrlHostedClientIdentity"]>>>>;
+type Hosted = NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["openUrlHostedClientDocument"]>>>>;
+
+const VERIFIER = "pdpp-conformance-verifier-0000000000000000000000000000";
+const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
+const object = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {});
+
+/** The document a hosted client publishes: its id is its own address, and it lists the redirect addresses it uses. */
+export function clientMetadataDocument(clientId: string, redirectUris: readonly string[], name?: string): string {
+  return JSON.stringify({ client_id: clientId, redirect_uris: [...redirectUris], ...(name === undefined ? {} : { client_name: name }) });
+}
+
+/** The clients a run registered by document, keyed by their contract name, and the means to remove their documents. */
+export interface HostedClients {
+  readonly byName: ReadonlyMap<string, { readonly clientId: string }>;
+  readonly close: () => Promise<void>;
+}
+
+/**
+ * Publish the document of every `clients` entry registered `metadata-document`. `redirectUri` is the suite's own redirect
+ * address. Returns undefined when no entry asks for it. A run that asks and was given no host (or one that is down)
+ * stops naming the run input.
+ */
+export async function registerMetadataClients(run: KitRun, redirectUri: string): Promise<HostedClients | undefined> {
+  const wanted = (run.parameters.clients ?? []).filter((client) => client.registration === "metadata-document");
+  if (wanted.length === 0) return undefined;
+  const stateFile = documentHostStateFile();
+  const shared = stateFile === undefined ? undefined : new SharedDocumentHost(stateFile);
+  const host = await shared?.get();
+  if (!shared || !host) {
+    await shared?.close();
+    throw stop.control("clients.client", `A public HTTPS host for the client's metadata document (the machine's document host named by ${DOCUMENT_HOST_ENV}, answering now)`);
+  }
+  const byName = new Map<string, { readonly clientId: string }>();
+  for (const client of wanted) {
+    const document = host.publish("");
+    document.set(clientMetadataDocument(document.url, [redirectUri], client.name === "client2" ? "Conformance second client" : undefined));
+    byName.set(client.name, { clientId: document.url });
+  }
+  return { byName, close: () => shared.close() };
+}
+
+/** What the offer needs of the run, from the parameters' `hostedClients` and the suite's seeded source. */
+export interface HostedMemberParts {
+  readonly run: KitRun;
+  readonly sourceId: () => Promise<string>;
+}
+
+interface OfferTerms {
+  readonly purposeCode: string;
+  readonly stream: { readonly name: string; readonly fields: readonly string[] };
+}
+
+function offerTermsOf(run: KitRun): OfferTerms | undefined {
+  const offer = object(object((run.parameters as unknown as Json).hostedClients).offer);
+  const stream = object(offer.stream);
+  const fields = Array.isArray(stream.fields) ? stream.fields.filter((field): field is string => typeof field === "string") : [];
+  return typeof stream.name === "string" && fields.length > 0 && typeof offer.purposeCode === "string"
+    ? { purposeCode: offer.purposeCode, stream: { name: stream.name, fields } }
+    : undefined;
+}
+
+const errorCodeOf = (body: unknown): string | undefined => {
+  const error = object(body).error;
+  if (typeof error === "string") return error;
+  const code = object(error).code;
+  return typeof code === "string" ? code : undefined;
+};
+
+/**
+ * The two hosted-identity members, or none when the run was given no document host or the kit declares no
+ * `pushedRequest` route and `hostedClients.offer` terms. A target without them keeps the reason it had without them.
+ */
+export function hostedClientMembers(parts: HostedMemberParts): Pick<TargetAdapter, "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument"> {
+  const { run } = parts;
+  const stateFile = documentHostStateFile();
+  const push = run.parameters.routes?.pushedRequest;
+  const terms = offerTermsOf(run);
+  if (stateFile === undefined || !push || !terms) return {};
+  const shared = new SharedDocumentHost(stateFile);
+
+  const offer = async (request: Offer): Promise<Outcome | null> => {
+    // No host answering: the identity cannot be offered, which the suite reports as the missing member.
+    const host: DocumentHost | undefined = await shared.get();
+    if (!host) return null;
+    const path = new URL(request.documentUrl).pathname;
+    const before = host.fetches(path);
+    const details = [
+      {
+        type: "https://pdpp.dev/data-access",
+        source: { id: await parts.sourceId() },
+        purpose_code: terms.purposeCode,
+        access_mode: "continuous",
+        streams: [{ name: terms.stream.name, fields: [...terms.stream.fields] }],
+      },
+    ];
+    const values = {
+      ...baseValues(run),
+      clientId: request.documentUrl,
+      redirectUri: request.redirectUri,
+      state: "hosted-identity",
+      responseType: "code",
+      codeChallenge: CHALLENGE,
+      codeChallengeMethod: "S256",
+      authorizationDetails: details,
+      authorizationDetailsJson: JSON.stringify(details),
+    };
+    let pushed = await callRoute(push, values, routeContext(run));
+    // A product that limits pushes says how long to wait; the same request is sent again (at most three times).
+    for (let attempt = 0; attempt < 3 && pushed.reply.status === 429; attempt += 1) {
+      const seconds = Number(pushed.reply.headers.get("retry-after") ?? "5");
+      await new Promise((done) => setTimeout(done, Math.min(Math.max(Number.isFinite(seconds) ? seconds : 5, 1), 65) * 1000));
+      pushed = await callRoute(push, values, routeContext(run));
+    }
+    const { reply } = pushed;
+    const errorCode = errorCodeOf(reply.json);
+    const accepted = reply.status >= 200 && reply.status < 300 && errorCode === undefined && typeof object(reply.json).request_uri === "string";
+    return {
+      accepted,
+      body: reply.json,
+      documentFetched: host.fetches(path) > before,
+      // Local admission policy answers `unauthorized_client` before any fetch; it is not a refusal of the identity form.
+      ...(errorCode === "unauthorized_client" && { policyDenied: true }),
+      ...(errorCode && { errorCode }),
+      request: reply.evidence.request,
+      status: reply.status,
+    };
+  };
+
+  const open = async (): Promise<Hosted | null> => {
+    const host = await shared.get();
+    if (!host) return null;
+    const document = host.publish("");
+    return { url: document.url, setBody: (body) => document.set(body), close: async () => document.drop() };
+  };
+
+  return { offerUrlHostedClientIdentity: offer, openUrlHostedClientDocument: open };
+}
