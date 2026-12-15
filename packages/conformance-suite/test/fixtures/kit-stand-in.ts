@@ -331,7 +331,9 @@ export async function standIn(): Promise<StandIn> {
         }
         const target = `${url.searchParams.get("redirect_uri")}?code=code-1&state=${url.searchParams.get("state")}`;
         const denied = `${url.searchParams.get("redirect_uri")}?error=access_denied&state=${url.searchParams.get("state")}`;
-        const asked = state.flags.consentOmits ? "something" : "notes from fixture-source";
+        // The page names each stream the request asks for (the stream names in its authorization details), else "notes".
+        const requested = [...(url.searchParams.get("authorization_details") ?? (pushedRef ? (state.pushes[Number(pushedRef[1]) - 1] ?? "") : "")).matchAll(/"name":\s*"([^"/:]+)"/gu)].map((found) => found[1]);
+        const asked = state.flags.consentOmits ? "something" : `${requested.length > 0 ? [...new Set(requested)].join(", ") : "notes"} from fixture-source`;
         const hidden = state.flags.consentHidesNames
           ? `<!-- notes from fixture-source --><script>var shown = "notes fixture-source";</script><span title="notes fixture-source"></span>`
           : "";

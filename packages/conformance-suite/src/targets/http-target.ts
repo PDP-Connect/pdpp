@@ -46,7 +46,7 @@ import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
-import type { KitRun } from "../harness/kit/kit-config.ts";
+import { type KitRun, routeContext } from "../harness/kit/kit-config.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
 import { type ResourceKitParts, resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
@@ -54,6 +54,9 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
+import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
+import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
+import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
 import type { ResourceControls } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Role } from "../requirements/catalog.ts";
@@ -404,7 +407,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     try {
       this.journey ??= AuthorizationJourney.open(kit);
       const session = await (await this.journey).ownerSession();
-      const cast = await seedResourceCast({ queryBase, run: kit, session });
+      const cast = await seedResourceCast({ queryBase, run: kit, session, extra: legacySeedExtra() });
       const { instances, records, streams } = cast.fixture.cast;
       const store = kitResourceControls({
         queryBase,
@@ -419,16 +422,47 @@ export class HttpTargetAdapter implements TargetAdapter {
       await scopes?.refresh();
       let loggedReason = scopes?.reason();
       if (loggedReason) process.stderr.write(`owner scopes not supplied: ${loggedReason}\n`);
-      const fixture = scopes
-        ? { ...cast.fixture, get ownerQuery() { return { ...cast.fixture.ownerQuery, ...scopes.current() }; } }
-        : cast.fixture;
+      // The older record fixtures (sparse record, single instance, reference, instants, field refusal, blobs, owner order) are
+      // built from the seed just made, with the suite's own grants and store control.
+      const sourceAlias = kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId;
+      // The credential the seed read the cast back with; the seed stopped already when the kit gave none.
+      const ownerToken = routeContext(kit, session).credentials.owner ?? "";
+      const declaredField = declaredFieldControl({ ownerToken, queryBase, run: kit, seeded: cast, session, sourceAlias });
+      const legacy = legacyFixtures({
+        declaredField,
+        grant: async (selection) => {
+          // A selection that names an instance the product does not hold cannot be approved by anyone.
+          const held = cast.fixture.storedInstances;
+          if (selection.some((stream) => stream.instanceIds.some((id) => held && !held.includes(id)))) {
+            throw stop.fixture("seed-not-present", "The product holds one instance of the suite's source, and this case needs a grant that names another");
+          }
+          this.journey ??= AuthorizationJourney.open(kit);
+          return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId });
+        },
+        multiInstance: kit.multiInstance,
+        ownerToken,
+        ownerScope: () => scopes?.current().scope,
+        queryBase,
+        seeded: cast,
+        withdrawStream: cast.declarationControls.withdrawStream,
+        ...(store?.controls.write && { write: store.controls.write }),
+      });
+      const fixture = {
+        ...cast.fixture,
+        get ownerQuery() {
+          const order = legacy.ownerOrder();
+          return { ...cast.fixture.ownerQuery, ...scopes?.current(), ...(order && { order }) };
+        },
+      };
       const restoreDeclaration = cast.declarationControls.restore;
-      const { changeView, publishTimeRevision, withdrawStream } = cast.declarationControls;
-      const declares = Boolean(changeView || publishTimeRevision || withdrawStream);
-      const restoreStore = store ? async () => { await restoreDeclaration(); await store.restore(); } : declares ? restoreDeclaration : undefined;
+      const restoreStore = async () => {
+        await restoreDeclaration();
+        await legacy.restore();
+        await store?.restore();
+      };
       const restore = scopes && store ? async () => { await restoreStore?.(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : restoreStore;
       // END owner scopes
-      return { ...cast, fixture, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined };
+      return { ...cast, fixture, legacy, controls: store?.controls, declarationControls: cast.declarationControls, submitRecord: store?.submitRecord, restore, error: undefined };
     } catch (error) {
       return {
         controls: undefined,
@@ -465,6 +499,44 @@ export class HttpTargetAdapter implements TargetAdapter {
         error
       );
     }
+  }
+
+  /** The older record fixtures, built from the seed. Null where there is no kit, or the seed could not be made. */
+  private async legacy(): Promise<LegacyFixtures | undefined> {
+    const kit = this.config.kit;
+    if (!(kit && this.queryBase && isQueryBasePath(this.queryBase))) {
+      return undefined;
+    }
+    const seeded = await this.seedOnce(kit, new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, ""));
+    return seeded.error ? undefined : seeded.legacy;
+  }
+
+  async blobFixture() {
+    return (await (await this.legacy())?.blobFixture?.()) ?? null;
+  }
+
+  async exactInstantListFixture(rows: Parameters<NonNullable<TargetAdapter["exactInstantListFixture"]>>[0]) {
+    return (await (await this.legacy())?.exactInstantListFixture?.(rows)) ?? null;
+  }
+
+  async fieldRefusalFixture() {
+    return (await (await this.legacy())?.fieldRefusalFixture?.()) ?? null;
+  }
+
+  async resourceReferenceFixture() {
+    return (await (await this.legacy())?.resourceReferenceFixture?.()) ?? null;
+  }
+
+  async singleInstanceClientReadFixture() {
+    return (await (await this.legacy())?.singleInstanceClientReadFixture?.()) ?? null;
+  }
+
+  async singleInstanceOwnerReadFixture() {
+    return (await (await this.legacy())?.singleInstanceOwnerReadFixture?.()) ?? null;
+  }
+
+  async sparseProjectionFixture() {
+    return (await (await this.legacy())?.sparseProjectionFixture?.()) ?? null;
   }
 
   async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
