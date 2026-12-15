@@ -16,6 +16,7 @@ import {
   labelHistoryLossVerdict,
   LIFECYCLE_DURABILITY_CASES,
 } from "../src/tests/lifecycle-durability.ts";
+import { REVOCATION_PROPAGATION } from "../src/tests/lifecycle-case.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
@@ -42,6 +43,8 @@ import { legacyOutcome } from "./legacy-view.ts";
 // The short grants these cases watch end on the real clock; the stand-in has no latency, so the waits stay short.
 realExpiry.lifetimeMs = 3200;
 realExpiry.marginMs = 600;
+// A read that is still served after an ending waits out the 60-second propagation bound (Core 2785); the stand-in has no latency.
+REVOCATION_PROPAGATION.waitMs = 20;
 
 const CASE_THREW = /Case threw/u;
 const NO_ALLOCATION = /no new grant and instruction ID were measured/u;
@@ -142,6 +145,34 @@ for (const scenario of TOKEN_LIFECYCLE_CASES) {
     });
   }
 }
+
+// The owner's ending with deletion after an advance election (Core 1576, 1612, 2785, 2789). The loop above proves the first
+// listed defect (reads keep being served). Each of the others is its own observation.
+const OWNER_ENDING_CASE = "/owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant";
+const ownerEnding = () => {
+  const scenario = LIFECYCLE_ELECTION_CASES.find(({ caseId }) => caseId.endsWith(OWNER_ENDING_CASE));
+  assert.ok(scenario);
+  return scenario;
+};
+
+it("the owner's ending fails a product whose introspection still reports the ended grant active", async () => {
+  const result = await runCase(ownerEnding(), makeContext(createTarget("owner-ending-keeps-introspection"), []));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.match(legacyDetail(result), /2785.*inactive at once/su);
+});
+
+it("the owner's ending fails a product that echoes the election and keeps serving the ended grant's reads", async () => {
+  const result = await runCase(ownerEnding(), makeContext(createTarget("owner-ending-keeps-reads"), []));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.match(legacyDetail(result), /Revocation ends future reads/u);
+});
+
+it("the owner's ending with a new instruction identity, every effect held, is Inconclusive naming the text gap, not a failure", async () => {
+  const result = await runCase(ownerEnding(), makeContext(createTarget("owner-ending-drops-advance-election"), []));
+  assert.equal(result.outcome, "inconclusive", legacyDetail(result));
+  assert.match(legacyDetail(result), /Core text to settle/u);
+  assert.match(legacyDetail(result), /immediate erasure request for the same grant/u);
+});
 
 const D4_VARIANT_WORDS = "restored a backup taken before the grant ended; newest part of the history lost";
 

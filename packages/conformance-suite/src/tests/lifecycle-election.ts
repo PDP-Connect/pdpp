@@ -10,7 +10,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
 import type { WireObject } from "./lifecycle-case.ts";
-import { entry, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
+import { entry, lifecycleCase, lifecycleControlGap, matches, object, REVOCATION_PROPAGATION, time } from "./lifecycle-case.ts";
 import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
 import { DAY } from "./held-data.ts";
 import {
@@ -25,6 +25,8 @@ import {
 } from "./lifecycle-real-expiry.ts";
 
 const ELECTION_GAP_MS = 1100;
+
+const served = (status: number): boolean => status >= 200 && status < 300;
 
 function hasLifecycleAnswer(response: PdppResponse, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -229,22 +231,47 @@ const becomesImmediate = lifecycleCase(
 );
 
 /**
- * Core 1612: an instruction's "effective time is its acceptance time, or the end of the grant for an election made in
- * advance", and "at most one erasure instruction applies to a grant". Ending paths (Core 1576): the owner's election
- * "MUST durably record the election as an erasure instruction whose effective time is the end of the grant", and "an
- * effective instruction MUST NOT be cancelled or postponed". Here the end of the grant is the owner's ordinary ending
- * with the `delete` disposition, made on a grant issued on the ordinary client with its real, long expiry: the election
- * then takes effect at that ending, as the one instruction the grant already has, with the identifier and the
- * acceptance time it was recorded with. A product that records a second instruction at the ending, with a new
- * identifier or a new acceptance time, has dropped the election. The immediate erasure request is the other ending
- * (becomesImmediate); this case never makes that request.
+ * The owner's ordinary ending of a long-lived grant with deletion, after an advance election, and what Core makes observable
+ * once it happens. Each effect below is judged on its own and none is read from another:
+ *   - the lifecycle answer: Core 1612 "An instruction that takes effect while its grant is active also revokes the grant", and
+ *     "Its effective time is its acceptance time, or the end of the grant for an election made in advance". So the grant reads
+ *     revoked with erasure due, `ended_at` falls in the request window and before the grant's own expiry, `effective_at` is
+ *     `ended_at`, and `stop_use_by` is the effective time plus the stop-use bound (Core 1729, asserted by `matches`);
+ *   - the client's read: Core 2789 "Revocation ends future reads", and Core 2785 "No later than 60 seconds after revocation, a
+ *     request that uses the revoked grant fails". A read that is still served after that bound fails;
+ *   - introspection, where the deployment offers it: Core 2785 "The AS MUST reflect revocation immediately in introspection:
+ *     the revoked grant is inactive at once";
+ *   - the election itself, kept: Core 1576 "An effective instruction MUST NOT be cancelled or postponed", and Core 1612 "At most
+ *     one erasure instruction applies to a grant". The lifecycle answer carries one `erasure` object, so a product that lost the
+ *     election shows no erasure at all and fails on the lifecycle answer.
+ * Core defines no separate client-facing notice for this path: the client learns of the ending from the lifecycle answer and from
+ * the refused read. The owner-facing statements are display duties judged by other cases.
+ *
+ * Identity is judged apart, and does not fail. Core 1576 says the AS "MUST retain the instruction identifier and original
+ * acceptance record" for "an immediate erasure request for the same grant", and Core 1612 says "a repeated request returns the
+ * existing instruction". Neither sentence names the owner's own ending with deletion, so a product that records the election's
+ * effect at the ending as one new instruction (new identifier or acceptance time, the same effective time and stop-use deadline,
+ * and every effect above) departs from a reading, not from the text. That is Inconclusive naming the gap, and the line that
+ * would make it a fail is the `identityKept` branch below. An assessment carries no case-level warning to a MUST record
+ * (plan.ts: a legacy warning is a suite error there), so Inconclusive is the verdict that does not claim a failure or a pass.
+ *
+ * An ending that is not acknowledged is Inconclusive too: nothing in the case then shows the ending happened.
+ * The immediate erasure request is the other ending (becomesImmediate); this case never makes that request.
  */
 const ownerEndingAppliesElection = lifecycleCase(
   "AS-42",
   "owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",
-  "The owner's ordinary ending of a long-lived grant with deletion makes an earlier advance election effective at that ending, keeping its identifier and acceptance record.",
+  "The owner's ordinary ending of a long-lived grant with deletion makes an earlier advance election effective at that ending: the grant reads revoked with erasure due, its token no longer reads, and the election's identifier and acceptance record are kept.",
   "protocol-visible",
   async (fixture, query) => {
+    const { read } = fixture;
+    if (!read) {
+      return lifecycleControlGap(
+        fixture,
+        ["read"],
+        "No ordinary read of the grant's token, which shows that the owner's ending ends reads (Core 2789)."
+      );
+    }
     await startOnRealClock(fixture);
     const grant = await fixture.issue({});
     if (!grant) {
@@ -267,13 +294,25 @@ const ownerEndingAppliesElection = lifecycleCase(
     if (!matches(entry(before, grant), "active", "permitted")) {
       return fail("The advance election denied a positive assessment before the grant ended.");
     }
+    const readBefore = await read(grant.accessToken);
+    if (isNonDecision(readBefore)) {
+      return inconclusive(`The read before the ending returned non-decision status ${readBefore}.`);
+    }
+    if (!served(readBefore)) {
+      return notRun(
+        reason.fixture(
+          "readable-ordinary-grant",
+          `The ordinary grant's token did not read before the ending (${readBefore}), so a refusal after it would show nothing.`
+        )
+      );
+    }
     // Let the clock move on from the election, so a second instruction would show a later acceptance time.
     await sleepUntil(Date.now() + ELECTION_GAP_MS);
     const sentAt = Date.now();
     const ended = await decidingRun(() => fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" }));
     const receivedAt = Date.now();
     if (!ended.acknowledged) {
-      return inconclusive(`The owner's ending with deletion was not acknowledged (${ended.status}).`);
+      return inconclusive(`The owner's ending with deletion was not acknowledged (${ended.status}), so nothing shows it happened.`);
     }
     const reply = await decidingRun(() => query(grant));
     if (reply.status !== 200 || !hasLifecycleAnswer(reply, grant)) {
@@ -281,13 +320,46 @@ const ownerEndingAppliesElection = lifecycleCase(
     }
     const after = entry(reply, grant);
     const effectiveAt = time(after.ended_at);
-    return recordedWithinRequest(effectiveAt, sentAt, receivedAt) &&
+    // The effects Core 1612 gives an instruction that takes effect with its grant active: the grant is revoked, ended inside this
+    // request and before its own expiry, with erasure due from that ending and its stop-use deadline from the effective time.
+    const erasure = object(after.erasure);
+    const endingEffects =
+      recordedWithinRequest(effectiveAt, sentAt, receivedAt) &&
       effectiveAt < grant.expiresAt &&
       matches(after, "revoked", "erase", effectiveAt) &&
-      matchesInstruction(after, elected, effectiveAt)
+      time(erasure.effective_at) === effectiveAt;
+    if (!endingEffects) {
+      return fail(
+        "The owner's ending of the grant with deletion did not end it with erasure due from that ending: a revoked grant, ended in the request and before its expiry, with an erasure instruction effective at the ending and its stop-use deadline two days later (Core 1612 \"An instruction that takes effect while its grant is active also revokes the grant\" and \"Its effective time is ... the end of the grant for an election made in advance\"; Core 1576)."
+      );
+    }
+    if (fixture.introspect) {
+      const introspected = object(await fixture.introspect(grant.accessToken));
+      if (introspected.active === true) {
+        return fail(
+          "Introspection still reported the revoked grant's token active right after the owner's ending. Core 2785: \"The AS MUST reflect revocation immediately in introspection: the revoked grant is inactive at once\"."
+        );
+      }
+    }
+    let readAfter = await read(grant.accessToken);
+    if (served(readAfter)) {
+      // Core 2785 lets a read succeed for up to 60 seconds after revocation. Wait past that bound, then read again.
+      await new Promise((resolve) => setTimeout(resolve, REVOCATION_PROPAGATION.waitMs));
+      readAfter = await read(grant.accessToken);
+    }
+    if (isNonDecision(readAfter)) {
+      return inconclusive(`The read after the ending returned non-decision status ${readAfter}.`);
+    }
+    if (served(readAfter)) {
+      return fail(
+        "The grant's token still read after the owner ended the grant and the 60-second propagation bound had passed. Core 2789: \"Revocation ends future reads.\" Core 2785: \"No later than 60 seconds after revocation, a request that uses the revoked grant fails.\""
+      );
+    }
+    const identityKept = matchesInstruction(after, elected, effectiveAt);
+    return identityKept
       ? pass()
-      : fail(
-          "The owner's ending of the grant with deletion did not make the advance election effective at that ending with its original identifier and acceptance record (Core 1612, 1576)."
+      : inconclusive(
+          "Core text to settle: the owner's ending of the grant with deletion applied the election as an instruction with a different identifier or acceptance time than the one the election was accepted with, though every effect held (the grant is revoked, ended in the request, its read refused, erasure effective at the ending). Core 1576 requires the AS to \"retain the instruction identifier and original acceptance record\" for \"an immediate erasure request for the same grant\", and Core 1612 says \"a repeated request returns the existing instruction\"; neither names the owner's own ending with deletion."
         );
   }
 );

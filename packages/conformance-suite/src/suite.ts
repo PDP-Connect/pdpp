@@ -289,7 +289,7 @@ export interface GroupSelection {
  * The plan reduced to a group's tests. A record keeps only the assertions the group runs, and a record none of the
  * group's tests touch leaves the plan, so it is not judged.
  */
-function restrictToGroup(plan: AssessmentPlan, group: GroupSelection): AssessmentPlan {
+export function restrictToGroup(plan: AssessmentPlan, group: GroupSelection): AssessmentPlan {
   const familyOf = new Map(
     registeredFamilyCaseList().flatMap((testCase) =>
       testCase.requirements.map((record) => [assertionId(testCase, record), testCase.caseId] as const)

@@ -14,7 +14,9 @@ import type { AssertionResult } from "../src/report/result.ts";
 import { reason } from "../src/report/verdict.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
+import { restrictToGroup } from "../src/suite.ts";
 import { LEGACY_RECORD_ALONGSIDE_FAMILY } from "../src/tests/case-judgements.ts";
+import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 
 const subject = { id: "app", version: "1", limits: [] };
 const suite = { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) };
@@ -22,7 +24,11 @@ const programme = generateKeyPairSync("ed25519");
 const FAMILY_CASE = "7-1381-5/issued-grant-outlives-source-declaration-update";
 const evidence = [{ source: "case", observation: "The server answered the read." }] as const;
 
-function run(recordId: string, alongside: (caseId: string) => AssertionResult | undefined) {
+function run(
+  recordId: string,
+  alongside: (caseId: string) => AssertionResult | undefined,
+  tamper: (report: ReturnType<typeof assessPlan>) => ReturnType<typeof assessPlan> = (report) => report
+) {
   const record = requirementRecord(recordId);
   const plan = buildAssessmentPlan({
     roles: [record.role],
@@ -34,7 +40,7 @@ function run(recordId: string, alongside: (caseId: string) => AssertionResult | 
     { caseId: FAMILY_CASE, outcome: "pass", evidence: [...evidence] },
     ...[alongside(alongsideId)].flatMap((result) => result ?? []),
   ];
-  const report = assessPlan({ subject, plan, results, suite });
+  const report = tamper(assessPlan({ subject, plan, results, suite }));
   const facts = {
     roles: [record.role],
     specificationVersion: SPEC_SOURCE.revision,
@@ -78,5 +84,56 @@ for (const recordId of RECORDS) {
     const seen = run(recordId, (caseId) => ({ caseId, outcome: "fail", detail: "The server refused a read it could serve.", evidence: [...evidence] }));
     assert.equal(seen.verdict, "fail");
     assert.notEqual(seen.eligible, true);
+  });
+}
+
+for (const recordId of RECORDS) {
+  test(`${recordId}: a full-plan report that omits its failing alongside row is not admissible, and the blocker names the row`, () => {
+    const failing = (caseId: string): AssertionResult => ({
+      caseId,
+      outcome: "fail",
+      detail: "The server refused a read it could serve.",
+      evidence: [...evidence],
+    });
+    const omit = (report: ReturnType<typeof assessPlan>) => ({
+      ...report,
+      required: report.required.filter(({ caseId }) => !caseId.startsWith("RS-26/")),
+    });
+    const honest = run(recordId, failing);
+    const omitted = run(recordId, failing, omit);
+    assert.notEqual(honest.eligible, true);
+    assert.notEqual(omitted.eligible, true);
+    assert.match(
+      omitted.blockers.map(({ reason: text }) => text).join("\n"),
+      new RegExp(`${recordId}/RS-26/projection-meaning-read-discloses-no-withheld-member@${recordId}`, "u")
+    );
+    assert.equal(
+      honest.blockers.some(({ reason: text }) => text.includes("omits")),
+      false
+    );
+  });
+
+  test(`${recordId}: an alongside row nobody asked for in a selected-test run is absent by construction and costs nothing`, () => {
+    const record = requirementRecord(recordId);
+    const full = buildAssessmentPlan({
+      roles: [record.role],
+      cases: registeredFamilyCases().filter(({ requirement }) => requirement.id === recordId),
+      records: [record],
+    } as unknown as Parameters<typeof buildAssessmentPlan>[0]);
+    const alongsideItems = (plan: typeof full) =>
+      plan.entries.flatMap((entry) => (entry.kind === "cases" ? entry.cases.filter(({ failsOnly }) => failsOnly) : []));
+    assert.equal(alongsideItems(full).length, 1);
+    const chosen = restrictToGroup(full, { family: new Set([FAMILY_CASE]), legacy: new Set() });
+    assert.equal(alongsideItems(chosen).length, 0);
+    const familyRows = chosen.cases.map(
+      ({ caseId }): AssertionResult => ({ caseId, outcome: "pass", evidence: [...evidence] })
+    );
+    const report = assessPlan({ subject, plan: chosen, results: familyRows, suite });
+    assert.equal(
+      [...report.required, ...report.should, ...report.may].some(({ outcome }) => outcome === "error"),
+      false
+    );
+    const row = report.records.find(({ record: { id } }) => id === recordId);
+    assert.equal(row?.state === "selected" ? row.verdict : row?.state, "pass");
   });
 }

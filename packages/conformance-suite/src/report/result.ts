@@ -263,6 +263,8 @@ export interface AssertionPlanItem {
   /**
    * An observation made alongside the record's own cases (LEGACY_RECORD_ALONGSIDE_FAMILY). It can fail the record. A pass, a
    * not-applicable, an inconclusive or a not-run result of it changes nothing: the record stands on its own cases.
+   * A full-plan report must carry the row (a missing one is an Error here and an admission blocker, admissions.ts scopeBlockers); a
+   * run restricted to selected tests leaves the item out of its plan (suite.ts restrictToGroup), so nothing is required then.
    */
   readonly failsOnly?: true;
   /** Selected only by a hosted deployment that assesses this part of a Core duty. */
