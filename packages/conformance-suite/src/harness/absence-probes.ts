@@ -46,6 +46,9 @@ export type AbsenceCheck = { readonly role: "control" | "absence"; readonly why:
   | { readonly kind: "member-not-jwt"; readonly path: string }
   | { readonly kind: "member-empty-array"; readonly path: string }
   | { readonly kind: "member-nonempty-array"; readonly path: string }
+  // flip:decl: a member the suite composed from several requests (run/flip-decl-procedures.ts) holds one scalar value.
+  | { readonly kind: "member-equals"; readonly path: string; readonly value: boolean | number | string }
+  | { readonly kind: "member-absent-or-empty-array"; readonly path: string }
   | { readonly kind: "header-absent"; readonly name: string }
   | { readonly kind: "header-present"; readonly name: string }
 );
@@ -216,6 +219,16 @@ function holds(check: AbsenceCheck, answer: AbsenceProbeAnswer, body: Json): boo
     case "member-nonempty-array": {
       const found = valuesAt(body, check.path);
       return found !== undefined && found.length > 0 && found.every((value) => Array.isArray(value) && value.length > 0);
+    }
+    case "member-equals": {
+      const found = valuesAt(body, check.path);
+      return found !== undefined && found.length > 0 && found.every((value) => value === check.value);
+    }
+    case "member-absent-or-empty-array": {
+      // Core 1144: an absent list and an empty list both say "none supported". Anything else is a list that names a value.
+      if (absentEverywhere(body, check.path)) return true;
+      const found = valuesAt(body, check.path);
+      return found !== undefined && found.length > 0 && found.every((value) => Array.isArray(value) && value.length === 0);
     }
     case "member-empty-array": {
       const found = valuesAt(body, check.path);

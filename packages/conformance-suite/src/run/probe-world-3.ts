@@ -18,6 +18,8 @@ export interface ProbeWorldInput {
   readonly ownerToken?: string;
   /** A seeded stream with records the grant may read. */
   readonly stream?: string;
+  /** flip:decl. The multi-request probes (`run/flip-decl-procedures.ts`), when the run could build them. */
+  readonly procedures?: (send: ProbeWorld["send"]) => NonNullable<ProbeWorld["procedures"]>;
 }
 
 const answerOf = (reply: Awaited<ReturnType<typeof request>>): AbsenceProbeAnswer => ({
@@ -27,22 +29,24 @@ const answerOf = (reply: Awaited<ReturnType<typeof request>>): AbsenceProbeAnswe
 });
 
 export function probeWorldFor(input: ProbeWorldInput): ProbeWorld {
-  const { addresses, grant, ownerToken, stream } = input;
+  const { addresses, grant, ownerToken, procedures, stream } = input;
   const issued = grant?.issuanceCapture;
-  return {
+  const world: ProbeWorld = {
     addresses,
     arrangement: {
       ...(stream !== undefined && { stream }),
       ...(issued && { tokenResponse: answerOf(issued) }),
     },
-    async send({ credential, method, url, headers }) {
+    async send({ body, credential, method, url, headers }) {
       const token = credential === "owner" ? ownerToken : credential === "client" ? grant?.token : undefined;
       const reply = await request(new URL(url).origin, url, {
         method,
         ...(headers && { headers: { ...headers } }),
+        ...(body !== undefined && { body }), // flip:decl
         ...(token !== undefined && { token }),
       });
       return answerOf(reply);
     },
   };
+  return procedures ? { ...world, procedures: procedures(world.send) } : world;
 }

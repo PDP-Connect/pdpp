@@ -47,7 +47,7 @@ import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../h
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
-import { type KitRun, routeContext } from "../harness/kit/kit-config.ts";
+import { type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
 import { type ResourceKitParts, resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
@@ -66,7 +66,8 @@ import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { AbsenceProbeRow } from "../harness/absence-probes.ts";
 import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
-import { type AbsenceDecision, PROBES_WRITTEN, decideAbsence } from "../run/absence-3.ts";
+import { type AbsenceDecision, PROBES_WRITTEN, type ProbeWorld, decideAbsence } from "../run/absence-3.ts";
+import { declProcedures } from "../run/flip-decl-procedures.ts"; // flip:decl
 import type { ReadRepoFile } from "../run/citations-3.ts";
 import { probeWorldFor } from "../run/probe-world-3.ts";
 
@@ -476,10 +477,30 @@ export class HttpTargetAdapter implements TargetAdapter {
       }
     }
     const origin = new URL(options.queryBase).origin;
+    // flip:decl the multi-request probes (run/flip-decl-procedures.ts), built when a probe of an answered-false item needs one.
+    const kitRun = this.config.kit;
+    const session = probed && kitRun ? await this.openJourney(kitRun).then((journey) => journey.ownerSession()).catch(() => undefined) : undefined;
+    const procedures = probed && stream
+      ? (send: ProbeWorld["send"]) =>
+          declProcedures({
+            addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
+            ...(kitRun && { kit: kitRun, ownerReadScope: ownerReadScopeOf(kitRun, fixture.sourceId, kitRun.parameters.sourceAliases?.[fixture.sourceId] ?? fixture.sourceId) }),
+            ...(session && { session }),
+            grant: options.grant,
+            grantSelection: [{ name: stream.name, fields: stream.fields, instanceIds: [fixture.cast.instances.first] }],
+            ...(this.config.ownerToken && { ownerToken: this.config.ownerToken }),
+            queryBase: options.queryBase,
+            ...(this.members.submitSelection && { select: this.members.submitSelection }),
+            send,
+            sourceId: fixture.sourceId,
+            stream: { name: stream.name, fields: stream.fields },
+          })
+      : undefined;
     const world = probeWorldFor({
       addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
       ...(grant && { grant }),
       ...(this.config.ownerToken && { ownerToken: this.config.ownerToken }),
+      ...(procedures && { procedures }),
       ...(stream && { stream: stream.name }),
     });
     const decision = await decideAbsence(declaration, { world, ...(readRepoFile && { readRepoFile }) });
