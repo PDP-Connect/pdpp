@@ -1,0 +1,77 @@
+{
+  "block": "B11-resources",
+  "description": "Move the resource context's Core endpoints, owner source inventory read and grant list projection.",
+  "writtenAt": "3a1e2a0b88a11867ebff004d9f3f6d152b03558d",
+  "kitDir": "conformance",
+  "configFile": "vana-personal-server.target.json",
+  "suitePin": {
+    "file": "suite.env",
+    "variable": "PDPP_SUITE_COMMIT"
+  },
+  "units": [],
+  "edits": [
+    {
+      "file": "vana-personal-server.target.json",
+      "find": "  \"expiryFixture\": {",
+      "replace": "  \"resourceReadRoutes\": {\n    \"ownerSources\": {\n      \"path\": \"/pdpp/v1/owner/sources\",\n      \"listMember\": \"sources\",\n      \"idMember\": \"source_id\",\n      \"sourceParameter\": \"source\"\n    },\n    \"ownerGrants\": {\n      \"path\": \"/pdpp/v1/grants\",\n      \"listMember\": \"grants\",\n      \"idMember\": \"grant_id\"\n    },\n    \"queryBasePath\": \"/v1\"\n  },\n  \"expiryFixture\": {",
+      "why": "Declare the owner inventory routes and response selectors in the target configuration."
+    },
+    {
+      "file": "src/vana-ps-resources.ts",
+      "find": "  ObservedConformanceFailure,\n  pdppRequest,",
+      "replace": "  ObservedConformanceFailure,\n  ownerGrantList,\n  pdppRequest,",
+      "why": "Use the suite's owner grant list decoder."
+    },
+    {
+      "file": "src/vana-ps-resources.ts",
+      "find": "  resourceData,\n  stop,",
+      "replace": "  resourceData,\n  resourceReadEndpoints,\n  servedSourceProbes,\n  stop,",
+      "why": "Use the suite's resource endpoints and source inventory read."
+    },
+    {
+      "file": "src/vana-ps-resources.ts",
+      "find": "import { submitDeclarationDocumentTo } from \"./vana-s-held6.ts\";",
+      "replace": "import kitTargetConfig from \"../vana-personal-server.target.json\" with { type: \"json\" };\nimport { submitDeclarationDocumentTo } from \"./vana-s-held6.ts\";",
+      "why": "Use the configured route paths and selectors."
+    },
+    {
+      "file": "src/vana-ps-resources.ts",
+      "find": "    // The sources the server serves, from the owner's source list (GET /pdpp/v1/owner/sources, read with the server's\n    // boot credential as the owner route accepts it): each source with a tokenless protected read that names it.\n    servedSourceProbes: async () => {\n      const listed = await http(`${base}/pdpp/v1/owner/sources`, {\n        headers: { authorization: `Bearer ${config.ownerBootstrapToken}` },\n      });\n      const rows = listed.ok ? object(await listed.json().catch(() => undefined)).sources : undefined;\n      const stream = encodeURIComponent(need(data, \"The seeded fixture\").cast.streams.primary);\n      return (Array.isArray(rows) ? rows.map(object) : []).flatMap(({ source_id: sourceId }) =>\n        typeof sourceId === \"string\"\n          ? [{ sourceId, path: `/streams/${stream}/records`, query: { source: sourceId } }]\n          : []\n      );\n    },\n    // The owner's list of client grants (GET /pdpp/v1/grants, packages/core/src/pdpp-http/pdpp-auth.ts:2074), read with the\n    // owner bearer: { grants: [{ grant_id, ... }], history }.\n    ownerGrantList: {\n      url: `${base}/pdpp/v1/grants`,\n      idsOf: (body) => {\n        const grants = (body as { grants?: unknown } | null | undefined)?.grants;\n        return Array.isArray(grants) && grants.every((row) => typeof (row as { grant_id?: unknown })?.grant_id === \"string\")\n          ? grants.map((row) => (row as { grant_id: string }).grant_id)\n          : undefined;\n      },\n    },\n",
+      "replace": "    servedSourceProbes: servedSourceProbes({\n      baseUrl: base,\n      route: kitTargetConfig.resourceReadRoutes.ownerSources,\n      ownerCredential: config.ownerBootstrapToken,\n      stream: () => need(data, \"The seeded fixture\").cast.streams.primary,\n    }),\n    ownerGrantList: ownerGrantList(base, kitTargetConfig.resourceReadRoutes.ownerGrants),\n",
+      "why": "Remove the kit's source-list HTTP call and grant-list normalizer."
+    },
+    {
+      "file": "src/vana-ps-resources.ts",
+      "find": "    protectedUrl: `${base}/v1/streams`,\n    queryBase: `${base}/v1`,\n    requireCoreVersion: true,\n    resource: base,\n",
+      "replace": "    ...resourceReadEndpoints({\n      resource: base,\n      queryBase: new URL(kitTargetConfig.resourceReadRoutes.queryBasePath, base).href,\n    }),\n",
+      "why": "Move Core read endpoint construction into the suite."
+    }
+  ],
+  "checks": {
+    "typecheck": ["bash", "test.sh", "--suite", "{suite}", "--tsc"],
+    "suiteTests": [
+      "node",
+      "--import",
+      "tsx",
+      "--test",
+      "test/core-route-reads-1212.test.ts",
+      "test/kit-supplied-pass-refused-1212.test.ts"
+    ],
+    "kitTests": [
+      "bash",
+      "test.sh",
+      "--suite",
+      "{suite}",
+      "test/vana-ps-resources.test.ts",
+      "test/vana-ps-resources-hr2-1204.test.ts",
+      "test/vana-served-handle-from-token-response.test.ts"
+    ]
+  },
+  "commit": {
+    "subject": "Move resource read setup into the conformance suite",
+    "body": [
+      "The suite reads the owner's source inventory itself and uses the configured resource routes to check the server's replies.",
+      "Keep the source and grant list paths and their field names in the target configuration. The kit still arranges the fixture and owner authorization steps."
+    ]
+  }
+}

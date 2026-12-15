@@ -28,6 +28,7 @@
 // authorization request.
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
+import { advertisedResource, suiteMakesKitReads } from "../harness/core-route-reads.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
@@ -118,22 +119,27 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       if (!seeded) {
         return notRun(reason.fixture("seeded-streams", "No seeded stream to build a declaration from."));
       }
-      const resourceId = adapter.providerNativeResourceId;
-      if (!resourceId) {
-        return notRun(
-          reason.control(
-            "providerNativeResourceId",
-            "The adapter did not establish the accepted resource identifier for a provider-native positive control."
-          )
-        );
+      const metadata = (adapter.readProviderNativeResourceMetadata || suiteMakesKitReads())
+        ? await advertisedResource(adapter.baseUrl)
+        : undefined;
+      if (metadata?.resourceId === undefined && metadata) {
+        return notRun(reason.input("protected-resource-metadata", metadata.detail), metadata.evidence);
       }
+      const resourceId = metadata ? metadata.resourceId : adapter.providerNativeResourceId;
+      if (!resourceId) {
+        return notRun(reason.control(
+          "providerNativeResourceId",
+          "The adapter did not establish the accepted resource identifier for a provider-native positive control."
+        ));
+      }
+      const metadataEvidence = metadata?.evidence ?? [];
       const base = baselineDeclaration(seeded.name, seeded.fields, "conformance-provider-native");
       const control = await acceptedControl(adapter, {
         ...base,
         source: { kind: "provider_native", id: resourceId },
       });
       if ("verdict" in control) {
-        return control.verdict;
+        return { ...control.verdict, evidence: [...metadataEvidence, ...(control.verdict.evidence ?? [])] };
       }
 
       // Derived from the accepted identifier itself: a fixed URI could be the
@@ -149,11 +155,11 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         source: { kind: "provider_native", id: mismatched },
       });
       if (!outcome) {
-        return notRun(reason.control("hook", NO_HOOK));
+        return notRun(reason.control("hook", NO_HOOK), metadataEvidence);
       }
-      const evidence = outcomeEvidence(control.outcome, outcome);
+      const evidence = [...metadataEvidence, ...outcomeEvidence(control.outcome, outcome)];
       if (!hasDecision(outcome)) {
-        return inconclusive(NOT_A_DECISION);
+        return inconclusive(NOT_A_DECISION, evidence);
       }
       if (outcome.accepted) {
         return fail(

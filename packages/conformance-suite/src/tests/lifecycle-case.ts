@@ -380,9 +380,10 @@ export const issuedExchange = (
 
 /** The read a `readObservation`, `introspectionProbe.read` or `readAsRecipient` result recorded: its request and status. */
 export const readExchange = (result: {
+  readonly evidence?: readonly Evidence[];
   readonly request?: CapturedRequest | undefined;
   readonly status: number;
-}): readonly Evidence[] => capturedExchanges({ status: result.status, request: result.request });
+}): readonly Evidence[] => result.evidence ?? capturedExchanges({ status: result.status, request: result.request });
 
 /** The refresh exchange an `exchangeRefresh` result recorded: its request, status and token response body. */
 export const refreshExchange = (result: {
