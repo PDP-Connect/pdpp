@@ -194,6 +194,17 @@
             }
           ]
         },
+        "reviewEntry": {
+          "description": "In the api-approval flow, the owner's review of one pending request. It must carry {sessionId}, the session the product's authorizeRequest reply named. The suite answers a played client entry with this address and reads a review location back to its session here.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/url"
+            },
+            {
+              "pattern": "\\{sessionId\\}"
+            }
+          ]
+        },
         "contractDocument": {
           "description": "Where the product serves one of its contract documents, with {version} where the version goes. The suite reads every contract the product serves here and compares the set with the signed release inventory (section 2.3).",
           "allOf": [
@@ -2223,7 +2234,8 @@
               "connectionId",
               "authorizeUrl",
               "appKey",
-              "session"
+              "session",
+              "grants"
             ]
           },
           "additionalProperties": {
@@ -2459,7 +2471,17 @@
               "streams",
               "source",
               "code",
-              "token"
+              "token",
+              "artifact",
+              "accessMode",
+              "purposeCode",
+              "purposeDescription",
+              "retention",
+              "expiresAt",
+              "clientDisplay",
+              "requesterLabel",
+              "clientClaims",
+              "redirectUri"
             ]
           },
           "additionalProperties": {

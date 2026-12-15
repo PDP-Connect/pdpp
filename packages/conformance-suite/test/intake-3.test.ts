@@ -109,6 +109,36 @@ describe("version 3 intake", () => {
   });
 });
 
+describe("version 3 intake of an owner who approves by the product's own routes", () => {
+  const decision = { method: "POST", url: "{as}/api/decide", as: "owner", body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}", choices: "{ownerChoices?}", expires_at: "{ownerExpiresAt?}", language: "{ownerLanguage?}" } };
+  const request = {
+    method: "POST",
+    url: "{as}/api/authorize",
+    as: "none",
+    body: { client_id: "{clientId}", redirect_uri: "{redirectUri}", state: "{state}", code_challenge: "{codeChallenge}", code_challenge_method: "{codeChallengeMethod}", response_type: "{responseType}", authorization_details: "{authorizationDetails}", client_display: "{request.client_display?}", grant_version: "{grantVersion?}" },
+  };
+  const reviewOf = (routes: Json, addresses: Json = {}) => {
+    const declaration = read("../examples/adapter-3/server/declaration.json");
+    const parameters = read("../examples/adapter-3/server/parameters.json");
+    const document = { ...parameters, addresses: { ...(parameters.addresses as Json), ...addresses }, routes: { ...(parameters.routes as Json), ...routes } };
+    return reviewContract3(declaration, document, worldOf({ discovery: DISCOVERY })).refusals.join("\n");
+  };
+
+  it("accepts the owner's choices, the grant version, the client's other request parameters and the review address", () => {
+    const refusals = reviewOf({ reviewDecision: decision, authorizeRequest: request }, { reviewEntry: "{as}/review/{sessionId}" });
+    assert.doesNotMatch(refusals, /ownerChoices|ownerExpiresAt|ownerLanguage|grantVersion|request\.client_display|reviewEntry/u);
+  });
+
+  it("refuses a client request parameter on any route but the request route, and a review address without the session", () => {
+    assert.match(reviewOf({ reviewDecision: { ...decision, body: { ...decision.body, display: "{request.client_display?}" } } }), /request\.client_display/u);
+    // The schema, which intake reads before these cross-checks, holds the review address to the session.
+    const addresses = (read("../schema/adapter-parameters-3.schema.json").properties as Json).addresses as { properties: Record<string, { allOf: { pattern?: string }[] }> };
+    const pattern = new RegExp(addresses.properties.reviewEntry?.allOf.find((part) => part.pattern)?.pattern ?? "^$", "u");
+    assert.equal(pattern.test("{as}/review"), false);
+    assert.equal(pattern.test("{as}/review/{sessionId}"), true);
+  });
+});
+
 describe("intake reads the contract round a kit names", () => {
   const kit = (parameters: Json, declaration: Json) => {
     const directory = mkdtempSync(join(tmpdir(), "intake3-"));

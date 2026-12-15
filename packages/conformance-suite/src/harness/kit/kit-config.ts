@@ -12,7 +12,8 @@ import { checkRouteRules } from "./route-rules.ts";
 import { type Actor, callRoute, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
 
 /** Adapter contract /3 section 1.6, with round 5's consent and contract document addresses: the only address names. */
-export const KIT_ADDRESS_NAMES = ["authorizationServer", "resourceServer", "app", "health", "signIn", "consentEntry", "contractDocument"] as const;
+/** `reviewEntry`: the owner's review of one pending request in the api-approval flow, with {sessionId} (journey/api-approval-entry.ts). */
+export const KIT_ADDRESS_NAMES = ["authorizationServer", "resourceServer", "app", "health", "signIn", "consentEntry", "contractDocument", "reviewEntry"] as const;
 export type KitAddressName = (typeof KIT_ADDRESS_NAMES)[number];
 /** The base addresses. On a throwaway instance each is a suite-allocated listener; on a hosted one a fixed https origin. */
 const BASE_ADDRESS_NAMES: ReadonlySet<string> = new Set(["authorizationServer", "resourceServer", "app"]);

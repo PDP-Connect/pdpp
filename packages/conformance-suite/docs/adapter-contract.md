@@ -525,7 +525,8 @@ selects the same records as one run, and the report merges the shards' rows.
 `{listener.<NAME>}` for a throwaway instance, or a fixed `https://` origin for a hosted one; `health` and `signIn` may
 also start with `{as}`, `{rs}` or `{app}`. After intake, `{as}`, `{rs}` and `{app}` mean the checked origins of those
 addresses. The suite reads discovery at Core's well-known paths under `{as}` and `{rs}`; a kit names no discovery
-address.
+address. In the `api-approval` flow, `reviewEntry` (starting with `{as}`) is the owner's review of one pending request
+and carries `{sessionId}` exactly once (section 6.8).
 
 ### 6.2 Routes
 
@@ -722,6 +723,47 @@ left out, and the report says so.
 Procedures run with more limits: no network, a read-only copy of the subject, a private empty scratch directory, the
 clock value in `procedureRequest.now`, and 30 s per call. A runner that cannot enforce these does not run procedures;
 their records are then `not-run`.
+
+### 6.8 Owner approval by the product's own routes (`api-approval`)
+
+A product whose owner approves through its own routes declares `authorizationEntry.flow: "api-approval"` and the flow
+routes `authorizeRequest`, `reviewRead`, `reviewDecision` and `tokenExchange`. The suite sends each one itself and judges
+only the product's replies (source: `src/harness/journey/api-approval*.ts`).
+
+The client's entry. A case sends an ordinary authorization request to the `authorization_endpoint` of the product's
+metadata. When that endpoint answers 404 or 405, the suite plays the step: it sends the case's own request values on
+`authorizeRequest` and answers the case with a redirect to `addresses.reviewEntry` filled with the `sessionId` the
+reply named. A played step is named as played, so AS-1 does not read it as the product's entry, and the suite reports
+which request parameters the route carried. Besides the request values of section 6.3, `authorizeRequest` may carry any
+other parameter of the client's request as `{request.<name>?}` (for example `{request.client_display?}`); a parameter
+the route does not carry was not sent. A request without a value the route requires is not sent, and the case is not
+run. A location the product gives itself is read back to its session through the same `reviewEntry` address.
+
+`returns` names the suite reads on these routes (each a plain path; a name the kit does not map is not observed, never
+filled from the request or a default):
+
+| Route | Names |
+|---|---|
+| `authorizeRequest` | `sessionId`, `state` |
+| `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `artifact` (the review's approval artifact, handed to cases unparsed) |
+| `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
+| `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
+
+Case values these routes may carry, each only as a whole optional value except `{grantVersion}`:
+
+| Value | Route | Meaning |
+|---|---|---|
+| `{ownerChoices?}`, `{ownerChoicesJson?}` | `reviewRead`, `reviewDecision` | the owner's narrowing: per stream `fields`, `instance_ids`, `resources`, `time_range`, or `null` to drop it (as JSON, or as JSON text) |
+| `{ownerExpiresAt?}`, `{ownerLanguage?}` | `reviewRead`, `reviewDecision` | the expiry and the language the owner chose |
+| `{grantVersion}`, `{grantVersion?}` | `authorizeRequest` | the grant schema version a case asks for |
+| `{request.<name>?}` | `authorizeRequest` | another parameter of the client's own request |
+
+An owner choice whose value no route carries stops the case as not run, with the same control name as the page flow
+(`owner-review.narrow`, `owner-review.set-expiry`, `owner-review.set-language`). A representative's approval
+(`owner-review.approve-as-grantor`) is the same `reviewDecision` template, sent by the suite as the `grantor` when the
+kit gives that actor an identity; the kit's template itself is still sent only as the owner (rule K-a). A grant's own
+refresh is the RFC 6749 section 6 form request (`grant_type=refresh_token`) to the `tokenExchange` address, sent as the
+actor that route names.
 
 ## 7. The declaration
 

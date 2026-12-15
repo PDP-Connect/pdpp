@@ -1,0 +1,239 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Target members for a product whose owner approves through its own routes (adapter contract: flow `api-approval`). Each
+// member runs the same steps the authorization journey runs for a grant (api-approval.ts): the suite starts the request as
+// the client, reads and compares the review, sends the owner's decision and redeems the code with PKCE. The kit names the
+// routes and where each reply carries a value; every value a case judges is the product's own reply.
+//
+// A member whose routes the kit does not declare is left out, so the case that needs it stops on the member's name, as it
+// did before this file. A request the shared steps cannot send as the case asked it (a view, a time window, client claims)
+// gets no grant: the member answers null and the case is not run, rather than judged on a grant it did not ask for.
+
+import type { GrantRequest, IssuedGrant, RefreshableGrant, RefreshRefusal, StagedApproval } from "../adapter.ts";
+import type { CapturedRequest } from "../http-evidence-shape.ts";
+import type { ResourceStreamSelection } from "../families/resources.ts";
+import { returnedGrantStreams } from "../grant-readback.ts";
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { plainObject, text } from "../kit/reply-reading.ts";
+import { callRoute, type RouteReply, type RouteTemplate } from "../kit/route-template.ts";
+import { ProductAnswer } from "../product-answer.ts";
+import { kitEndGrant } from "../seed/grant-end.ts";
+import { type ApiDecision, type ApiRequestTerms, type ApiStage, sentRequestOf, stageByApi } from "./api-approval.ts";
+import { grantedHandles } from "./authorization-journey.ts";
+
+/** What the members need from the run: the client the journey registered, the owner's session, the source the suite seeded. */
+export interface ApiApprovalMemberParts {
+  readonly run: KitRun;
+  readonly client: () => Promise<{ readonly id: string; readonly redirectUri: string }>;
+  readonly session: () => Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
+  readonly sourceId: () => Promise<string>;
+}
+
+export interface ApiApprovalMembers {
+  readonly issueGrant: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
+  readonly issueRefreshableGrant: (wanted: GrantRequest) => Promise<RefreshableGrant | null>;
+  readonly stageApproval: (wanted: GrantRequest) => Promise<StagedApproval | null>;
+  readonly reviewExchange: (handle: string) => { readonly request: CapturedRequest; readonly status: number } | undefined;
+  readonly reviewedStreams: (handle: string) => Promise<readonly { readonly name: string; readonly fields: readonly string[] }[] | null>;
+  readonly revokeGrant?: (grantId: string) => Promise<void>;
+  readonly grantWithSchemaVersion?: (version: string, wanted: GrantRequest) => Promise<{ readonly accessToken: string; readonly grantId: string } | null>;
+}
+
+/** True when a route carries the placeholder, required or optional. */
+export const routeCarries = (route: RouteTemplate | undefined, name: string): boolean =>
+  route !== undefined && (JSON.stringify(route).includes(`{${name}}`) || JSON.stringify(route).includes(`{${name}?}`));
+
+/**
+ * The request a case asked for, as the shared steps send it, or the part of it they cannot send. A grant asked by view, with
+ * a time window or with client claims would be a different request from the one the case judges, so none is sent.
+ */
+function requestOf(wanted: GrantRequest): { readonly selection: ResourceStreamSelection[]; readonly terms: ApiRequestTerms } | { readonly unsent: string } {
+  if (wanted.timeConstraint) return { unsent: "a time window" };
+  if (wanted.clientClaims?.commitments?.length) return { unsent: "client claims" };
+  if (wanted.streams.some((stream) => stream.view !== undefined)) return { unsent: "a view" };
+  return {
+    selection: wanted.streams.map((stream) => ({
+      name: stream.name,
+      fields: [...stream.fields],
+      instanceIds: [],
+      ...(stream.resources && { resources: [...stream.resources] }),
+    })),
+    terms: {
+      ...(wanted.accessMode && { accessMode: wanted.accessMode }),
+      ...(wanted.purposeCode && { purposeCode: wanted.purposeCode }),
+      ...(wanted.retention && { retention: wanted.retention }),
+    },
+  };
+}
+
+const lowerHeaders = (headers: Headers): Record<string, string> => Object.fromEntries([...headers].map(([name, value]) => [name.toLowerCase(), value]));
+
+/** The grant a token reply carried, with the exchange that carried it. Streams fall back to the request only when the reply names none. */
+function issuedOf(decided: Extract<ApiDecision, { kind: "granted" }>, wanted: GrantRequest): IssuedGrant {
+  const { grant, exchanged } = decided;
+  const tokenRequest = sentRequestOf(exchanged);
+  return {
+    grantId: grant.grantId,
+    accessToken: grant.token,
+    streams: returnedGrantStreams(grant.issuedGrant, grant.grantId) ?? wanted.streams.map(({ name, fields }) => ({ name, fields: [...fields] })),
+    ...(grant.issuedGrant !== undefined && { rawGrant: grant.issuedGrant, rawGrantExchange: { request: tokenRequest, status: exchanged.reply.status } }),
+    tokenRequest,
+    tokenResponseBody: exchanged.reply.json,
+    tokenResponseHeaders: lowerHeaders(exchanged.reply.headers),
+    tokenResponseStatus: exchanged.reply.status,
+  };
+}
+
+/** The members, or undefined when the product's owner does not approve by its own routes. */
+export function apiApprovalMembers(parts: ApiApprovalMemberParts): ApiApprovalMembers | undefined {
+  const { run } = parts;
+  const routes = run.parameters.routes ?? {};
+  if (run.parameters.authorizationEntry?.flow !== "api-approval" || !(routes.authorizeRequest && routes.reviewRead && routes.reviewDecision && routes.tokenExchange)) {
+    return undefined;
+  }
+  const tokenExchange = routes.tokenExchange;
+  const reviews = new Map<string, RouteReply>();
+
+  const stage = async (wanted: GrantRequest, values?: Readonly<Record<string, unknown>>): Promise<{ readonly staged: ApiStage; readonly clientId: string } | null> => {
+    const asked = requestOf(wanted);
+    if ("unsent" in asked) {
+      process.stderr.write(`api-approval: no grant asked; the shared steps cannot send ${asked.unsent} as the case asked it\n`);
+      return null;
+    }
+    const client = await parts.client();
+    const staged = await stageByApi(asked.selection, {
+      clientId: client.id,
+      redirectUri: client.redirectUri,
+      run,
+      session: await parts.session(),
+      sourceId: await parts.sourceId(),
+      handlesOf: grantedHandles,
+      terms: asked.terms,
+      ...(values && { values }),
+    });
+    reviews.set(staged.sessionId, staged.read);
+    return { staged, clientId: client.id };
+  };
+
+  const issue = async (wanted: GrantRequest, values?: Readonly<Record<string, unknown>>) => {
+    const staged = await stage(wanted, values);
+    if (staged === null) return null;
+    const decided = await staged.staged.decide("approve");
+    if (decided.kind !== "granted") {
+      // The product refused an approval the owner gave: its answer, as the journey reports it.
+      const reply = decided.kind === "approval-refused" ? decided.decided.reply : undefined;
+      throw new ProductAnswer("issueGrant", { status: reply?.status ?? 0, body: reply?.json ?? decided });
+    }
+    return decided;
+  };
+
+  /** RFC 6749 section 6: the client's refresh request, sent to the token address the kit names, as the actor it names. */
+  const refreshWith = async (clientId: string, refreshToken: string): Promise<RefreshableGrant | RefreshRefusal | null> => {
+    const refresh: RouteTemplate = {
+      as: tokenExchange.as,
+      method: "POST",
+      url: tokenExchange.url,
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "grant_type=refresh_token&refresh_token={refreshToken}&client_id={clientId}",
+    };
+    const sent = await callRoute(refresh, { ...baseValues(run), clientId: encodeURIComponent(clientId), refreshToken: encodeURIComponent(refreshToken) }, routeContext(run));
+    const body = plainObject(sent.reply.json);
+    if (sent.reply.status >= 400 && sent.reply.status < 500) {
+      const errorCode = text(body.error);
+      return { refused: true, status: sent.reply.status, ...(errorCode && { errorCode }) };
+    }
+    return refreshableOf(clientId, sent, sent.reply.status);
+  };
+
+  const refreshableOf = (clientId: string, exchanged: RouteReply, status: number): RefreshableGrant | null => {
+    const body = plainObject(exchanged.reply.json);
+    const accessToken = text(body.access_token);
+    const refreshToken = text(body.refresh_token);
+    if (status !== 200 || accessToken === undefined) {
+      throw new ProductAnswer("issueRefreshableGrant", { status, body: exchanged.reply.json });
+    }
+    // A token reply with no refresh token: this deployment issues none, and the case is not run.
+    if (refreshToken === undefined) return null;
+    return { accessToken, refreshToken, tokenResponseBody: exchanged.reply.json, refresh: (token) => refreshWith(clientId, token) };
+  };
+
+  const authorizeRequest = routes.authorizeRequest;
+  const endGrant = kitEndGrant(run);
+  return {
+    issueGrant: async (wanted) => {
+      const decided = await issue(wanted);
+      return decided === null ? null : issuedOf(decided, wanted);
+    },
+    issueRefreshableGrant: async (wanted) => {
+      const decided = await issue(wanted);
+      return decided === null ? null : refreshableOf((await parts.client()).id, decided.exchanged, decided.exchanged.reply.status);
+    },
+    stageApproval: async (wanted) => {
+      const staged = await stage(wanted);
+      if (staged === null) return null;
+      const { staged: approval, clientId } = staged;
+      let last: Extract<ApiDecision, { kind: "granted" }> | undefined;
+      const approveOnce = async (revision?: string) => {
+        const decided = await approval.decide("approve", revision);
+        if (decided.kind === "granted") last = decided;
+        return decided;
+      };
+      // The review's artifact as the product published it, where the kit says it sits in the review reply. Unparsed.
+      const artifact = approval.read.returned.artifact;
+      return {
+        handle: approval.sessionId,
+        requestClientId: clientId,
+        issuanceBinding: "oauth-rar",
+        ...(approval.reviewDigest !== undefined && { reviewRevision: approval.reviewDigest }),
+        ...(artifact !== undefined && { approvalArtifact: () => Promise.resolve(artifact) }),
+        approve: async (revision) => {
+          const decided = await approveOnce(revision);
+          return decided.kind === "granted" ? issuedOf(decided, wanted) : null;
+        },
+        approveWithTokenResponse: async (revision) => {
+          const decided = await approveOnce(revision);
+          if (decided.kind === "granted") {
+            return { grant: issuedOf(decided, wanted), tokenResponseBody: decided.exchanged.reply.json };
+          }
+          if (decided.kind === "approval-refused") {
+            const code = text(plainObject(decided.decided.reply.json).error);
+            return {
+              grant: null,
+              ...(code && { approvalRefusal: { code, status: decided.decided.reply.status, request: sentRequestOf(decided.decided) } }),
+            };
+          }
+          return { grant: null };
+        },
+        replayLastCode: async () => {
+          if (last === undefined) return null;
+          const again = await last.redeemAgain();
+          const body = plainObject(again.reply.json);
+          const accessToken = text(body.access_token);
+          const errorCode = text(body.error);
+          return { status: again.reply.status, ...(accessToken && { accessToken }), ...(errorCode && { errorCode }) };
+        },
+      };
+    },
+    reviewExchange: (handle) => {
+      const read = reviews.get(handle);
+      return read && { request: sentRequestOf(read), status: read.reply.status };
+    },
+    reviewedStreams: (handle) => {
+      const listed = reviews.get(handle)?.returned.streams;
+      const rows = Array.isArray(listed) ? listed.map(plainObject) : [];
+      // A stream whose fields the review does not list leaves the resolution unread, never an empty field list.
+      const read = rows.map(({ name, fields }) => (typeof name === "string" && Array.isArray(fields) && fields.every((field) => typeof field === "string") ? { name, fields: fields as string[] } : undefined));
+      return Promise.resolve(read.length > 0 && read.every((row) => row !== undefined) ? (read as { name: string; fields: string[] }[]) : null);
+    },
+    ...(endGrant && { revokeGrant: (grantId: string) => endGrant(grantId, "keep") }),
+    // Only a product whose request route carries the grant version can be asked for one; the version is the case's.
+    ...(routeCarries(authorizeRequest, "grantVersion") && {
+      grantWithSchemaVersion: async (version: string, wanted: GrantRequest) => {
+        const decided = await issue(wanted, { grantVersion: version });
+        return decided === null ? null : { accessToken: decided.grant.token, grantId: decided.grant.grantId };
+      },
+    }),
+  };
+}
+

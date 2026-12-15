@@ -95,6 +95,10 @@ const ROUND5_VALUES = new Set([
   "clientId", "redirectUri", "state", "codeChallenge", "codeChallengeMethod", "responseType", "authorizationDetails",
   "authorizationDetailsJson", "sessionId", "decision", "reviewDigest?", "code", "codeVerifier", "instanceId", "requestUri",
   "view", "fields", "version",
+  // The api-approval owner's choices and the grant version a case asks for (journey/api-approval-members.ts, -review.ts).
+  // Both forms: the value check reads a name with its "?", the position check without it (so "reviewDigest" too).
+  "ownerChoices?", "ownerChoicesJson?", "ownerExpiresAt?", "ownerLanguage?", "grantVersion", "grantVersion?",
+  "ownerChoices", "ownerChoicesJson", "ownerExpiresAt", "ownerLanguage", "reviewDigest",
 ]);
 const FLOW_ROUTES = new Set([
   "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "tokenExchange", "instanceRegister", "ownerTokenMint",
@@ -122,7 +126,8 @@ export const PROBE_ITEMS: readonly string[] = [
   "signed-blob-redirect", "declaration-retrieval", "freshness-metadata",
 ];
 
-const CASE_NAME = /(?<![{$])\{([A-Za-z][A-Za-z0-9.]*\??)\}(?!\})/gu;
+// The names route templates fill (route-template.ts TOKEN), "_" included: a name intake cannot see would go unchecked.
+const CASE_NAME = /(?<![{$])\{([A-Za-z][A-Za-z0-9_.]*\??)\}(?!\})/gu;
 const REFERENCE = /\$\{([A-Z0-9_]+)\}/gu;
 
 const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
@@ -150,6 +155,8 @@ function pointer(document: unknown, path: string): unknown {
 function allowedAt(name: string, route: string, position: "url-start" | "url" | "body" | "header"): boolean {
   const app = route.startsWith("app");
   if (FLOW_ROUTES.has(route) && ROUND5_VALUES.has(name)) return position !== "url-start";
+  // Any other parameter of the client's own request, carried on the played entry route (journey/api-approval-entry.ts).
+  if (name.startsWith("request.")) return route === "authorizeRequest" && position !== "url-start";
   if (name === "as" || name === "rs" || name === "app") return position === "url-start";
   if (name === "issuer" || name.startsWith("peer.")) return position === "body" && (route === "clientRegister" || route === "declarationSubmit" || app);
   if (name.startsWith("client.")) return (position === "url" || position === "body") && (route === "clientRegister" || route === "clientTrust");
@@ -267,7 +274,7 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   }
   for (const part of ["routes", "pages", "authorizationEntry", "addresses"]) {
     for (const value of caseNames(parameters[part] ?? {})) {
-      if (!(CASE_VALUES.has(value) || ROUND5_VALUES.has(value) || value.startsWith("listener.") || value.startsWith("peer."))) {
+      if (!(CASE_VALUES.has(value) || ROUND5_VALUES.has(value) || value.startsWith("listener.") || value.startsWith("peer.") || value.startsWith("request."))) {
         bad.push(`unknown case value {${value}} (section 6.3)`);
       }
     }
