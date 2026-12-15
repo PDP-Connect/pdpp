@@ -4,11 +4,14 @@
 // Tests that start the product in another process reach it over loopback. The shared network guard allows only addresses
 // a server bound inside the test's own process, so each test names the one address it expects the product to take.
 
-import { registerEphemeralOrigin } from "../../../../scripts/hermetic/guard.ts";
+// The guard module ships as plain JavaScript without types, so it is loaded by path and typed here.
+const guard = (await import(new URL("../../../../scripts/hermetic/guard-runtime.mjs", import.meta.url).href)) as {
+  registerEphemeralOrigin(url: string): void;
+};
 
 /** Allow the guard to pass requests to this loopback port for the rest of the test process. */
 export function allowLoopbackPort(port: number): void {
-  registerEphemeralOrigin(`http://127.0.0.1:${port}`);
+  guard.registerEphemeralOrigin(`http://127.0.0.1:${port}`);
 }
 
 /**
