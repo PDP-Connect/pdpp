@@ -207,17 +207,26 @@ export const ALLOWED_AUTHORIZATION_ENTRY_PARAMETERS: ReadonlySet<string> = new S
   "ui_locales",
 ]);
 
-/** Query members of a Core read. A kit's owner-read scope may not name one: it is added to the suite's own reads. */
-const CORE_QUERY_MEMBERS: ReadonlySet<string> = new Set([
+/**
+ * Query members of a Core read, and the suite's own read selectors. A kit's owner-read scope may not name one: it is added
+ * to the suite's own reads. Intake (`run/intake-3.ts`) and `validateKit` both refuse from this one list (section 6.3).
+ */
+export const CORE_QUERY_MEMBERS: ReadonlySet<string> = new Set([
   "changes_since",
   "cursor",
   "expand",
+  "expand_limit",
   "fields",
   "filter",
   "instance_id",
   "limit",
   "order",
+  "since",
   "sort",
+  "source",
+  "stream",
+  "streams",
+  "until",
   "view",
 ]);
 

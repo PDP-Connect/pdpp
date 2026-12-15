@@ -9,6 +9,7 @@
 // The checks are the reference intake the contract's refusal set (examples/adapter-3/negative) was judged with, ported
 // one for one. test/intake-3.test.ts runs the whole set through them.
 
+import { CORE_QUERY_MEMBERS } from "../harness/kit/kit-config.ts";
 import { notRunReason } from "./absence-3.ts";
 
 type Json = Record<string, unknown>;
@@ -112,7 +113,6 @@ const FLOW_ROUTES = new Set([
   "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "tokenExchange", "instanceRegister", "ownerTokenMint",
   "viewChange", "instanceDisconnect",
 ]);
-const CORE_QUERY = new Set(["limit", "cursor", "order", "fields", "expand", "expand_limit", "filter", "changes_since", "since", "until", "stream", "streams", "source"]);
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
@@ -322,7 +322,7 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
     if (value.startsWith("listener.") && !listeners.has(value.slice("listener.".length))) bad.push(`{${value}} is not a declared listener`);
   }
   for (const name of Object.keys(obj(parameters.ownerReadScope))) {
-    if (CORE_QUERY.has(name)) bad.push(`ownerReadScope name ${name} is a Core query name (section 6.3)`);
+    if (CORE_QUERY_MEMBERS.has(name)) bad.push(`ownerReadScope name ${name} is a Core query name (section 6.3)`);
   }
   const items = obj(declaration.items);
   for (const [item, itemRoles] of Object.entries(ITEM_ROLES)) {
