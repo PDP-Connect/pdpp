@@ -168,6 +168,32 @@ a template, a page task, a returned value, a discovery document, an executable's
   `deny` for the same request must give different results from different controls. This is stricter than the OpenID
   suite (D21).
 
+Six kit-trust rules state what the suite enforces on routes it drives (`src/harness/kit/route-rules.ts`,
+`reply-reading.ts`, `validateKit`, `cast-seed.ts` and the mint probe):
+
+- **K-a. Who sends a flow route is fixed.** `authorizeRequest`, `pushedRequest` and `tokenExchange` are sent
+  client-side (`none` or `appUser`), never as the owner; `reviewRead`, `reviewDecision`, `instanceRegister`
+  and `ownerTokenMint` only as `owner`. A kit that names another actor is refused before anything is sent.
+- **K-b. A flow route carries the case's values.** Each flow route holds these as `{name}`, not `{name?}` and not a
+  fixed string: the request routes `clientId`, `redirectUri`, `state`, `codeChallenge`, `codeChallengeMethod`,
+  `responseType`, and `authorizationDetails` or `authorizationDetailsJson`; `reviewRead` `sessionId`;
+  `reviewDecision` `sessionId` and `decision`; `tokenExchange` `code` and `codeVerifier`; `instanceRegister`
+  `instanceId`; `ownerTokenMint` `instanceId` or the source; the `consentEntry` address `requestUri`. The kit decides
+  where a value goes; it may not drop or fix one.
+- **K-c. What the suite judges, it reads from the product's reply.** The request reference (`request_uri`), the access
+  token and its grant are read by their standard names. A `returns` mapping that finds nothing in a well-formed reply
+  stops the case naming the kit. A returned Core id is used only after a Core read resolves it (R5).
+- **K-d. Every flow passes the page flow's checks.** The API review is compared with the request both ways; a review
+  the suite cannot read is not approved (`not-run`); a deny counts only as the product's answer to `reviewDecision`;
+  the `state` echo is checked; no code or grant exists before the decision; records about what the owner sees on a
+  page are `not-run` in an API flow.
+- **K-e. A credential the kit mints is probed before use.** Before a case uses an owner credential from
+  `ownerTokenMint`, the suite reads with it: it must be served its own instance's record and not the other instance's,
+  judged from the reply's id and instance. Otherwise the owner-scope cases are `not-run`, reason "the minted credential
+  is not scoped to its instance".
+- **K-f. Arranging steps are safe to repeat.** For `instanceRegister` a 409 means present and the Core read-back
+  decides; `clientRegister` and `declarationSubmit` read back an existing object instead of re-creating it.
+
 The launcher and driver are kit code the operator chooses to run (section 6.7). The suite cannot see inside them; that
 residual trust is the reason for K1 to K4 and R1 to R10, and for conditions C1 to C3 (section 3.5).
 
@@ -304,14 +330,14 @@ Eleven slots and fifty-two actions, closed per suite release (the `slotAction` l
 | Slot | Actions | Binding form | What the suite observes |
 |---|---|---|---|
 | `deployment` | `up` | launcher verbs, `configurations` | health, discovery documents at Core's well-known paths, each configuration value it can observe |
-| `identities` | `owner`, `secondOwner`, `grantor`, `appUser`, `operator` | `identities` entry | a Core read with each credential; distinct subjects |
+| `identities` | `owner`, `secondOwner`, `grantor`, `appUser`, `operator`, `ownerNarrow` (one instance), `ownerForeign` (another source) | `identities` entry; `credential: "mint"` for the two owner-scope actors calls `ownerTokenMint` (K-e) | a Core read with each credential; distinct subjects |
 | `clients` | `client`, `client2`, `trust` | `clients` entry, routes `clientRegister`, `clientTrust` | the authorization endpoint accepts the client |
 | `declare` | `submit`, `withdraw`, `eligibility` | routes `declarationSubmit`, `declarationWithdraw`, `eligibility` | the declaration read back equals the one supplied, or reads as withdrawn |
 | `seed` | `ingest`, `delete`, `upload` | routes `ingest`, `ingestDelete`, `blobUpload` | an owner read equals the records and blobs supplied |
 | `owner-review` | `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`, `approve-as-grantor` | page tasks only | page capture on `{request}`; the code, token and grant issued |
 | `lifecycle` | `end`, `narrow`, `erase`, `withdraw-stream`, `disable-token`, `security-end`, `client-end`, `decommission` | routes, or page tasks `end`, `erase` | Core reads: refused token, grant state, records gone |
 | | `show-ending`, `history`, `pending-actions`, `recover` | page tasks only | page capture |
-| `clock` | `advance`, `set-back` | launcher verb `clock` | the HTTP `Date` header of a Core response |
+| `clock` | `advance`, `set-back` | launcher verb `clock` | the HTTP `Date` header of the health address's reply |
 | `app-driver` | `authorize`, `sync`, `read`, `held`, `disconnect`, `lifecycle-query`, `lifecycle-report`, `revoke`, `recover` | `app*` routes, or command actions; `disconnect` also page task `app-disconnect` | the suite peer's log; `read` and `held` are `judged:maker` |
 | | `show` | page task `app-show` | page capture |
 | `collect` | `run` | launcher verb `collect`, `collect.runs` | RECORD envelopes, compared with what the upstream peer served |
@@ -454,8 +480,8 @@ and the ending the case chose. A blank page that satisfies the wait passes nothi
 ### 4.8 `clock`
 
 `launcher clock --advance <seconds>` or `--set-back <seconds>` moves the product's clock (D1). After a move the suite
-reads the HTTP `Date` header of a Core response and refuses the step when it moved by a different amount (tolerance
-2 s). With no `clock` verb the suite waits in real time up to its wait cap (section 5), using the short `lifetimes`
+reads the HTTP `Date` header of the reply from the health address (`addresses.health`), which every throwaway product
+answers without a credential, and refuses the step when it moved by a different amount (tolerance 2 s). With no `clock` verb the suite waits in real time up to its wait cap (section 5), using the short `lifetimes`
 configuration it chose (section 4.1). A throwaway server kit has one of the two. A hosted kit has neither, so its
 expiry records are `not-run` (H3).
 
@@ -487,6 +513,10 @@ Collection runtimes. The suite owns the inputs a run sees and the name it runs u
   run complete is `fail`, and no signal at all is never a pass. The failure envelope is a failed `DONE`. A `SKIP_RESULT`
   is not one: the Collection Profile calls it "an intentional omission" (5.5) and has a failed run emit failed `DONE`
   and exit non-zero (5.8), so a run that skips and then ends `DONE succeeded` with exit 0 is `fail`.
+- Input layout: a file's path under the run's `inputs` directory is the URL path the upstream peer answers with that
+  file's bytes (`calendar.ics` answers `GET /calendar.ics`). Query strings are ignored; a path with no file answers 404.
+  There is no per-request script, header or status file; a run that needs different answers to the same path has no
+  form here.
 - The runtime writes RECORD envelopes as the Core collection profile defines them to stdout, or ingests to the suite's
   resource server peer (`PDPP_PEER_RESOURCE_SERVER_URL`). Exit 0 means the run completed; any other exit means it did
   not, and the suite judges what the runtime reported.
@@ -563,6 +593,14 @@ value may hold CR or LF. Each name allows only these actors and methods (`owner`
 | `streamWithdraw` | `owner` | POST, DELETE, PATCH |
 | `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
 | `ownerClientEnd` | `owner` | POST, DELETE |
+| `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
+| `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
+| `reviewRead` | `owner` | GET, POST |
+| `reviewDecision` | `owner` | POST, PUT |
+| `instanceRegister` | `owner` | POST, PUT |
+| `ownerTokenMint` | `owner` | POST |
+| `viewChange` | `owner`, `operator` | POST, PUT, PATCH |
+| `instanceDisconnect` | `owner` | POST, DELETE |
 | `appRead`, `appHeld` | `appUser`, `none` | GET, POST |
 | other `app*` routes | `appUser`, `none` | GET, POST, DELETE |
 
@@ -592,7 +630,7 @@ percent-encoded.
 | `{peer.<kind>}` | the origin of a suite peer, for example `{peer.client}` |
 | `{client.name}`, `{client.id}`, `{client.redirectUri}` | the client being registered or used |
 | `{actor.login}`, `{actor.secret}` | the actor signing in (`signIn` route and `sign-in` page task only) |
-| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | suite source name, its product alias, one or more streams, the source instance |
+| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | suite source name, its product alias, one or more streams, the source instance; `{instanceId}` is the same value under its round-5 name, placed as `{instance}` |
 | `{records}`, `{declaration}` | what the suite supplies to `ingest` and `declarationSubmit` |
 | `{declaration.source.name}` | the source's display name in the suite's declaration |
 | `{record.key}`, `{record.data}`, `{record.emittedAt}`, `{record.op?}` | one record, inside a loop over `records` or a per-record route |
@@ -1728,6 +1766,12 @@ Departures recorded on the trunk:
   `clock`. It now runs, and every expiry record is `not-run` with that one reason, so the claim stays `incomplete`.
   This follows the OpenID suite, whose test plans skip the tests of a variant a product does not support and show
   them as skipped instead of refusing the plan.
+- Clock readback (section 4.8): the moved clock is read from the health address's `Date` header, not a Core response,
+  because a Core response needs a credential the clock step does not hold.
+- Store faults (section 4.1): the contract names no fault for a failed read of stored state; the suite arms
+  `internal-fault` for that family.
+- Owner's client-wide ending: `ownerClientEnd` is its own route (`{client.id}`, owner only), not a disposition of
+  `grantEnd`, because products end one client's grants through a separate call.
 - Loopback query base (local throwaway runs only): an advertised `pdpp_core_query_base` that names the resource server
   by another loopback name (`localhost`, `127.0.0.1`, `[::1]`) with the same scheme and port is taken as the same
   server, and the run notes it. Issuer, redirect and audience checks stay exact.
@@ -1758,6 +1802,23 @@ Open:
   carries the document as a subject.
 - The suite's report code must print section 3.5's form and conditions; the contract states them, the report module
   implements them.
+- Alias costs: a kit that maps several suite sources to one product source weakens the placement checks; how much is
+  not stated.
+- A retained grant has no introspection route (`routes.introspect`) and no operator route to revise a declaration.
+- A route that takes the whole declaration document (`{declaration}` alone) has no name yet.
+- Ineligibility: how a seeded owner with no eligible instance is arranged, how the product ends that review, and a
+  two-instance seed for the privacy fixture are not settled.
+- Owner-history views (instruction ledger, history currency, offer, decommission) have no route or URL binding per
+  view; an `ownerLifecycleView` decoder names no view.
+- Stored-state faults: no launcher verb or case action edits a stopped instance's stored rows, and `storeFault` has no
+  values for a failed child-grant write, an interrupted one, or a failed pending-action write. Database-only restore
+  has no form. Until then those cases are `not-run`.
+- A request held across a crash needs a forwarding listener the suite owns in front of the product; no listener kind
+  gives one.
+- `secondOwner` and `lifetimes` on the main `up --config` boot are not yet applied by every launcher.
+- A pinned checkout check, and signed declaration items feeding the report's declared closure, are not wired.
+- Declaration retrieval has no `declaration-host` peer and Core defines no pointer route.
+- Collection fault shape: a fault applies to every request of the run; which request, and how many, is not stated.
 
 Residual trust is threat (c) in section 2.1, and conditions C1 to C9 in section 3.5 state it in every result: kit code
 can start a product configured differently from production, or something that is not the product; pins are the

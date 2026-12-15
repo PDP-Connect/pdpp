@@ -1,6 +1,8 @@
 # PDPP conformance adapter contract (thin kit)
 
-Status: proposal for `pdpp-conformance-controls/2`. It completes [controls v1](src/controls/v1.ts) and its
+Status: superseded. The contract is [docs/adapter-contract.md](docs/adapter-contract.md)
+(`pdpp-conformance-controls/3`); this page is kept for the provenance rule's history, which code still cites. It was the
+proposal for `pdpp-conformance-controls/2`. It completes [controls v1](src/controls/v1.ts) and its
 [member mapping](src/controls/adapter-mapping-v1.ts). It changes no case yet. The provenance refusal in section 5 is
 code (`kitSuppliedPassRefusal` in [src/report/result.ts](src/report/result.ts),
 [test](test/kit-supplied-pass-refused-1212.test.ts)); the rest is the target the migration in

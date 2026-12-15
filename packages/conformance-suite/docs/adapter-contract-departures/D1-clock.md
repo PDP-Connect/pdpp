@@ -4,7 +4,7 @@
 waits in real time.
 
 **What we do.** The `clock` verb lets the launcher move the instance's time (`clock --advance <seconds>`,
-`clock --set-back <seconds>`). After each move the suite reads the HTTP `Date` header of a Core response and refuses the
+`clock --set-back <seconds>`). After each move the suite reads the HTTP `Date` header of the health address's reply and refuses the
 step when the time moved by a different amount. Without the verb the product may run with short lifetimes
 (`timings.lifetimes`) and the suite waits in real time, as Inferno does, up to its own wait cap of 120 s; a kit cannot
 change the cap. Expiry is always judged from Core responses.
