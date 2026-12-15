@@ -557,6 +557,23 @@ test("AS-27d passes the clean stand-in", async () => {
   );
 });
 
+test("AS-27d does not fail a target whose acceptance of the declaration is public", async () => {
+  // Core 1222: a request that only a public declaration makes invalid is refused to the client before review, as the public
+  // stand-in does. That is no violation of Core 2543, which is about a declaration accepted privately for the owner.
+  const result = await runLegacyFamilyCase(OWNER_DECLARATION, {
+    families: { authorization: createAuthorizationStandIn() },
+  });
+  assert.equal(result.outcome, "not-verified");
+});
+
+test("the case that judges a privately accepted declaration is the one that asks the target for it", () => {
+  assert.deepEqual(
+    AUTHORIZATION_CASES.filter((candidate) => candidate.ownerAcceptsDeclaration).map(({ caseId }) => caseId),
+    [OWNER_DECLARATION.caseId]
+  );
+  assert.equal(ownerAcceptsDeclarationForCase(OWNER_DECLARATION.caseId), true);
+});
+
 test("AS-27d fails a target that leaks the declaration-specific reason to the client before review", async () => {
   const authorization = ownerStandIn();
   authorization.fault("AS-27d");
@@ -582,7 +599,7 @@ test("AS-27d permits an omitted explanation when the client denial still matches
 });
 
 test("AS-27d is Not verified without the eligibility control, naming it", async () => {
-  const stand = createAuthorizationStandIn();
+  const stand = ownerStandIn();
   const { setEligibility: _removed, ...controls } = stand.controls;
   const result = await runLegacyFamilyCase(OWNER_DECLARATION, {
     families: { authorization: { ...stand, controls } as unknown as typeof stand },

@@ -1315,6 +1315,7 @@ export type ConsumedGrantIssuance =
 export interface FamilyCaseNeeds {
   readonly realTime?: boolean;
   readonly confidentialClient?: boolean;
+  readonly ownerAcceptsDeclaration?: boolean;
 }
 
 export interface TargetAdapter {

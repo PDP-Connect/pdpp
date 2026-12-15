@@ -58,6 +58,20 @@ test("the token cases that need a client with a secret are the ones the calibrat
   assert.deepEqual(asking, CONFIDENTIAL);
 });
 
+test("the authorization stand-in accepts the declaration for the owner only for the case that judges that", async () => {
+  const kinds: Record<string, string | undefined> = {};
+  const families = new SelfTestFamilies();
+  try {
+    for (const [name, options] of [["default", undefined], ["owner", { ownerAcceptsDeclaration: true }]] as const) {
+      await families.begin("authorization", options);
+      kinds[name] = families.families.authorization?.declarationAcceptance?.scope;
+    }
+  } finally {
+    await families.close();
+  }
+  assert.deepEqual(kinds, { default: "public", owner: "owner" });
+});
+
 test("the token stand-in is public unless the case needs a client with a secret", async () => {
   const kinds: Record<string, string | undefined> = {};
   const families = new SelfTestFamilies();

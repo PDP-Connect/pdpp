@@ -444,6 +444,7 @@ export async function assessFamiliesObserved(
       await adapter.beginFamilyCase?.(testCase.family, {
         ...(testCase.realTime && { realTime: true }),
         ...(testCase.confidentialClient && { confidentialClient: true }),
+        ...(testCase.ownerAcceptsDeclaration && { ownerAcceptsDeclaration: true }),
       });
     }
     family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });

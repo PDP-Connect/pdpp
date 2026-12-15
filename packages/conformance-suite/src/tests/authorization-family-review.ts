@@ -5,7 +5,7 @@ import { matchedAuthorizationTerminal } from "./matched-authorization-terminal.t
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { isStop } from "../harness/case-stop.ts";
+import { established, isStop } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import type {
   AuthorizationFamily,
@@ -28,6 +28,7 @@ import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import {
+  ACCEPTANCE_INPUT,
   callback,
   decideSentRefusals,
   defineAuthorizationCase,
@@ -3108,45 +3109,62 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-27d"], "owner-declaration-failure-is-eligibility", async (family) => {
-    // The owner's state is not changed. The variant is a time_range on a stream whose declaration has no
-    // consent_time_field: a failure that only the declaration decides (Core 1200), which Core 1214 defers to the owner's
-    // review whenever the owner's acceptance of the declaration is private. It is matched with a time_range the declaration
-    // supports, declined by the owner. What the client sees must not differ.
-    const entries = entryArms(await oauth(family));
-    let matches = true;
-    let unproven = false;
-    let refusedAtReview: number | undefined;
-    for (const entry of entries) {
-      // biome-ignore lint/performance/noAwaitInLoops: Record the control before sending the matched variant.
-      const { first: control, mask } = await controlPair(family, entry, instantDetail, true);
-      const owner = await decidingRun(() =>
-        comparison(family, "eligible", entry, untimedDetail, true, undefined, true)
+  {
+    ...defineAuthorizationCase(["AS-27d"], "owner-declaration-failure-is-eligibility", async (family) => {
+      // Core 2543: the duty is about a failure that depends on a declaration accepted privately for the owner. A target whose
+      // acceptance is public refuses that request to the client before any review (Core 1222), which is no violation, so only
+      // a target whose acceptance is the owner's own can show one.
+      const acceptance = requiredObservation(
+        family.declarationAcceptance,
+        reason.input("declaration-acceptance", ACCEPTANCE_INPUT)
       );
-      unproven ||= !mask.stable;
-      refusedAtReview ??= owner.reviewRefusedStatus;
-      matches &&=
-        control.denied &&
-        owner.denied &&
-        (entry === "direct" || owner.pre.receipt?.status === 201) &&
-        // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
-        samePre(mask, control, owner) &&
-        sameTerminal(mask, control, owner) &&
-        // An optional explanation, when shown, stays on the owner-facing surface.
-        !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
-    }
-    return pairVerdict(
-      observed(
-        "Matched time-range requests, one the declaration cannot support, for an owner whose state did not change",
-        matches,
-        "The client observed the same PAR, interaction and callback as for an ordinary owner decline.",
-        refusedAtReview === undefined
-          ? "The client saw a reason that differs from an ordinary owner decline."
-          : `The owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the owner could not conclude it. The client received no authorization response at all: no code, no error and no access_denied callback like an ordinary owner decline's (the dead end; Core 53, 1228, 1232).`
-      ),
-      unproven
-    );
-  }),
+      established(
+        acceptance.scope === "owner",
+        reason.fixture(
+          "owner-accepted-declaration",
+          "A fixture source whose declaration is accepted for the owner alone (Core 1214), the only acceptance whose failure the client must not see"
+        )
+      );
+      // The owner's state is not changed. The variant is a time_range on a stream whose declaration has no
+      // consent_time_field: a failure that only the declaration decides (Core 1200), which Core 1214 defers to the owner's
+      // review whenever the owner's acceptance of the declaration is private. It is matched with a time_range the declaration
+      // supports, declined by the owner. What the client sees must not differ.
+      const entries = entryArms(await oauth(family));
+      let matches = true;
+      let unproven = false;
+      let refusedAtReview: number | undefined;
+      for (const entry of entries) {
+        // biome-ignore lint/performance/noAwaitInLoops: Record the control before sending the matched variant.
+        const { first: control, mask } = await controlPair(family, entry, instantDetail, true);
+        const owner = await decidingRun(() =>
+          comparison(family, "eligible", entry, untimedDetail, true, undefined, true)
+        );
+        unproven ||= !mask.stable;
+        refusedAtReview ??= owner.reviewRefusedStatus;
+        matches &&=
+          control.denied &&
+          owner.denied &&
+          (entry === "direct" || owner.pre.receipt?.status === 201) &&
+          // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
+          samePre(mask, control, owner) &&
+          sameTerminal(mask, control, owner) &&
+          // An optional explanation, when shown, stays on the owner-facing surface.
+          !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
+      }
+      return pairVerdict(
+        observed(
+          "Matched time-range requests, one the declaration cannot support, for an owner whose state did not change",
+          matches,
+          "The client observed the same PAR, interaction and callback as for an ordinary owner decline.",
+          refusedAtReview === undefined
+            ? "The client saw a reason that differs from an ordinary owner decline."
+            : `The owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the owner could not conclude it. The client received no authorization response at all: no code, no error and no access_denied callback like an ordinary owner decline's (the dead end; Core 53, 1228, 1232).`
+        ),
+        unproven
+      );
+    }),
+    ownerAcceptsDeclaration: true as const,
+  },
 
   {
     ...defineAuthorizationCase(

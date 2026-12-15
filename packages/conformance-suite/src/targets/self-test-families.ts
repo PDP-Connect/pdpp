@@ -70,7 +70,9 @@ export class SelfTestFamilies {
     }
     await this.closeOne(kind);
     if (kind === "authorization") {
-      this.current.authorization = withLimit<AuthorizationFamily>(createAuthorizationStandIn());
+      this.current.authorization = withLimit<AuthorizationFamily>(
+        createAuthorizationStandIn(undefined, options.ownerAcceptsDeclaration ? { declarationAcceptance: "owner" } : {})
+      );
     } else if (kind === "resources") {
       const standIn: ResourceStandIn = await startResourceStandIn(
         undefined,

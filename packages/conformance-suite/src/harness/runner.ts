@@ -89,6 +89,12 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    * the case needs.
    */
   readonly confidentialClient?: true;
+  /**
+   * The case judges a failure that depends on a declaration accepted privately for the owner (Core 2543), so it needs a target
+   * whose acceptance of the fixture source's declaration is the owner's own, not public. A target that registers its own
+   * acceptance is read for it (`declarationAcceptance`); a target that can choose it is told here.
+   */
+  readonly ownerAcceptsDeclaration?: true;
   /** This case reads previously captured evidence; never open or arrange a target for it. */
   readonly receiptOnly?: true;
   /** This case may read a selection fixture only from its matched disposable target. */
