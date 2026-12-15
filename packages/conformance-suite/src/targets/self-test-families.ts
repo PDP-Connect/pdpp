@@ -50,7 +50,12 @@ export class SelfTestFamilies {
   private readonly closers: Partial<Record<SuppliedKind, () => Promise<void>>> = {};
 
   /** `positiveCacheSeconds` shortens how long the resource stand-in caches an introspection answer (default: its own 60). */
-  constructor(private readonly positiveCacheSeconds?: number) {}
+  private readonly positiveCacheSeconds: number | undefined;
+
+  constructor(positiveCacheSeconds?: number) {
+    // Not a parameter property: the kit runs this file under Node's type stripping, which does not support them.
+    this.positiveCacheSeconds = positiveCacheSeconds;
+  }
 
   /** The families in use by the current case. A family no case has asked for yet is absent. */
   get families(): Partial<FamilyAdapters> {
