@@ -43,6 +43,7 @@ export class SelfTestClientAdapter implements TargetAdapter {
   private under: ClientUnderTest | undefined;
   private heldData: ReturnType<typeof createHeldDataStandIn> | undefined;
   private readonly defects: readonly string[];
+  private readonly readback: ReadbackLog | undefined;
 
   /**
    * `defects` seeds the client with those departures from its conforming behavior, for every case. Empty (the
@@ -50,12 +51,9 @@ export class SelfTestClientAdapter implements TargetAdapter {
    * which every client case that passes on the conforming client is measured against. `readback`, when given, notes every
    * read of the client's own account (its stored copy, its held-data model, the record ids it says it read ...).
    */
-  constructor(
-    defects: readonly string[] = [],
-    label?: string,
-    private readonly readback?: ReadbackLog
-  ) {
+  constructor(defects: readonly string[] = [], label?: string, readback?: ReadbackLog) {
     this.defects = defects;
+    this.readback = readback;
     this.limits = [defects.length ? CLIENT_FAULTY_LIMIT : CLIENT_SELF_TEST_LIMIT];
     this.targetId = defects.length ? "pdpp-suite-self-test-client-faulty" : "pdpp-suite-self-test-client";
     this.targetVersion = label ? `0.1.0+${label}` : "0.1.0";
