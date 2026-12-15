@@ -6,6 +6,7 @@
 // stopped with its whole process group, so a hung launcher is a refusal that names the verb and the wait.
 
 import { spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 
 export const NOT_OFFERED = 3;
 const KEEP = 64 * 1024;
@@ -29,6 +30,11 @@ export interface VerbCall {
   readonly env: NodeJS.ProcessEnv;
   readonly flags?: readonly string[];
   readonly signal?: AbortSignal;
+  /**
+   * A private file (0600, created) that gets everything the verb prints on stdout, for a verb whose output is its result
+   * (`collect`). The result's `stdout` is then empty. Without one, only the trimmed tail is kept.
+   */
+  readonly stdoutFile?: string;
   readonly timeoutMs: number;
   readonly verb: string;
 }
@@ -120,18 +126,23 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
       resolve({ verb: call.verb, status, exit, ms: Date.now() - started, stdout: stdout.value(), stderr: stderr.value() });
     };
     let child: ReturnType<typeof spawn>;
+    let outFd: number | undefined;
     try {
+      outFd = call.stdoutFile === undefined ? undefined : openSync(call.stdoutFile, "w", 0o600);
       // Its own process group, so a stop reaches what the verb started in that group and nothing else.
       child = spawn(executable, [...leading, call.verb, ...(call.flags ?? [])], {
         cwd: call.cwd,
         detached: true,
         env: call.env,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["ignore", outFd ?? "pipe", "pipe"],
       });
     } catch (error) {
       stderr.addText(String(error));
       finish("spawn-failed", null);
       return;
+    } finally {
+      // The child holds its own copy of the descriptor.
+      if (outFd !== undefined) closeSync(outFd);
     }
     const stop = (reason: "timeout" | "aborted") => {
       if (stopReason) {

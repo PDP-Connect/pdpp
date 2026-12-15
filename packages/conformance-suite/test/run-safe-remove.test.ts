@@ -116,8 +116,6 @@ test("a signal is sent only by the three functions that hold a recorded process 
   );
   assert.deepEqual(calls.sort(), [
     "fence.ts: process.kill(item.pid, name);",
-    // The collect executor's own verb child, as the suite executor's (flip:collect; moves to ExecContext.verb later).
-    "flip-collect-executor.ts: process.kill(-child.pid, signal);",
     "launcher.ts: process.kill(-pid, signal);",
     "suite-executor.ts: process.kill(-child.pid, signal);",
   ]);

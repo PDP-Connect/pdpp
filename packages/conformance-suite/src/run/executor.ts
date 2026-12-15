@@ -44,6 +44,14 @@ export interface ExecContext {
   readonly peerEnv: Readonly<Record<string, string>>;
   /** Write a file under the executor's folder of the result, hidden (output.ts). The only way an executor writes there itself. */
   readonly put: (name: string, text: string) => string;
+  /**
+   * Run one launcher verb the kit offers, inside the run's fence (a ledger window ties what it starts to the run) and
+   * recorded as a step. Undefined when the launcher does not offer the verb. `stdoutFile` gets the verb's whole stdout.
+   */
+  readonly verb?: (
+    name: string,
+    options: { readonly env: Readonly<Record<string, string>>; readonly flags?: readonly string[]; readonly stdoutFile?: string; readonly timeoutMs: number }
+  ) => Promise<import("./launcher.ts").VerbResult | undefined>;
   /** Back to an empty product: the `reset` verb if offered, else `down` then `up`. */
   readonly reset: () => Promise<InstanceView>;
   readonly runId: string;
