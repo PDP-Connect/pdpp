@@ -22,7 +22,7 @@ import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../stand
 type Fixture = ResourcesFamily["fixture"];
 type Role = "first" | "second";
 
-interface StreamDescriptor {
+export interface StreamDescriptor {
   readonly consentTimeField?: string;
   readonly cursorField?: string;
   readonly name: string;
@@ -46,6 +46,19 @@ export interface SeededResources {
   readonly declarationControls: DeclarationControls;
   readonly fixture: Fixture;
   readonly readback: SeedReadback;
+  /** The declaration the seed sent, as the suite wrote it: the streams a later revision starts from. */
+  readonly declaration: { readonly source: { readonly id: string; readonly name: string }; readonly streams: readonly StreamDescriptor[] };
+  /** The blobs of `extra.blobs` the product took and served back as uploaded, each named by the product's own blob id. */
+  readonly extraBlobs: readonly {
+    readonly blobId: string;
+    readonly contentType: string;
+    readonly field: string;
+    readonly instanceId: string;
+    readonly recordId: string;
+    readonly sha256: string;
+    readonly stream: string;
+    readonly text: string;
+  }[];
   /** The product's own handle for the first instance. */
   readonly handle: string;
   /** The data the seed stored for each record the product held, by `instance\0stream\0id` (the product's own instance handle). */
@@ -59,6 +72,18 @@ export interface SeededResources {
  * streams, sends the rows under the named instance, and reads each back itself (they appear in `readback`).
  */
 export interface SeedExtra {
+  /**
+   * Blobs the suite uploads through the product's blob route before the row that refers to them is sent. The row carries
+   * a placeholder reference in `field`; the seed replaces it with the reference the product's upload route returned.
+   */
+  readonly blobs?: readonly {
+    readonly contentType: string;
+    readonly field: string;
+    readonly id: string;
+    readonly instance: Role;
+    readonly stream: string;
+    readonly text: string;
+  }[];
   readonly rows: readonly {
     readonly data: Record<string, unknown>;
     readonly id: string;
@@ -66,6 +91,8 @@ export interface SeedExtra {
     readonly stream: string;
   }[];
   readonly streams: readonly {
+    /** The time field the stream's grants constrain, when it declares one. */
+    readonly consentTime?: { readonly field: string; readonly type: "date" | "date-time" };
     readonly cursorField?: string;
     readonly fields: readonly string[];
     readonly name: string;
@@ -199,7 +226,8 @@ export async function seedResourceCast(options: {
   const extraRecords: ClientFixtureRecord[] = (extra?.rows ?? [])
     .filter(({ instance }) => run.multiInstance || instance === "first")
     .map(({ data, id, instance, stream }) => ({ data, id, instance_id: instance === "first" ? first : second, sourceId: DEFAULT_SOURCE, stream }));
-  const extraFixtures: ResourceStreamFixture[] = (extra?.streams ?? []).map(({ fields, name, requiredFields }) => ({
+  const extraFixtures: ResourceStreamFixture[] = (extra?.streams ?? []).map(({ consentTime, fields, name, requiredFields }) => ({
+    ...(consentTime && { consentTime }),
     fields,
     instanceIds: [],
     name,
@@ -257,9 +285,35 @@ export async function seedResourceCast(options: {
       },
     };
   }
-  const sendable = records.map((record) =>
-    storedBlob && record === blobbed ? { ...record, data: { ...record.data, blob_ref: storedBlob.reference } } : record
-  );
+  // The extra blobs go up the same way. A product that refuses one has not said anything about the rest of the seed, so the
+  // blob is left out of `extraBlobs` and only the fixtures that need it stop.
+  const uploadedExtra: (SeededResources["extraBlobs"][number] & { readonly reference: Record<string, unknown> })[] = [];
+  for (const spec of upload ? (extra?.blobs ?? []) : []) {
+    const owner = spec.instance === "first" ? first : second;
+    const record = records.find((candidate) => candidate.stream === spec.stream && candidate.id === spec.id && candidate.instance_id === owner);
+    if (!record) continue;
+    const bytes = Buffer.from(spec.text, "utf8");
+    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instanceId: owner, blob: { text: spec.text, contentType: spec.contentType, path: `/${spec.field}` } }, context);
+    const blobId = object(sent.reply.json).blob_id;
+    if (!accepted(sent.reply.status) || typeof blobId !== "string") continue;
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    uploadedExtra.push({
+      blobId,
+      contentType: spec.contentType,
+      field: spec.field,
+      instanceId: owner,
+      recordId: spec.id,
+      reference: { blob_id: blobId, mime_type: spec.contentType, size_bytes: bytes.length, sha256 },
+      sha256,
+      stream: spec.stream,
+      text: spec.text,
+    });
+  }
+  const sendable = records.map((record) => {
+    const own = uploadedExtra.filter((blob) => blob.stream === record.stream && blob.recordId === record.id && blob.instanceId === record.instance_id);
+    if (own.length > 0) return { ...record, data: { ...record.data, ...Object.fromEntries(own.map((blob) => [blob.field, blob.reference])) } };
+    return storedBlob && record === blobbed ? { ...record, data: { ...record.data, blob_ref: storedBlob.reference } } : record;
+  });
   const sentData = new Map(sendable.map((record) => [itemKey(roleOf(record.instance_id), record.stream, record.id), record.data]));
   // A product that has to be told about a second instance before it takes records for it: the owner's route registers
   // it under the cast's own name. Nothing is judged from the reply; the read-back below decides what is held.
@@ -423,7 +477,17 @@ export async function seedResourceCast(options: {
       .filter((record) => present.has(itemKey(roleOf(record.instance_id), record.stream, record.id)))
       .map((record) => [originalKey(handleOf.get(roleOf(record.instance_id)) as string, record.stream, record.id), record.data])
   );
-  return { declarationControls, fixture, readback, handle, originals, ownerReadScope: scope };
+  // Each extra blob is asked for under the name its upload returned, and counts only when it is served as it was sent.
+  const extraBlobs: SeededResources["extraBlobs"][number][] = [];
+  for (const { reference: _reference, ...blob } of uploadedExtra) {
+    if (!present.has(itemKey(roleOf(blob.instanceId), blob.stream, blob.recordId))) continue;
+    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(blob.blobId)}`, { token: ownerToken, query: scope });
+    const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+    if (fetched.status === 200 && createHash("sha256").update(fetched.body).digest("hex") === blob.sha256 && mediaType === blob.contentType.toLowerCase()) {
+      extraBlobs.push({ ...blob, instanceId: handleOf.get(roleOf(blob.instanceId)) as string });
+    }
+  }
+  return { declaration: caseValues.declaration, declarationControls, extraBlobs, fixture, readback, handle, originals, ownerReadScope: scope };
 }
 
 /**

@@ -44,6 +44,8 @@ export interface StandIn {
     blobType?: string;
     /** What the product serves for the blob it was sent. */
     blobServed?: string;
+    /** What the product serves for one blob only, by the key its upload was bound to. */
+    blobServedFor?: { readonly key: string; readonly bytes: string };
     /** The discovery document names an authorization endpoint on another origin. */
     authorizeOn?: string;
     /** Text the discovery document appends to the authorization endpoint (a query or a fragment). */
@@ -158,12 +160,15 @@ export async function standIn(): Promise<StandIn> {
     flags: { multi: false } as StandIn["flags"],
     listQueries: [] as URLSearchParams[],
     logins: [] as string[],
+    /** Every declaration the product was sent, oldest first. */
+    declarations: [] as { streams?: { name: string; properties: Record<string, unknown> }[] }[],
     pushes: [] as string[],
     registered: [] as string[],
     redirects: [] as string[],
   };
   const handleFor = (instance: string | null) =>
-    state.flags.multi && !state.flags.foldsInstances ? (handles[instance ?? ""] ?? "cin_a") : state.flags.multi ? "cin_a" : "cin_1";
+    // A write names an instance by the suite's own name (the seed) or by the product's handle (a later write control).
+    state.flags.multi && !state.flags.foldsInstances ? (handles[instance ?? ""] ?? (Object.values(handles).includes(instance ?? "") ? (instance as string) : "cin_a")) : state.flags.multi ? "cin_a" : "cin_1";
   const rowsOf = (stream: string) => stored.filter((row) => row.id.startsWith(`${stream}\u0000`));
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
@@ -204,6 +209,7 @@ export async function standIn(): Promise<StandIn> {
       }
       if (path === "/connectors") {
         if (!signedIn) return json(response, 401, {});
+        state.declarations.push(JSON.parse(body || "{}") as { streams?: { name: string; properties: Record<string, unknown> }[] });
         return json(response, state.flags.declarationStatus ?? 201, {});
       }
       if (path.startsWith("/ingest/")) {
@@ -233,11 +239,14 @@ export async function standIn(): Promise<StandIn> {
       }
       if (path === "/blobs" && request.method === "POST") {
         if (state.flags.blobStatus) return json(response, state.flags.blobStatus, { error: "nope" });
-        const key = url.searchParams.get("record_key") ?? "";
+        const record = url.searchParams.get("record_key") ?? "";
+        const path = url.searchParams.get("json_path") ?? "";
+        // A record's own `blob_ref` is named by its key; any other field of the record is named by the key and the field.
+        const key = path === "/blob_ref" || path === "" ? record : `${record}${path.replace("/", "-")}`;
         state.blobs.set(key, {
           bytes: body,
           type: String(request.headers["content-type"]),
-          path: url.searchParams.get("json_path") ?? "",
+          path,
         });
         return json(response, 200, { object: "blob", blob_id: `blob-for-${key}` });
       }
@@ -245,8 +254,14 @@ export async function standIn(): Promise<StandIn> {
       if (blobRead) {
         const sent = state.blobs.get(decodeURIComponent(blobRead[1] ?? ""));
         return sent
-          ? response.writeHead(200, { "content-type": state.flags.blobType ?? sent.type }).end(state.flags.blobServed ?? sent.bytes)
+          ? response.writeHead(200, { "content-type": state.flags.blobType ?? sent.type }).end(state.flags.blobServedFor?.key === decodeURIComponent(blobRead[1] ?? "") ? state.flags.blobServedFor.bytes : (state.flags.blobServed ?? sent.bytes))
           : json(response, 404, {});
+      }
+      const metadata = /^\/v1\/streams\/([^/]+)$/u.exec(path);
+      if (metadata && request.headers.authorization === `Bearer ${OWNER_TOKEN}`) {
+        const name = decodeURIComponent(metadata[1] ?? "");
+        const declared = state.declarations.at(-1)?.streams?.find((stream) => stream.name === name);
+        return declared ? json(response, 200, { object: "stream_metadata", name, schema: { properties: declared.properties } }) : json(response, 404, {});
       }
       const single = /^\/v1\/streams\/([^/]+)\/records\/([^/]+)$/u.exec(path);
       if (single) {
@@ -316,7 +331,9 @@ export async function standIn(): Promise<StandIn> {
         }
         const target = `${url.searchParams.get("redirect_uri")}?code=code-1&state=${url.searchParams.get("state")}`;
         const denied = `${url.searchParams.get("redirect_uri")}?error=access_denied&state=${url.searchParams.get("state")}`;
-        const asked = state.flags.consentOmits ? "something" : "notes from fixture-source";
+        // The page names each stream the request asks for (the stream names in its authorization details), else "notes".
+        const requested = [...(url.searchParams.get("authorization_details") ?? (pushedRef ? (state.pushes[Number(pushedRef[1]) - 1] ?? "") : "")).matchAll(/"name":\s*"([^"/:]+)"/gu)].map((found) => found[1]);
+        const asked = state.flags.consentOmits ? "something" : `${requested.length > 0 ? [...new Set(requested)].join(", ") : "notes"} from fixture-source`;
         const hidden = state.flags.consentHidesNames
           ? `<!-- notes from fixture-source --><script>var shown = "notes fixture-source";</script><span title="notes fixture-source"></span>`
           : "";
