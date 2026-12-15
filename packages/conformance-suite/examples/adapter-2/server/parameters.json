@@ -12,48 +12,126 @@
   "instance": { "kind": "throwaway" },
   "launcher": {
     "command": ["./launch"],
-    "verbs": ["prepare", "up", "env", "reset", "down", "release", "restart", "crash"]
+    "verbs": ["prepare", "up", "down", "release", "clock"],
+    "envNames": ["OWNER_TOKEN", "OPERATOR_TOKEN", "SECOND_OWNER_PASSWORD"]
   },
   "listeners": ["HTTP"],
   "addresses": {
-    "health": "{as}/health",
-    "authorizationServerDiscovery": "{as}/.well-known/oauth-authorization-server",
-    "resourceServerDiscovery": "{rs}/.well-known/oauth-protected-resource"
+    "authorizationServer": "{listener.HTTP}",
+    "resourceServer": "{listener.HTTP}",
+    "health": "{as}/health"
   },
+  "peers": { "needs": ["client", "declaration-host"] },
   "identities": {
-    "owner": { "credential": "${OWNER_TOKEN}" },
-    "secondOwner": { "login": "owner2@example.test", "secret": "${SECOND_OWNER_PASSWORD}", "signIn": "page" },
-    "operator": { "credential": "${OPERATOR_TOKEN}" }
+    "owner": {
+      "credential": "${OWNER_TOKEN}",
+      "presentation": { "kind": "bearer" }
+    },
+    "secondOwner": {
+      "signIn": "page",
+      "login": "owner2@example.test",
+      "secret": "${SECOND_OWNER_PASSWORD}"
+    },
+    "operator": {
+      "credential": "${OPERATOR_TOKEN}",
+      "presentation": { "kind": "bearer" }
+    }
   },
   "clients": [
-    { "name": "client", "registration": "route" },
-    { "name": "client2", "registration": "route" }
+    { "name": "client", "type": "public", "registration": "route" },
+    { "name": "client2", "type": "public", "registration": "metadata-document" }
   ],
-  "ownerReadScope": { "connector_id": "{source}" },
+  "ownerReadScope": { "connector_id": "{sourceAlias}" },
   "sourceAliases": { "example-notes": "notes" },
   "declare": { "convert": ["./to-manifest"] },
   "authorizationEntry": { "flow": "authorization-code", "pkce": true },
   "routes": {
     "clientRegister": {
-      "method": "POST", "url": "{as}/register", "as": "none",
-      "body": { "client_name": "{client.name}", "redirect_uris": ["{peer.client}/callback"] },
+      "method": "POST",
+      "url": "{as}/register",
+      "as": "none",
+      "body": {
+        "client_name": "{client.name}",
+        "redirect_uris": ["{client.redirectUri}"]
+      },
       "returns": { "clientId": "$.client_id" }
     },
-    "declarationSubmit": { "method": "POST", "url": "{as}/admin/manifests", "as": "operator", "body": "{declaration}" },
-    "ingest": { "method": "POST", "url": "{rs}/v1/ingest/{source}/{stream}", "as": "owner", "body": "{records}" },
-    "ownerGrants": { "method": "GET", "url": "{as}/v1/owner/grants", "as": "owner", "returns": { "grantIds": "$.data[*].id" } },
-    "grantEnd": { "method": "POST", "url": "{as}/v1/owner/grants/{grantId}/end", "as": "owner" }
+    "declarationSubmit": {
+      "method": "POST",
+      "url": "{as}/admin/manifests",
+      "as": "operator",
+      "body": "{declaration}"
+    },
+    "ingest": {
+      "method": "POST",
+      "url": "{rs}/v1/ingest/{sourceAlias}/{stream}",
+      "as": "owner",
+      "body": "{records}"
+    },
+    "ownerGrants": {
+      "method": "GET",
+      "url": "{as}/v1/owner/grants",
+      "as": "owner",
+      "returns": { "grantIds": "$.data[*].id" }
+    },
+    "grantEnd": {
+      "method": "POST",
+      "url": "{as}/v1/owner/grants/{grantId}/end",
+      "as": "owner"
+    },
+    "grantNarrow": {
+      "method": "POST",
+      "url": "{as}/v1/owner/grants/{grantId}/narrow",
+      "as": "owner",
+      "body": { "streams": "{decision.streams}" }
+    }
   },
   "pages": [
     {
-      "task": "sign-in", "match": "{as}/login*",
-      "commands": [["text", "id", "email", "{actor.login}"], ["text", "id", "password", "{actor.secret}"], ["click", "css", "button[type=submit]"]]
+      "task": "sign-in",
+      "match": "{as}/login*",
+      "commands": [
+        ["text", "id", "email", "{actor.login}"],
+        ["text", "id", "password", "{actor.secret}"],
+        ["click", "css", "button[type=submit]"]
+      ]
     },
-    { "task": "show", "match": "{as}/consent*", "commands": [["wait", "id", "consent-summary", 10]] },
-    { "task": "approve", "match": "{as}/consent*", "commands": [["click", "id", "approve"]] },
-    { "task": "deny", "match": "{as}/consent*", "commands": [["click", "id", "deny"]] },
-    { "task": "narrow", "match": "{as}/consent*", "commands": [["click", "css", "input[name=stream][value={decision.dropStream}]"], ["click", "id", "approve"]] }
+    {
+      "task": "show",
+      "match": "{request}/consent*",
+      "commands": [["wait", "id", "consent-summary", 10]]
+    },
+    {
+      "task": "approve",
+      "match": "{request}/consent*",
+      "commands": [["click", "id", "approve"]]
+    },
+    {
+      "task": "deny",
+      "match": "{request}/consent*",
+      "commands": [["click", "id", "deny"]]
+    },
+    {
+      "task": "narrow",
+      "match": "{request}/consent*",
+      "commands": [
+        ["click", "css", "input[name=stream][value='{decision.dropStream}']"],
+        ["click", "id", "approve"]
+      ]
+    },
+    {
+      "task": "history",
+      "match": "{as}/owner/history*",
+      "commands": [["wait", "id", "history-list", 10]]
+    }
   ],
-  "timings": { "startSeconds": 90, "waitSeconds": 300, "lifetimes": { "accessToken": 30, "authorizationCode": 10, "pendingRequest": 20 } },
+  "timings": {
+    "startSeconds": 90,
+    "lifetimes": {
+      "accessToken": 30,
+      "authorizationCode": 10,
+      "pendingRequest": 20
+    }
+  },
   "statements": { "dir": "statements" }
 }

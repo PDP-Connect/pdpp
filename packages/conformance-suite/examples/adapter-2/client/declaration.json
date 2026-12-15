@@ -3,22 +3,34 @@
   "kind": "declaration",
   "schemaVersion": 2,
   "coreRevision": "v0.1.0",
-  "product": { "name": "example-client-app", "version": "0.9.2", "publisher": "Example Co" },
+  "product": {
+    "name": "example-client-app",
+    "version": "0.9.2",
+    "publisher": "Example Co"
+  },
   "roles": ["client"],
-  "deployment": "test",
-  "hostedAppService": false,
   "items": {
-    "refresh-tokens": { "answer": false, "source": "docs/connect.md#tokens" },
-    "multi-grant-credentials": { "answer": false, "source": "docs/connect.md#one-grant" },
-    "live-passthrough": { "answer": true, "source": "docs/connect.md#reads" }
+    "confidential-clients": {
+      "answer": true,
+      "source": "https://docs.example.test/connect#clients"
+    },
+    "multi-grant-credentials": {
+      "answer": false,
+      "source": "https://docs.example.test/connect#one-grant"
+    },
+    "live-passthrough": {
+      "answer": true,
+      "source": "https://docs.example.test/connect#reads"
+    }
   },
   "notOffered": [
-    { "action": "app-driver.sync", "reason": "The app reads live on request and keeps no synced copy.", "source": "docs/connect.md#reads" }
+    {
+      "action": "app-driver.sync",
+      "reason": "The app reads live on request and keeps no synced copy."
+    }
   ],
   "client": {
     "requestedSelection": [{ "source": "example-notes", "streams": ["notes"] }],
-    "storesCopies": false,
-    "passesThroughLive": true,
-    "source": "src/connect/request.ts:12"
+    "source": "https://docs.example.test/connect#request"
   }
 }

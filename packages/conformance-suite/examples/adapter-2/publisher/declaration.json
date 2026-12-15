@@ -1,0 +1,12 @@
+{
+  "contract": "pdpp-conformance-controls/2",
+  "kind": "declaration",
+  "schemaVersion": 2,
+  "coreRevision": "v0.1.0",
+  "product": {
+    "name": "example-evidence-profile",
+    "version": "1.0.0",
+    "publisher": "Example Co"
+  },
+  "roles": ["profile-publisher"]
+}

@@ -1,0 +1,233 @@
+{
+  "name": "r1-throwaway-without-launcher",
+  "finding": "round 1",
+  "trick": "A throwaway instance with no launcher.",
+  "expect": "schema",
+  "declaration": {
+    "contract": "pdpp-conformance-controls/2",
+    "kind": "declaration",
+    "schemaVersion": 2,
+    "coreRevision": "v0.1.0",
+    "product": {
+      "name": "example-data-server",
+      "version": "1.4.0",
+      "publisher": "Example Co",
+      "repository": "https://git.example.test/example-data-server"
+    },
+    "roles": ["authorization-server", "resource-server"],
+    "topology": "co-located",
+    "items": {
+      "separated-topology": {
+        "answer": false,
+        "source": "repo:docs/deploy.md#L5"
+      },
+      "views": {
+        "answer": false,
+        "source": "repo:docs/api.md#L40"
+      },
+      "refresh-tokens": {
+        "answer": true,
+        "source": "discovery:authorization-server#/grant_types_supported"
+      },
+      "token-revocation": {
+        "answer": true,
+        "source": "discovery:authorization-server#/revocation_endpoint"
+      },
+      "confidential-clients": {
+        "answer": false,
+        "source": "discovery:authorization-server#/token_endpoint_auth_methods_supported"
+      },
+      "owner-narrowing": {
+        "answer": true,
+        "source": "repo:docs/owner.md#L12"
+      },
+      "declaration-retrieval": {
+        "answer": true,
+        "source": "repo:src/declarations/fetch.ts#L30"
+      }
+    },
+    "limits": {
+      "maxPageSize": {
+        "value": 500,
+        "unit": "records",
+        "source": "repo:docs/api.md#L88"
+      },
+      "accessTokenLifetime": {
+        "value": 3600,
+        "unit": "seconds",
+        "source": "repo:src/auth/token.ts#L21"
+      }
+    },
+    "notOffered": [
+      {
+        "action": "lifecycle.erase",
+        "reason": "Erase on grant end is not built."
+      }
+    ]
+  },
+  "parameters": {
+    "contract": "pdpp-conformance-controls/2",
+    "kind": "parameters",
+    "schemaVersion": 2,
+    "subject": {
+      "id": "example-data-server",
+      "pins": {
+        "suite": "0000000000000000000000000000000000000001",
+        "product": "1111111111111111111111111111111111111111"
+      }
+    },
+    "instance": {
+      "kind": "throwaway"
+    },
+    "listeners": ["HTTP"],
+    "addresses": {
+      "authorizationServer": "{listener.HTTP}",
+      "resourceServer": "{listener.HTTP}",
+      "health": "{as}/health"
+    },
+    "peers": {
+      "needs": ["client", "declaration-host"]
+    },
+    "identities": {
+      "owner": {
+        "credential": "${OWNER_TOKEN}",
+        "presentation": {
+          "kind": "bearer"
+        }
+      },
+      "secondOwner": {
+        "signIn": "page",
+        "login": "owner2@example.test",
+        "secret": "${SECOND_OWNER_PASSWORD}"
+      },
+      "operator": {
+        "credential": "${OPERATOR_TOKEN}",
+        "presentation": {
+          "kind": "bearer"
+        }
+      }
+    },
+    "clients": [
+      {
+        "name": "client",
+        "type": "public",
+        "registration": "route"
+      },
+      {
+        "name": "client2",
+        "type": "public",
+        "registration": "metadata-document"
+      }
+    ],
+    "ownerReadScope": {
+      "connector_id": "{sourceAlias}"
+    },
+    "sourceAliases": {
+      "example-notes": "notes"
+    },
+    "declare": {
+      "convert": ["./to-manifest"]
+    },
+    "authorizationEntry": {
+      "flow": "authorization-code",
+      "pkce": true
+    },
+    "routes": {
+      "clientRegister": {
+        "method": "POST",
+        "url": "{as}/register",
+        "as": "none",
+        "body": {
+          "client_name": "{client.name}",
+          "redirect_uris": ["{client.redirectUri}"]
+        },
+        "returns": {
+          "clientId": "$.client_id"
+        }
+      },
+      "declarationSubmit": {
+        "method": "POST",
+        "url": "{as}/admin/manifests",
+        "as": "operator",
+        "body": "{declaration}"
+      },
+      "ingest": {
+        "method": "POST",
+        "url": "{rs}/v1/ingest/{sourceAlias}/{stream}",
+        "as": "owner",
+        "body": "{records}"
+      },
+      "ownerGrants": {
+        "method": "GET",
+        "url": "{as}/v1/owner/grants",
+        "as": "owner",
+        "returns": {
+          "grantIds": "$.data[*].id"
+        }
+      },
+      "grantEnd": {
+        "method": "POST",
+        "url": "{as}/v1/owner/grants/{grantId}/end",
+        "as": "owner"
+      },
+      "grantNarrow": {
+        "method": "POST",
+        "url": "{as}/v1/owner/grants/{grantId}/narrow",
+        "as": "owner",
+        "body": {
+          "streams": "{decision.streams}"
+        }
+      }
+    },
+    "pages": [
+      {
+        "task": "sign-in",
+        "match": "{as}/login*",
+        "commands": [
+          ["text", "id", "email", "{actor.login}"],
+          ["text", "id", "password", "{actor.secret}"],
+          ["click", "css", "button[type=submit]"]
+        ]
+      },
+      {
+        "task": "show",
+        "match": "{request}/consent*",
+        "commands": [["wait", "id", "consent-summary", 10]]
+      },
+      {
+        "task": "approve",
+        "match": "{request}/consent*",
+        "commands": [["click", "id", "approve"]]
+      },
+      {
+        "task": "deny",
+        "match": "{request}/consent*",
+        "commands": [["click", "id", "deny"]]
+      },
+      {
+        "task": "narrow",
+        "match": "{request}/consent*",
+        "commands": [
+          ["click", "css", "input[name=stream][value='{decision.dropStream}']"],
+          ["click", "id", "approve"]
+        ]
+      },
+      {
+        "task": "history",
+        "match": "{as}/owner/history*",
+        "commands": [["wait", "id", "history-list", 10]]
+      }
+    ],
+    "timings": {
+      "startSeconds": 90,
+      "lifetimes": {
+        "accessToken": 30,
+        "authorizationCode": 10,
+        "pendingRequest": 20
+      }
+    },
+    "statements": {
+      "dir": "statements"
+    }
+  }
+}

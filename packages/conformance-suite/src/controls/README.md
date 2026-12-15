@@ -1,5 +1,10 @@
 # PDPP conformance controls v1
 
+> **Superseded by version 2.** A product team writes to the [adapter contract](../../docs/adapter-contract.md)
+> (`pdpp-conformance-controls/2`), not to this interface. The trust model differs: here a binding acts and returns an
+> observation the case judges; in version 2 nothing a kit returns decides a verdict, and the suite reads every
+> arrangement back itself (contract section 3). Section 11 of the contract maps each version 1 input to version 2.
+
 Contract ID: `pdpp-conformance-controls/1`. TypeScript import: `@pdpp/conformance-suite/controls/v1`.
 
 The suite defines the scenarios and builds the synthetic fixtures. A product may supply an automated binding or a documented tester step for each operation. A missing operation or input produces a line of Not run guidance, not a product Fail. Server and client control lists can be checked independently.
