@@ -48,6 +48,9 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // Controls read back through Core (section 2.1, 2.2): what the suite changes is in the template.
   viewChange: { actors: ["owner"], requires: [["view"], ["fields"]] },
   instanceDisconnect: { actors: ["owner"], requires: [["instanceId"]] },
+  // Section 6.2: the retained approval is read for one grant; an owner's client-wide ending names the client.
+  grantConsent: { actors: ["owner"], requires: [["grantId"]] },
+  ownerClientEnd: { actors: ["owner"], requires: [["client.id"]] },
 };
 
 /** The routes a flow cannot start without. */

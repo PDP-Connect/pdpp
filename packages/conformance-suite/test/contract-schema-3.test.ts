@@ -194,6 +194,38 @@ describe("the version 3 schemas with the round-5 additions", () => {
   });
 });
 
+describe("the version 3 schemas with the owner-history and approval additions", () => {
+  const server = () => structuredClone(read("../examples/adapter-3/server/parameters.json")) as Record<string, any>;
+  const accepted = (parameters: unknown) => assert.deepEqual(errorsOf("parameters", parameters), []);
+  const refused = (parameters: unknown) => assert.ok(errorsOf("parameters", parameters).length > 0, "the schema accepted it");
+  const withRoute = (name: string, route: unknown) => {
+    const parameters = server();
+    parameters.routes = { ...parameters.routes, [name]: route };
+    return parameters;
+  };
+
+  it("accept the owner's retained approval read for one grant, and refuse it without the grant or sent as another actor", () => {
+    accepted(withRoute("grantConsent", { method: "GET", url: "{as}/api/grants/{grantId}/consent", as: "owner" }));
+    refused(withRoute("grantConsent", { method: "GET", url: "{as}/api/grants/consent", as: "owner" }));
+    refused(withRoute("grantConsent", { method: "GET", url: "{as}/api/grants/{grantId}/consent", as: "operator" }));
+    refused(withRoute("grantConsent", { method: "POST", url: "{as}/api/grants/{grantId}/consent", as: "owner" }));
+  });
+
+  it("accept an owner's ending of one client's grants as the owner only", () => {
+    accepted(withRoute("ownerClientEnd", { method: "DELETE", url: "{as}/api/clients/{client.id}/grants", as: "owner" }));
+    refused(withRoute("ownerClientEnd", { method: "DELETE", url: "{as}/api/clients/{client.id}/grants", as: "operator" }));
+  });
+
+  it("accept owner lifecycle view decoders as data, and refuse one with a query, no facts or an unknown member", () => {
+    const view = { url: "{as}/api/owner/grants", grants: { path: "items", facts: { grantId: "id", stage: { path: "state", map: { done: "ended" } } } } };
+    accepted({ ...server(), ownerLifecycleView: [view, { url: "{as}/api/owner/history", top: { complete: "complete" } }] });
+    refused({ ...server(), ownerLifecycleView: [{ ...view, url: "{as}/api/owner/grants?all=1" }] });
+    refused({ ...server(), ownerLifecycleView: [{ url: "{as}/api/owner/grants" }] });
+    refused({ ...server(), ownerLifecycleView: [{ ...view, script: "x" }] });
+    refused({ ...server(), ownerLifecycleView: [{ ...view, url: "https://elsewhere.example.test/grants" }] });
+  });
+});
+
 // The kit form (src/harness/kit/kit-config.ts) is a typed view of the parameters schema with nothing added: every example
 // kit the schema accepts is one the kit form reads, and its closed lists name nothing the schema does not.
 describe("the kit form as a view of the version 3 parameters", () => {

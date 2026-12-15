@@ -721,6 +721,31 @@
             }
           ]
         },
+        "grantConsent": {
+          "description": "The owner's retained record of what one grant approved: the request digest, review digest and approved minimum. {grantId} is in the URL.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["GET"]
+                }
+              }
+            },
+            {
+              "properties": {
+                "url": {
+                  "pattern": "\\{grantId\\}"
+                }
+              }
+            }
+          ]
+        },
         "grantEnd": {
           "allOf": [
             {
@@ -832,6 +857,24 @@
               "properties": {
                 "as": {
                   "enum": ["operator"]
+                },
+                "method": {
+                  "enum": ["POST", "DELETE"]
+                }
+              }
+            }
+          ]
+        },
+        "ownerClientEnd": {
+          "description": "The owner ends every grant they gave one client. {client.id} names the client; the operator's clientEnd ends the client for every owner.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
                 },
                 "method": {
                   "enum": ["POST", "DELETE"]
@@ -1463,6 +1506,50 @@
           "maxContains": 1
         }
       ]
+    },
+    "ownerLifecycleView": {
+      "description": "How to read the owner's lifecycle views (grant list, history currency, stored instruction) when they are not the suite's built-in shapes. Data only: each entry names a view's address and the paths of its facts (src/harness/owner-view-decoder.ts).",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url"],
+        "anyOf": [
+          {
+            "required": ["top"]
+          },
+          {
+            "required": ["grants"]
+          },
+          {
+            "required": ["reports"]
+          }
+        ],
+        "properties": {
+          "url": {
+            "description": "The view's address on a checked base, without a query string.",
+            "allOf": [
+              {
+                "$ref": "#/$defs/url"
+              },
+              {
+                "pattern": "^[^?#]*$"
+              }
+            ]
+          },
+          "top": {
+            "$ref": "#/$defs/viewFacts"
+          },
+          "grants": {
+            "$ref": "#/$defs/viewCollection"
+          },
+          "reports": {
+            "$ref": "#/$defs/viewCollection"
+          }
+        }
+      }
     },
     "commands": {
       "description": "A command driver for app-driver actions of a product with no route or page (command-line and agent-tool clients), after WPT testdriver. Its output is judged:maker.",
@@ -2588,6 +2675,64 @@
           }
         }
       ]
+    },
+    "viewPath": {
+      "description": "Dot-separated member names and array indexes; the empty path is the answer itself.",
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^([A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*)?$"
+    },
+    "viewFact": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/viewPath"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path"],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/viewPath"
+            },
+            "optional": {
+              "const": true
+            },
+            "map": {
+              "type": "object",
+              "maxProperties": 32,
+              "additionalProperties": {
+                "type": "string",
+                "maxLength": 128
+              }
+            }
+          }
+        }
+      ]
+    },
+    "viewFacts": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/viewFact"
+      }
+    },
+    "viewCollection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "facts"],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/viewPath"
+        },
+        "facts": {
+          "$ref": "#/$defs/viewFacts"
+        }
+      }
     }
   }
 }

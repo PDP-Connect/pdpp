@@ -88,7 +88,7 @@ const CASE_VALUES = new Set([
   "record.key", "record.data", "record.emittedAt", "record.op?", "stream.name", "stream.properties", "stream.required",
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
   "grantId", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
-  "decision.language", "decision.identifier",
+  "decision.language", "decision.identifier", "reason",
 ]);
 // Round 5 (CONTRACT-ROUND5 sections 1.10, 2 and 3): the flow routes' and controls' values.
 const ROUND5_VALUES = new Set([
@@ -108,8 +108,9 @@ const CORE_QUERY = new Set(["limit", "cursor", "order", "fields", "expand", "exp
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
+  "grantConsent", "ownerClientEnd",
 ]);
-const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd"]);
+const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent"]);
 const SCOPE = new Set(["source", "sourceAlias", "stream", "streams", "instance"]);
 const LOOPS: Readonly<Record<string, readonly string[]>> = { records: ["ingest", "ingestDelete"], streams: ["declarationSubmit"], blobs: ["blobUpload"] };
 const DECISION_TASKS = ["approve", "deny", "narrow", "set-expiry", "set-language", "elect-identifier", "approve-as-grantor"];
@@ -159,7 +160,11 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (name.startsWith("request.")) return route === "authorizeRequest" && position !== "url-start";
   if (name === "as" || name === "rs" || name === "app") return position === "url-start";
   if (name === "issuer" || name.startsWith("peer.")) return position === "body" && (route === "clientRegister" || route === "declarationSubmit" || app);
-  if (name.startsWith("client.")) return (position === "url" || position === "body") && (route === "clientRegister" || route === "clientTrust");
+  if (name.startsWith("client.")) {
+    return (position === "url" || position === "body") && (route === "clientRegister" || route === "clientTrust" || (route === "ownerClientEnd" && name === "client.id"));
+  }
+  // The operator's plain-text reason for a security ending (section 6.3).
+  if (name === "reason") return position === "body" && route === "securityEnd";
   if (name.startsWith("actor.")) return position === "body" && route === "signIn";
   if (SCOPE.has(name)) {
     return route !== "signIn" && route !== "revealKey" && (position === "url" || position === "body" || (position === "header" && name !== "stream" && name !== "streams"));
