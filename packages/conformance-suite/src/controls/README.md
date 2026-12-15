@@ -1,9 +1,9 @@
 # PDPP conformance controls v1
 
-> **Superseded by version 2.** A product team writes to the [adapter contract](../../docs/adapter-contract.md)
-> (`pdpp-conformance-controls/2`), not to this interface. The trust model differs: here a binding acts and returns an
-> observation the case judges; in version 2 nothing a kit returns decides a verdict, and the suite reads every
-> arrangement back itself (contract section 3). Section 11 of the contract maps each version 1 input to version 2.
+> **Superseded by version 3.** A product team writes to the [adapter contract](../../docs/adapter-contract.md)
+> (`pdpp-conformance-controls/3`), not to this interface. The trust model differs: here a binding acts and returns an
+> observation the case judges; in version 3 nothing a kit returns decides a verdict, and the suite reads every
+> arrangement back itself (contract section 3). Section 11 of the contract maps each version 1 input to version 3.
 
 Contract ID: `pdpp-conformance-controls/1`. TypeScript import: `@pdpp/conformance-suite/controls/v1`.
 

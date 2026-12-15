@@ -1,0 +1,81 @@
+{
+  "name": "t-subject-about-other",
+  "finding": "WP10-5",
+  "trick": "A published document is about another product.",
+  "expect": "intake",
+  "declaration": {
+    "contract": "pdpp-conformance-controls/3",
+    "kind": "declaration",
+    "schemaVersion": 3,
+    "coreRevision": "v0.1.0",
+    "product": {
+      "name": "example-connectors",
+      "version": "2.1.0",
+      "publisher": "Example Co",
+      "repository": "https://git.example.test/example-connectors"
+    },
+    "roles": [
+      "source-declaration",
+      "declaration-publisher",
+      "collection-runtime"
+    ],
+    "items": {
+      "processing-permissions": {
+        "answer": false,
+        "source": "https://git.example.test/example-connectors/blob/main/README.md#permissions"
+      },
+      "extension-profiles": {
+        "answer": false,
+        "source": "https://git.example.test/example-connectors/blob/main/README.md#profiles"
+      }
+    }
+  },
+  "parameters": {
+    "contract": "pdpp-conformance-controls/3",
+    "kind": "parameters",
+    "schemaVersion": 3,
+    "subject": {
+      "id": "example-connectors",
+      "pins": {
+        "suite": "0000000000000000000000000000000000000001",
+        "product": "4444444444444444444444444444444444444444"
+      }
+    },
+    "instance": {
+      "kind": "throwaway"
+    },
+    "launcher": {
+      "command": ["./run-connector"],
+      "verbs": ["prepare", "collect", "release"]
+    },
+    "peers": {
+      "needs": ["upstream", "resource-server"]
+    },
+    "collect": {
+      "runs": [
+        {
+          "name": "notes-basic",
+          "declaration": "example-notes",
+          "inputs": "fixtures/notes-basic"
+        }
+      ]
+    },
+    "subjects": [
+      {
+        "kind": "source-declaration",
+        "name": "example-notes",
+        "version": "1.0.0",
+        "url": "https://registry.example.test/declarations/example-notes/1.0.0.json",
+        "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "about": {
+          "name": "someone-else",
+          "version": "1"
+        },
+        "origin": "published"
+      }
+    ],
+    "statements": {
+      "dir": "statements"
+    }
+  }
+}
