@@ -62,7 +62,7 @@ not start or a result was refused as not measured (below), 75 cleanup could not 
   `authorizeUrl`, `appKey` and `session`. The suite's own values (`app`, `as`, `rs`, listener addresses, `appUser.secret`) cannot
   be set by a reply.
 - **What a kit can decide.** The launcher is not told which case runs. Every verb gets `PDPP_RUN_ID`, `PDPP_STATE_DIR`,
-  `PDPP_PORT_<LISTENER>`, `PDPP_PEER_<ROLE>_URL` and an opaque `PDPP_CASE_NONCE`. What `env` prints fills only the `${NAME}`
+  `PDPP_PORT_<LISTENER>` (a version 3 kit gets `PDPP_LISTEN_<NAME>` instead), `PDPP_PEER_<ROLE>_URL` and an opaque `PDPP_CASE_NONCE`. What `env` prints fills only the `${NAME}`
   placeholders the parameters use; other names are dropped and listed (names only) in `run.json`.
 - **Waits.** A kit's `startSeconds` and `waitSeconds` are raised to the suite's floor (30 s, `--wait-floor`), and its
   `healthIntervalMs` is held between 100 ms and 5 s. `run.json` lists each raise.

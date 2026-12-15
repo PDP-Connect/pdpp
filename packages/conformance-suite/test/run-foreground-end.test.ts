@@ -49,3 +49,18 @@ test("an `up` the suite crashes is recorded as killed, which does not fail the r
   assert.equal(captured.manifest.status, "complete", captured.stderr.slice(0, 800));
   assert.deepEqual(ups(captured.outDir), ["killed"]);
 });
+
+test("a version 3 launcher is given each port as PDPP_LISTEN_<NAME> only; the old PDPP_PORT_<NAME> name is gone", async () => {
+  let names: string[] = [];
+  const reads: Executor = {
+    name: "reads-env",
+    run: async (context) => {
+      names = readFileSync(join(context.instance().stateDir, "launcher-env-names.txt"), "utf8").split("\n");
+      return { exit: 0, notes: [], rows: [passRow()] };
+    },
+  };
+  const captured = await runCaptured(fixtureProduct3(), reads);
+  assert.equal(captured.exit, 0, captured.stderr.slice(0, 800));
+  assert.ok(names.includes("PDPP_LISTEN_APP"));
+  assert.ok(!names.some((name) => name.startsWith("PDPP_PORT_")), names.join(","));
+});

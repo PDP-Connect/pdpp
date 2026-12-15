@@ -516,10 +516,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         // Opaque: the launcher is never told which case runs. One value per instance (a limit stated in docs/run-command.md).
         PDPP_CASE_NONCE: randomBytes(8).toString("hex"),
         PDPP_STATE_DIR: stateDir,
-        ...Object.fromEntries(Object.entries(ports).map(([name, port]) => [`PDPP_PORT_${name}`, String(port)])),
-        // Version 3 names the allocated port PDPP_LISTEN_<NAME> (section 6.4). PDPP_PORT_<NAME> stays beside it for kits
-        // written before this name reached the run; it goes once those kits move.
-        ...(foreground && Object.fromEntries(Object.entries(ports).map(([name, port]) => [`PDPP_LISTEN_${name}`, String(port)]))),
+        // Each allocated port: PDPP_LISTEN_<NAME> for a version 3 kit (section 6.4), PDPP_PORT_<NAME> for a version 2 one.
+        ...Object.fromEntries(Object.entries(ports).map(([name, port]) => [`${foreground ? "PDPP_LISTEN_" : "PDPP_PORT_"}${name}`, String(port)])),
         ...peerEnv,
       };
       entry = { n, stateDir, ports, env, downDone: false };
