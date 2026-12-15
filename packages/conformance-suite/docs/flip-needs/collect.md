@@ -36,6 +36,7 @@ declaration), `flip-collect-compare.ts` (printed RECORD messages, provenance, co
 8. **Catalogue records for what this section judges.** Provenance (4.10) and the fault runs have no catalogue record, so
    they reach the result only as exit 1 and a note (`collect/summary.json` has the detail). Add records, or say which
    existing record each one closes.
+   Decided on the trunk (contract section 12): neither closes a Core record; both stay the run's exit and summary.
 
 ## What the contract leaves undefined (read as follows here)
 

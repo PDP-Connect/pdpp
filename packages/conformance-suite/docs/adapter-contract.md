@@ -1788,6 +1788,13 @@ stays `incomplete` while it is selected. A product may supply its own fault thro
 from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
 and `durable` through `up --config` are unchanged.
 
+Settled: collection provenance and fault signalling close no catalogue record. The catalogue holds Core duties; Core
+defines no ingest path (Core section 3), and the fault signal (a failed `DONE`, a non-zero exit) is a duty of the
+Collection Profile (5.5, 5.8), which Core calls informative for its own conformance. Both checks in section 4.10 reach
+the result as the run's exit and its `collect/summary.json`, never as a pass or fail of a Core record. When the suite
+reads the Collection Profile's own catalogue, the fault signal becomes a record there; provenance stays a check on the
+run's evidence, as the OpenID suite keeps a profile's tests in that profile's plan, not in the core plan.
+
 Settled: Q1 by section 6.3; Q2 by section 4.6; Q4 by section 7.1; Q5 by section 9.3; Q6 by H4 (pins and date, no time
 expiry, as OpenID certifications "do not expire"; D7 withdrawn); Q7 by R2.
 
