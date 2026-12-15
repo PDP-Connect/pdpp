@@ -641,8 +641,12 @@ Tasks: `sign-in`, `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-langua
 `app-disconnect`, at most one each. Each has `match` (R6; a trailing `*` matches any rest of the path and query) and
 `commands`: `["text", by, selector, value]`, `["click", by, selector]`, `["wait", by, selector, seconds?]` (seconds 1
 to 60, default 10), where `by` is `id`, `css` or `xpath`. A `text` value is exactly one case value, never kit-written
-text. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait: the kit
-cannot type, click or navigate before the capture. After the commands the suite checks the final URL against the
+text. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
+cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)
+reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
+(markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the
+page lacks is recorded as not found, never as empty text. Any other task that carries a `capture` ends the owner's
+steps (the suite reads nothing there and decides nothing); the selector says where, never what counts. After the commands the suite checks the final URL against the
 task's allowed origins (section 3.2) and captures the whole page; a selector only says when the page is ready, never
 what counts as shown. Decision tasks follow R10.
 

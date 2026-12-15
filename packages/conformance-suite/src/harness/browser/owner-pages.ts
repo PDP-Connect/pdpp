@@ -13,7 +13,26 @@ import type { BrowserPage } from "./cdp-browser.ts";
 export type PageCommand =
   | readonly ["text", string, string, string]
   | readonly ["click", string, string]
-  | readonly ["wait", string, string, ...(string | number)[]];
+  | readonly ["wait", string, string, ...(string | number)[]]
+  /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
+  | readonly ["capture", string, string, "text" | "render"];
+
+/** What the suite read from one named region. `found: false` means the page had no such region. */
+export interface CapturedRegion {
+  readonly found: boolean;
+  /** How many elements the region contains: markup written as text has none, markup the page interpreted has some. */
+  readonly childElements?: number;
+  /** An image's own state: it loaded, and its natural size. */
+  readonly loaded?: boolean;
+  readonly naturalHeight?: number;
+  readonly naturalWidth?: number;
+  readonly src?: string;
+  readonly tag?: string;
+  readonly text?: string;
+}
+
+/** The tasks that only show the owner something; only they may carry a `capture`. */
+export const DISPLAY_TASKS: ReadonlySet<string> = new Set(["show", "history", "pending-actions", "show-ending", "app-show"]);
 
 /** One page task of the contract's `pages`: a task name, the address it applies to, and its commands. */
 export interface PageTask {
@@ -38,6 +57,8 @@ export interface PageCapture {
 /** One task the suite ran: where (address without its query), which task, and the commands as the kit wrote them. */
 export interface RanTask {
   readonly address: string;
+  /** Regions the task's `capture` commands read, by name. */
+  readonly captured?: Readonly<Record<string, CapturedRegion>>;
   readonly commands: readonly PageCommand[];
   readonly task: string;
 }
@@ -128,12 +149,40 @@ function finder(by: string, selector: string): string {
 
 const literal = (value: string) => JSON.stringify(value);
 
+const REGION_READER = (selector: string, mode: string) => `(() => {
+  const el = document.querySelector(${JSON.stringify(selector)});
+  if (el === null) return { found: false };
+  const text = (el.innerText ?? el.textContent ?? "").replace(/\\s+/g, " ").trim();
+  if (${JSON.stringify(mode)} === "text") return { found: true, text };
+  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length };
+  if (el instanceof HTMLImageElement) {
+    return { ...region, src: el.currentSrc || el.src, loaded: el.complete && el.naturalWidth > 0, naturalWidth: el.naturalWidth, naturalHeight: el.naturalHeight };
+  }
+  return region;
+})()`;
+
+/** Read one named region, waiting for it only as long as the page needs to show it. A region that never appears is `found: false`. */
+async function captureRegion(page: BrowserPage, selector: string, mode: string): Promise<CapturedRegion> {
+  const deadline = Date.now() + WAIT_MS;
+  for (;;) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling the page until the region appears.
+    const region = await page.evaluate<CapturedRegion>(REGION_READER(selector, mode));
+    if (region.found || Date.now() > deadline) return region;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 async function runCommand(
   page: BrowserPage,
   command: PageCommand,
   secrets: Readonly<Record<string, string>>,
-  values: Readonly<Record<string, string>>
+  values: Readonly<Record<string, string>>,
+  captured: Record<string, CapturedRegion>
 ): Promise<void> {
+  if (command[0] === "capture") {
+    captured[command[1]] = await captureRegion(page, command[2], command[3]);
+    return;
+  }
   const [action, by, selector] = command;
   const find = finder(by, selector);
   const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : WAIT_MS;
@@ -166,7 +215,8 @@ async function runCommands(
   commands: readonly PageCommand[],
   origins: ReadonlySet<string>,
   secrets: Readonly<Record<string, string>>,
-  values: Readonly<Record<string, string>>
+  values: Readonly<Record<string, string>>,
+  captured: Record<string, CapturedRegion> = {}
 ): Promise<void> {
   for (const command of commands) {
     const url = await page.url().catch(() => "");
@@ -176,7 +226,7 @@ async function runCommands(
       );
     }
     // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
-    await runCommand(page, command, secrets, values);
+    await runCommand(page, command, secrets, values, captured);
   }
 }
 
@@ -248,18 +298,24 @@ export async function playOwner(options: {
     if (task.task !== "sign-in" && task.commands.some(([action]) => action === "text")) {
       return stuck(url, `The "${task.task}" task types into a page. Only the sign-in task may; a page the owner decides on is clicked, never edited.`);
     }
+    if (!DISPLAY_TASKS.has(task.task) && task.commands.some(([action]) => action === "capture")) {
+      return stuck(url, `The "${task.task}" task carries a capture. Only a display task (${[...DISPLAY_TASKS].join(", ")}) may read a region; a task that decides or signs in does not.`);
+    }
     ran.set(`${url}\n${task.task}`, 1);
-    tasksRun.push({ address: addressOf(url), task: task.task, commands: task.commands });
+    const captured: Record<string, CapturedRegion> = {};
+    const ranTask: RanTask = { address: addressOf(url), task: task.task, commands: task.commands };
+    tasksRun.push(ranTask);
     // biome-ignore lint/performance/noAwaitInLoops: the owner's steps are sequential by nature.
     const html = await page.html().catch(() => "");
     if (task.task !== "sign-in") {
       captures.push({ url, task: task.task, phase: "before", html });
     }
     try {
-      await runCommands(page, task.commands, origins, secrets, values);
+      await runCommands(page, task.commands, origins, secrets, values, captured);
     } catch (error) {
       return stuck(url, `${error instanceof Error ? error.message : String(error)}${await said(page)}`);
     }
+    if (Object.keys(captured).length > 0) tasksRun[tasksRun.length - 1] = { ...ranTask, captured };
     await page.waitForLoad();
     const deadline = Date.now() + 2000;
     while (!returned() && (await page.url().catch(() => url)) === url && Date.now() < deadline) {
