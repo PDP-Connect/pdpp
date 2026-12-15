@@ -1878,6 +1878,21 @@ describe("tombstone and window cases delete only declared disposable records, bo
   }
 });
 
+it("AS-15/final-approval-artifact-carries-resolved-terms passes the bundled self-test target, whose artifact states each stream's required_fields", async () => {
+  // Core 1411: the final approval artifact MUST include the exact required_fields. The target the suite ships states them.
+  const adapter = new SelfTestAdapter();
+  const { streams } = await adapter.setup();
+  try {
+    const result = await runCase(
+      caseById("AS-15/final-approval-artifact-carries-resolved-terms"),
+      makeContext(adapter, streams)
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  } finally {
+    await adapter.teardown();
+  }
+});
+
 it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact with its own staged authorization, not a separate grant", async () => {
   // The staged authorization's grant and artifact agree on one expiry. A
   // separate issueGrant call reports another, as a real AS may when it computes

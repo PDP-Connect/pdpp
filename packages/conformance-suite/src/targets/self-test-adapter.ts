@@ -949,6 +949,8 @@ export class SelfTestAdapter implements TargetAdapter {
         name: stream.name,
         fields: [...stream.fields],
         ...(thin ? {} : { instance_ids: [INSTANCE_ID] }),
+        // Core 1411: the artifact states the stream's exact required_fields, the floor the grant will carry.
+        required_fields: [...(this.fixtures.find(({ name }) => name === stream.name)?.requiredFields ?? [])],
         // The requested resources, resolved as asked; `drop-requested-resources` states none.
         resources: this.defects.has("drop-requested-resources")
           ? []
