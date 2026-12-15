@@ -43,7 +43,7 @@ case "$verb" in
     printf '%s' "$PDPP_INSTANCE" > "$PDPP_STATE_DIR/instance-role"
     env | sed 's/=.*//' | sort > "$PDPP_STATE_DIR/launcher-env-names.txt"
     if [ "$ignore_term" = 1 ]; then trap '' TERM; fi
-    PORT="$PDPP_PORT_APP" IGNORE_TERM="$ignore_term" "$(command -v node)" "$here/run3-fixture-server.mjs" >server.log 2>&1 < /dev/null &
+    PORT="$PDPP_LISTEN_APP" IGNORE_TERM="$ignore_term" "$(command -v node)" "$here/run3-fixture-server.mjs" >server.log 2>&1 < /dev/null &
     product=$!
     if [ "$no_env_file" = 0 ]; then
       for _ in $(seq 1 100); do

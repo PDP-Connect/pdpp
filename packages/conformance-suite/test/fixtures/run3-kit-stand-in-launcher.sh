@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A version 3 launcher that starts the kit stand-in (run3-kit-stand-in-server.ts) on $PDPP_PORT_HTTP and writes the owner's
+# A version 3 launcher that starts the kit stand-in (run3-kit-stand-in-server.ts) on $PDPP_LISTEN_HTTP and writes the owner's
 # credentials to $PDPP_ENV_FILE once it answers. Flags before the verb choose how it misbehaves:
 #   --wrong-owner-token  the env file gives an owner credential the product does not accept
 set -u
@@ -17,7 +17,7 @@ case "$verb" in
   prepare|release|down) exit 0 ;;
   up)
     log="$PDPP_STATE_DIR/server.log"
-    (cd "$here" && PORT="$PDPP_PORT_HTTP" exec "$(command -v node)" --import tsx "$here/run3-kit-stand-in-server.ts") >"$log" 2>&1 < /dev/null &
+    (cd "$here" && PORT="$PDPP_LISTEN_HTTP" exec "$(command -v node)" --import tsx "$here/run3-kit-stand-in-server.ts") >"$log" 2>&1 < /dev/null &
     product=$!
     for _ in $(seq 1 200); do
       if grep -q listening "$log" 2>/dev/null; then break; fi

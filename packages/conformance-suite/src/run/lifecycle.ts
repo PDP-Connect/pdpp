@@ -509,6 +509,9 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         PDPP_CASE_NONCE: randomBytes(8).toString("hex"),
         PDPP_STATE_DIR: stateDir,
         ...Object.fromEntries(Object.entries(ports).map(([name, port]) => [`PDPP_PORT_${name}`, String(port)])),
+        // Version 3 names the allocated port PDPP_LISTEN_<NAME> (section 6.4). PDPP_PORT_<NAME> stays beside it for kits
+        // written before this name reached the run; it goes once those kits move.
+        ...(foreground && Object.fromEntries(Object.entries(ports).map(([name, port]) => [`PDPP_LISTEN_${name}`, String(port)]))),
         ...peerEnv,
       };
       entry = { n, stateDir, ports, env, downDone: false };
