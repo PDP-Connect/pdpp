@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { AuthorizationJourney, namesWord, visibleText } from "../src/harness/journey/authorization-journey.ts";
-import { type KitRun, validateKit } from "../src/harness/kit/kit-config.ts";
+import { type KitRun, ownerLifecycleViewsOf, validateKit } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
 import { declaredAddress } from "../src/harness/kit/route-template.ts";
@@ -120,6 +120,37 @@ describe("what a kit may not steer, refused before anything is sent", () => {
       parameters.routes.ownerTokenMint = { method: "POST", url: "{as}/owner/token", as: "owner", body: { scope: "everything" }, returns: { token: "$.token" } };
     });
     assert.throws(() => validateKit(unscoped), (error: unknown) => kitFault(error, "routes", /\{instanceId\} or \{source\} or \{sourceAlias\}/u));
+  });
+
+  it("reads one grant's retained approval and ends one client's grants only with the value that names them", () => {
+    const named = withParameters(run, (parameters: Editable) => {
+      parameters.routes.grantConsent = { method: "GET", url: "{as}/grants/{grantId}/consent", as: "owner" };
+      parameters.routes.ownerClientEnd = { method: "DELETE", url: "{as}/clients/{client.id}/grants", as: "owner" };
+    });
+    assert.doesNotThrow(() => validateKit(named));
+    const anyGrant = withParameters(run, (parameters: Editable) => {
+      parameters.routes.grantConsent = { method: "GET", url: "{as}/grants/latest/consent", as: "owner" };
+    });
+    assert.throws(() => validateKit(anyGrant), (error: unknown) => kitFault(error, "routes", /grantConsent.*\{grantId\}/u));
+    const asOperator = withParameters(run, (parameters: Editable) => {
+      parameters.routes.ownerClientEnd = { method: "DELETE", url: "{as}/clients/{client.id}/grants", as: "operator" };
+    });
+    assert.throws(() => validateKit(asOperator), (error: unknown) => kitFault(error, "routes", /ownerClientEnd/u));
+  });
+
+  it("reads an owner lifecycle view only on the product's bases, filled from them", () => {
+    const view = { url: "{as}/owner/grants", grants: { path: "items", facts: { grantId: "id" } } };
+    const declared = withParameters(run, (parameters: Editable) => {
+      parameters.ownerLifecycleView = [view];
+    });
+    assert.doesNotThrow(() => validateKit(declared));
+    assert.deepEqual(ownerLifecycleViewsOf(declared), [{ ...view, url: `${String(run.bases.as).replace(/\/$/u, "")}/owner/grants` }]);
+    for (const url of ["https://elsewhere.example.test/owner/grants", "{as}/owner/grants?all=1"]) {
+      const hostile = withParameters(run, (parameters: Editable) => {
+        parameters.ownerLifecycleView = [{ ...view, url }];
+      });
+      assert.throws(() => validateKit(hostile), (error: unknown) => kitFault(error, "origin", /owner lifecycle view/u), url);
+    }
   });
 
   it("signs the owner in with an injected signer only when the run carries one", () => {

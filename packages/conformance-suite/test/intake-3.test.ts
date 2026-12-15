@@ -139,6 +139,29 @@ describe("version 3 intake of an owner who approves by the product's own routes"
   });
 });
 
+describe("version 3 intake of the owner-history and ending routes", () => {
+  const reviewOf = (routes: Json) => {
+    const declaration = read("../examples/adapter-3/server/declaration.json");
+    const parameters = read("../examples/adapter-3/server/parameters.json");
+    return reviewContract3(declaration, { ...parameters, routes: { ...(parameters.routes as Json), ...routes } }, worldOf({ discovery: DISCOVERY })).refusals.join("\n");
+  };
+  const operator = (body: Json) => ({ method: "POST", url: "{as}/api/admin/grants/{grantId}/end", as: "operator", body });
+
+  it("accepts the operator's reason in a security ending, and refuses it on any other route", () => {
+    assert.doesNotMatch(reviewOf({ securityEnd: operator({ reason: "{reason}" }) }), /reason/u);
+    assert.match(reviewOf({ clientEnd: operator({ reason: "{reason}" }) }), /\{reason\} not allowed in the body of route clientEnd/u);
+  });
+
+  it("accepts the grant in the retained approval read and the client in an owner's client-wide ending, and nowhere else", () => {
+    const refusals = reviewOf({
+      grantConsent: { method: "GET", url: "{as}/api/grants/{grantId}/consent", as: "owner" },
+      ownerClientEnd: { method: "DELETE", url: "{as}/api/clients/{client.id}/grants", as: "owner" },
+    });
+    assert.doesNotMatch(refusals, /grantConsent|ownerClientEnd/u);
+    assert.match(reviewOf({ grantEnd: { method: "POST", url: "{as}/api/clients/{client.id}/end", as: "owner" } }), /\{client\.id\} not allowed in the URL of route grantEnd/u);
+  });
+});
+
 describe("intake reads the contract round a kit names", () => {
   const kit = (parameters: Json, declaration: Json) => {
     const directory = mkdtempSync(join(tmpdir(), "intake3-"));

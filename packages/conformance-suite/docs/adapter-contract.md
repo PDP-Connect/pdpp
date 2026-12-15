@@ -547,14 +547,24 @@ value may hold CR or LF. Each name allows only these actors and methods (`owner`
 | `ingest`, `blobUpload` | `owner`, `operator` | POST, PUT |
 | `ingestDelete` | `owner`, `operator` | POST, DELETE |
 | `ownerGrants` | `owner` | GET |
+| `grantConsent` | `owner` | GET |
 | `grantEnd`, `grantErase`, `tokenDisable` | `owner` | POST, DELETE |
 | `grantNarrow` | `owner` | POST, PATCH, PUT |
 | `streamWithdraw` | `owner` | POST, DELETE, PATCH |
 | `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
+| `ownerClientEnd` | `owner` | POST, DELETE |
 | `appRead`, `appHeld` | `appUser`, `none` | GET, POST |
 | other `app*` routes | `appUser`, `none` | GET, POST, DELETE |
 
 An owner action bound as `operator` is refused: a record about what the owner can do passes only through an owner path.
+`grantConsent` reads the owner's retained record of what one grant approved (its URL carries `{grantId}`); the suite
+reads the request digest, review digest and approved minimum from its answer. `ownerClientEnd` is the owner's ending of
+every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner.
+
+When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
+shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the
+member paths of its facts (`top`, or a `grants` or `reports` collection). A decoder is data the suite applies to an
+answer it captured itself; it never supplies a fact.
 Seeding as `operator` is allowed because it only arranges state, which the suite reads back as the owner (R4).
 
 ### 6.3 Case values and templates
@@ -580,6 +590,7 @@ percent-encoded.
 | `{blob.path}`, `{blob.contentType}`, `{blob.text}` | one blob, in `blobUpload` |
 | `{grantId}`, `{connectionId}`, `{cursor}` | ids from earlier steps (R5) |
 | `{decision.streams}`, `{decision.dropStream}`, `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | the owner decision under test |
+| `{reason}` | the operator's plain-text reason for a security ending |
 
 Each case value may appear only where its step needs it. Intake refuses any other place, so a secret or a decision
 cannot be put where it leaks or tells the product which case runs:
@@ -589,13 +600,14 @@ cannot be put where it leaks or tells the product which case runs:
 | `{as}`, `{rs}`, `{app}` | the start of a route URL, `addresses`, a page `match` |
 | `{request}` | a page `match` |
 | `{issuer}`, `{peer.<kind>}` | bodies of `clientRegister`, `declarationSubmit` and `app*` routes |
-| `{client.name}`, `{client.id}`, `{client.redirectUri}` | URL and body of `clientRegister` and `clientTrust` |
+| `{client.name}`, `{client.id}`, `{client.redirectUri}` | URL and body of `clientRegister` and `clientTrust`; `{client.id}` also in `ownerClientEnd` |
 | `{actor.login}`, `{actor.secret}` | the `signIn` route body; `text` commands of the `sign-in` task |
 | `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`); page selectors |
 | `{records}`, `{record.*}`, loops over `records` | URL and body of `ingest` and `ingestDelete` |
 | `{declaration}`, `{declaration.source.name}`, `{stream.*}`, loops over `streams` | body of `declarationSubmit` |
 | `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
-| `{grantId}` | URL and body of `grantEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd` |
+| `{grantId}` | URL and body of `grantEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd`, `grantConsent` |
+| `{reason}` | body of `securityEnd` |
 | `{connectionId}`, `{cursor}` | URL and body of `app*` routes |
 | `{decision.streams}`, `{decision.dropStream}` | body of `grantNarrow` and `streamWithdraw`; selectors of the `narrow` task |
 | `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | `text` of `set-expiry`, `set-language`, `elect-identifier` respectively |

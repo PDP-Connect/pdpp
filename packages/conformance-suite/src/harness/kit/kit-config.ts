@@ -7,6 +7,7 @@
 
 import type { PageTask } from "../browser/owner-pages.ts";
 import type { OwnerSigner } from "../browser/owner-signer.ts";
+import type { OwnerViewDeclaration } from "../owner-view-decoder.ts";
 import type { SeedExtra } from "../seed/cast-seed.ts";
 import { checkRouteRules } from "./route-rules.ts";
 import { type Actor, callRoute, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
@@ -18,7 +19,11 @@ export type KitAddressName = (typeof KIT_ADDRESS_NAMES)[number];
 /** The base addresses. On a throwaway instance each is a suite-allocated listener; on a hosted one a fixed https origin. */
 const BASE_ADDRESS_NAMES: ReadonlySet<string> = new Set(["authorizationServer", "resourceServer", "app"]);
 
-/** Adapter contract /3 section 6.2's 28 route names, and the nine round 5 adds (section 1.10). No other name is read. */
+/**
+ * Adapter contract /3 section 6.2's 28 route names, the nine round 5 adds (section 1.10), and two owner routes of section
+ * 6.2: `grantConsent` (the retained record of what one grant approved) and `ownerClientEnd` (the owner ends every grant of
+ * one client). No other name is read.
+ */
 export const KIT_ROUTE_NAMES = [
   "signIn",
   "revealKey",
@@ -30,6 +35,7 @@ export const KIT_ROUTE_NAMES = [
   "ingestDelete",
   "blobUpload",
   "ownerGrants",
+  "grantConsent",
   "grantEnd",
   "grantNarrow",
   "grantErase",
@@ -37,6 +43,7 @@ export const KIT_ROUTE_NAMES = [
   "tokenDisable",
   "securityEnd",
   "clientEnd",
+  "ownerClientEnd",
   "decommission",
   "appAuthorize",
   "appSync",
@@ -101,6 +108,8 @@ export interface KitParameters {
   };
   readonly clients?: readonly KitClient[];
   readonly identities?: Readonly<Partial<Record<KitActorName, KitIdentity>>>;
+  /** Decoders for owner lifecycle views that are not the built-in shapes; each `url` starts at {as}, {rs} or {app}. */
+  readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly pages?: readonly PageTask[];
   readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;
@@ -286,6 +295,11 @@ export function validateKit(run: KitRun): void {
       throw kitFault("origin", `route "${name}" does not start at {as}, {rs} or {app}.`);
     }
   }
+  for (const view of run.parameters.ownerLifecycleView ?? []) {
+    if (!DECLARED_START.test(view.url) || /[?#]/u.test(view.url)) {
+      throw kitFault("origin", "an owner lifecycle view does not start at {as}, {rs} or {app}, or carries a query string.");
+    }
+  }
   for (const page of pages) {
     if (!PAGE_START.test(page.match)) {
       throw kitFault("origin", `page task "${page.task}" does not match from {as}, {rs}, {app} or {request}.`);
@@ -312,6 +326,15 @@ export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: strin
   return Object.fromEntries(
     Object.entries(run.parameters.ownerReadScope ?? {}).map(([name, value]) => [name, value === "{source}" ? source : sourceAlias])
   );
+}
+
+/** The kit's owner lifecycle view decoders with their addresses on the product's bases. Run `validateKit` first. */
+export function ownerLifecycleViewsOf(run: KitRun): readonly OwnerViewDeclaration[] {
+  const bases = baseValues(run);
+  return (run.parameters.ownerLifecycleView ?? []).map((view) => ({
+    ...view,
+    url: view.url.replace(/^\{(as|rs|app)\}/u, (whole, name: string) => (bases[name] ?? whole).replace(/\/$/u, "")),
+  }));
 }
 
 /** The value of every route placeholder that is not about a case: the product's own base addresses. */
