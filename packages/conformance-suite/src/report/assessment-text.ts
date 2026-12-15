@@ -161,11 +161,16 @@ function suiteLines(suite: ReturnType<typeof assessmentView>["suite"]): string[]
   ];
 }
 
+/** Beside a not-run count: how many of those the product refused a setup step for, rather than the run lacking something. */
+function answeredNote(count: number): string {
+  return count > 0 ? ` (${count} of them where the product refused a setup step)` : "";
+}
+
 function roleLines(role: View["roles"][number]): string[] {
   const c = role.counts;
   return [
     "",
-    `${role.role}: pass ${c.pass}, scoped pass ${c.scopedPass}, warning ${c.warning}, fail ${c.fail}, inconclusive ${c.inconclusive}, not run ${c.notRun}, error ${c.error}, not applicable ${c.notApplicable}, other party ${c.otherParty}, uncovered ${c.uncovered}, attested ${c.attested}`,
+    `${role.role}: pass ${c.pass}, scoped pass ${c.scopedPass}, warning ${c.warning}, fail ${c.fail}, inconclusive ${c.inconclusive}, not run ${c.notRun}${answeredNote(c.notRunProductAnswered)}, error ${c.error}, not applicable ${c.notApplicable}, other party ${c.otherParty}, uncovered ${c.uncovered}, attested ${c.attested}`,
     ...role.assertions.flatMap(findingLines),
     ...role.declaredInapplicable.flatMap(declaredInapplicableLines),
     ...role.gaps.flatMap(gapLines),
@@ -214,7 +219,7 @@ function headerLines(view: View): string[] {
     ...suiteLines(view.suite),
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
-    `Records: ${view.scope.records} in the catalogue; ${view.scope.selected.pass} pass, ${view.scope.selected.warning} warning, ${view.scope.selected.fail} fail, ${view.scope.selected.inconclusive} inconclusive, ${view.scope.selected["not-run"]} not run, ${view.scope.selected.error} error`,
+    `Records: ${view.scope.records} in the catalogue; ${view.scope.selected.pass} pass, ${view.scope.selected.warning} warning, ${view.scope.selected.fail} fail, ${view.scope.selected.inconclusive} inconclusive, ${view.scope.selected["not-run"]} not run${answeredNote(view.scope.selectedNotRunProductAnswered)}, ${view.scope.selected.error} error`,
     `Record passes: ${view.scope.pass} whole, ${view.scope.scopedPass} scoped (service part)`,
     `Record fails: ${view.scope.requiredFail}; warnings: ${view.scope.recommendedWarning} recommended (SHOULD; a missed recommendation does not decide the verdict)`,
     ...(view.scope.scopedPass > 0
