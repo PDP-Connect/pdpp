@@ -92,26 +92,58 @@ export function apiApprovalMembers(parts: ApiApprovalMemberParts): ApiApprovalMe
   if (run.parameters.authorizationEntry?.flow !== "api-approval" || !(routes.authorizeRequest && routes.reviewRead && routes.reviewDecision && routes.tokenExchange)) {
     return undefined;
   }
-  const tokenExchange = routes.tokenExchange;
+  return approvalMembersOver({
+    run,
+    client: parts.client,
+    requestRoute: routes.authorizeRequest,
+    tokenExchange: routes.tokenExchange,
+    stage: async ({ selection, terms, values, client }) =>
+      stageByApi(selection, {
+        clientId: client.id,
+        redirectUri: client.redirectUri,
+        run,
+        session: await parts.session(),
+        sourceId: await parts.sourceId(),
+        handlesOf: grantedHandles,
+        terms,
+        ...(values && { values }),
+      }),
+  });
+}
+
+/** One request staged by an entry: the case's streams and terms, the case's route values, and the client that asks. */
+export interface StageInput {
+  readonly selection: ResourceStreamSelection[];
+  readonly terms: ApiRequestTerms;
+  readonly values?: Readonly<Record<string, unknown>>;
+  readonly client: { readonly id: string; readonly redirectUri: string };
+}
+
+/**
+ * The grant members over one entry's staging. Each entry (api-approval: the request on the kit's own route; pushed
+ * authorization request: the request pushed and the owner on the product's page) only says how a request is started and
+ * decided; issuing, refreshing, staging, the review reads and the schema-version grant are the same steps for both.
+ */
+export function approvalMembersOver(parts: {
+  readonly run: KitRun;
+  readonly client: ApiApprovalMemberParts["client"];
+  /** The route the client's request is sent on; a grant version is asked for only when this route carries it. */
+  readonly requestRoute: RouteTemplate;
+  /** The client's token route: the refresh request is sent to its address, as its actor. */
+  readonly tokenExchange: RouteTemplate;
+  readonly stage: (input: StageInput) => Promise<ApiStage>;
+}): ApiApprovalMembers {
+  const { run, tokenExchange } = parts;
   const reviews = new Map<string, RouteReply>();
 
   const stage = async (wanted: GrantRequest, values?: Readonly<Record<string, unknown>>): Promise<{ readonly staged: ApiStage; readonly clientId: string } | null> => {
     const asked = requestOf(wanted);
     if ("unsent" in asked) {
-      process.stderr.write(`api-approval: no grant asked; the shared steps cannot send ${asked.unsent} as the case asked it\n`);
+      process.stderr.write(`grant members: no grant asked; the shared steps cannot send ${asked.unsent} as the case asked it\n`);
       return null;
     }
     const client = await parts.client();
-    const staged = await stageByApi(asked.selection, {
-      clientId: client.id,
-      redirectUri: client.redirectUri,
-      run,
-      session: await parts.session(),
-      sourceId: await parts.sourceId(),
-      handlesOf: grantedHandles,
-      terms: asked.terms,
-      ...(values && { values }),
-    });
+    const staged = await parts.stage({ selection: asked.selection, terms: asked.terms, client, ...(values && { values }) });
     reviews.set(staged.sessionId, staged.read);
     return { staged, clientId: client.id };
   };
@@ -158,7 +190,6 @@ export function apiApprovalMembers(parts: ApiApprovalMemberParts): ApiApprovalMe
     return { accessToken, refreshToken, tokenResponseBody: exchanged.reply.json, refresh: (token) => refreshWith(clientId, token) };
   };
 
-  const authorizeRequest = routes.authorizeRequest;
   const endGrant = kitEndGrant(run);
   return {
     issueGrant: async (wanted) => {
@@ -228,7 +259,7 @@ export function apiApprovalMembers(parts: ApiApprovalMemberParts): ApiApprovalMe
     },
     ...(endGrant && { revokeGrant: (grantId: string) => endGrant(grantId, "keep") }),
     // Only a product whose request route carries the grant version can be asked for one; the version is the case's.
-    ...(routeCarries(authorizeRequest, "grantVersion") && {
+    ...(routeCarries(parts.requestRoute, "grantVersion") && {
       grantWithSchemaVersion: async (version: string, wanted: GrantRequest) => {
         const decided = await issue(wanted, { grantVersion: version });
         return decided === null ? null : { accessToken: decided.grant.token, grantId: decided.grant.grantId };

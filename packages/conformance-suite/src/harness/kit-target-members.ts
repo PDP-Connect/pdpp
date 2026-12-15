@@ -12,13 +12,16 @@ import type { TargetAdapter } from "./adapter.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationSubmitMember } from "./seed/declaration-submit.ts";
+import { type PushedOwner, pushedApprovalMembers } from "./families/flip-auth-pushed-approval.ts";
+import { pushedSelectionMembers } from "./families/flip-auth-pushed-selection.ts";
+import { pushedPrivacyFixture } from "./families/flip-auth-privacy.ts";
 import type { LegacyFixtures } from "./seed/legacy-fixtures.ts";
 // flip:hosted
 import { hostedClientMembers } from "./families/flip-hosted-clients.ts";
 // flip:passive
 import { kitPassiveEvidence } from "./families/flip-passive-capture.ts";
 
-export interface KitTargetMemberParts extends SelectionMemberParts {
+export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthParts {
   /**
    * The record fixtures the suite's seed supports, or undefined when the seed was not made. Absent: the target has no
    * seed, and the fixture members are left out.
@@ -38,7 +41,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence";
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -69,5 +72,29 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     ...hostedClientMembers({ run, sourceId: parts.sourceId }),
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
     ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId })),
+    ...flipAuthMembers(parts),
   };
+}
+
+// flip:auth
+// The pushed-authorization-request entry (the client pushes its request; the owner decides on the product's consent page):
+// the same grant members as api-approval over that entry, the selection requests pushed as the client, and the privacy
+// fixture over the run's second instance (families/flip-auth-*.ts). They need the owner's browser, the run's one
+// authorization journey (`pushedOwner`); a target that does not pass it leaves them out, and the cases keep their reasons.
+// Introspection is not built here: a co-located product names no introspection the suite can call, so those cases stay
+// "not run" with the suite's own reason (tests/authorization-server.ts, `coLocatedIntrospect`).
+export interface FlipAuthParts {
+  /** The owner's browser for a pushed-request entry: the run's authorization journey. */
+  readonly pushedOwner?: () => Promise<PushedOwner>;
+}
+
+const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture"] as const;
+
+function flipAuthMembers(parts: KitTargetMemberParts): KitTargetMembers {
+  const owner = parts.pushedOwner;
+  if (owner === undefined || parts.run.parameters.authorizationEntry?.flow !== "pushed-authorization-request") return {};
+  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId });
+  const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource });
+  const authorizationPrivacyFixture = pushedPrivacyFixture({ run: parts.run, owner, selectionSource: parts.selectionSource });
+  return { ...grants, ...selection, ...(authorizationPrivacyFixture && { authorizationPrivacyFixture }) };
 }

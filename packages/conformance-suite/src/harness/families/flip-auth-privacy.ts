@@ -1,0 +1,209 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The authorization privacy fixture (`authorizationPrivacyFixture`) for a product that takes the client's request by push
+// (flow `pushed-authorization-request`), built from the kit's routes and the run's second instance.
+//
+// Ineligibility, as this file defines it: the same owner, the same client and the same request, sent to two instances of
+// the product. On the run's instance the suite has seeded its selection source and the owner holds one instance of it
+// (eligible). On a second instance the run starts for the case, the suite declares the same source and connects none, so
+// the owner holds no eligible instance of it (ineligible). Nothing else differs. How the product ends that review is its
+// own: the owner opens the review on the product's page, the page explains why nothing can be shared (read by the kit's
+// `show` task as the region `eligibility`, a `capture` command), and the owner ends the review with the kit's `deny` task,
+// which on that page is the product's control that returns the owner to the client. The client's callback is the answer.
+//
+// The pushed receipts (`pushed`) are the two products' answers to the same push, before any owner is known. The paired
+// reviews (`reviewBoundary`) are: the eligible request declined by the owner, and the ineligible request ended by the
+// product's page. Every client answer is the product's reply as the suite's recorder kept it; the adapter's account
+// carries no correlation labels.
+
+import { createHash, randomBytes } from "node:crypto";
+import type { AuthorizationPrivacyFixture, AuthorizationPrivacyTranscript, AuthorizationReviewEvent } from "../adapter.ts";
+import type { OwnerOutcome } from "../browser/owner-pages.ts";
+import { caseChannelFromEnv, type SecondInstance } from "../case-channel-client.ts";
+import { stop } from "../case-stop.ts";
+import { DATA_ACCESS } from "../client-selection.ts";
+import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { plainObject, text } from "../kit/reply-reading.ts";
+import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
+import { sentRequestOf } from "../journey/api-approval.ts";
+import { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import { selectionDescriptors } from "../seed/selection-seed.ts";
+import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
+import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
+
+/** The region of the kit's `show` task that holds the page's explanation of an ineligible request. */
+export const ELIGIBILITY_REGION = "eligibility";
+
+export interface PrivacyParts {
+  readonly run: KitRun;
+  readonly owner: () => Promise<PushedOwner>;
+  /** Seeds the suite's selection source on the run's instance (the eligible side); undefined when it was not seeded. */
+  readonly selectionSource: () => Promise<{ readonly instanceId: string } | undefined>;
+}
+
+const lowerHeaders = (headers: Headers): Record<string, string> => Object.fromEntries([...headers].map(([name, value]) => [name.toLowerCase(), value]));
+
+/** One client answer as the transcript shape, naming the exchange the recorder kept. */
+const transcriptOf = (sent: RouteReply, requestState: string): AuthorizationPrivacyTranscript => {
+  const request = sentRequestOf(sent);
+  return {
+    status: sent.reply.status,
+    body: sent.reply.json ?? sent.reply.text,
+    headers: lowerHeaders(sent.reply.headers),
+    requestState,
+    transactionStates: [],
+    recorded: { method: request.method, url: request.url },
+  };
+};
+
+/** The callback the client's listener received, as the transcript shape. The listener's own request is the exchange. */
+const callbackOf = (arrival: URLSearchParams, redirectUri: string, requestState: string): AuthorizationPrivacyTranscript => ({
+  status: 200,
+  body: null,
+  headers: {},
+  callback: Object.fromEntries(arrival),
+  requestState,
+  transactionStates: [],
+  recorded: { method: "GET", url: `${redirectUri}?${arrival}` },
+});
+
+/** The kit's run for the second instance: the same parameters, that instance's addresses and launcher values. */
+export function secondRunOf(run: KitRun, second: SecondInstance): KitRun {
+  const { values } = second;
+  // The parameters document names the launcher's credential values (`launcher.envNames`); only those become secrets.
+  const launcher = plainObject((run.parameters as unknown as Readonly<Record<string, unknown>>).launcher);
+  const names = Array.isArray(launcher.envNames) ? launcher.envNames.filter((name): name is string => typeof name === "string") : [];
+  const secrets = Object.fromEntries(names.flatMap((name) => (typeof values[name] === "string" ? [[name, values[name] as string]] : [])));
+  const bases: Record<string, string> = {};
+  for (const name of ["as", "rs", "app"] as const) {
+    if (typeof values[name] === "string" && values[name] !== "") bases[name] = values[name];
+  }
+  if (bases.as === undefined && bases.rs === undefined) {
+    throw stop.control("second-instance", "the second instance's authorization or resource server address in its context");
+  }
+  return { ...run, bases, secrets };
+}
+
+/** The one ordinary request both instances are sent: the suite's selection source, its first stream, every field. */
+function ordinaryRequest() {
+  const [stream] = selectionDescriptors().streams;
+  if (stream === undefined) throw stop.control("seed", "a stream of the suite's selection source");
+  return [
+    {
+      type: DATA_ACCESS,
+      source: { id: SELECTION_SOURCE.id },
+      purpose_code: "https://pdpp.dev/purpose/export",
+      access_mode: "continuous",
+      streams: [{ name: stream.name, fields: Object.keys(stream.properties) }],
+    },
+  ];
+}
+
+/** Push the request as the client with a fixed state, so the two instances get the same public input. */
+async function push(run: KitRun, client: { readonly id: string; readonly redirectUri: string }, state: string, details: readonly unknown[]) {
+  const route = run.parameters.routes?.pushedRequest;
+  if (route === undefined) throw stop.control("owner-review", "the route pushedRequest");
+  const verifier = randomBytes(32).toString("base64url");
+  const values = {
+    ...baseValues(run),
+    clientId: client.id,
+    redirectUri: client.redirectUri,
+    state,
+    responseType: "code",
+    codeChallenge: createHash("sha256").update(verifier).digest("base64url"),
+    codeChallengeMethod: "S256",
+    authorizationDetails: details,
+    authorizationDetailsJson: JSON.stringify(details),
+  };
+  const sent = await callRoute(route, values, routeContext(run));
+  return { sent, values };
+}
+
+/** The consent entry for a pushed request, on an origin the kit declared. */
+function entryOf(run: KitRun, values: Readonly<Record<string, unknown>>, requestUri: string): string {
+  const entry = run.parameters.addresses?.consentEntry;
+  if (entry === undefined) throw stop.control("owner-review", 'the "consentEntry" address the owner opens a pushed request at');
+  return declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address");
+}
+
+/** The page's explanation, from the region the kit's `show` task captured. */
+const explanationOf = (outcome: OwnerOutcome): string | undefined =>
+  outcome.ran.flatMap((task) => (task.captured?.[ELIGIBILITY_REGION]?.found ? [task.captured[ELIGIBILITY_REGION].text ?? ""] : [])).find((value) => value.trim() !== "");
+
+/**
+ * One paired flow: push, the owner opens the review, the owner ends it with `deny` (decline on an eligible review; the
+ * page's own return control on an ineligible one), and the client's callback. Undefined when the owner's page did not get
+ * as far as a decision: the fixture then leaves the pair out and the case keeps its reason.
+ */
+async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, details: readonly unknown[]): Promise<{ readonly events: AuthorizationReviewEvent[]; readonly receipt: AuthorizationPrivacyTranscript; readonly callback?: AuthorizationPrivacyTranscript } | undefined> {
+  const client = owner.client();
+  const { sent, values } = await push(run, client, state, details);
+  const receipt = transcriptOf(sent, state);
+  const events: AuthorizationReviewEvent[] = [{ kind: "client", transcript: receipt }];
+  const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
+  if (requestUri === undefined) return { events, receipt };
+  const opened = await owner.openReview(entryOf(run, values, requestUri));
+  if (opened.outcome.kind !== "awaiting-decision") return undefined;
+  events.push({ kind: "owner-authenticated" });
+  const explained = explanationOf(opened.outcome);
+  if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
+  const ended = await owner.decideOpenReview("deny", opened.arrivedBefore);
+  events.push({ kind: "owner-interaction-completed" });
+  if (ended.arrival === undefined) return { events, receipt };
+  const callback = callbackOf(ended.arrival, client.redirectUri, state);
+  events.push({ kind: "client", transcript: callback });
+  return { events, receipt, callback };
+}
+
+/** The fixture, or null when the kit's entry is not a pushed request or the run cannot start a second instance. */
+export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<AuthorizationPrivacyFixture | null>) | undefined {
+  const { run } = parts;
+  const { pushedRequest, declarationSubmit } = run.parameters.routes ?? {};
+  if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || pushedRequest === undefined || declarationSubmit === undefined) return undefined;
+  return async () => {
+    const channel = caseChannelFromEnv();
+    if (channel === undefined || !(await channel.abilities()).secondInstance) {
+      throw stop.control("second-instance", "a second instance of the product the run starts for the case, on which the owner holds no eligible instance");
+    }
+    if ((await parts.selectionSource()) === undefined) return null;
+    const owner = await parts.owner();
+    const second = await channel.secondInstance();
+    const ineligibleRun = secondRunOf(run, second);
+    let journey: AuthorizationJourney | undefined;
+    try {
+      // The same source is declared on the second instance and no instance of it is connected: the owner has none eligible.
+      const { document, presets, streams } = selectionDescriptors();
+      const declared = await callRoute(
+        declarationSubmit,
+        {
+          ...baseValues(ineligibleRun),
+          source: SELECTION_SOURCE.id,
+          sourceAlias: ineligibleRun.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id,
+          streams: streams.map((stream) => ({ ...stream, views: stream.views.length > 0 ? stream.views : undefined })),
+          presets,
+          declaration: { source: { id: SELECTION_SOURCE.id, name: "Conformance selection fixture" }, streams },
+          document,
+        },
+        routeContext(ineligibleRun)
+      );
+      if (declared.reply.status < 200 || declared.reply.status >= 300) {
+        throw stop.fixture("second-instance-declaration", "the suite's selection source declared on the second instance");
+      }
+      const details = ordinaryRequest();
+      const state = randomBytes(12).toString("base64url");
+      journey = await AuthorizationJourney.open(ineligibleRun);
+      const eligible = await reviewFlow(run, owner, state, details);
+      const ineligible = await reviewFlow(ineligibleRun, journey, state, details);
+      return {
+        ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt } }),
+        ...(eligible?.callback && { declined: eligible.callback }),
+        ...(ineligible?.callback && { ineligible: ineligible.callback }),
+        ...(eligible && ineligible && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events } }),
+      };
+    } finally {
+      await journey?.close();
+      await second.stop();
+    }
+  };
+}

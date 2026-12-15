@@ -1,0 +1,231 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Grants for a product that takes the client's request by push (RFC 9126, flow `pushed-authorization-request`) and whose
+// owner decides on the product's own consent page. The suite, as the client, pushes the request on the kit's
+// `pushedRequest` route and sends the owner's browser to the `consentEntry` address with the reference the product gave.
+// The owner opens the review on the product's page (page tasks `sign-in`, `show`). The suite then reads the same review on
+// the kit's `reviewRead` route and compares it with the request, exactly as in the api-approval flow; the owner decides on
+// the page (page task `approve` or `deny`); the suite redeems the code its listener received with PKCE.
+//
+// The session the page opened is found by the kit's `reviewEntry` address (with {sessionId}): either the page's own
+// location, or an address the page itself fetched. Nothing here plays the owner's decision on a route unless a case asks
+// for a decision the page cannot send (a review revision the page never showed); that one goes to `reviewDecision`, and
+// only when the kit declares it.
+//
+// The grant members are the api-approval members over this staging (journey/api-approval-members.ts,
+// `approvalMembersOver`), so every member a case reads is built the same way for both entries.
+
+import { createHash, randomBytes } from "node:crypto";
+import type { OwnerDecision, OwnerOutcome } from "../browser/owner-pages.ts";
+import { stop } from "../case-stop.ts";
+import type { ResourceStreamSelection } from "./resources.ts";
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
+import { callRoute, kitFault, type RouteReply } from "../kit/route-template.ts";
+import { ProductAnswer } from "../product-answer.ts";
+import { type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
+import { type ApiDecision, type ApiRequestTerms, type ApiStage, redeemCode, requestDetails, reviewDifference } from "../journey/api-approval.ts";
+import { sessionOfLocation } from "../journey/api-approval-entry.ts";
+import { grantedHandles } from "../journey/authorization-journey.ts";
+import { pushedStartUrl } from "../journey/pushed-request.ts";
+
+/**
+ * The owner's browser, as the authorization journey keeps it (journey/authorization-journey.ts satisfies this). One owner
+ * at a time: the journey queues every call.
+ */
+export interface PushedOwner {
+  client(): { readonly id: string; readonly redirectUri: string };
+  /** The endpoint the product's metadata names; read only when the kit declares no `consentEntry`. */
+  authorizationEndpoint(): string;
+  ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
+  openReview(location: string): Promise<{ readonly outcome: OwnerOutcome; readonly arrivedBefore: number }>;
+  decideOpenReview(decision: OwnerDecision, arrivedBefore: number): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }>;
+  lastArrival(): URLSearchParams | undefined;
+  shownRefusal(): Promise<Record<string, unknown> | undefined>;
+  /**
+   * The addresses the owner's page fetched since it last loaded, oldest first (the browser's resource timing). Optional:
+   * a journey without it finds the session only by the page's own location.
+   */
+  pageAddresses?(): Promise<readonly string[]>;
+}
+
+export interface PushStageOptions {
+  readonly run: KitRun;
+  readonly owner: PushedOwner;
+  readonly sourceId: string;
+  readonly terms?: ApiRequestTerms;
+  readonly values?: Readonly<Record<string, unknown>>;
+  /** What the review must show, when the owner's choice changes it from the request. Defaults to the request. */
+  readonly shows?: readonly ResourceStreamSelection[];
+}
+
+/** The session the owner's page opened, by the kit's `reviewEntry` address: the newest address the page fetched, then its location. */
+async function sessionOfPage(run: KitRun, owner: PushedOwner, location: string): Promise<string | undefined> {
+  const fetched = [...((await owner.pageAddresses?.()) ?? [])].reverse();
+  for (const address of [...fetched, location]) {
+    const found = sessionOfLocation(run, address, location);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** What the product showed instead of a review: its refusal of the request, or the kit's page tasks not reaching the review. */
+async function notReviewed(owner: PushedOwner, outcome: OwnerOutcome): Promise<never> {
+  if (outcome.kind === "returned") {
+    // The product sent the owner straight back to the client before any decision: its answer to the pushed request.
+    const arrival = owner.lastArrival();
+    throw new ProductAnswer("issueGrant", { status: 302, body: { error: arrival?.get("error") ?? "no_code", ...(arrival?.get("error_description") && { error_description: arrival.get("error_description") }) } });
+  }
+  const refusal = await owner.shownRefusal();
+  if (refusal !== undefined) {
+    throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
+  }
+  const reason = outcome.kind === "stuck" ? outcome.reason : "the page asked for a decision before it showed a review";
+  throw kitFault("pages", `page tasks did not open the owner's review of the pushed request on the product's own page: ${reason} (browser ended on ${outcome.finalOrigin}).`);
+}
+
+/**
+ * Push one request as the client, open the owner's review on the product's page, read the same review on the kit's route
+ * and compare it with the request, then stop before any decision. The review must show what was asked; a review that shows
+ * something else is the product's answer and no decision is taken on it.
+ */
+export async function stageByPush(selection: readonly ResourceStreamSelection[], options: PushStageOptions): Promise<ApiStage> {
+  const { run, owner, sourceId } = options;
+  const { reviewRead, reviewDecision, tokenExchange } = run.parameters.routes ?? {};
+  if (!tokenExchange) {
+    throw stop.control("owner-review", "the route tokenExchange, on which the client redeems the code the owner's approval sent it");
+  }
+  if (!reviewRead) {
+    // Nobody read what the owner would approve, so no grant is credited for it (the same bar as the api-approval flow).
+    throw stop.control("owner-review", "a review the suite can read and compare with the request (route reviewRead, returning streams and source)");
+  }
+  const client = owner.client();
+  const verifier = randomBytes(32).toString("base64url");
+  const state = randomBytes(12).toString("base64url");
+  const details = requestDetails(selection, sourceId, options.terms);
+  const codeChallenge = createHash("sha256").update(verifier).digest("base64url");
+  const base = {
+    ...options.values,
+    ...baseValues(run),
+    clientId: client.id,
+    redirectUri: client.redirectUri,
+    state,
+    sourceId,
+    sourceAlias: run.parameters.sourceAliases?.[sourceId] ?? sourceId,
+    responseType: "code",
+    authorizationDetails: details,
+    authorizationDetailsJson: JSON.stringify(details),
+    codeChallenge,
+    codeChallengeMethod: "S256",
+  };
+
+  const startUrl = await pushedStartUrl({
+    authorizeUrl: run.parameters.addresses?.consentEntry === undefined ? owner.authorizationEndpoint() : "",
+    authorizationDetails: details,
+    clientId: client.id,
+    codeChallenge,
+    redirectUri: client.redirectUri,
+    run,
+    state,
+  });
+  const opened = await owner.openReview(startUrl);
+  if (opened.outcome.kind !== "awaiting-decision") {
+    return notReviewed(owner, opened.outcome);
+  }
+  const sessionId = await sessionOfPage(run, owner, opened.outcome.url);
+  if (sessionId === undefined) {
+    throw stop.control(
+      "owner-review",
+      'the session the product\'s page opened for the pushed request, named by the kit\'s "reviewEntry" address (the page\'s location or an address the page fetched)'
+    );
+  }
+  const session = await owner.ownerSession();
+  const read = await callRoute(reviewRead, { ...base, sessionId }, routeContext(run, session));
+  jsonObjectOf(read.reply, "reviewRead");
+  const listed = read.returned.streams;
+  const reviewedSource = text(read.returned.source);
+  const reviewed = Array.isArray(listed) && listed.length > 0 && listed.every((item) => text(plainObject(item).name) !== undefined) ? listed.map(plainObject) : undefined;
+  if (reviewed === undefined || reviewedSource === undefined) {
+    throw kitFault("returns", "mapping for route reviewRead found no non-empty list of named streams, or no source, in the product's well-formed reply. Fix the JSON paths; the suite does not guess.");
+  }
+  const { differs, unreadable } = reviewDifference(reviewed, reviewedSource, options.shows ?? selection, sourceId);
+  if (unreadable !== undefined) {
+    throw stop.control("owner-review", `a review that shows ${unreadable}, as the request names it`);
+  }
+  if (differs !== undefined) {
+    throw new ProductAnswer("reviewMismatch", { status: read.reply.status, body: { differs } });
+  }
+  const reviewDigest = text(read.returned.reviewDigest);
+
+  /** The client's arrival after the owner's decision: the product's own redirect, read for its state, code or error. */
+  const arrived = async (arrival: URLSearchParams, decision: "approve" | "deny"): Promise<ApiDecision> => {
+    const echoed = arrival.get("state");
+    if (echoed !== state) {
+      throw new ProductAnswer("authorizationState", { status: 302, body: { stateEchoed: echoed === null ? "absent" : false } });
+    }
+    const code = arrival.get("code");
+    const error = arrival.get("error");
+    if (code === null || error !== null) {
+      const description = arrival.get("error_description");
+      if (decision === "deny" && error === null) {
+        throw new ProductAnswer("denyDecision", { status: 302, body: { error: null } });
+      }
+      return { kind: "refused", error: error ?? "no_code", ...(description && { description }) };
+    }
+    if (decision === "deny") {
+      // A denial that sent a code is the product issuing what the owner refused.
+      throw new ProductAnswer("denyDecision", { status: 302, body: { codeIssued: true } });
+    }
+    return redeemCode({ run, base, code, verifier, selection, handlesOf: grantedHandles, context: routeContext(run) });
+  };
+
+  const decide = async (decision: "approve" | "deny", digest?: string | null): Promise<ApiDecision> => {
+    const unshown = digest === null || (digest !== undefined && digest !== reviewDigest);
+    if (unshown) {
+      // The page sends only the revision it showed. A case that asks for another goes to the product's decision route.
+      if (!reviewDecision) {
+        throw stop.control("owner-review", "a decision route (reviewDecision) to send a review revision the owner's page did not show");
+      }
+      const decided: RouteReply = await callRoute(reviewDecision, { ...base, sessionId, decision, ...(digest !== null && digest !== undefined && { reviewDigest: digest }) }, routeContext(run, session));
+      if (decided.reply.status >= 400 && decided.reply.status < 500) return { kind: "approval-refused", decided };
+      const location = text(decided.returned.redirectUri) ?? text(plainObject(decided.reply.json).redirect_uri);
+      if (location === undefined) {
+        jsonObjectOf(decided.reply, "issueGrant");
+        return arrived(new URLSearchParams({ state, code: mappedText(decided.returned, "code", "reviewDecision") }), decision);
+      }
+      return arrived(new URL(location).searchParams, decision);
+    }
+    const played = await owner.decideOpenReview(decision, opened.arrivedBefore);
+    if (played.arrival === undefined) {
+      return notReviewed(owner, played.outcome);
+    }
+    return arrived(played.arrival, decision);
+  };
+
+  return { sessionId, read, ...(reviewDigest !== undefined && { reviewDigest }), decide };
+}
+
+/** What the members need: the run, the owner's browser (the run's one authorization journey) and the seeded source. */
+export interface PushedApprovalParts {
+  readonly run: KitRun;
+  readonly owner: () => Promise<PushedOwner>;
+  readonly sourceId: () => Promise<string>;
+}
+
+/** The grant members for a pushed-request entry, or undefined when the kit's entry is not that flow or lacks its routes. */
+export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMembers | undefined {
+  const { run } = parts;
+  const routes = run.parameters.routes ?? {};
+  if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || !(routes.pushedRequest && routes.reviewRead && routes.tokenExchange)) {
+    return undefined;
+  }
+  return approvalMembersOver({
+    run,
+    client: async () => (await parts.owner()).client(),
+    requestRoute: routes.pushedRequest,
+    tokenExchange: routes.tokenExchange,
+    stage: async ({ selection, terms, values }) =>
+      stageByPush(selection, { run, owner: await parts.owner(), sourceId: await parts.sourceId(), terms, ...(values && { values }) }),
+  });
+}
