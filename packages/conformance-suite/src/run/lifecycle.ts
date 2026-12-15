@@ -338,7 +338,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     writePrivate(join(rawLogs, `${stem}.stderr`), result.stderr);
     writePrivate(join(rawLogs, `${stem}.stdout`), result.stdout);
   };
-  const verb = async (name: string, env: NodeJS.ProcessEnv, timeoutMs: number, flags: string[] = [], instance?: number) => {
+  const verb = async (name: string, env: NodeJS.ProcessEnv, timeoutMs: number, flags: readonly string[] = [], instance?: number, stdoutFile?: string) => {
     if (!(launcher && verbs.includes(name))) {
       return undefined;
     }
@@ -352,6 +352,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       env: { ...launcherEnv(process.env, passEnv), ...env, PDPP_RUN_ID: runId, [TOKEN_VARIABLE]: token },
       flags,
       signal: abort.signal,
+      ...(stdoutFile !== undefined && { stdoutFile }),
       timeoutMs,
       verb: name,
     });
@@ -852,6 +853,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       parameters,
       declaration: contract.declaration,
       kitDir: contract.launcherCwd,
+      verb: (name, options) => verb(name, options.env, options.timeoutMs, options.flags ?? [], undefined, options.stdoutFile),
       peerEnv,
       put: (name, text) => folder.put(join("executor", name), text),
       reset,

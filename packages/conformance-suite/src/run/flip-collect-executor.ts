@@ -15,16 +15,14 @@
 // A record is decided only from what the runtime printed and what the peer served. Where the kit gives the run nothing to
 // decide a record with, the row is `not-run` and its reason names the missing input.
 
-import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { CORE_ROLES } from "../requirements/catalog.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import type { Finding } from "../publisher/finding.ts";
 import type { ExecContext, ExecResult, Executor } from "./executor.ts";
-import { launcherEnv, NOT_OFFERED } from "./launcher.ts";
-import { TOKEN_VARIABLE } from "./fence.ts";
+import { NOT_OFFERED } from "./launcher.ts";
 import { type FetchedDeclaration, fetchSourceDeclaration } from "./flip-collect-declaration.ts";
 import { coverage as measureCoverage, inspectEnvelopes, type Printed, provenance as measureProvenance, readPrinted } from "./flip-collect-compare.ts";
 import { FAULT_TEXT, FAULTS, type Fault, loadInputs, startUpstreamPeer, type Served } from "./flip-collect-peer.ts";
@@ -38,7 +36,6 @@ const str = (value: unknown): string => (typeof value === "string" ? value : "")
 
 /** The suite's own verb limit (contract section 5): a `collect` that does not end in this time is stopped. */
 const VERB_TIMEOUT_MS = 120_000;
-const GRACE_MS = 3000;
 const MAX_OUTPUT = 64 * 1024 * 1024;
 const ROLE = "collection-runtime";
 /** The records the RECORD envelope check decides, in the order of its findings. */
@@ -81,13 +78,6 @@ interface RunPlan {
   readonly name: string;
 }
 
-/** The launcher command with its first word resolved against the kit's folder, as intake checked it. */
-function launcherCommand(parameters: ExecContext["parameters"], kitDir: string): string[] {
-  const command = list(obj(parameters.launcher).command).map(str);
-  const [first = "", ...rest] = command;
-  return [first.includes("/") && !isAbsolute(first) ? resolve(kitDir, first) : first, ...rest];
-}
-
 function insideKit(kitDir: string, relativePath: string): string | undefined {
   const target = resolve(kitDir, relativePath);
   try {
@@ -100,75 +90,31 @@ function insideKit(kitDir: string, relativePath: string): string | undefined {
   }
 }
 
-async function callCollect(context: ExecContext, input: { readonly command: readonly string[]; readonly cwd: string; readonly declarationFile: string; readonly fault?: Fault; readonly inputs: ReadonlyMap<string, Buffer>; readonly label: string }): Promise<Call> {
+async function callCollect(context: ExecContext, input: { readonly declarationFile: string; readonly fault?: Fault; readonly inputs: ReadonlyMap<string, Buffer>; readonly label: string }): Promise<Call> {
   const peer = await startUpstreamPeer(input.inputs, input.fault);
   const id = randomUUID();
   const state = join(context.privateDir, `collect-${randomBytes(6).toString("hex")}`);
   mkdirSync(state, { mode: 0o700, recursive: true });
   const out = join(state, "stdout");
   const err = join(state, "stderr");
-  const outFd = openSync(out, "w", 0o600);
-  const errFd = openSync(err, "w", 0o600);
   const started = Date.now();
-  let status: Call["status"] = "done";
-  let exit: number | null = null;
-  const [executable = "", ...leading] = input.command;
-  try {
-    await new Promise<void>((done) => {
-      const child = spawn(executable, [...leading, "collect", "--run", id], {
-        cwd: input.cwd,
-        detached: true,
-        stdio: ["ignore", outFd, errFd],
-        env: {
-          ...launcherEnv(process.env, context.passEnv),
-          PDPP_CASE_NONCE: randomBytes(8).toString("hex"),
-          PDPP_PEER_UPSTREAM_URL: peer.url,
-          PDPP_RUN_ID: context.runId,
-          [TOKEN_VARIABLE]: context.token,
-          PDPP_SOURCE_DECLARATION: input.declarationFile,
-          PDPP_STATE_DIR: state,
-        },
+  // The run's own verb call: a fence window ties what `collect` starts to the run, the group is stopped with it, and
+  // stdout goes whole to a private file (contract section 4.10; flip-needs collect items 3 and 4).
+  const result = await (async () => {
+    try {
+      return await context.verb?.("collect", {
+        env: { PDPP_CASE_NONCE: randomBytes(8).toString("hex"), PDPP_PEER_UPSTREAM_URL: peer.url, PDPP_SOURCE_DECLARATION: input.declarationFile, PDPP_STATE_DIR: state },
+        flags: ["--run", id],
+        stdoutFile: out,
+        timeoutMs: Math.min(context.caseTimeoutMs ?? VERB_TIMEOUT_MS, VERB_TIMEOUT_MS),
       });
-      const killGroup = (signal: NodeJS.Signals) => {
-        // Never a group of 0 or 1: those name the caller's own group or every process.
-        if (child.pid && child.pid > 1) {
-          try {
-            process.kill(-child.pid, signal);
-          } catch {
-            // Gone.
-          }
-        }
-      };
-      let stopped: "timeout" | "aborted" | undefined;
-      const stop = (reason: "timeout" | "aborted") => {
-        stopped ??= reason;
-        killGroup("SIGTERM");
-        setTimeout(() => killGroup("SIGKILL"), GRACE_MS).unref();
-      };
-      const onAbort = () => stop("aborted");
-      const timer = setTimeout(() => stop("timeout"), Math.min(context.caseTimeoutMs ?? VERB_TIMEOUT_MS, VERB_TIMEOUT_MS));
-      if (context.signal.aborted) {
-        onAbort();
-      } else {
-        context.signal.addEventListener("abort", onAbort, { once: true });
-      }
-      const finish = (next: Call["status"], code: number | null) => {
-        clearTimeout(timer);
-        context.signal.removeEventListener("abort", onAbort);
-        // Whatever the verb left running in its group is stopped with it.
-        killGroup("SIGKILL");
-        status = next;
-        exit = code;
-        done();
-      };
-      child.on("error", () => finish("spawn-failed", null));
-      child.on("exit", (code) => finish(stopped ?? (code === 0 ? "done" : code === NOT_OFFERED ? "not-offered" : "error"), code));
-    });
-  } finally {
-    closeSync(outFd);
-    closeSync(errFd);
-    await peer.close();
-  }
+    } finally {
+      await peer.close();
+    }
+  })();
+  const status: Call["status"] = result?.status ?? "not-offered";
+  const exit = result?.exit ?? null;
+  writePrivate(err, result?.stderr ?? "");
   const read = (path: string) => (existsSync(path) && statSync(path).size <= MAX_OUTPUT ? readFileSync(path, "utf8") : "");
   const stdout = read(out);
   context.put(`collect/${input.label}.stdout`, stdout);
@@ -232,7 +178,6 @@ export function collectExecutor(): Executor {
         const reason = "the kit binds no `collect` verb or no collect run, so there is nothing to collect";
         return { exit: 2, rows: [], notes: [reason], failed: reason };
       }
-      const command = launcherCommand(parameters, kitDir);
       const subjects = new Map(list(parameters.subjects).map(obj).map((subject) => [str(subject.name), subject]));
       const declarations = new Map<string, FetchedDeclaration | { readonly problem: string }>();
       for (const name of new Set(plans.map((plan) => plan.declaration))) {
@@ -292,7 +237,7 @@ export function collectExecutor(): Executor {
         writePrivate(privateCopy, declaration.bytes.toString("utf8"), 0o444);
         chmodSync(privateCopy, 0o444);
 
-        const clean = await callCollect(context, { command, cwd: kitDir, declarationFile: privateCopy, inputs, label: `${label}.clean` });
+        const clean = await callCollect(context, { declarationFile: privateCopy, inputs, label: `${label}.clean` });
         const entry: Json = { run: label, clean: { exit: clean.exit, status: clean.status, ms: clean.ms, records: clean.printed.records.length, requests: clean.served.length } };
         if (clean.status === "not-offered") {
           notes.push(`run ${label}: the launcher does not offer \`collect\` (exit ${NOT_OFFERED})`);
@@ -337,7 +282,7 @@ export function collectExecutor(): Executor {
 
         const faults: Json[] = [];
         for (const fault of FAULTS) {
-          const call = await callCollect(context, { command, cwd: kitDir, declarationFile: privateCopy, fault, inputs, label: `${label}.${fault}` });
+          const call = await callCollect(context, { declarationFile: privateCopy, fault, inputs, label: `${label}.${fault}` });
           const judged = faultSignal(call);
           faults.push({ fault, effect: FAULT_TEXT[fault], signalled: judged.signalled, how: judged.how, exit: call.exit, records: call.printed.records.length });
           if (!judged.signalled) {
