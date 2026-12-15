@@ -322,6 +322,8 @@ export type {
   SelectionSubmission,
 } from "./harness/selection-fixture.ts";
 export { DECLARATION_SELECTION_FIXTURE, SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
+export type { PageRender, RenderReadConfig, RenderSink, RenderSinkConfig } from "./harness/consent-render.ts";
+export { chosenDisplayValues, renderedDisplayValues, renderedFieldsOf, renderReaderScript, suiteDisplayMember } from "./harness/consent-render.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
 export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";
