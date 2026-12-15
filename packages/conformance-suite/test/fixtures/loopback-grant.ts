@@ -2,28 +2,54 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Tests that start the product in another process reach it over loopback. The shared network guard allows only addresses
-// a server bound inside the test's own process, so each test names the one address it expects the product to take.
+// a server bound inside the process itself, so each test names the one address it expects the product to take, and takes the
+// grant back when the run ends. A child process keeps the guard too, and is given exactly the origins it is meant to reach.
 
 // The guard module ships as plain JavaScript without types, so it is loaded by path and typed here.
 const guard = (await import(new URL("../../../../scripts/hermetic/guard-runtime.mjs", import.meta.url).href)) as {
   registerEphemeralOrigin(url: string): void;
+  unregisterEphemeralOrigin(url: string): void;
 };
 
-/** Allow the guard to pass requests to this loopback port for the rest of the test process. */
-export function allowLoopbackPort(port: number): void {
-  guard.registerEphemeralOrigin(`http://127.0.0.1:${port}`);
+const originOf = (port: number) => `http://127.0.0.1:${port}`;
+
+/** The loopback ports a test run has allowed so far, so that one call takes every grant back. */
+export class LoopbackGrants {
+  private readonly ports = new Set<number>();
+
+  /** Pass this as RunOptions.portChosen. */
+  readonly allow = (port: number): void => {
+    if (!this.ports.has(port)) {
+      this.ports.add(port);
+      guard.registerEphemeralOrigin(originOf(port));
+    }
+  };
+
+  /** Take back every grant; a port that a later process binds is refused again. */
+  revoke(): void {
+    for (const port of this.ports) {
+      guard.unregisterEphemeralOrigin(originOf(port));
+    }
+    this.ports.clear();
+  }
 }
 
+/** Allow one port for the rest of the test process, for a test that owns the whole process. */
+export function allowLoopbackPort(port: number): void {
+  guard.registerEphemeralOrigin(originOf(port));
+}
+
+const GRANT_PRELOAD = new URL("./grant-origins.preload.mjs", import.meta.url).href;
+
 /**
- * The environment for a suite or product command run as a child process of a test: the guard is not inherited, because that
- * child's requests go to a product another process started and the guard in the child cannot be told its address.
+ * The environment for a command a test runs as a child process. The child keeps the network guard it inherits and may reach
+ * the origins listed here, one by one; an address it falls back to on its own is refused as it is in the test process.
  */
-export function withoutNetworkGuard(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const next = { ...environment };
-  delete next.PDPP_HERMETIC_GUARD;
-  next.NODE_OPTIONS = (next.NODE_OPTIONS ?? "").replace(/--import\s+\S*hermetic\/preload\.mjs\s*/u, "").trim();
-  if (next.NODE_OPTIONS === "") {
-    delete next.NODE_OPTIONS;
-  }
-  return next;
+export function guardedChildEnvironment(environment: NodeJS.ProcessEnv, origins: readonly string[]): NodeJS.ProcessEnv {
+  const options = environment.NODE_OPTIONS ?? "";
+  return {
+    ...environment,
+    NODE_OPTIONS: `${options} --import ${GRANT_PRELOAD}`.trim(),
+    PDPP_TEST_GRANT_ORIGINS: origins.join(","),
+  };
 }

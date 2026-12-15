@@ -119,6 +119,6 @@ createServer((request, response) => {
   // Tell the launcher the app is taking requests, so it need not poll the network for the same fact.
   const readyFile = process.env.PDPP_READY_FILE;
   if (readyFile) {
-    writeFileSync(readyFile, "ready", { mode: 0o600 });
+    writeFileSync(readyFile, process.env.PDPP_READY_NONCE ?? "", { mode: 0o600 });
   }
 });

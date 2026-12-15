@@ -19,6 +19,7 @@ import { FENCE_PREFIX } from "../src/run/fence.ts";
 import { REDACTED, Redactor, ResultFolder } from "../src/run/output.ts";
 import { Root } from "../src/run/safe-remove.ts";
 import { fenceLedgerFor, fixtureProduct, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
+import { LoopbackGrants } from "./fixtures/loopback-grant.ts";
 
 const SRC = new URL("../src/run/", import.meta.url).pathname;
 const MAIN = join(SRC, "main.ts");
@@ -257,6 +258,7 @@ async function runDirect(passEnv: string[]): Promise<{ exit: number; printed: st
     written.push(String(chunk));
     return true;
   }) as typeof process.stderr.write;
+  const grants = new LoopbackGrants();
   try {
     const { run } = await import("../src/run/lifecycle.ts");
     const exit = await run({
@@ -267,9 +269,11 @@ async function runDirect(passEnv: string[]): Promise<{ exit: number; printed: st
       select: [],
       skip: [],
       passEnv,
+      portChosen: grants.allow,
     });
     return { exit, printed: written.join("") };
   } finally {
+    grants.revoke();
     process.stderr.write = original;
   }
 }

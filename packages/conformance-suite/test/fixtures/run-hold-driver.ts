@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../src/run/lifecycle.ts";
 import type { Executor } from "../../src/run/executor.ts";
+import { allowLoopbackPort } from "./loopback-grant.ts";
 
 const [parametersFile = "", outDir = ""] = process.argv.slice(2);
 const root = join(parametersFile, "..");
@@ -30,5 +31,6 @@ process.exitCode = await run({
   select: [],
   skip: [],
   waitFloorSeconds: 1,
+  portChosen: allowLoopbackPort,
   passEnv: (process.env.PDPP_TEST_PASS_ENV ?? "").split(",").filter(Boolean),
 });

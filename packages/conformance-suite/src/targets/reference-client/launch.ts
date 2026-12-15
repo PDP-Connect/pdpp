@@ -13,11 +13,19 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LIFECYCLE_CLIENT_SECRET } from "../../harness/client-issuer.ts";
 
 const NOT_OFFERED = 3;
+const START_LIMIT_MS = 60_000;
+const readFileOrEmpty = (file: string): string => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+};
 const VERBS = ["prepare", "up", "down", "release", "clock", "collect"];
 const flags = process.argv.slice(2);
 const verb = flags.find((argument) => VERBS.includes(argument)) ?? "";
@@ -33,6 +41,7 @@ async function up() {
   const readyFile = `${envFile}.ready`;
   // A restart reuses the folder: only the app that is about to start may say it is ready.
   rmSync(readyFile, { force: true });
+  const readyNonce = randomBytes(12).toString("hex");
   const signInCode = randomBytes(12).toString("hex");
   const child = spawn(process.execPath, ["--import", "tsx", join(import.meta.dirname, "app.ts")], {
     env: {
@@ -41,6 +50,7 @@ async function up() {
       APP_TEST_SIGNIN_CODE: signInCode,
       PDPP_FAULTS: flag("--faults") ?? "",
       PDPP_READY_FILE: readyFile,
+      PDPP_READY_NONCE: readyNonce,
     },
     stdio: "inherit",
   });
@@ -48,7 +58,15 @@ async function up() {
   process.on("SIGTERM", () => {
     child.kill("SIGTERM");
   });
-  while (!existsSync(readyFile)) {
+  // Ready means the app wrote this run's nonce to the file; a file left by another process does not count. A wait the suite's
+  // own limit would end anyway is also ended here, so a hung app is named.
+  const deadline = Date.now() + START_LIMIT_MS;
+  while (readFileOrEmpty(readyFile) !== readyNonce) {
+    if (Date.now() > deadline) {
+      console.error("The app did not say it was ready.");
+      child.kill("SIGTERM");
+      process.exit(1);
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   writeFileSync(envFile, JSON.stringify({ APP_CLIENT_SECRET: LIFECYCLE_CLIENT_SECRET, APP_TEST_SIGNIN_CODE: signInCode }), {

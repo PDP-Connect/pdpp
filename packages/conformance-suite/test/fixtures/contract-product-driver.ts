@@ -12,7 +12,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { allowLoopbackPort, withoutNetworkGuard } from "./loopback-grant.ts";
+import { guardedChildEnvironment, LoopbackGrants } from "./loopback-grant.ts";
 
 const run = promisify(execFile);
 const KIT_DIR = new URL("../../src/targets/reference-client/", import.meta.url).pathname;
@@ -99,9 +99,10 @@ export async function withProduct<T>(
   const parameters = JSON.parse(readFileSync(parametersFile, "utf8")) as Parameters;
   const stateDir = mkdtempSync(join(tmpdir(), "ref-client-"));
   const port = await freePort();
-  allowLoopbackPort(port);
+  const grants = new LoopbackGrants();
+  grants.allow(port);
   const environment = {
-    ...withoutNetworkGuard(process.env),
+    ...guardedChildEnvironment(process.env, [peers.authorizationServer, peers.resourceServer ?? peers.authorizationServer].map((url) => new URL(url).origin)),
     PDPP_CASE_ID: "driver",
     PDPP_PEER_AUTHORIZATION_SERVER_URL: peers.authorizationServer,
     PDPP_PEER_RESOURCE_SERVER_URL: peers.resourceServer ?? peers.authorizationServer,
@@ -190,6 +191,7 @@ export async function withProduct<T>(
     });
   } finally {
     stopUp();
+    grants.revoke();
     await verb("down");
     await verb("release");
     rmSync(stateDir, { recursive: true });

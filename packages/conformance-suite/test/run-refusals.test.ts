@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import type { Executor } from "../src/run/executor.ts";
 import { EXIT, run } from "../src/run/lifecycle.ts";
 import { fixtureProduct, type FixtureProduct, removeFixtureRoots, wholeCatalogue } from "./fixtures/run-fixture.ts";
+import { LoopbackGrants } from "./fixtures/loopback-grant.ts";
 
 after(removeFixtureRoots);
 
@@ -29,6 +30,7 @@ async function runIt(product: FixtureProduct, extra: Partial<Parameters<typeof r
     return true;
   }) as typeof process.stderr.write;
   const began = Date.now();
+  const grants = new LoopbackGrants();
   let exit: number;
   try {
     exit = await run({
@@ -40,9 +42,11 @@ async function runIt(product: FixtureProduct, extra: Partial<Parameters<typeof r
       select: [],
       skip: [],
       waitFloorSeconds: 1,
+      portChosen: grants.allow,
       ...extra,
     });
   } finally {
+    grants.revoke();
     process.stderr.write = original;
   }
   const manifest = JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as Record<string, any>;

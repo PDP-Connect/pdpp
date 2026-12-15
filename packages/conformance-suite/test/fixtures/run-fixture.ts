@@ -7,7 +7,7 @@ import type { Executor } from "../../src/run/executor.ts";
 import { run } from "../../src/run/lifecycle.ts";
 import { CORE_RECORDS } from "../../src/requirements/records/index.ts";
 import { Root } from "../../src/run/safe-remove.ts";
-import { allowLoopbackPort } from "./loopback-grant.ts";
+import { LoopbackGrants } from "./loopback-grant.ts";
 
 const HERE = new URL(".", import.meta.url).pathname;
 const SUITE = join(HERE, "..", "..");
@@ -71,6 +71,7 @@ export async function runCaptured(product: FixtureProduct, executor: Executor, e
     written.push(String(chunk));
     return true;
   }) as typeof process.stderr.write;
+  const grants = new LoopbackGrants();
   let exit: number;
   try {
     exit = await run({
@@ -82,10 +83,11 @@ export async function runCaptured(product: FixtureProduct, executor: Executor, e
       select: [],
       skip: [],
       waitFloorSeconds: 1,
-      portChosen: allowLoopbackPort,
+      portChosen: grants.allow,
       ...extra,
     });
   } finally {
+    grants.revoke();
     process.stderr.write = original;
   }
   return { exit, outDir, manifest: JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as Record<string, any>, stderr: written.join("") };
