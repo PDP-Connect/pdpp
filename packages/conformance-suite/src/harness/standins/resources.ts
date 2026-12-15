@@ -8,7 +8,7 @@
 // requirement's fault changes one observed behavior and nothing else.
 
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { startClientFixture } from "../client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../client-oauth.ts";
@@ -496,7 +496,7 @@ export async function startResourceStandIn(
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: HTTP admission, forwarding and reply-side faults share the same exchange.
-  const server = createServer(async (request, response) => {
+  const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const url = new URL(request.url ?? "/", frontUrl);
     if (signBlobs && signed.serve(url, request.method ?? "GET", introspection.now(), response)) {
       return;
@@ -858,6 +858,18 @@ export async function startResourceStandIn(
     }
     response.writeHead(reply.status, reply.headers);
     response.end(reply.body);
+  };
+  // A lookup the stand-in could not finish (its introspection peer closed mid-request) is a 502 to the caller, never a
+  // rejection nobody handles: the exchange then ends where the case can see it.
+  const server = createServer((request, response) => {
+    serve(request, response).catch(() => {
+      if (response.headersSent) {
+        response.end();
+        return;
+      }
+      response.writeHead(502, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "temporarily_unavailable" }));
+    });
   });
 
   const address = await listenLoopback(server).catch(async (error: unknown) => {
