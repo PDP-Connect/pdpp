@@ -293,7 +293,7 @@ export async function seedResourceCast(options: {
     const record = records.find((candidate) => candidate.stream === spec.stream && candidate.id === spec.id && candidate.instance_id === owner);
     if (!record) continue;
     const bytes = Buffer.from(spec.text, "utf8");
-    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instanceId: owner, blob: { text: spec.text, contentType: spec.contentType, path: `/${spec.field}` } }, context);
+    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, blob: { text: spec.text, contentType: spec.contentType, path: `/${spec.field}` } }, context);
     const blobId = object(sent.reply.json).blob_id;
     if (!accepted(sent.reply.status) || typeof blobId !== "string") continue;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -335,7 +335,7 @@ export async function seedResourceCast(options: {
         .map(({ id, data }) => ({ id, key: id, emittedAt: "2026-03-01T00:00:00Z", data }));
       if (rows.length === 0) continue;
       // biome-ignore lint/performance/noAwaitInLoops: one instance's records for one stream, then the next.
-      const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, instanceId: instance, records: rows }, context);
+      const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, instance, instanceId: instance, records: rows }, context);
       if (!accepted(sent.reply.status)) {
         throw routeRefusal("ingest", `ingest route (stream ${stream.name})`, sent.reply, ingest.as !== "none");
       }

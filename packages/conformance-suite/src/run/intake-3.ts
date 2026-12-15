@@ -111,7 +111,8 @@ const SERVER_ROUTES = new Set([
   "grantConsent", "ownerClientEnd",
 ]);
 const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent"]);
-const SCOPE = new Set(["source", "sourceAlias", "stream", "streams", "instance"]);
+// `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
+const SCOPE = new Set(["source", "sourceAlias", "stream", "streams", "instance", "instanceId"]);
 const LOOPS: Readonly<Record<string, readonly string[]>> = { records: ["ingest", "ingestDelete"], streams: ["declarationSubmit"], blobs: ["blobUpload"] };
 const DECISION_TASKS = ["approve", "deny", "narrow", "set-expiry", "set-language", "elect-identifier", "approve-as-grantor"];
 const TEXT_FOR: Readonly<Record<string, readonly string[]>> = {

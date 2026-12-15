@@ -152,6 +152,12 @@ describe("version 3 intake of the owner-history and ending routes", () => {
     assert.match(reviewOf({ clientEnd: operator({ reason: "{reason}" }) }), /\{reason\} not allowed in the body of route clientEnd/u);
   });
 
+  it("places {instanceId} where {instance} goes: in a seed route, never in the sign-in route", () => {
+    const ingest = { method: "POST", url: "{as}/api/sources/{source}/instances/{instanceId}/records", as: "owner", body: { records: "{records}" } };
+    assert.doesNotMatch(reviewOf({ ingest }), /instanceId/u);
+    assert.match(reviewOf({ signIn: { method: "POST", url: "{as}/login/{instanceId}", as: "none", body: { login: "{actor.login}" } } }), /\{instanceId\} not allowed in the URL of route signIn/u);
+  });
+
   it("accepts the grant in the retained approval read and the client in an owner's client-wide ending, and nowhere else", () => {
     const refusals = reviewOf({
       grantConsent: { method: "GET", url: "{as}/api/grants/{grantId}/consent", as: "owner" },
