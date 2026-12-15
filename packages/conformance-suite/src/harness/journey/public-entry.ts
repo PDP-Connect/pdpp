@@ -38,8 +38,8 @@ export interface PublicEntryParts {
     readonly clientId: string;
     readonly redirectUri: string;
   };
-  /** The handle of the owner's one instance of the fixture source: the instance removed in the second state. */
-  readonly instanceId: string;
+  /** The handle of the owner's one instance of the fixture source: the instance the routes remove in the second state. */
+  readonly instanceId?: string;
   /**
    * Put the owner's connection in the state, and leave it there; a product that has its own way (the suite's other
    * controls) gives it here and the kit needs no `instanceDisconnect` or `instanceRegister` route. When it is absent the
@@ -113,10 +113,10 @@ async function enter(parts: PublicEntryParts): Promise<readonly AuthorizationPri
 export function publicEntryFromKit(parts: PublicEntryParts): PublicEntry | undefined {
   const { routes = {}, addresses = {} } = parts.run.parameters;
   const { instanceDisconnect, instanceRegister } = routes;
-  if (!(routes.pushedRequest && addresses.consentEntry !== undefined && (parts.setEligible || (instanceDisconnect && instanceRegister)))) {
+  if (!(routes.pushedRequest && addresses.consentEntry !== undefined && (parts.setEligible || (instanceDisconnect && instanceRegister && parts.instanceId !== undefined)))) {
     return undefined;
   }
-  const values = { ...baseValues(parts.run), instanceId: parts.instanceId };
+  const values = { ...baseValues(parts.run), ...(parts.instanceId !== undefined && { instanceId: parts.instanceId }) };
   const owner = async (name: "instanceDisconnect" | "instanceRegister", route: typeof instanceDisconnect) => {
     if (!route) {
       return;
