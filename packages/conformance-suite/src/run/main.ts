@@ -15,7 +15,7 @@ import { collectExecutorFor } from "./flip-collect-executor.ts";
 import { readGroupFile, hintsFrom, NO_HINTS } from "./flip-runtool-group.ts";
 import { writeMeasure } from "./flip-runtool-measure.ts";
 import { runInstances } from "./flip-runtool-parallel.ts";
-import { assembleForRun, assembleParameters, writeAssembled } from "./flip-zero-assemble.ts";
+import { assembleParameters, parametersForRun, writeAssembled } from "./flip-zero-assemble.ts";
 import { EXIT, run } from "./lifecycle.ts";
 import { printErr, printOut } from "./output.ts";
 import { sessionExecutor } from "./session-executor.ts";
@@ -34,6 +34,8 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
   --target T               a target module or JSON config, as the suite's own --target takes; overrides the suite's own
   --suite-arg ARG          extra argument for the suite command line (repeatable; not --target, --cases or an output option)
   --pass-env NAME          pass this runner environment variable to the launcher and the executor's child (repeatable; default none)
+  --pin NAME=VALUE         set a pin of the parameters this run reads: product=SHA or components.NAME=DIGEST (repeatable);
+                           the kit's files are not changed, and the suite pin cannot be set this way
   --fixtures DIR           fixtures folder the launcher gets as --fixtures on \`up\`
   --select a,b             run only these record or case ids (exact; no patterns)
   --skip a,b               leave these out (the session executor only: the suite's command line cannot skip)
@@ -93,6 +95,7 @@ async function runCommand(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h" },
       "keep-state": { type: "boolean" },
       "pass-env": { type: "string", multiple: true },
+      pin: { type: "string", multiple: true },
       "launcher-cwd": { type: "string" },
       ledger: { type: "string" },
       out: { type: "string" },
@@ -170,8 +173,9 @@ async function runCommand(argv: string[]): Promise<number> {
   const runTimeoutMs = toMs(values["run-timeout"]);
   const prepareTimeoutMs = toMs(values["prepare-timeout"]);
   const waitFloorSeconds = seconds(values["wait-floor"]);
-  // flip:zero — a --product folder holding parameters.base.json is assembled with its parts/*.json; the run reads the assembled file.
-  const assembled = values.parameters ? undefined : product ? assembleForRun(product) : undefined;
+  // flip:zero — a --product folder holding parameters.base.json is assembled with its parts/*.json, and each --pin is set
+  // on what the run reads; the run reads that file, and the kit's own files are left as they are.
+  const assembled = parametersForRun({ ...(product && !values.parameters && { product }), parametersFile: resolve(parametersFile), pins: values.pin ?? [] });
   const exit = await run({
     declarationFile: resolve(declarationFile),
     parametersFile: assembled?.file ?? resolve(parametersFile),

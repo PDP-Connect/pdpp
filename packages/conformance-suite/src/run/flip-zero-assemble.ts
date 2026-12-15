@@ -164,12 +164,43 @@ export interface AssembledParameters {
 
 /** Assemble the folder's parts into a file the run reads as its parameters, or undefined when the folder holds no base. */
 export function assembleForRun(dir: string): AssembledParameters | undefined {
-  if (!holdsParameterParts(dir)) {
-    return undefined;
-  }
-  const text = assembleParameters(`${dir}`);
+  return holdsParameterParts(dir) ? writeForRun(assembleParameters(dir)) : undefined;
+}
+
+function writeForRun(text: string): AssembledParameters {
   const root = Root.make("pdpp-params-");
   const file = join(root.path, "parameters.json");
   writeFileSync(file, text, { mode: 0o600 });
   return { file, dispose: () => root.dispose() };
+}
+
+/** `run --pin` names: the product's pin and each component's. The suite pin is not one: it must name the running suite. */
+const PIN = /^(product|components\.[A-Za-z0-9_.-]+)=(.+)$/u;
+
+/**
+ * The parameters a run reads: the folder's base and parts when `product` holds them (and no file was named), with each
+ * `--pin NAME=VALUE` set under `subject.pins`; undefined when neither applies, so the run reads the kit's own file.
+ */
+export function parametersForRun(input: { readonly product?: string; readonly parametersFile: string; readonly pins: readonly string[] }): AssembledParameters | undefined {
+  const assembled = input.product && holdsParameterParts(input.product) ? assembleParameters(input.product) : undefined;
+  if (input.pins.length === 0) {
+    return assembled === undefined ? undefined : writeForRun(assembled);
+  }
+  const document = JSON.parse(assembled ?? readFileSync(input.parametersFile, "utf8")) as JsonObject;
+  const subject = isObject(document.subject) ? document.subject : (document.subject = {});
+  const pins = isObject(subject.pins) ? subject.pins : (subject.pins = {});
+  for (const given of input.pins) {
+    const match = PIN.exec(given);
+    if (!match) {
+      throw new Error(`--pin ${given}: give product=SHA or components.NAME=DIGEST; the suite pin must name the suite that runs, so it is not set here.`);
+    }
+    const [, name = "", value = ""] = match;
+    if (name === "product") {
+      pins.product = value;
+    } else {
+      const components = isObject(pins.components) ? pins.components : (pins.components = {});
+      components[name.slice("components.".length)] = value;
+    }
+  }
+  return writeForRun(`${JSON.stringify(document, null, 2)}\n`);
 }
