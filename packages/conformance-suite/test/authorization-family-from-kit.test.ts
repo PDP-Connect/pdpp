@@ -1,0 +1,134 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The authorization family the suite builds from a product's parameters sends the suite's requests unchanged, carries
+// the owner's session only to the product's own authorization endpoint, hands a product's refusal to the case as the
+// product's answer, and never plays an owner choice the product's page tasks do not offer.
+//
+// Protected risk: a kit steering what the suite asks or where it sends the owner's session; a refusal read as a missing
+// input; a decline read as an approval.
+
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
+import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
+import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
+import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
+
+interface Seen {
+  readonly cookie: string | undefined;
+  readonly method: string;
+  readonly path: string;
+}
+
+async function listener() {
+  const seen: Seen[] = [];
+  const server = createServer((request: IncomingMessage, response) => {
+    seen.push({ cookie: request.headers.cookie, method: request.method ?? "", path: request.url ?? "" });
+    response.writeHead(302, { location: "http://127.0.0.1:9/callback?code=x" }).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { origin, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+/** A journey that records what the family asked of it; no browser. */
+function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "decide", unknown>> = {}) {
+  const asked: { decision?: string } = {};
+  const journey = {
+    authorizationEndpoint: () => `${origin}/authorize`,
+    client: () => ({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
+    signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin }),
+    lastArrival: () => undefined,
+    shownRefusal: () => Promise.resolve({ error: "invalid_request" }),
+    openReview: () =>
+      Promise.resolve(
+        behaviour.openReview ?? { outcome: { kind: "awaiting-decision", captures: [{ html: "<p>review</p>", task: "show", url: "u" }], url: "u" }, arrivedBefore: 0 }
+      ),
+    decide: (decision: string) => {
+      asked.decision = decision;
+      return Promise.resolve(behaviour.decide ?? { outcome: { kind: "returned", captures: [] }, arrival: new URLSearchParams({ error: "access_denied", state: "s" }) });
+    },
+  } as unknown as AuthorizationJourney;
+  return { journey, asked };
+}
+
+describe("the authorization family built from a product's parameters", () => {
+  it("sends the owner's session to the product's authorization endpoint only, and nothing else carries it", async () => {
+    const product = await listener();
+    const elsewhere = await listener();
+    try {
+      const { journey } = journeyAt(product.origin);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${product.origin}/m`, origin: product.origin });
+      await family.request(new Request(`${product.origin}/authorize?client_id=c`));
+      await family.request(new Request(`${product.origin}/par`, { method: "POST", body: "a=b" }));
+      await family.request(new Request(`${product.origin}/other`));
+      await family.request(new Request(`${elsewhere.origin}/authorize?client_id=c`));
+      assert.equal(product.seen[0]?.cookie, "session=owner");
+      assert.equal(product.seen[1]?.cookie, undefined, "a push is a back-channel request and carries no browser session");
+      assert.equal(product.seen[2]?.cookie, undefined, "only the authorization endpoint receives the session");
+      assert.equal(elsewhere.seen[0]?.cookie, undefined, "an address that is not the product's origin never receives it");
+    } finally {
+      await product.close();
+      await elsewhere.close();
+    }
+  });
+
+  it("stops at the owner choice the page tasks cannot play, before it sends or opens anything", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", origin: "http://127.0.0.1:1" });
+    await assert.rejects(
+      () => family.review?.("http://127.0.0.1:1/consent", { streams: { s: null } }) ?? Promise.resolve(),
+      (error: unknown) => error instanceof CaseStop
+    );
+  });
+
+  it("hands the product's refusal on its page to the case as the product's answer", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1", { openReview: { outcome: { kind: "stuck", captures: [], url: "u", reason: "r" }, arrivedBefore: 0 } });
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", origin: "http://127.0.0.1:1" });
+    await assert.rejects(
+      () => family.review?.("http://127.0.0.1:1/consent") ?? Promise.resolve(),
+      (error: unknown) => error instanceof ProductAnswer && error.status === 400 && error.errorCode === "invalid_request"
+    );
+  });
+
+  it("plays a decline as a decline and returns the redirect the product sent, error included", async () => {
+    const { journey, asked } = journeyAt("http://127.0.0.1:1");
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", origin: "http://127.0.0.1:1" });
+    const review = await family.review?.("http://127.0.0.1:1/consent");
+    const reply = await review?.finish("decline", "");
+    assert.equal(asked.decision, "deny");
+    assert.equal(reply?.status, 302);
+    const callback = new URL(reply?.headers.get("location") ?? "");
+    assert.equal(callback.searchParams.get("error"), "access_denied");
+    assert.equal(callback.searchParams.get("code"), null);
+  });
+
+  it("raises the product's own answer to seeding at every request instead of judging a source it never held", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const refusal = new ProductAnswer("authorization.declare", { status: 400 });
+    const family = authorizationFamilyFromKit({
+      journey,
+      metadataUrl: "http://127.0.0.1:1/m",
+      origin: "http://127.0.0.1:1",
+      selection: { failure: refusal },
+    });
+    await assert.rejects(() => family.request(new Request("http://127.0.0.1:1/authorize")), (error: unknown) => error === refusal);
+  });
+});
+
+describe("the suite's authorization fixture source", () => {
+  it("is declared with its views, presets and consent-time fields as the cases ask for them", () => {
+    const { document, streams } = selectionDescriptors();
+    const main = streams.find(({ name }) => name === SELECTION_FIXTURE.stream);
+    assert.deepEqual(main?.views, [{ id: "summary", fields: [SELECTION_FIXTURE.minimum] }]);
+    assert.equal(main?.consentTimeField, SELECTION_FIXTURE.timeField);
+    assert.deepEqual((main?.properties[SELECTION_FIXTURE.timeField] as { format?: string }).format, SELECTION_FIXTURE.timeFieldFormat);
+    assert.deepEqual((document.selection_presets as { id: string }[]).map(({ id }) => id), ["basic"]);
+    assert.equal((document.source as { id: string }).id, SELECTION_FIXTURE.source);
+  });
+});
