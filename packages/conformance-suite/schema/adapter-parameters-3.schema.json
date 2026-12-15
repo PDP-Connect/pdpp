@@ -465,7 +465,7 @@
       ]
     },
     "hostedClients": {
-      "description": "Package hosted: what the suite needs to offer a client identified by the URL of its metadata document (Core Section 6). The document host is not named here; the run is given the machine's document host state file in the PDPP_RUN_DOCUMENT_HOST environment variable. A client registered `metadata-document` needs only that host. `offer` is the request the suite pushes on the `pushedRequest` route to see whether the product fetches and admits a document it names.",
+      "description": "What the suite needs to offer a client identified by the URL of its metadata document (Core Section 6). The document host is not named here; the run is given the machine's document host state file in the PDPP_RUN_DOCUMENT_HOST environment variable. A client registered `metadata-document` needs only that host. `offer` is the request the suite pushes on the `pushedRequest` route to see whether the product fetches and admits a document it names.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -530,43 +530,27 @@
           "enum": [
             "authorization-code",
             "pushed-authorization-request",
-            "device"
+            "device",
+            "api-approval"
           ]
         },
         "pkce": {
           "type": "boolean"
         },
         "parameters": {
-          "description": "Extra authorization request parameters the product needs. The suite sets every parameter Core or OAuth defines itself; a kit may not set or override one.",
+          "description": "Extra authorization request parameters the product needs, from a closed list of OpenID Connect request parameters the suite does not set itself. Every parameter Core or OAuth defines is the suite's; a kit may not set or override one. The same list is ALLOWED_AUTHORIZATION_ENTRY_PARAMETERS in src/harness/kit/kit-config.ts.",
           "type": "object",
           "maxProperties": 8,
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9_]*$",
-            "not": {
-              "enum": [
-                "client_id",
-                "redirect_uri",
-                "response_type",
-                "response_mode",
-                "scope",
-                "state",
-                "nonce",
-                "code_challenge",
-                "code_challenge_method",
-                "authorization_details",
-                "resource",
-                "request",
-                "request_uri",
-                "ui_locales",
-                "prompt",
-                "login_hint",
-                "claims",
-                "max_age",
-                "acr_values",
-                "id_token_hint",
-                "dpop_jkt"
-              ]
-            }
+            "enum": [
+              "acr_values",
+              "display",
+              "login_hint",
+              "max_age",
+              "nonce",
+              "prompt",
+              "ui_locales"
+            ]
           },
           "additionalProperties": {
             "description": "A literal: the suite sends the same request for every case.",
@@ -1910,7 +1894,7 @@
       }
     },
     "passive": {
-      "description": "How the suite names the disposable instances it registers for the passive operator records (flip package passive). The suite sends `instanceRegister`, `ownerTokenMint` and `ingest` for each instance itself; it needs no other answer from the product.",
+      "description": "How the suite names the disposable instances it registers for the passive operator records. The suite sends `instanceRegister`, `ownerTokenMint` and `ingest` for each instance itself; it needs no other answer from the product.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -2000,7 +1984,7 @@
           }
         },
         "foreign": {
-          "description": "Package res. One record of a second source the product serves, for the owner credential limited to another source (`identities.ownerForeign`) and the cross-source reference. The suite names that source `https://fixture.invalid/owner-alternate-source`; `sourceAliases` must map it to the product's own second source. The suite writes the record through `ingest` under a credential minted for that source, reads it back, and never lets it decide a verdict. `stream` must be a stream the product's second source already declares.",
+          "description": "One record of a second source the product serves, for the owner credential limited to another source (`identities.ownerForeign`) and the cross-source reference. The suite names that source `https://fixture.invalid/owner-alternate-source`; `sourceAliases` must map it to the product's own second source. The suite writes the record through `ingest` under a credential minted for that source, reads it back, and never lets it decide a verdict. `stream` must be a stream the product's second source already declares.",
           "type": "object",
           "additionalProperties": false,
           "required": ["stream", "id", "data"],
@@ -2283,7 +2267,7 @@
           "enum": ["route", "page", "signer"]
         },
         "pageSession": {
-          "description": "Package pages: the owner's session on the product's own pages, as a cookie the product's bring-up issued. The suite sets it host-only on the origin of `at` (default {app}) in its browser, and takes it only if the product then shows the owner a page that is not its sign-in page. It may be given with signerKey: a product may keep the session in a cookie and still ask the owner's wallet to sign.",
+          "description": "The owner's session on the product's own pages, as a cookie the product's bring-up issued. The suite sets it host-only on the origin of `at` (default {app}) in its browser, and takes it only if the product then shows the owner a page that is not its sign-in page. It may be given with signerKey: a product may keep the session in a cookie and still ask the owner's wallet to sign.",
           "type": "object",
           "additionalProperties": false,
           "required": ["name", "credential"],
@@ -2301,7 +2285,7 @@
           }
         },
         "signerKey": {
-          "description": "Package pages: a reference to the owner's wallet key, which the launcher writes to the env file. The suite builds the owner's signer from it (personal_sign on secp256k1) and shows a page a wallet only through its own signing policy. It never logs, keeps or shows the key.",
+          "description": "A reference to the owner's wallet key, which the launcher writes to the env file. The suite builds the owner's signer from it (personal_sign on secp256k1) and shows a page a wallet only through its own signing policy. It never logs, keeps or shows the key.",
           "$ref": "#/$defs/reference"
         },
         "presentation": {
@@ -2414,7 +2398,7 @@
           "$ref": "#/$defs/jsonTemplate"
         },
         "bodyBytes": {
-          "description": "Package res. Only `blobUpload` sets it. When true the request body is the blob's own octets, exactly as the suite holds them (`blob.bytes`), with no JSON and no text decoding in between; `body` is then absent. The Content-Type is the `Content-Type` header the route names (normally `{blob.contentType}`), else the blob's own media type.",
+          "description": "Only `blobUpload` sets it. When true the request body is the blob's own octets, exactly as the suite holds them (`blob.bytes`), with no JSON and no text decoding in between; `body` is then absent. The Content-Type is the `Content-Type` header the route names (normally `{blob.contentType}`), else the blob's own media type.",
           "const": true
         },
         "headers": {
@@ -2699,7 +2683,7 @@
           }
         }
       },
-      "description": "A route that drives the authorization flow or a control (round-5 section 1.10, rules K-a to K-c). As `route`, but its reply names the flow's own values. A returned value arranges the next step; the suite judges only what it reads itself."
+      "description": "A route that drives the authorization flow or a control (contract section 3.1, rules K-a to K-c). As `route`, but its reply names the flow's own values. A returned value arranges the next step; the suite judges only what it reads itself."
     },
     "mintedIdentity": {
       "description": "An owner-scope actor whose credential the suite mints through route ownerTokenMint and probes before use (rule K-e).",

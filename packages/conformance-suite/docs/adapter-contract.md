@@ -1,6 +1,8 @@
 # Adapter contract: what a product team supplies
 
-Contract id: `pdpp-conformance-controls/3`. Status: draft for PDPP Core v0.1.0. It replaces the TypeScript adapter
+Contract id: `pdpp-conformance-controls/3`. Status: draft for PDPP Core v0.1.0. This contract is specific to the PDPP
+protocol: the `PDPP_` environment names, the `pdpp_core_query_base` member and the schema ids are the protocol's own,
+not a product's. It replaces the TypeScript adapter
 interface (`TargetAdapter` and its families) as the thing a product team writes. Version 1 (`src/controls/v1.ts`) stays
 readable until the suite moves to this version; section 11 maps every version 1 input to its place here, and lists what
 changed from the round-2 draft (`/2`).
@@ -84,6 +86,23 @@ This contract names three threats and says how each is closed:
 A finding is assigned to (c) only when section 3.5 holds a condition for it that every result prints. No (a) or (b)
 finding is closed by a condition.
 
+### 2.2 Writing a kit, step by step
+
+1. Copy the example kit of your product's kind from `examples/adapter-3/` (`server`, `client`, `runtime` or
+   `publisher`); section 10 explains each file. Validate both files against the schemas named above as you edit.
+2. Pin. `subject.pins.suite` is the commit of the suite checkout you run (`git rev-parse HEAD` in it); intake refuses
+   another. `subject.pins.product` and each `subject.pins.components` entry are the commits you build. Instead of
+   editing the file you may pass `--pin product=<commit>` or `--pin components.<name>=<commit>` to `run`.
+3. Make `prepare` build exactly those commits and report them on its last stdout line (section 6.4); without that
+   report no signed item is accepted.
+4. Write the launcher verbs (section 6.4), routes (6.2), page tasks (6.5) and the env file `up` writes. Every value a
+   route needs comes from section 6.3; a name not listed there is refused.
+5. Run it: `pdpp-conformance run --product <kit folder> --out <empty folder>` (`docs/run-command.md`). Intake runs
+   first: a refusal stops the run with exit 64 and names each refused input; a gap (an action not bound, no lifetime
+   control) does not stop it but leaves the claim `incomplete`. The run ends with one summary line; `records.json` holds
+   one row per record with its verdict and reasons.
+6. Fix what the reasons name and run again. `pdpp-conformance compare A B` shows what changed between two runs.
+
 ## 3. What decides a verdict
 
 ### 3.0 The bound on everything a kit supplies
@@ -133,8 +152,8 @@ a template, a page task, a returned value, a discovery document, an executable's
   and decide nothing. A returned value never replaces a suite case value: the two name lists are disjoint.
 - **R6. The kit cannot move where the suite looks.** Every route URL starts with `{as}`, `{rs}` or `{app}`. Every page
   task matches only `{as}`, `{rs}`, `{app}` or `{request}` (the origin of the authorization request the suite itself
-  sent). Those origins are the listeners the suite checked at intake. Every endpoint in the product's discovery
-  documents must be on `{as}` or `{rs}` (intake refusal otherwise). An `authorizeUrl` a client returns must have the
+  sent). Those origins are the listeners the suite checked at intake. Every top-level `*_endpoint` member of the
+  product's discovery documents must be on `{as}` or `{rs}` (intake refusal otherwise). An `authorizeUrl` a client returns must have the
   origin and path of the suite authorization server peer's authorization endpoint; the suite follows no other. The suite
   compares origins on parsed URLs (WHATWG URL), by exact scheme, host and port, and refuses a URL with user
   information, a backslash or no scheme. Its HTTP client follows no redirect by itself; where a case follows one, it
@@ -173,13 +192,18 @@ Six kit-trust rules state what the suite enforces on routes it drives (`src/harn
 
 - **K-a. Who sends a flow route is fixed.** `authorizeRequest`, `pushedRequest` and `tokenExchange` are sent
   client-side (`none` or `appUser`), never as the owner; `reviewRead`, `reviewDecision`, `instanceRegister`
-  and `ownerTokenMint` only as `owner`. A kit that names another actor is refused before anything is sent.
+  and `ownerTokenMint` only as `owner`. A kit that names another actor is refused before anything is sent. The suite
+  itself also sends the kit's `reviewDecision` template as `grantor` (a representative's approval) and as
+  `secondOwner` (a session with no authority over this owner's request); the kit cannot choose either.
 - **K-b. A flow route carries the case's values.** Each flow route holds these as `{name}`, not `{name?}` and not a
   fixed string: the request routes `clientId`, `redirectUri`, `state`, `codeChallenge`, `codeChallengeMethod`,
   `responseType`, and `authorizationDetails` or `authorizationDetailsJson`; `reviewRead` `sessionId`;
   `reviewDecision` `sessionId` and `decision`; `tokenExchange` `code` and `codeVerifier`; `instanceRegister`
-  `instanceId`; `ownerTokenMint` `instanceId` or the source; the `consentEntry` address `requestUri`. The kit decides
-  where a value goes; it may not drop or fix one.
+  `instanceId`; `ownerTokenMint` `instanceId` or the source; `viewChange` `view` and `fields`; `instanceDisconnect`
+  `instanceId`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `declarationDocumentSubmit` exactly
+  `{document}` as its whole body; the `consentEntry` address `requestUri`. A value counts as carried only in what the
+  route sends (its URL, body or headers), never in `returns`. The kit decides where a value goes; it may not drop or
+  fix one.
 - **K-c. What the suite judges, it reads from the product's reply.** The request reference (`request_uri`), the access
   token and its grant are read by their standard names. A `returns` mapping that finds nothing in a well-formed reply
   stops the case naming the kit. A returned Core id is used only after a Core read resolves it (R5).
@@ -206,7 +230,7 @@ run or a procedure (section 4 says which form each action takes).
 |---|---|---|
 | No binding, and not in `notOffered` | intake (listed as a gap) | `not-run`, reason names the missing binding |
 | In `notOffered` with a reason | intake | `not-run`, reason quotes the declaration |
-| Both bound and in `notOffered` | intake | refusal |
+| Both bound and in `notOffered` (an action on the required table of section 3.3, or a `subject` action) | intake | refusal |
 | A configuration a case needs (section 4.1) that `configurations.builds` does not list | intake | `not-run`, reason names the configuration |
 | A verb or command exits 3 the first time the run calls that action, and the kit does not claim the action | run time | `not-run` for that action in every case of the run |
 | Exit 3 for an action the kit claims: on the required table (section 3.3), behind an item answered `true`, or advertised in discovery | run time | as a refusal (K4): `fail` when that step is the duty the record checks; otherwise `error` |
@@ -257,7 +281,7 @@ package generates this table from the selection expressions.
 | Input | What the suite checks | When the check fails |
 |---|---|---|
 | Both files | the schemas; contract id and `schemaVersion` 3 | refusal |
-| `subject.pins.suite` | equals the commit of the running suite | refusal |
+| `subject.pins.suite` | when the kit pins, equals the commit of the running suite | refusal |
 | `subject.pins.anchors` | each anchor resolves outside the kit (a tag in the named public repository, a registry digest) to the pin it names | refusal; with no anchor the result prints C2 "pins are self-declared" |
 | `launcher.command`, `commands.driver` | the first element is a path inside the kit to a regular file, not a link that leaves the kit; argv only | refusal (schema and intake); the result prints the kit digest and C3 |
 | `subject.selfTest` | — | the report is labelled self-test and carries no claim |
@@ -268,7 +292,7 @@ package generates this table from the selection expressions.
 | `limits` | numeric, with a unit | refusal (schema); a limit never removes a record from selection, and a case whose floor exceeds a limit sends its floor (section 7.2) |
 | `notOffered` | each action listed once and not also bound | refusal |
 | `addresses` | health answers; discovery at Core's well-known paths; every discovery endpoint on `{as}` or `{rs}` (R6) | refusal |
-| `launcher.envNames`, `hosted.envNames` | every `${NAME}` is in the list for the instance kind | refusal |
+| `launcher.envNames`, `hosted.envNames` | every `${NAME}` is in `launcher.envNames` or `hosted.envNames` | refusal |
 | env file | names in `envNames`, at least one, values non-empty | `error` for the case |
 | `identities` | one login and one credential reference per actor; a `header` presentation names no reserved header; at setup, distinct Core subjects | refusal; at setup, `error`; privilege is not checked (C5) |
 | `clients`, `peers.registrations` | one entry per name; redirect URIs and `jwksUri` on `{app}` | refusal |
@@ -277,7 +301,7 @@ package generates this table from the selection expressions.
 | `routes` | name, actor and method from the table in section 6.2; URL on a checked base; each case value only in a route and position the table in section 6.3 allows; no reserved header | refusal |
 | `returns` | a plain path that selects exactly one value; each Core id resolved through Core (R5) | `error` |
 | `authorizeUrl` | the suite peer's authorization endpoint (R6) | `error`; the suite does not follow it |
-| `pages` | one task per name; display tasks only wait; text values are case values the task may use (section 6.3); a decision task ends with its decision click, and `approve` and `deny` clicks differ (R10); `browser.extraOrigins` are `https` origins | refusal |
+| `pages` | one task per name; display tasks only wait or capture; text values are case values the task may use (section 6.3); a decision task ends with its decision click, and `approve` and `deny` clicks differ (R10); `browser.extraOrigins` are `https` origins | refusal |
 | page run | every navigation hop and request on the allowed origins or `extraOrigins`; no secret leaves for an extra origin; R10 | a blocked request is logged; a step that cannot finish, or a secret sent off the allowed origins, ends the case `error`; R10 as stated there |
 | `authorizationEntry.parameters` | no name Core or OAuth defines; each value a literal with no case value | refusal (schema) |
 | `ownerReadScope` | values exactly `{source}` or `{sourceAlias}`; no name Core's query interface defines | refusal |
@@ -285,11 +309,11 @@ package generates this table from the selection expressions.
 | `sourceAliases` | each target is a source in the product's discovery; no two suite sources share a target | refusal |
 | `collect.runs` | one run for each `source-declaration` subject; `inputs` inside the kit; every declared stream collected at least once | refusal; empty coverage at run time leaves the claim `incomplete` |
 | `procedures` | the subject's digest equals `pins.product` or `pins.components.<subject name>`; answers compared with the suite's own (section 4.11) | refusal; wrong answers `fail` |
-| `subjects`, `https` sources | fetched under the rules in section 7.2; digest; `about` names this product; `served` only on a throwaway instance from a declared listener | refusal |
+| `subjects`, `https` sources | `about` names this product; `served` only on a throwaway instance from a declared listener; fetched under the rules in section 7.2 with a digest check | refusal for `about` and `served`; a document that does not fetch or match its digest is named by its reader, and its records are `not-run` |
 | `hosted.tenant`, `hosted.mark` | the mark on every response (D8) | the run stops on a mismatch; the result names the tested origins and prints C4 |
 | `statements` | on the statement list, signed in the trust root, bound to this subject, not expired | the statement is ignored; the record is `not-run` |
 | command driver output, procedure output | the `adapter-io-3` schema; an accepting `attest` or `acquire` answer carries a non-empty `output` | `error`; a wrong answer `fail` |
-| `collect` output | provenance and property coverage (section 4.10) | `fail` for provenance; `incomplete` for coverage |
+| `collect` output | provenance and property coverage (section 4.10) | the run fails (exit 1) for provenance; `incomplete` for coverage; no catalogue record either way (section 12) |
 | awaited tester signal | signature in the trust root, run nonce, request digest, used once | ignored; the wait times out and the step is `not-run` |
 
 ### 3.5 What a result says
@@ -325,7 +349,9 @@ Conditions. Each is printed when it applies; together they are what a self-asses
 
 ## 4. The slots
 
-Eleven slots and fifty-two actions, closed per suite release (the `slotAction` list in the declaration schema).
+Eleven slots and fifty-two actions, closed per suite release (the `slotAction` list in the declaration schema). That
+list is also the closed list `notOffered` takes. The two owner scopes `ownerNarrow` and `ownerForeign` are identities,
+not actions: they cannot be listed in `notOffered`, and a kit without them leaves their records `not-run`.
 
 | Slot | Actions | Binding form | What the suite observes |
 |---|---|---|---|
@@ -395,8 +421,15 @@ authorization server peer accepts exactly those redirect URIs, as an OpenID plan
 
 ### 4.2 `identities`
 
-Five actors. Each has a `credential` reference, or a `login` plus a `secret` reference with `signIn` by route
-(`signIn`) or by page task (`sign-in`), or both when the product needs an API credential and a browser session. A page
+Seven actors: `owner`, `secondOwner`, `grantor`, `appUser`, `operator`, and the two owner scopes `ownerNarrow` (an
+owner credential limited to one instance) and `ownerForeign` (one limited to another source). Each has a `credential`
+reference, or a `login` plus a `secret` reference with `signIn` by route (`signIn`) or by page task (`sign-in`), or
+both when the product needs an API credential and a browser session. `ownerNarrow` and `ownerForeign` take only
+`credential: "mint"`: the suite mints each through the `ownerTokenMint` route and probes it before use (K-e); a kit
+that mints any other actor, or mints with no `ownerTokenMint` route, is refused. `signIn: "signer"` has the owner sign
+in on the product's page with a wallet key: `signerKey` is a reference to that key, which the launcher writes to the
+env file, and the suite signs only through its own signing policy and never logs or keeps the key. `pageSession` gives
+the owner's page session as a cookie the product's bring-up issued. A page
 sign-in starts at `addresses.signIn`. `presentation` says how the suite sends the credential or session later: bearer,
 cookie (named) or header (named). A product that shows its user a key after sign-in binds `revealKey`, which returns
 `appKey`; the key addresses the product's own routes only (R5). At setup the suite resolves every actor to a Core
@@ -409,7 +442,9 @@ one credential reference.
 registered `preregistered` (a fixed `clientId`, and a `secret` reference for a confidential client), by the
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
 returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7). `clientTrust` marks a
-client trusted where Core lets an operator do so.
+client trusted where Core lets an operator do so. `hostedClients.offer` (a purpose code and one stream with its fields) is the
+request the suite pushes on `pushedRequest` to see whether the product fetches and admits a client metadata document
+the suite publishes; the operator gives the run its document host (`PDPP_RUN_DOCUMENT_HOST`), never the kit.
 
 ### 4.4 `declare`
 
@@ -427,7 +462,7 @@ values included: its whole body is `{document}` and a kit may not rebuild it (th
 admission cases that judge a product's answer to a document member use it. A kit may point it at the same URL as
 `declarationSubmit` when the product takes Core documents there.
 
-`submitDeclaration` offers a case's candidate declaration on the same route, with the case's version and presets in
+For the admission cases, `declarationSubmit` also offers a case's candidate declaration, with the case's version and presets in
 `{declaration}`; a template that writes the streams by descriptor instead carries neither, and such a case is not run.
 Where the reply names the version the product admitted, the kit maps it as `returns.declarationVersion`; the suite reads
 that as the product's decoded admission decision, and otherwise judges only the status and the reply's error code.
@@ -453,9 +488,14 @@ The seed also reads back, per stream, which instances the owner may read: each i
 read again alone (`instance_id`) with the suite's own credential, and is named only when every row of that read is its
 own. A product that answers one instance's read with another's confirms none, and no member is supplied.
 
-Departure: a product's own target may pass extra streams and rows to the seed (`seedResourceCast` option `extra`); the
-suite declares the streams, sends the rows under the named instance and reads each back. The parameters have no
-`seed` member for this yet; a kit that uses the generic target cannot declare extras until the trunk adds one.
+`seed.extra` lists streams and rows a product needs beside the suite's cast (for example a field it requires): the
+suite declares the streams, writes the rows through `ingest` under the named instance (`first` or `second`) and reads
+each back; they never decide a verdict. `seed.foreign` is one record of a second source the product serves, for the
+owner credential limited to another source (`ownerForeign`) and the cross-source reference: the suite names that
+source `https://fixture.invalid/owner-alternate-source`, `sourceAliases` must map it to the product's own second
+source, and `stream` must be a stream that source already declares. `passive.instanceIdPrefix` is text the suite puts
+before the random part of each disposable instance handle it registers, for a product that takes handles of one shape
+only.
 
 ### 4.6 `owner-review`
 
@@ -517,7 +557,8 @@ Collection runtimes. The suite owns the inputs a run sees and the name it runs u
 - Beside the clean run, the suite runs the same inputs with faults it injects at the HTTP layer of its upstream peer
   (an error status, a dropped connection, a rate limit, a truncated page), and judges how the runtime signals a failed
   or partial collection. A fault run must end with a non-zero exit or a failure envelope; an exit 0 that reports the
-  run complete is `fail`, and no signal at all is never a pass. The failure envelope is a failed `DONE`. A `SKIP_RESULT`
+  run complete is a failed run (exit 1, with a note naming the run and the fault), and no signal at all is never a
+  pass. Fault signalling and provenance close no catalogue record (section 12). The failure envelope is a failed `DONE`. A `SKIP_RESULT`
   is not one: the Collection Profile calls it "an intentional omission" (5.5) and has a failed run emit failed `DONE`
   and exit non-zero (5.8), so a run that skips and then ends `DONE succeeded` with exit 0 is `fail`.
 - Input layout: a file's path under the run's `inputs` directory is the URL path the upstream peer answers with that
@@ -526,10 +567,11 @@ Collection runtimes. The suite owns the inputs a run sees and the name it runs u
   form here.
 - The runtime writes RECORD envelopes as the Core collection profile defines them to stdout, or ingests to the suite's
   resource server peer (`PDPP_PEER_RESOURCE_SERVER_URL`). Exit 0 means the run completed; any other exit means it did
-  not, and the suite judges what the runtime reported.
+  not, and the suite judges what the runtime reported. Exit 3 means "not offered" (section 3.2) only for a clean run;
+  under a fault, any non-zero exit, 3 included, is the runtime's failure signal.
 - The suite compares what it captured with what its upstream peer served and with the declaration. Provenance: every
   record's primary key value must appear in the responses the peer served in that run, or the run is `fail`; canned
-  records that never came from the upstream cannot pass. A key the runtime derives (a digest of served values) is in
+  records that never came from the upstream cannot pass (a failed run, exit 1, as for a fault). A key the runtime derives (a digest of served values) is in
   no served byte, so it fails this check; that is a measured result about the runtime, not a gap in the suite. Coverage: across the clean runs every declared stream yields
   at least one record and every declared property is non-null in at least one record; less leaves the claim
   `incomplete` (K2). The inputs are still the kit's recordings (C6).
@@ -567,12 +609,17 @@ selects the same records as one run, and the report merges the shards' rows.
 ### 6.1 Listeners and addresses
 
 `listeners` names the ports the product needs (for example `HTTP`, `APP`). The suite allocates each and passes it as
-`PDPP_LISTEN_<NAME>`. `addresses` (`authorizationServer`, `resourceServer`, `app`, `health`, `signIn`) are built from
+`PDPP_LISTEN_<NAME>`. `addresses` (`authorizationServer`, `resourceServer`, `app`, `health`, `signIn`,
+`consentEntry`, `reviewEntry`, `contractDocument`) are built from
 `{listener.<NAME>}` for a throwaway instance, or a fixed `https://` origin for a hosted one; `health` and `signIn` may
 also start with `{as}`, `{rs}` or `{app}`. After intake, `{as}`, `{rs}` and `{app}` mean the checked origins of those
 addresses. The suite reads discovery at Core's well-known paths under `{as}` and `{rs}`; a kit names no discovery
 address. In the `api-approval` flow, `reviewEntry` (starting with `{as}`) is the owner's review of one pending request
-and carries `{sessionId}` exactly once (section 6.8).
+and carries `{sessionId}` exactly once (section 6.8). In the pushed authorization flow, `consentEntry` (starting with
+`{as}`) is the consent page for one pushed request and carries `{requestUri}`, the reference the product returned (K-b).
+`contractDocument` (starting with `{as}`, `{rs}` or `{app}`) is where the product serves one of its contract documents,
+with `{version}` where the version goes; the suite reads every contract the product serves there and compares the set
+with the signed release inventory (section 8.2).
 
 ### 6.2 Routes
 
@@ -647,6 +694,14 @@ percent-encoded.
 | `{grantId}`, `{connectionId}`, `{cursor}` | ids from earlier steps (R5) |
 | `{decision.streams}`, `{decision.dropStream}`, `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | the owner decision under test |
 | `{reason}` | the operator's plain-text reason for a security ending |
+| `{document}` | the exact declaration document a case wrote (section 4.4) |
+| `{version}`, `{declaration.source.version}`, `{sourceMethod}` | the declaration version the suite sends, and the product's method for a source |
+| `{stream.selection?}`, `{stream.query?}`, `{stream.relationships?}`, `{stream.views?}` | a stream descriptor's declared capabilities |
+| `{timing}`, `{advance}` | an erasure's timing: the case's word (`now`, `at-end`) or the same choice as a boolean |
+| `{view}`, `{fields}` | the view and fields a `viewChange` sets |
+| `{clientId}`, `{redirectUri}`, `{state}`, `{codeChallenge}`, `{codeChallengeMethod}`, `{responseType}`, `{authorizationDetails}`, `{authorizationDetailsJson}`, `{authorizationDetails.<path>}`, `{request.<name>}` | the client's authorization request (flow routes, K-b) |
+| `{sessionId}`, `{decision}`, `{reviewDigest?}`, `{ownerChoices?}`, `{ownerChoicesJson?}`, `{ownerExpiresAt?}`, `{ownerLanguage?}`, `{grantVersion?}` | the owner's review and decision in the `api-approval` flow (section 6.8) |
+| `{code}`, `{codeVerifier}`, `{instanceId}`, `{requestUri}` | the code exchange, the instance a mint or registration names, the pushed request's reference |
 
 Each case value may appear only where its step needs it. Intake refuses any other place, so a secret or a decision
 cannot be put where it leaks or tells the product which case runs:
@@ -668,6 +723,13 @@ cannot be put where it leaks or tells the product which case runs:
 | `{connectionId}`, `{cursor}` | URL and body of `app*` routes |
 | `{decision.streams}`, `{decision.dropStream}` | body of `grantNarrow` and `streamWithdraw`; selectors of the `narrow` task |
 | `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | `text` of `set-expiry`, `set-language`, `elect-identifier` respectively |
+| `{version}`, `{declaration.source.version}` | body of `declarationSubmit` and `declarationWithdraw` |
+| `{timing}`, `{advance}` | body of `grantErase` |
+| the flow and review values of the rows above (`{clientId}` to `{requestUri}`, `{view}`, `{fields}`) | URL, body and headers of the flow routes (`authorizeRequest`, `pushedRequest`, `reviewRead`, `reviewDecision`, `tokenExchange`, `instanceRegister`, `ownerTokenMint`, `viewChange`, `instanceDisconnect`), never the start of a URL; `{request.<name>}` only in `authorizeRequest` |
+
+`{declaration}`, `{declaration.source.name}`, `{stream.*}` and loops over `streams` are also allowed in the bodies of
+`declarationWithdraw` and `viewChange`. This list and the one above are the intake check (`allowedAt` and
+`CASE_VALUES` in `src/run/intake-3.ts`); where they differ from the code, the code is what runs.
 
 A route header holds no case value other than `{source}`, `{sourceAlias}`, `{instance}` and, in `blobUpload`,
 `{blob.contentType}`. `authorizationEntry.parameters` values are literals: no case value at all, since the suite sends
@@ -685,10 +747,13 @@ Loops and optional values:
 
 `sourceAliases` maps a suite source name to the product's own name for it. Intake refuses an alias whose target is not
 a source in the product's discovery. `ownerReadScope` adds query parameters to an owner read; each value is exactly
-`{source}` or `{sourceAlias}`, and intake refuses a name Core's query interface defines. `authorizationEntry.parameters`
-adds authorization request parameters; the schema refuses every name Core or OAuth defines (`client_id`,
-`redirect_uri`, `response_type`, `scope`, `state`, `code_challenge`, `authorization_details`, `resource` and the
-others listed there), because the suite sets those itself.
+`{source}` or `{sourceAlias}`, and intake refuses a name Core's query interface or the suite's own reads use:
+`changes_since`, `cursor`, `expand`, `expand_limit`, `fields`, `filter`, `instance_id`, `limit`, `order`, `since`,
+`sort`, `source`, `stream`, `streams`, `until`, `view` (`CORE_QUERY_MEMBERS` in `src/harness/kit/kit-config.ts`). `authorizationEntry.parameters`
+adds authorization request parameters, only from this closed list of OpenID Connect request parameters: `acr_values`,
+`display`, `login_hint`, `max_age`, `nonce`, `prompt`, `ui_locales`. Every other name, and every name Core or OAuth
+defines (`client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_challenge`, `authorization_details`,
+`resource`), is refused, because the suite sets those itself.
 
 ### 6.4 Launcher
 
@@ -696,8 +761,11 @@ others listed there), because the suite sets those itself.
 broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`; the suite calls
 `<command> <verb> [options]`. There is no `env` or `reset` verb: the env file replaces the one, and a new state
 directory replaces the other. The suite sets on every verb: `PDPP_STATE_DIR`, `PDPP_ENV_FILE`, `PDPP_CASE_NONCE` (a
-fresh random value per case, for log correlation only), `PDPP_LISTEN_<NAME>`, `PDPP_PEER_<KIND>_URL`, and on `collect`
-`PDPP_SOURCE_DECLARATION`. `up --config <json>` passes the configuration the case needs (section 4.1), the same for
+fresh random value per case, for log correlation only), `PDPP_RUN_ID`, `PDPP_LISTEN_<NAME>`, `PDPP_PEER_<KIND>_URL`,
+and on `collect` `PDPP_SOURCE_DECLARATION`. On `up` it also sets `PDPP_INSTANCE` (`1`, or `2` for the disposable second
+instance, section 4.1) and `PDPP_OPERATOR_EVENTS`; with a second peer of a kind, `PDPP_PEER_<KIND>_2_URL`; with
+`introspectionPeer`, `PDPP_INTROSPECTION_CLIENT_ID` and `PDPP_INTROSPECTION_CLIENT_SECRET`. A launcher must not drop
+these names from the environment it gives the product. `up --config <json>` passes the configuration the case needs (section 4.1), the same for
 every case that shares it; with no special need it is the default configuration. Exit codes: 0 done, 3 not offered
 (section 3.2), anything else failed (K4).
 
@@ -933,12 +1001,14 @@ closed record counts toward readiness is in section 3.3.
 `subjects` lists documents the product publishes. Kinds: `source-declaration`, `client-metadata`, `evidence-profile`,
 `processing-profile`, `profile-observation`, `feature-inventory`, `release-inventory`, `runtime-output`, `registry-entry`,
 `conformance-report`, `conformance-report-shareable`, `assessment`, `specification`. Each has a unique name, a version,
-URL, digest, `about` (the product name and version it is about; intake refuses one that is not this product) and
+URL, digest, `about` (exactly `{name, version}`, equal to the declaration's product; intake refuses any other) and
 `origin`. `published` means fetched from its `https://` URL: the publisher's word, which decides only records about the
 document itself. `served` means read from a throwaway instance the suite started, at one of its declared listeners
 (`{listener.<NAME>}`): it shows that the running pinned product produced the document, not that its content is true
 (D13). A hosted or document-only kit has no `served` subject. `inventory` links a profile to its feature inventory.
-The suite fetches each document and checks its digest before it reads it. A `release-inventory` subject is the
+The suite fetches each document and checks its digest before it reads it. A document that does not fetch, or whose
+digest differs, is not read: the reader that needs it names the problem and its records are `not-run`; this is not an
+intake refusal (section 12). A `release-inventory` subject is the
 release owner's approval of the contracts a release serves (departure A23). Its fields are signed with a key the
 product team registered in the suite's trust root, never one the kit holds, with the same checks as a statement: the
 signer is registered, the signature verifies for the exact fields, `subjectSha256` is this subject's, the release
@@ -1734,7 +1804,7 @@ Every document written for `/2` stops validating on its contract id and `schemaV
 | route actor and method per name (section 6.2); `as: client` removed | use the allowed actor |
 | case values only where section 6.3 allows them; no case value in `authorizationEntry.parameters` | move or remove them |
 | `returns` are plain paths | remove filters |
-| page tasks: one per name; display tasks only wait; `text` values are case values; decision tasks end with their decision click; `approve` and `deny` click different controls | move typing and clicking out of display tasks; end each decision task with its click |
+| page tasks: one per name; display tasks only wait or capture; `text` values are case values; decision tasks end with their decision click; `approve` and `deny` click different controls | move typing and clicking out of display tasks; end each decision task with its click |
 | page and route URLs: no `//`, no backslash | fix the path |
 | `ownerReadScope` values are `{source}` or `{sourceAlias}` | replace `${NAME}` values |
 | `authorizationEntry.parameters` cannot set reserved names | remove them |
@@ -1776,24 +1846,29 @@ the template loops and dotted case values, `configuration`, `procedureRequest`, 
 
 ## 12. Settled, open and residual
 
-Departures recorded on the trunk:
+Departures:
 
 - No lifetime control (section 4.1): the contract first refused a throwaway server kit with neither `lifetimes` nor
   `clock`. It now runs, and every expiry record is `not-run` with that one reason, so the claim stays `incomplete`.
   This follows the OpenID suite, whose test plans skip the tests of a variant a product does not support and show
-  them as skipped instead of refusing the plan.
+  them as skipped instead of refusing the plan. It is a rule about the claim, not about Core: Core's expiry duties
+  stand, and their records stay `not-run`, never excused.
 - Clock readback (section 4.8): the moved clock is read from the health address's `Date` header, not a Core response,
-  because a Core response needs a credential the clock step does not hold.
+  because a Core response needs a credential the clock step does not hold. Core defines no health address; a product
+  with none binds no `clock`, and its expiry cases wait in real time up to the suite's cap (section 4.8).
 - Store faults (section 4.1): the contract names no fault for a failed read of stored state; the suite arms
   `internal-fault` for that family.
 - Owner's client-wide ending: `ownerClientEnd` is its own route (`{client.id}`, owner only), not a disposition of
-  `grantEnd`, because products end one client's grants through a separate call.
+  `grantEnd`, because products end one client's grants through a separate call. A product with no such call does not
+  bind it; its records are `not-run` as for any action not offered (section 3.2).
 - Subjects fetched once (section 8.2): the suite fetches, before intake, only the published kinds a reader exists for
   (`source-declaration` for collection, `conformance-report` for intake) and hands the same bytes to intake and the
   executor. A subject that does not fetch or match its digest is not yet a refusal: its reader names the problem.
 - Loopback query base (local throwaway runs only): an advertised `pdpp_core_query_base` that names the resource server
   by another loopback name (`localhost`, `127.0.0.1`, `[::1]`) with the same scheme and port is taken as the same
-  server, and the run notes it. Issuer, redirect and audience checks stay exact.
+  server, and the run notes it. Issuer, redirect and audience checks stay exact. This applies only when both names are
+  loopback names; a hosted kit's fixed `https://` origins are never aliased. The suite still reads discovery and sends
+  every query to the resource server's own address, so one server answers both.
 
 Settled: stored-state damage. Core says nothing about how a product stores state (no stored grant, token, store version
 or record store is named in it), so the suite names no product-independent fault for damaging one: no launcher verb
@@ -1819,8 +1894,11 @@ run's evidence, as the OpenID suite keeps a profile's tests in that profile's pl
 Settled: Q1 by section 6.3; Q2 by section 4.6; Q4 by section 7.1; Q5 by section 9.3; Q6 by H4 (pins and date, no time
 expiry, as OpenID certifications "do not expire"; D7 withdrawn); Q7 by R2.
 
-Open:
+Open (each open item leaves the records it concerns `not-run`, so a claim that needs them stays `incomplete` through
+no fault of the kit):
 
+- `authorizationEntry.flow: "device"` is in the schema, but the suite has no device-flow driver yet: a kit should not
+  choose it.
 - Q3: whether a hosted run can ever be reproduced well enough to be Registered (D6).
 - The required-actions table (section 3.3) must be generated from the selection expressions; the readiness rule above
   it already holds without it.
