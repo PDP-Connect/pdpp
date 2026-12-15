@@ -9,6 +9,7 @@ compares two result folders per record and gives an exit status a CI job can gat
 pdpp-conformance run --product DIR --out OUT [--executor suite [--target T] | --executor session]
                      [--select a,b] [--skip a,b] [--case-timeout S] [--run-timeout S] [--accept-unoffered]
                      [--pass-env NAME]...
+                     [--group FILE] [--before DIR] [--instances K]
 pdpp-conformance compare A B [--json] [--regressions-only] [--allow-suite-change] [--allow-product-change]
 pdpp-conformance run cleanup --ledger FENCE/ledger.json     # the `fence.ledger` path in OUT/run.json, present only when cleanup was not confirmed
 ```
@@ -243,3 +244,13 @@ record: role, id, verdict, sorted reason codes, case ids), `launcher/` (stderr a
 `cleanup.ok` is not true, whose coverage does not equal what its rows give, or that holds a verdict this suite does not use.
 A pass that lost cases, a failure or warning that is no longer shown, a record that vanished with evidence, and a new record that
 fails are regressions. The `--allow-*` flags the caller used are printed and recorded as `allowed`.
+
+## Group runs and shared runs
+
+`--group FILE` selects the tests a file names (case ids as `--cases` takes them, separated by commas or lines, `#` comments);
+it adds to `--select`. With `--group` or `--before DIR` the folder also gets `measure.json`: each test's outcome in the earlier
+run and in this one, the suite revision and product pins read from `run.json`, the time and the exit. `--instances K` (2 to 8)
+shares the tests between K instances, each a whole run in `OUT/slot-<n>` with its own launcher, state folder and ports. Tests go
+longest first to the instance with the least time, by the durations in `--before`; with `--before`, the tests of one record stay
+together. `OUT` then holds the joined `records.json` and `run.json` (`compare` reads them like any other), `measure.json`,
+`logs/slot-<n>.log` and `groups/slot-<n>.txt`. A record decided in two instances is folded to the worst row and named in `notes`.
