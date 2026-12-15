@@ -410,6 +410,14 @@ through Core is unchanged. In the same case the suite sends the conflicting writ
 with a malformed body; when either answer also matches the stated form, the form cannot tell a conflict from a
 refusal, and the case ends `error`. The stored value is read back through Core, never through a kit route.
 
+The seed also reads back, per stream, which instances the owner may read: each instance handle the owner's list showed is
+read again alone (`instance_id`) with the suite's own credential, and is named only when every row of that read is its
+own. A product that answers one instance's read with another's confirms none, and no member is supplied.
+
+Departure: a product's own target may pass extra streams and rows to the seed (`seedResourceCast` option `extra`); the
+suite declares the streams, sends the rows under the named instance and reads each back. The parameters have no
+`seed` member for this yet; a kit that uses the generic target cannot declare extras until the trunk adds one.
+
 ### 4.6 `owner-review`
 
 Page tasks only (Q2, settled as OpenID settles it: consent is always in the browser). The suite's browser follows the
