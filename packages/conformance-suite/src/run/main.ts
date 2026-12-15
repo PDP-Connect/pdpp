@@ -1,0 +1,197 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+//   pdpp-conformance run     --product DIR | --declaration F --parameters F [--launcher-cwd DIR] --out DIR [...]
+//   pdpp-conformance compare A B [--json] [--regressions-only]
+//   pdpp-conformance run cleanup --ledger FILE   (the ledger.json named in run.json under `fence`)
+
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { compareFolders, renderComparison } from "./compare.ts";
+import type { Executor } from "./executor.ts";
+import { cleanup, redactorFor } from "./fence.ts";
+import { EXIT, run } from "./lifecycle.ts";
+import { printErr, printOut } from "./output.ts";
+import { sessionExecutor } from "./session-executor.ts";
+import { suiteExecutor } from "./suite-executor.ts";
+
+const RUN_USAGE = `pdpp-conformance run — start a product from its contract files, run the suite against it, stop it, write one result folder.
+
+  --product DIR            a folder holding declaration.json, parameters.json and the launcher (the launcher runs from DIR)
+  --declaration FILE       declaration file (when not under --product)
+  --parameters FILE        parameters file (when not under --product)
+  --launcher-cwd DIR       folder the launcher command is run from (default: the folder of the parameters file)
+  --out DIR                result folder; must be new or empty
+  --executor suite|session suite: run the suite's own cases through --target (default if --target is given)
+                           session: drive a client product through its routes against the suite's peers (default otherwise)
+  --target T               a target module or JSON config, as the suite's own --target takes
+  --suite-arg ARG          extra argument for the suite command line (repeatable; not --target, --cases or an output option)
+  --pass-env NAME          pass this runner environment variable to the launcher and the executor's child (repeatable; default none)
+  --fixtures DIR           fixtures folder the launcher gets as --fixtures on \`up\`
+  --select a,b             run only these record or case ids (exact; no patterns)
+  --skip a,b               leave these out (the session executor only: the suite's command line cannot skip)
+  --case-timeout SECONDS   stop one executor run that takes longer
+  --run-timeout SECONDS    stop the whole run that takes longer
+  --prepare-timeout SECONDS  how long \`prepare\` may take (default 1800)
+  --wait-floor SECONDS     least wait taken from the kit's timings (default 30)
+  --accept-unoffered       exit 0 when the only records not run need an action the kit does not offer
+  --keep-state             leave the throwaway state folders for inspection
+
+Exit status: 0 complete pass, 1 a record failed, 2 evidence incomplete, 64 contract or usage refused,
+70 the launcher or the product did not start, 75 cleanup could not be confirmed, 128+n signal n.
+`;
+
+const COMPARE_USAGE = `pdpp-conformance compare A B — compare two result folders per record; print only the differences.
+
+  --json               print the comparison as JSON
+  --regressions-only   only a record that got worse (pass lost, not-applicable to a verdict, vanished) or lost coverage is a difference
+  --allow-suite-change    compare runs made by different suite revisions
+  --allow-product-change  compare runs of a different product id, parameters file or product pins
+
+Exit status: 0 no difference, 1 a difference, 2 not comparable (a folder is unreadable, empty or malformed, a run did not finish,
+or the runs differ in contract, declaration, executor or selection, or in product, parameters or suite unless allowed).
+`;
+
+const list = (value: string | undefined) => (value ? value.split(",").map((item) => item.trim()).filter(Boolean) : []);
+const seconds = (value: string | undefined) => {
+  if (value === undefined) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  if (!(Number.isFinite(parsed) && parsed > 0)) {
+    throw new Error(`"${value}" is not a number of seconds`);
+  }
+  return parsed;
+};
+
+async function runCommand(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      "accept-unoffered": { type: "boolean" },
+      "case-timeout": { type: "string" },
+      declaration: { type: "string" },
+      executor: { type: "string" },
+      fixtures: { type: "string" },
+      help: { type: "boolean", short: "h" },
+      "keep-state": { type: "boolean" },
+      "pass-env": { type: "string", multiple: true },
+      "launcher-cwd": { type: "string" },
+      ledger: { type: "string" },
+      out: { type: "string" },
+      parameters: { type: "string" },
+      "prepare-timeout": { type: "string" },
+      product: { type: "string" },
+      "run-timeout": { type: "string" },
+      select: { type: "string" },
+      skip: { type: "string" },
+      "suite-arg": { type: "string", multiple: true },
+      target: { type: "string" },
+      "wait-floor": { type: "string" },
+    },
+  });
+  if (values.help) {
+    printOut(RUN_USAGE);
+    return 0;
+  }
+  if (positionals[0] === "cleanup") {
+    if (!(values.ledger && existsSync(values.ledger))) {
+      printErr("run cleanup needs --ledger FILE (the ledger.json under `fence` in run.json, for a run that died on a machine without its watchdog).\n");
+      return EXIT.usage;
+    }
+    const ledgerPath = resolve(values.ledger);
+    const report = await cleanup(ledgerPath).catch((error: Error) => {
+      throw new Error(redactorFor(ledgerPath).text(error.message));
+    });
+    // What the report prints (the command lines of processes it found) is hidden by the same rule as the result folder.
+    printOut(`${JSON.stringify(report, null, 2)}\n`, redactorFor(ledgerPath));
+    return report.ok ? 0 : EXIT.cleanupUnconfirmed;
+  }
+  const product = values.product ? resolve(values.product) : undefined;
+  const declarationFile = values.declaration ?? (product ? join(product, "declaration.json") : undefined);
+  const parametersFile = values.parameters ?? (product ? join(product, "parameters.json") : undefined);
+  if (!(declarationFile && parametersFile && values.out)) {
+    printErr(`${RUN_USAGE}\nGive --product DIR (or --declaration and --parameters) and --out.\n`);
+    return EXIT.usage;
+  }
+  if (values.executor && !["suite", "session"].includes(values.executor)) {
+    printErr(`--executor is suite or session, not "${values.executor}".\n`);
+    return EXIT.usage;
+  }
+  const kind = values.executor ?? (values.target ? "suite" : "session");
+  if (kind === "suite" && list(values.skip).length > 0) {
+    printErr("--skip is refused with the suite executor: the suite's command line has --cases but no --skip, so the run would not leave those records out. Use --select.\n");
+    return EXIT.usage;
+  }
+  if (kind === "suite" && !values.target) {
+    printErr("--executor suite needs --target.\n");
+    return EXIT.usage;
+  }
+  const executor: Executor = kind === "suite" ? suiteExecutor({ target: resolve(values.target ?? ""), extraArgs: values["suite-arg"] ?? [] }) : sessionExecutor();
+  const toMs = (value: string | undefined) => {
+    const s = seconds(value);
+    return s === undefined ? undefined : Math.round(s * 1000);
+  };
+  const caseTimeoutMs = toMs(values["case-timeout"]);
+  const runTimeoutMs = toMs(values["run-timeout"]);
+  const prepareTimeoutMs = toMs(values["prepare-timeout"]);
+  const waitFloorSeconds = seconds(values["wait-floor"]);
+  return await run({
+    declarationFile: resolve(declarationFile),
+    parametersFile: resolve(parametersFile),
+    ...(values["launcher-cwd"] ? { launcherCwd: resolve(values["launcher-cwd"]) } : product ? { launcherCwd: product } : {}),
+    outDir: values.out,
+    executor,
+    ...(values.fixtures ? { fixtures: values.fixtures } : {}),
+    select: list(values.select),
+    skip: list(values.skip),
+    ...(caseTimeoutMs ? { caseTimeoutMs } : {}),
+    ...(runTimeoutMs ? { runTimeoutMs } : {}),
+    ...(prepareTimeoutMs ? { prepareTimeoutMs } : {}),
+    ...(waitFloorSeconds ? { waitFloorSeconds } : {}),
+    ...(values["accept-unoffered"] ? { acceptUnoffered: true } : {}),
+    ...(values["keep-state"] ? { keepState: true } : {}),
+    ...(values["pass-env"] ? { passEnv: values["pass-env"] } : {}),
+  });
+}
+
+function compareCommand(argv: string[]): number {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { "allow-product-change": { type: "boolean" }, "allow-suite-change": { type: "boolean" }, help: { type: "boolean", short: "h" }, json: { type: "boolean" }, "regressions-only": { type: "boolean" } },
+  });
+  if (values.help || positionals.length !== 2) {
+    printOut(COMPARE_USAGE);
+    return values.help ? 0 : EXIT.usage;
+  }
+  const [a, b] = positionals as [string, string];
+  const result = compareFolders(a, b, { regressionsOnly: values["regressions-only"] === true, allowSuiteChange: values["allow-suite-change"] === true, allowProductChange: values["allow-product-change"] === true });
+  printOut(values.json ? `${JSON.stringify(result, null, 2)}\n` : renderComparison(a, b, result));
+  return result.exit;
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const [command, ...rest] = argv;
+  try {
+    if (command === "run") {
+      return await runCommand(rest);
+    }
+    if (command === "compare") {
+      return compareCommand(rest);
+    }
+  } catch (error) {
+    printErr(`${(error as Error).message}\n`);
+    return EXIT.usage;
+  }
+  printOut(`${RUN_USAGE}\n${COMPARE_USAGE}`);
+  return command === undefined || command === "--help" || command === "-h" ? 0 : EXIT.usage;
+}
+
+if (import.meta.url === new URL(process.argv[1] ?? "", "file://").href || process.argv[1]?.endsWith("/run/main.ts")) {
+  // Everything the run started is stopped and confirmed by now; a stray handle must not keep this process waiting.
+  process.exit(await main(process.argv.slice(2)));
+}
+

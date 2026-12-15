@@ -1,0 +1,85 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// An executor is the part of the suite that decides records against a running product. The run command starts and stops
+// the product; the executor only judges: the harness owns the lifecycle, the executor owns the verdicts.
+
+import type { Parameters } from "./intake.ts";
+import type { RecordRow } from "./result-folder.ts";
+import type { Values } from "./fill.ts";
+
+/** The product instance a case runs against. A reset gives a new one, with a new state folder and new ports. */
+export interface InstanceView {
+  /** A private file (0600) holding the launcher's `env` output and the addresses, for a child process. Removed with the state folder. */
+  readonly contextFile: string;
+  /** The address the suite checked for readiness. */
+  readonly health: string;
+  /** The launcher's `env` output. These are credentials: never written to the result folder. */
+  readonly env: Readonly<Record<string, string>>;
+  readonly n: number;
+  readonly stateDir: string;
+  /** Names the contract's placeholders use: listener addresses, `app`, `PDPP_PORT_*`, plus the launcher's `env` output. */
+  readonly values: Values;
+}
+
+export interface ExecContext {
+  /** The suite kills what the instance runs, by process id, and waits until nothing is left. Not the launcher's report. */
+  readonly crash: () => Promise<number>;
+  readonly caseTimeoutMs?: number | undefined;
+  readonly execDir: string;
+  /** A folder of the private fence (0700, outside the result folder) for what an executor's child writes before it is checked. */
+  readonly privateDir: string;
+  readonly instance: () => InstanceView;
+  readonly parameters: Parameters;
+  /** Names of the runner's environment the operator passed on (`--pass-env`). An executor's child gets these and nothing more. */
+  readonly passEnv: readonly string[];
+  /** Tell the suite that this process id is the executor's own: a crash of the product never signals it. */
+  readonly protect: (pid: number) => void;
+  readonly peerEnv: Readonly<Record<string, string>>;
+  /** Write a file under the executor's folder of the result, hidden (output.ts). The only way an executor writes there itself. */
+  readonly put: (name: string, text: string) => string;
+  /** Back to an empty product: the `reset` verb if offered, else `down` then `up`. */
+  readonly reset: () => Promise<InstanceView>;
+  readonly runId: string;
+  /** The suite copies the state folder it named (the product must be stopped), and copies it back. */
+  readonly restoreState: (from: string) => void;
+  readonly saveState: () => string;
+  /** Start the same state folder and ports again after `crash` or `down`; waits until the health address answers. */
+  readonly startAgain: () => Promise<InstanceView>;
+  readonly select: readonly string[];
+  readonly signal: AbortSignal;
+  readonly skip: readonly string[];
+  readonly token: string;
+}
+
+export interface ExecResult {
+  /** Case or record ids the executor decided without a row (a control case). A `--select` id matches a row id, a row's case, or one of these. */
+  readonly decided?: readonly string[];
+  /** Set when the executor produced no verdicts at all (for example the suite refused to start): the run did not complete. */
+  readonly failed?: string;
+  /** Exit in the suite's own words: 0 complete pass, 1 a failure, 2 evidence incomplete. */
+  readonly exit: number;
+  readonly notes: readonly string[];
+  readonly rows: readonly RecordRow[];
+  /** What the run command checked in what the executor handed back, in words (see assessment-check.ts). */
+  readonly verified?: readonly string[];
+}
+
+/** Suite stand-ins one product instance talks to. A peer holds state, so every new instance gets new peers. */
+export interface PeerSet {
+  readonly close: () => Promise<void>;
+  /** The `PDPP_PEER_<ROLE>_URL` values every launcher verb of the instance gets. */
+  readonly env: Record<string, string>;
+  /** Clear the peers' state without moving them. Absent: a reset cannot keep the same product, so it goes down and up. */
+  readonly reset?: () => Promise<void>;
+}
+
+export interface Executor {
+  readonly name: string;
+  /** Peers the product must reach at `up`, started before it. */
+  peers?(parameters: Parameters): Promise<PeerSet>;
+  run(context: ExecContext): Promise<ExecResult>;
+}
+
+export const wanted = (id: string, select: readonly string[], skip: readonly string[]) =>
+  (select.length === 0 || select.includes(id)) && !skip.includes(id);
