@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import type { Executor } from "../src/run/executor.ts";
 import { EXIT, run } from "../src/run/lifecycle.ts";
-import { fixtureProduct, type FixtureProduct, removeFixtureRoots } from "./fixtures/run-fixture.ts";
+import { fixtureProduct, type FixtureProduct, removeFixtureRoots, wholeCatalogue } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
 
@@ -16,7 +16,7 @@ const quick: Executor = {
   name: "quick",
   async run(context) {
     writeFileSync(join(context.instance().stateDir, "ran"), "yes");
-    return { rows: [{ role: "server", id: "X-1", verdict: "pass", reasons: [], cases: ["quick/one"] }], notes: [], exit: 0 };
+    return { rows: [{ role: "resource-server", id: "3.0-1", verdict: "pass", reasons: [], cases: ["quick/one"] }], notes: [], exit: 0 };
   },
 };
 
@@ -159,8 +159,7 @@ test("a gap that is only an action the kit does not offer is reported apart from
         exit: 2,
         notes: [],
         rows: [
-          { role: "server", id: "A-1", verdict: "pass", reasons: [], cases: [] },
-          { role: "server", id: "B-1", verdict: "not-run", reasons: ["control:restart"], cases: [] },
+          ...wholeCatalogue((row) => (row.id === "3.0-3" && row.role === "resource-server" ? { verdict: "not-run", reasons: ["control:restart"], cases: [] } : {})),
         ],
       };
     },

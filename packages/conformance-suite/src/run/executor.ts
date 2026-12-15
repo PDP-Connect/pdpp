@@ -34,6 +34,8 @@ export interface ExecContext {
   /** Tell the suite that this process id is the executor's own: a crash of the product never signals it. */
   readonly protect: (pid: number) => void;
   readonly peerEnv: Readonly<Record<string, string>>;
+  /** Write a file under the executor's folder of the result, hidden (output.ts). The only way an executor writes there itself. */
+  readonly put: (name: string, text: string) => string;
   /** Back to an empty product: the `reset` verb if offered, else `down` then `up`. */
   readonly reset: () => Promise<InstanceView>;
   readonly runId: string;
@@ -57,6 +59,8 @@ export interface ExecResult {
   readonly exit: number;
   readonly notes: readonly string[];
   readonly rows: readonly RecordRow[];
+  /** What the run command checked in what the executor handed back, in words (see assessment-check.ts). */
+  readonly verified?: readonly string[];
 }
 
 /** Suite stand-ins one product instance talks to. A peer holds state, so every new instance gets new peers. */

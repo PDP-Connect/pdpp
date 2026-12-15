@@ -9,8 +9,6 @@
 // are decided by the in-process client target; moving them behind these routes is not done (docs/client-reference-target.md,
 // "What the contract lacks").
 
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { type ClientFixture, startClientFixture } from "../harness/client-adapter.ts";
 import { type IssuerFixture, startIssuerFixture } from "../harness/client-issuer.ts";
 import { details, grant, ROW, STREAM } from "../tests/client-records.ts";
@@ -21,6 +19,8 @@ import type { RecordRow } from "./result-folder.ts";
 
 const UNGRANTED = "other_stream";
 const CALL_TIMEOUT_MS = 30_000;
+/** A reply is read up to this many bytes. A product that sends more is stopped, not buffered. */
+const MAX_BODY_BYTES = 1024 * 1024;
 
 interface Route {
   readonly body?: unknown;
@@ -36,9 +36,41 @@ const jsonPath = (value: unknown, path: string): unknown =>
     .filter(Boolean)
     .reduce<unknown>((at, key) => (at && typeof at === "object" ? (at as Values)[key] : undefined), value);
 
+/** The text of a reply, at most `MAX_BODY_BYTES` of it; the rest is dropped and the reply is cancelled. */
+async function boundedText(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return "";
+  }
+  const parts: Buffer[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      size += value.length;
+      parts.push(Buffer.from(value));
+      if (size > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`a reply was longer than ${MAX_BODY_BYTES} bytes and was stopped`);
+      }
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
 /** One user's session with the product, through the routes `parameters.json` binds. */
-class Session {
-  private cookie = "";
+export class Session {
+  /** A cookie goes back only to the origin that set it. */
+  private readonly cookies = new Map<string, string>();
+  /** Where a secret may be sent: the product's own listeners. A peer is a suite stand-in and is never given one. */
+  private readonly listeners: string[];
+  private readonly secretValues: string[];
   private readonly values: Values;
   private readonly routes: Record<string, Route>;
   /** The origins a request may go to: the instance's own listeners and the suite's peers. Nothing a product says adds to them. */
@@ -46,16 +78,18 @@ class Session {
 
   constructor(context: ExecContext, instance: InstanceView) {
     this.values = { ...instance.values };
-    this.allowed = [
-      ...Object.entries(instance.values)
-        .filter(([name]) => name.startsWith("PDPP_PORT_"))
-        .map(([, port]) => `http://127.0.0.1:${String(port)}`),
-      ...Object.values(context.peerEnv).map((url) => originOf(url)),
-    ];
+    this.listeners = Object.entries(instance.values)
+      .filter(([name]) => name.startsWith("PDPP_PORT_"))
+      .map(([, port]) => `http://127.0.0.1:${String(port)}`);
+    this.allowed = [...this.listeners, ...Object.values(context.peerEnv).map((url) => originOf(url))];
+    this.secretValues = Object.values(instance.env).filter((value) => typeof value === "string" && value.length > 0);
     this.routes = (context.parameters.routes ?? {}) as Record<string, Route>;
     const identity = (context.parameters.identities as { appUser?: { login?: string; secret?: string } } | undefined)?.appUser;
     this.values["appUser.login"] = identity?.login ?? "";
     this.values["appUser.secret"] = fill(identity?.secret ?? "", this.values);
+    if (typeof this.values["appUser.secret"] === "string" && this.values["appUser.secret"].length > 0) {
+      this.secretValues.push(this.values["appUser.secret"]);
+    }
     const alias = Object.values((context.parameters.sourceAliases ?? {}) as Record<string, string>)[0];
     this.values.sourceAlias = alias ?? "";
     this.values.streams = [STREAM];
@@ -69,18 +103,27 @@ class Session {
     Object.assign(this.values, extra);
     const url = String(fill(route.url, this.values));
     const body = route.body ? fill(route.body, this.values) : undefined;
+    const origin = originOf(url);
+    // A credential goes to the product it belongs to, never to a stand-in or an address the contract did not name for it.
+    if (body && !this.listeners.includes(origin) && this.secretValues.some((value) => JSON.stringify(body).includes(JSON.stringify(value).slice(1, -1)))) {
+      throw new Error(`the route ${name} would send a credential to ${origin}, which is not one of the product's own listeners; refused`);
+    }
+    const cookie = this.cookies.get(origin);
     const response = await guardedFetch(
       url,
       {
         method: route.method,
-        headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+        headers: { ...(cookie ? { cookie } : {}), ...(body ? { "content-type": "application/json" } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       },
       this.allowed,
       CALL_TIMEOUT_MS
     );
-    this.cookie = response.headers.get("set-cookie")?.split(";")[0] ?? this.cookie;
-    const text = await response.text().catch(() => "");
+    const setCookie = response.headers.get("set-cookie")?.split(";")[0];
+    if (setCookie) {
+      this.cookies.set(origin, setCookie);
+    }
+    const text = await boundedText(response);
     let parsed: unknown = null;
     try {
       parsed = text ? JSON.parse(text) : null;
@@ -198,7 +241,7 @@ export function sessionExecutor(): Executor {
           }
         }
       }
-      writeFileSync(join(context.execDir, "session-cases.json"), `${JSON.stringify(cases, null, 2)}\n`);
+      context.put("session-cases.json", `${JSON.stringify(cases, null, 2)}\n`);
       const failed = rows.some((entry) => entry.verdict === "fail");
       const incomplete = rows.some((entry) => entry.verdict !== "pass" && entry.verdict !== "fail");
       return { rows, notes, decided, exit: failed ? 1 : incomplete ? 2 : 0 };

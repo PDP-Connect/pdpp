@@ -7,29 +7,45 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { readSuiteRevision } from "../suite-revision.ts";
+import { CATALOGUE_SIZE, catalogueProblem } from "./catalog-view.ts";
 import type { Executor, ExecResult, InstanceView, PeerSet } from "./executor.ts";
-import { cleanup, crashProduct, HAS_PROC, keyFileOf, type Ledger, type LedgerInstance, markRunFolder, newKey, TOKEN_VARIABLE, uptimeMs, writeLedger } from "./fence.ts";
+import {
+  cleanup,
+  crashProduct,
+  FENCE_PREFIX,
+  HAS_PROC,
+  keyFileOf,
+  type Ledger,
+  type LedgerInstance,
+  newKey,
+  publishLauncherLogs,
+  rawLogDirOf,
+  SCRATCH_PREFIX,
+  secretsFileOf,
+  TOKEN_VARIABLE,
+  uptimeMs,
+  writeLedger,
+} from "./fence.ts";
 import { fill, unresolved, type Values } from "./fill.ts";
 import { type Contract, IntakeRefusal, intake } from "./intake.ts";
 import { launcherEnv, runVerb, type VerbResult } from "./launcher.ts";
 import { guardedFetch } from "./origin.ts";
+import { MIN_SECRET, Redactor, ResultFolder, writePrivate } from "./output.ts";
 import {
-  atomicWrite,
   countVerdicts,
   coverage,
   isEmptyDirectory,
   type RecordRow,
   type RunManifest,
   type RunStatus,
+  recordsDocument,
   rowsProblem,
-  writeManifest,
-  writeRecords,
 } from "./result-folder.ts";
+import { Root } from "./safe-remove.ts";
 
 export const EXIT = { usage: 64, refused: 70, cleanupUnconfirmed: 75 } as const;
 const REAPER = new URL("./reaper.ts", import.meta.url).pathname;
@@ -38,7 +54,6 @@ const DEFAULT_VERB_MS = 120_000;
 const DEFAULT_PREPARE_MS = 30 * 60_000;
 const ALL_VERBS = ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock"];
 const DEFAULT_WAIT_FLOOR_S = 30;
-const MIN_SECRET = 4;
 const HEALTH_INTERVAL_MIN_MS = 100;
 const HEALTH_INTERVAL_MAX_MS = 5000;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -79,39 +94,6 @@ const freePort = () =>
       server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
     });
   });
-
-function mask(text: string, secrets: ReadonlySet<string>): string {
-  let masked = text;
-  for (const secret of secrets) {
-    masked = masked.split(secret).join("«redacted»");
-  }
-  return masked;
-}
-
-/** Hide every secret in the executor's own files. Links and special files are left alone and never followed. */
-function maskTree(root: string, secrets: ReadonlySet<string>): void {
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const path = join(root, entry.name);
-    if (entry.isDirectory()) {
-      maskTree(path, secrets);
-    } else if (entry.isFile()) {
-      try {
-        const bytes = readFileSync(path);
-        if ([...secrets].some((secret) => bytes.includes(secret))) {
-          writeFileSync(path, mask(bytes.toString("utf8"), secrets));
-        }
-      } catch {
-        // A file that cannot be read cannot be shown either.
-      }
-    }
-  }
-}
 
 /** A real folder, not a link to one, made by this user. */
 function isPlainFolder(path: string): boolean {
@@ -155,21 +137,32 @@ async function startWatchdog(ledgerPath: string, fenceDir: string, passEnv: read
 export async function run(options: RunOptions): Promise<number> {
   const outDir = resolve(options.outDir);
   const passEnv = [...new Set(options.passEnv ?? [])];
+  // Everything this command writes into the result folder, and everything it prints, goes through these.
+  const redact = new Redactor();
+  const say = (text: string) => redact.say(process.stderr, text);
   const badName = passEnv.find((name) => !NAME.test(name) || name.startsWith("PDPP_"));
   if (badName) {
-    process.stderr.write(`--pass-env ${JSON.stringify(badName)} is refused: give an environment variable name that does not start with PDPP_.\n`);
+    // Only what comes before an "=" is shown: a value typed after the name must not be echoed.
+    say(`--pass-env ${JSON.stringify(badName.split("=")[0])} is refused: give an environment variable name that does not start with PDPP_.\n`);
+    return EXIT.usage;
+  }
+  // A value too short to hide in a log is refused where a credential is expected.
+  const tooShort = passEnv.find((name) => (process.env[name] ?? "").length > 0 && (process.env[name] ?? "").length < MIN_SECRET);
+  if (tooShort) {
+    say(`--pass-env ${tooShort} is refused: its value is shorter than ${MIN_SECRET} characters, which cannot be hidden in a log. Pass a longer value.\n`);
     return EXIT.usage;
   }
   if (!isEmptyDirectory(outDir)) {
-    process.stderr.write(`The result folder ${outDir} is not empty. Give a new or empty folder.\n`);
+    say(`The result folder ${outDir} is not empty. Give a new or empty folder.\n`);
     return EXIT.usage;
   }
   mkdirSync(outDir, { recursive: true });
+  const folder = new ResultFolder(outDir, redact);
   const started = new Date().toISOString();
   if (!HAS_PROC) {
     const reason = "This platform has no /proc, so the suite could not find and stop what a product leaves behind, and could not prove cleanup. The run command runs on Linux only.";
-    writeManifest(outDir, { format: "pdpp-run/1", status: "refused", started, finished: new Date().toISOString(), reasons: [reason] });
-    process.stderr.write(`${reason}\n`);
+    folder.putJson("run.json", { format: "pdpp-run/1", status: "refused", started, finished: new Date().toISOString(), reasons: [reason] });
+    say(`${reason}\n`);
     return EXIT.refused;
   }
   const revision = readSuiteRevision();
@@ -184,14 +177,14 @@ export async function run(options: RunOptions): Promise<number> {
     if (!(error instanceof IntakeRefusal)) {
       throw error;
     }
-    writeManifest(outDir, {
+    folder.putJson("run.json", {
       format: "pdpp-run/1",
       status: "refused",
       started,
       finished: new Date().toISOString(),
       reasons: error.reasons,
     });
-    process.stderr.write(`${error.message}\n`);
+    say(`${error.message}\n`);
     return EXIT.usage;
   }
 
@@ -214,12 +207,16 @@ export async function run(options: RunOptions): Promise<number> {
   const token = randomBytes(16).toString("hex");
   // Everything private to the run (the ledger and its key, the context files the executor reads, the watchdog's log) lives
   // in a folder only this user can open, outside the result folder and outside the product's state folders.
-  const fenceDir = mkdtempSync(join(tmpdir(), "pdpp-fence-"));
-  const scratchRoot = mkdtempSync(join(tmpdir(), "pdpp-run-"));
-  markRunFolder(scratchRoot, runId);
+  // Both folders carry a marker only this run knows; a delete is refused unless the folder shows it (safe-remove.ts).
+  const fence = Root.make(FENCE_PREFIX, runId);
+  const scratch = Root.make(SCRATCH_PREFIX, runId);
+  const fenceDir = fence.path;
+  const scratchRoot = scratch.path;
   const ledgerPath = join(fenceDir, "ledger.json");
   const key = newKey();
-  atomicWrite(keyFileOf(ledgerPath), `${key}\n`, 0o600);
+  writePrivate(keyFileOf(ledgerPath), `${key}\n`);
+  redact.bind((all) => writePrivate(secretsFileOf(ledgerPath), JSON.stringify(all)));
+  redact.learn(token);
   const ledger: Ledger = {
     format: "pdpp-run-ledger/2",
     runId,
@@ -250,7 +247,8 @@ export async function run(options: RunOptions): Promise<number> {
     skip: options.skip,
     partial: options.select.length > 0 || options.skip.length > 0,
     passEnv,
-    fence: { ledger: ledgerPath },
+    // The path of the private folder is not published while the run lives: it holds the key beside the ledger.
+    fence: { state: "private folder, removed after a confirmed cleanup" },
     ...(floored.length > 0 ? { flooredWaits: floored } : {}),
     steps: [] as unknown[],
     instances: [] as unknown[],
@@ -258,19 +256,13 @@ export async function run(options: RunOptions): Promise<number> {
   };
   const steps = manifest.steps as Record<string, unknown>[];
   const notes = manifest.notes as string[];
-  // Values the run must never write down: what the launcher printed, what the operator passed on, the run token.
-  const secrets = new Set<string>([token]);
+  // What the run must never write down is `redact`'s business (output.ts): the run token, the values passed with
+  // --pass-env, and every string the launcher's `env` prints. It writes them to the private folder for the watchdog.
   persist();
-  writeManifest(outDir, manifest);
+  folder.putJson("run.json", manifest);
 
   let watchdog: ChildProcess | undefined;
-  const learn = (value: string) => {
-    if (value.length >= MIN_SECRET && !secrets.has(value)) {
-      secrets.add(value);
-      // The watchdog masks the logs it copies with the same values; they stay in its memory.
-      watchdog?.stdin?.write(`secret ${Buffer.from(value).toString("base64")}\n`);
-    }
-  };
+  const learn = (value: string) => redact.learn(value);
   for (const name of passEnv) {
     learn(process.env[name] ?? "");
   }
@@ -296,24 +288,22 @@ export async function run(options: RunOptions): Promise<number> {
     : undefined;
 
   let sequence = 0;
-  // Launcher output waits here until every secret the launcher printed is known, then is written with them hidden.
-  const unwritten: { stem: string; name: string; result: VerbResult }[] = [];
-  const writeLogs = () => {
-    for (const { stem, name, result } of unwritten.splice(0)) {
-      if (name === "env") {
-        // What `env` prints is the credentials themselves. Neither stream is kept.
-        continue;
-      }
-      atomicWrite(join(outDir, "launcher", `${stem}.stderr`), mask(result.stderr, secrets));
-      atomicWrite(join(outDir, "launcher", `${stem}.stdout`), mask(result.stdout, secrets));
+  // Launcher output waits in the private folder, raw, until the run ends and every secret is known; it is copied to the
+  // result folder then, hidden (publishLauncherLogs). What `env` prints is the credentials themselves: it is kept nowhere.
+  const rawLogs = rawLogDirOf(ledgerPath);
+  const keepRaw = (stem: string, name: string, result: VerbResult) => {
+    if (name === "env") {
+      return;
     }
+    writePrivate(join(rawLogs, `${stem}.stderr`), result.stderr);
+    writePrivate(join(rawLogs, `${stem}.stdout`), result.stdout);
   };
   const verb = async (name: string, env: NodeJS.ProcessEnv, timeoutMs: number, flags: string[] = [], instance?: number) => {
     if (!(launcher && verbs.includes(name))) {
       return undefined;
     }
     // The span in which this verb may start processes. The sweep ties a process to the run by the time it started in.
-    const window = { from: uptimeMs(), to: uptimeMs() + timeoutMs + 10_000 };
+    const window: { from: number; to?: number } = { from: uptimeMs() };
     ledger.windows.push(window);
     persist();
     const result: VerbResult = await runVerb({
@@ -329,11 +319,7 @@ export async function run(options: RunOptions): Promise<number> {
     persist();
     sequence += 1;
     steps.push({ n: sequence, verb: name, ...(instance ? { instance } : {}), status: result.status, exit: result.exit, ms: result.ms });
-    unwritten.push({ stem: `${String(sequence).padStart(2, "0")}-${name}`, name, result });
-    // `up` and `prepare` wait for the secrets `env` is about to name; `env` itself is not kept, and it flushes after its parse.
-    if (name !== "up" && name !== "prepare" && name !== "env") {
-      writeLogs();
-    }
+    keepRaw(`${String(sequence).padStart(2, "0")}-${name}`, name, result);
     return result;
   };
   const refuseUnless = (result: VerbResult | undefined, name: string, waited: number) => {
@@ -341,7 +327,7 @@ export async function run(options: RunOptions): Promise<number> {
       return;
     }
     // `env` prints credentials; even its failure text could hold one.
-    const said = name === "env" ? "(output withheld: it may hold credentials)" : mask(result.stderr.trim().split("\n").slice(-6).join(" | "), secrets);
+    const said = name === "env" ? "(output withheld: it may hold credentials)" : result.stderr.trim().split("\n").slice(-6).join(" | ");
     const detail =
       result.status === "timeout"
         ? `did not finish within ${Math.round(waited / 1000)} s and was stopped`
@@ -376,6 +362,8 @@ export async function run(options: RunOptions): Promise<number> {
       try {
         // A redirect is an answer, not a success: it is read, never followed.
         const answer = await guardedFetch(url, {}, allowed, 2000);
+        // The body is never read: the answer is its status.
+        await answer.body?.cancel().catch(() => undefined);
         if (answer.ok) {
           return;
         }
@@ -433,7 +421,7 @@ export async function run(options: RunOptions): Promise<number> {
     const lifetimes = parameters.timings?.lifetimes;
     if (lifetimes && verbs.includes("up")) {
       const file = join(fenceDir, `lifetimes-${n}.json`);
-      atomicWrite(file, JSON.stringify(lifetimes), 0o600);
+      writePrivate(file, JSON.stringify(lifetimes));
       flags.push("--lifetimes", file);
     }
     const began = Date.now();
@@ -474,8 +462,7 @@ export async function run(options: RunOptions): Promise<number> {
         }
       }
     } finally {
-      // Every secret `env` printed is known now, or the run is being refused: the held output can be written with them hidden.
-      writeLogs();
+      // Nothing to flush: the logs wait in the private folder until the end.
     }
     const urls: Record<string, string> = {};
     const suiteValues: Values = {};
@@ -506,7 +493,7 @@ export async function run(options: RunOptions): Promise<number> {
     await ready(health, Object.values(urls), began + startMs);
     // Read by the executor's child only. It is in the private folder, not in the state folder the product can write.
     const contextFile = join(fenceDir, `context-${n}.json`);
-    atomicWrite(contextFile, JSON.stringify({ runId, values, urls, env: output, peers: peerEnv }), 0o600);
+    writePrivate(contextFile, JSON.stringify({ runId, values, urls, env: output, peers: peerEnv }));
     (manifest.instances as unknown[]).push({
       n,
       ports,
@@ -568,11 +555,8 @@ export async function run(options: RunOptions): Promise<number> {
     watchdog = await startWatchdog(ledgerPath, fenceDir, passEnv);
     ledger.reaperPid = watchdog.pid;
     persist();
-    for (const secret of secrets) {
-      watchdog.stdin?.write(`secret ${Buffer.from(secret).toString("base64")}\n`);
-    }
     manifest.watchdogPid = watchdog.pid;
-    writeManifest(outDir, manifest);
+    folder.putJson("run.json", manifest);
 
     pendingPeers = await options.executor.peers?.(parameters);
     peerEnv = pendingPeers?.env ?? {};
@@ -581,12 +565,10 @@ export async function run(options: RunOptions): Promise<number> {
       persist();
       const wait = options.prepareTimeoutMs ?? DEFAULT_PREPARE_MS;
       const prepared = await verb("prepare", { PDPP_STATE_DIR: scratchRoot, ...peerEnv }, wait);
-      writeLogs();
       refuseUnless(prepared, "prepare", wait);
     }
     const first = await bringUp();
-    const execDir = join(outDir, "executor");
-    mkdirSync(execDir, { recursive: true });
+    const execDir = folder.dir("executor");
     const live = () => {
       if (!(current && currentLedger)) {
         throw new Error("no instance is running");
@@ -610,7 +592,7 @@ export async function run(options: RunOptions): Promise<number> {
         if (!(source.startsWith(`${scratchRoot}${sep}`) && isPlainFolder(source) && isPlainFolder(entry.stateDir))) {
           throw new Error("restoreState takes a copy this run made with saveState, and a state folder that is a real folder");
         }
-        rmSync(entry.stateDir, { recursive: true, force: true });
+        scratch.remove(entry.stateDir);
         // Links the product planted are copied as links, never followed.
         cpSync(source, entry.stateDir, { recursive: true, verbatimSymlinks: true });
       },
@@ -627,6 +609,7 @@ export async function run(options: RunOptions): Promise<number> {
       instance: () => current ?? first,
       parameters,
       peerEnv,
+      put: (name, text) => folder.put(join("executor", name), text),
       reset,
       runId,
       select: options.select,
@@ -640,11 +623,10 @@ export async function run(options: RunOptions): Promise<number> {
     status = abort.signal.aborted ? "interrupted" : "failed";
     exit = EXIT.refused;
     const message = error instanceof Refusal || error instanceof Error ? error.message : String(error);
-    notes.push(mask(message, secrets));
-    process.stderr.write(`${mask(message, secrets)}\n`);
+    notes.push(message);
+    say(`${message}\n`);
   } finally {
     clearTimeout(runTimer);
-    writeLogs();
     // Nothing the run started may outlive it. This runs on a result, a refusal, a signal and an unexpected error.
     await pendingPeers?.close().catch(() => undefined);
     for (const n of [...peerSets.keys()]) {
@@ -652,15 +634,18 @@ export async function run(options: RunOptions): Promise<number> {
     }
   }
 
-  // What the executor handed back is checked, not believed: rows must be whole and unique, a run that decided nothing is
-  // not a pass, and the exit is at least what the rows themselves say.
+  // What the executor handed back is checked, not believed: rows must be whole, unique and records of the suite's own
+  // catalogue; a run that decided nothing is not a pass; and the exit is at least what the rows themselves say. A refusal
+  // here is a failed run. It is never turned into "not run" rows.
   let rows: readonly RecordRow[] = [];
   let unmatched: string[] = [];
   if (result) {
-    const problem = result.failed ?? (result.rows.length === 0 ? "the executor decided no record, so there is nothing to report as a pass" : rowsProblem(result.rows));
+    const empty = result.rows.length === 0;
+    const rowProblem = empty ? undefined : (rowsProblem(result.rows) ?? catalogueProblem(result.rows));
+    const problem = result.failed ?? (empty ? "the executor decided no record, so there is nothing to report as a pass" : rowProblem);
     if (problem) {
       status = abort.signal.aborted ? "interrupted" : "failed";
-      exit = Math.max(result.exit, 2);
+      exit = rowProblem ? EXIT.refused : Math.max(result.exit, 2);
       notes.push(problem);
     } else {
       rows = result.rows;
@@ -671,14 +656,16 @@ export async function run(options: RunOptions): Promise<number> {
       if (unmatched.length > 0) {
         notes.push(`--select named ${unmatched.join(", ")}, which no record or case matched: the run is incomplete`);
       }
+      if (result.verified) {
+        manifest.verified = result.verified;
+      }
     }
-    writeRecords(outDir, rows);
+    folder.putJson("records.json", recordsDocument(rows));
     notes.push(...result.notes);
   }
-  maskTree(join(outDir, "executor"), secrets);
 
   persist();
-  const report = await cleanup(ledgerPath, { key, keepState: options.keepState ?? false, secrets: [...secrets] });
+  const report = await cleanup(ledgerPath, { key, keepState: options.keepState ?? false, redact });
   for (const name of signals) {
     process.off(name, onSignal);
   }
@@ -688,7 +675,7 @@ export async function run(options: RunOptions): Promise<number> {
   }
   if (!report.ok) {
     exit = EXIT.cleanupUnconfirmed;
-    process.stderr.write(
+    say(
       `Cleanup could not be confirmed: ${report.problems.join("; ") || "see cleanup.json"}. Processes ${JSON.stringify(report.survivors.map((s) => s.pid))}, ports ${JSON.stringify(report.portsBound)}, folders ${JSON.stringify(report.foldersLeft)}. Run \`pdpp-conformance run cleanup --ledger ${ledgerPath}\` to try again.\n`
     );
   }
@@ -704,8 +691,11 @@ export async function run(options: RunOptions): Promise<number> {
       declared: [...contract.notOffered],
     };
     // An action counts as not offered only when this run can show it.
-    const seen = coverage(rows, new Set([...unofferedActions.absent, ...unofferedActions.exit3, ...unofferedActions.declared]), unmatched);
+    const seen = coverage(rows, new Set([...unofferedActions.absent, ...unofferedActions.exit3, ...unofferedActions.declared]), unmatched, CATALOGUE_SIZE);
     manifest.coverage = { ...seen, unofferedActions };
+    if (rows.length < CATALOGUE_SIZE) {
+      notes.push(`this run decided ${rows.length} of the ${CATALOGUE_SIZE} records of the suite's catalogue: it is a slice, and says nothing about the rest`);
+    }
     if (options.acceptUnoffered && exit === 2 && seen.everyOfferedRecordRan && status === "complete") {
       exit = 0;
       manifest.exit = 0;
@@ -724,13 +714,21 @@ export async function run(options: RunOptions): Promise<number> {
     sweep: report.sweep,
   };
   manifest.fence = report.ok ? { removed: true } : { kept: fenceDir, ledger: ledgerPath };
-  writeManifest(outDir, manifest);
+  // The launcher's output is copied now: every secret the run was told of is known, and the raw text is still here.
+  publishLauncherLogs(ledgerPath, folder);
+  folder.putJson("run.json", manifest);
+  // The executor's child wrote its own files. One read of the whole folder hides any secret in them, and in any name.
+  const sealed = folder.seal();
+  if (sealed > 0) {
+    manifest.notes = [...(manifest.notes as string[]), `${sealed} file(s) or name(s) written by the executor's own process held a secret and were hidden`];
+    folder.putJson("run.json", manifest);
+  }
   // The suite has made its own attempt, and says so. The watchdog is for a suite that died; it does not repeat this one.
   watchdog?.stdin?.end("done\n");
   if (report.ok) {
-    // The ledger, its key, the context files and the watchdog's log are removed with the run. A failed cleanup keeps them
-    // so `run cleanup` can try again.
-    rmSync(fenceDir, { recursive: true, force: true });
+    // The ledger, its key, the secrets, the raw launcher logs and the context files are removed with the run. A failed
+    // cleanup keeps them so `run cleanup` can try again.
+    fence.dispose();
   }
   return exit;
 }

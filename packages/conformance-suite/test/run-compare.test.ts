@@ -2,14 +2,16 @@
 // A folder that is empty, malformed or unlike the other in what it measured is never "the same": it is refused (exit 2).
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { COMPARE_EXIT, compareFolders } from "../src/run/compare.ts";
+import { Root } from "../src/run/safe-remove.ts";
+import { COMPARE_EXIT, compareFolders, renderComparison } from "../src/run/compare.ts";
 import { countVerdicts, coverage, RECORDS_FORMAT, RUN_FORMAT } from "../src/run/result-folder.ts";
 
-const scratch = mkdtempSync(join(process.env.TMPDIR ?? "/var/tmp", "run-compare-"));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+const sandbox = Root.make("pdpp-test-");
+const scratch = sandbox.path;
+after(() => sandbox.dispose());
 let count = 0;
 
 type Row = [string, string, string?, string[]?];
@@ -23,6 +25,8 @@ function folder(rows: Row[], manifest: Record<string, unknown> = {}, records: Re
     JSON.stringify({
       format: RUN_FORMAT,
       status: "complete",
+      exit: 0,
+      cleanup: { ok: true },
       contract: "c/2",
       subject: { id: "product", pins: {} },
       digests: { declaration: "sha256:d", parameters: "sha256:p" },
@@ -140,8 +144,51 @@ test("a record that was not applicable and now fails or is not run is a regressi
 });
 
 test("less coverage is a difference even when no row changed, also with --regressions-only", () => {
-  const withCoverage = (rows: Row[], notRun: number) => folder(rows, { coverage: { ...coverage([], new Set()), notRun, everyRecordRan: notRun === 0, everyOfferedRecordRan: notRun === 0, uncovered: 0 } });
-  const result = compareFolders(withCoverage([["A", "pass"]], 0), withCoverage([["A", "pass"]], 3), { regressionsOnly: true });
+  const rows: Row[] = [["A", "pass"]];
+  const full = rows.map(([id, verdict]) => ({ role: "server", id, verdict, reasons: [] as string[], cases: [] as string[] }));
+  // The same rows; the second run was asked for an id that matched nothing, so it did not show everything it was asked for.
+  const worse = folder(rows, { coverage: coverage(full, new Set(), ["no-such-record"]) });
+  const result = compareFolders(folder(rows), worse, { regressionsOnly: true });
   assert.equal(result.exit, COMPARE_EXIT.differs);
   assert.ok(result.coverageRegression.length > 0);
+});
+
+test("coverage that is not what the rows give, an unknown verdict or an unconfirmed cleanup is refused, not compared", () => {
+  const good = folder([["A", "pass"]]);
+  const lying = folder([["A", "pass"], ["B", "not-run"]], { coverage: { ...coverage([], new Set()), everyRecordRan: true, everyOfferedRecordRan: true } });
+  assert.equal(compareFolders(good, lying).exit, COMPARE_EXIT.notComparable);
+  assert.match(compareFolders(good, lying).notComparable.join(" "), /coverage in run\.json does not match records\.json/u);
+  const invented = compareFolders(good, folder([["A", "passed-with-flying-colours"]]));
+  assert.equal(invented.exit, COMPARE_EXIT.notComparable);
+  assert.match(invented.notComparable.join(" "), /not a verdict of this suite/u);
+  const leftRunning = compareFolders(good, folder([["A", "pass"]], { exit: 75, cleanup: { ok: false } }));
+  assert.equal(leftRunning.exit, COMPARE_EXIT.notComparable);
+  assert.match(leftRunning.notComparable.join(" "), /confirmed cleanup/u);
+});
+
+test("a failure that is no longer shown, a pass that lost its cases, a new failing record and a dropped warning are regressions", () => {
+  const withCases = (cases: string[]) => {
+    const dir = folder([["A", "pass"]]);
+    const file = join(dir, "records.json");
+    const doc = JSON.parse(readFileSync(file, "utf8")) as { rows: { cases: string[] }[] };
+    doc.rows[0]!.cases = cases;
+    writeFileSync(file, JSON.stringify(doc));
+    return dir;
+  };
+  assert.equal(compareFolders(withCases(["q/a", "q/b"]), withCases(["q/a"]), { regressionsOnly: true }).exit, COMPARE_EXIT.differs, "a pass that lost a case");
+  assert.equal(compareFolders(withCases(["q/a"]), withCases(["q/a", "q/b"]), { regressionsOnly: true }).exit, COMPARE_EXIT.same, "a pass with more cases is not worse");
+  for (const after of ["not-run", "uncovered", "inconclusive", "error"]) {
+    assert.equal(compareFolders(folder([["A", "fail"]]), folder([["A", after]]), { regressionsOnly: true }).exit, COMPARE_EXIT.differs, `fail to ${after}`);
+  }
+  assert.equal(compareFolders(folder([["A", "pass"]]), folder([["A", "pass"], ["B", "fail"]]), { regressionsOnly: true }).exit, COMPARE_EXIT.differs, "only in B, failing");
+  assert.equal(compareFolders(folder([["A", "pass"]]), folder([["A", "pass"], ["B", "pass"]]), { regressionsOnly: true }).exit, COMPARE_EXIT.same, "only in B, passing");
+  assert.equal(compareFolders(folder([["A", "pass"], ["B", "fail"]]), folder([["A", "pass"]]), { regressionsOnly: true }).exit, COMPARE_EXIT.differs, "a failing record vanished");
+});
+
+test("the allowances the caller used are recorded in the result", () => {
+  const a = folder([["A", "pass"]], { suite: { revision: "r1", dirty: false } });
+  const b = folder([["A", "pass"]], { suite: { revision: "r2", dirty: false } });
+  const result = compareFolders(a, b, { allowSuiteChange: true });
+  assert.deepEqual(result.allowed, ["--allow-suite-change"]);
+  assert.match(renderComparison(a, b, result), /allowed: --allow-suite-change/u);
 });

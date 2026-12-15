@@ -3,14 +3,16 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { rmSync, mkdtempSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { Root } from "../src/run/safe-remove.ts";
 
 const SUITE = new URL("../", import.meta.url).pathname;
 const MAIN = join(SUITE, "src/run/main.ts");
-const scratch = mkdtempSync(join(process.env.TMPDIR ?? "/var/tmp", "run-client-"));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+const sandbox = Root.make("pdpp-test-");
+const scratch = sandbox.path;
+after(() => sandbox.dispose());
 
 const node = (args: string[]) => spawnSync(process.execPath, ["--import", "tsx", MAIN, ...args], { cwd: SUITE, encoding: "utf8", timeout: 100_000 });
 
@@ -55,7 +57,7 @@ test("compare prints only the difference and exits 1; two equal runs exit 0; --r
   const diff = node(["compare", clean, twin, "--allow-product-change", "--allow-suite-change"]);
   assert.equal(diff.status, 1, diff.stdout + diff.stderr);
   assert.match(diff.stdout, /REGRESSION client 7\.3-7: pass -> fail/u);
-  assert.match(diff.stdout, /every record ran: yes/u);
+  assert.match(diff.stdout, /every record ran: no/u);
   assert.equal(node(["compare", clean, clean, "--allow-suite-change"]).status, 0);
   assert.equal(node(["compare", clean, twin, "--regressions-only", "--allow-product-change", "--allow-suite-change"]).status, 1);
   assert.equal(node(["compare", twin, clean, "--regressions-only", "--allow-product-change", "--allow-suite-change"]).status, 0, "getting better is not a regression");

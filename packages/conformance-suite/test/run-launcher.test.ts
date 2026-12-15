@@ -2,14 +2,16 @@
 // The two small parts of the run command every verb goes through: placeholder filling and the launcher call.
 
 import assert from "node:assert/strict";
-import { rmSync, chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fill, unresolved } from "../src/run/fill.ts";
+import { Root } from "../src/run/safe-remove.ts";
 import { launcherEnv, runVerb } from "../src/run/launcher.ts";
 
-const dir = mkdtempSync(join(process.env.TMPDIR ?? "/var/tmp", "run-launcher-"));
-after(() => rmSync(dir, { recursive: true, force: true }));
+const sandbox = Root.make("pdpp-test-");
+const dir = sandbox.path;
+after(() => sandbox.dispose());
 const script = (name: string, body: string) => {
   const path = join(dir, name);
   writeFileSync(path, `#!/usr/bin/env bash\n${body}\n`);
@@ -55,7 +57,12 @@ test("a verb that leaves a product running does not keep the call waiting", asyn
     assert.equal(result.status, "done");
     assert.ok(Date.now() - began < 5000);
   } finally {
-    process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL");
+    // The pid is the one the script above wrote. An empty or odd file reads as 0 or NaN, and `kill(0)` would signal the whole
+    // process group of this test, so anything that is not a process id above 1 is not signalled.
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    if (Number.isInteger(pid) && pid > 1) {
+      process.kill(pid, "SIGKILL");
+    }
   }
 });
 

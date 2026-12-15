@@ -6,15 +6,15 @@
 // closes the pipe, this process reads end-of-file with no `done`, and runs the same cleanup from the ledger.
 // Neither the launcher nor the product inherits the write end, so a living product never keeps the suite "alive".
 //
-// The suite also sends, one per line, `secret <base64>` for each value it learned from the launcher, so the logs this
-// process copies when it cleans up are masked like the ones the suite copies. Secrets live only in this process's memory.
+// What to hide in the logs it copies is read from the secrets file in the private folder, which the suite keeps current.
 
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { cleanup, keyFileOf, readLedger } from "./fence.ts";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { cleanup, FENCE_PREFIX, keyFileOf, publishLauncherLogs, readLedger, redactorFor } from "./fence.ts";
+import { ResultFolder } from "./output.ts";
+import { Root } from "./safe-remove.ts";
 
 const ledgerPath = process.argv[2] ?? "";
-const secrets: string[] = [];
 let pending = "";
 let finished = false;
 let working = false;
@@ -25,29 +25,39 @@ async function recover(reason: string): Promise<never> {
   }
   working = true;
   const key = readFileSync(keyFileOf(ledgerPath), "utf8").trim();
-  const report = await cleanup(ledgerPath, { key, secrets });
+  const redact = redactorFor(ledgerPath);
+  const report = await cleanup(ledgerPath, { key, redact });
   if (!report.ok) {
     // Goes to watchdog.log in the fence folder, which is kept. A refused ledger names no result folder to write to.
-    process.stderr.write(`cleanup not confirmed: ${report.problems.join("; ")}\n`);
+    process.stderr.write(redact.text(`cleanup not confirmed: ${report.problems.join("; ")}\n`));
   }
+  let ledgerForRemoval: ReturnType<typeof readLedger> | undefined;
   // The suite could not say how the run ended; the folder must not look finished.
   try {
     const ledger = readLedger(ledgerPath, key);
-    const manifestPath = join(ledger.outDir, "run.json");
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+    ledgerForRemoval = ledger;
+    const folder = new ResultFolder(ledger.outDir, redact);
+    publishLauncherLogs(ledgerPath, folder);
+    const manifest = JSON.parse(readFileSync(join(ledger.outDir, "run.json"), "utf8")) as Record<string, unknown>;
     if (manifest.status === "running") {
       manifest.status = "killed";
       manifest.finished = new Date().toISOString();
       manifest.reason = reason;
       manifest.cleanup = { by: "watchdog", ok: report.ok, survivors: report.survivors, unclaimed: report.unclaimed, portsBound: report.portsBound, foldersLeft: report.foldersLeft, problems: report.problems };
-      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      manifest.fence = report.ok ? { removed: true } : { kept: dirname(ledgerPath), ledger: ledgerPath };
+      folder.putJson("run.json", manifest);
     }
+    folder.seal();
   } catch {
     // No manifest to amend, or a ledger that was refused.
   }
-  if (report.ok && basename(dirname(ledgerPath)).startsWith("pdpp-fence-")) {
-    // The suite is gone, so nobody else will remove the ledger, the key and this process's own log.
-    rmSync(dirname(ledgerPath), { recursive: true, force: true });
+  if (report.ok && ledgerForRemoval) {
+    // The suite is gone, so nobody else will remove the ledger, the key, the secrets and this process's own log.
+    try {
+      Root.adopt(dirname(ledgerPath), FENCE_PREFIX, ledgerForRemoval.runId).dispose();
+    } catch (error) {
+      process.stderr.write(`the private folder was not removed: ${(error as Error).message}\n`);
+    }
   }
   process.exit(report.ok ? 0 : 75);
 }
@@ -55,8 +65,6 @@ async function recover(reason: string): Promise<never> {
 function hear(line: string) {
   if (line === "done") {
     finished = true;
-  } else if (line.startsWith("secret ")) {
-    secrets.push(Buffer.from(line.slice("secret ".length), "base64").toString("utf8"));
   }
 }
 

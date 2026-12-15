@@ -30,4 +30,5 @@ process.exitCode = await run({
   select: [],
   skip: [],
   waitFloorSeconds: 1,
+  passEnv: (process.env.PDPP_TEST_PASS_ENV ?? "").split(",").filter(Boolean),
 });

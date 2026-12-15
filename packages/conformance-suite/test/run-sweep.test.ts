@@ -4,18 +4,19 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import type { Executor } from "../src/run/executor.ts";
-import { cleanup, signalIfSame } from "../src/run/fence.ts";
-import { fixtureProduct, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
+import { cleanup, FENCE_PREFIX, type Ledger, LedgerRefused, newKey, readLedger, SCRATCH_PREFIX, signalIfSame, sweepFind, uptimeMs, writeLedger } from "../src/run/fence.ts";
+import { Root } from "../src/run/safe-remove.ts";
+import { fenceLedgerFor, fixtureProduct, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
 
 const DRIVER = new URL("./fixtures/run-hold-driver.ts", import.meta.url).pathname;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const spawned: number[] = [];
-const folders: string[] = [];
+const roots: Root[] = [];
 after(() => {
   for (const pid of spawned) {
     try {
@@ -24,11 +25,20 @@ after(() => {
       // Already gone.
     }
   }
-  for (const folder of folders) {
-    rmSync(folder, { recursive: true, force: true });
+  for (const root of roots) {
+    root.dispose();
   }
   removeFixtureRoots();
 });
+
+/** A fence folder a run left behind (cleanup not confirmed) is removed through its own marker, never by path alone. */
+function removeKeptFence(ledgerPath: string | undefined, runId: string): void {
+  if (ledgerPath) {
+    Root.adopt(dirname(ledgerPath), FENCE_PREFIX, runId).dispose();
+  }
+}
+
+const runIdOf = (result: { manifest: Record<string, any> }): string => String(result.manifest.runId);
 
 const alive = (pid: number) => {
   try {
@@ -80,9 +90,7 @@ test("D: a process that holds the run's state folder but nothing links to the ru
     assert.match(result.stderr, /Cleanup could not be confirmed/u);
   } finally {
     process.kill(pid, "SIGKILL");
-    if (result.manifest.fence.ledger) {
-      rmSync(dirname(result.manifest.fence.ledger), { recursive: true, force: true });
-    }
+    removeKeptFence(result.manifest.fence.ledger, runIdOf(result));
   }
 });
 
@@ -107,9 +115,7 @@ test("D: a process that only listens on a port the run once used is listed, not 
     assert.ok(result.manifest.cleanup.unclaimed.some((item: { pid: number; reason: string }) => item.pid === pid && /listens on a port/u.test(item.reason)));
   } finally {
     process.kill(pid, "SIGKILL");
-    if (result.manifest.fence.ledger) {
-      rmSync(dirname(result.manifest.fence.ledger), { recursive: true, force: true });
-    }
+    removeKeptFence(result.manifest.fence.ledger, runIdOf(result));
   }
 });
 
@@ -153,27 +159,29 @@ test("D: a ledger changed after the suite wrote it is refused; the decoy it name
   const driver = spawn(process.execPath, ["--import", "tsx", DRIVER, product.parametersFile, outDir], { stdio: "ignore" });
   spawned.push(driver.pid as number);
   await until("the executor to start", () => existsSync(join(outDir, "executor-running")));
-  const fence = (JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as { fence: { ledger: string } }).fence.ledger;
+  const fence = fenceLedgerFor(outDir) ?? "";
+  assert.notEqual(fence, "");
+  const fenceDir = dirname(fence);
   const original = readFileSync(fence, "utf8");
   const wrapped = JSON.parse(original) as { ledger: { scratchRoot: string; runId: string; reaperPid: number; instances: { stateDir: string }[] } };
-  const decoy = mkdtempSync(join(tmpdir(), "pdpp-run-decoy-"));
-  folders.push(decoy);
-  writeFileSync(join(decoy, ".pdpp-run"), `${wrapped.ledger.runId}\n`);
-  writeFileSync(join(decoy, "precious"), "keep");
+  // A decoy that carries the right marker for this run: only the signature on the ledger stands between it and a delete.
+  const decoy = Root.make(SCRATCH_PREFIX, wrapped.ledger.runId);
+  roots.push(decoy);
+  writeFileSync(join(decoy.path, "precious"), "keep");
   const productPid = Number(readFileSync(join(wrapped.ledger.instances[0]?.stateDir ?? "", "pid"), "utf8"));
   const reaper = wrapped.ledger.reaperPid;
-  writeFileSync(fence, JSON.stringify({ ...wrapped, ledger: { ...wrapped.ledger, scratchRoot: decoy } }));
+  writeFileSync(fence, JSON.stringify({ ...wrapped, ledger: { ...wrapped.ledger, scratchRoot: decoy.path } }));
   process.kill(driver.pid as number, "SIGKILL");
   await until("the watchdog to finish", () => !alive(reaper), 60_000);
-  assert.equal(existsSync(join(decoy, "precious")), true, "nothing was removed from the folder the changed ledger named");
+  assert.equal(existsSync(join(decoy.path, "precious")), true, "nothing was removed from the folder the changed ledger named");
   assert.equal(alive(productPid), true, "a refused ledger stops nothing");
-  assert.match(readFileSync(join(dirname(fence), "watchdog.log"), "utf8"), /changed after the suite wrote it/u);
+  assert.match(readFileSync(join(fenceDir, "watchdog.log"), "utf8"), /changed after the suite wrote it/u);
   // The untouched ledger is accepted, and the same command then finishes the job.
   writeFileSync(fence, original);
   const report = await cleanup(fence);
   assert.equal(report.ok, true, JSON.stringify(report.problems));
   assert.equal(alive(productPid), false);
-  rmSync(dirname(fence), { recursive: true, force: true });
+  Root.adopt(fenceDir, FENCE_PREFIX, wrapped.ledger.runId).dispose();
 });
 
 test("D: a failed `release` means cleanup is not confirmed, and the fence is kept to try again", async () => {
@@ -184,7 +192,7 @@ test("D: a failed `release` means cleanup is not confirmed, and the fence is kep
     assert.match(result.manifest.cleanup.problems.join(" "), /release/u);
     assert.equal(existsSync(result.manifest.fence.ledger), true);
   } finally {
-    rmSync(dirname(result.manifest.fence.ledger), { recursive: true, force: true });
+    removeKeptFence(result.manifest.fence.ledger, runIdOf(result));
   }
 });
 
@@ -199,6 +207,88 @@ test("D: a launcher that offers no `down` is noted, and the sweep stops the prod
   assert.equal(result.exit, 0, result.stderr);
   assert.match(result.manifest.notes.join(" "), /offers no down/u);
   assert.equal(result.manifest.cleanup.ok, true);
+});
+
+/** A ledger written by hand for `sweepFind`, naming a state folder and one port, with the given launcher windows. */
+function handLedger(stateDir: string, port: number, windows: Ledger["windows"]): Ledger {
+  return {
+    format: "pdpp-run-ledger/2",
+    instances: [{ env: {}, n: 1, ports: { APP: port }, stateDir, downDone: false }],
+    outDir: stateDir,
+    passEnv: [],
+    prepared: true,
+    protectedPids: [],
+    released: false,
+    runId: "hand",
+    scratchRoot: stateDir,
+    suitePid: -1,
+    token: "not-in-any-environment",
+    windows,
+  };
+}
+const freePort = async (): Promise<number> => {
+  const { createServer } = await import("node:net");
+  return await new Promise((done, fail) => {
+    const server = createServer();
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const port = (server.address() as { port: number }).port;
+      server.close(() => done(port));
+    });
+  });
+};
+
+test("D: a listener on a run port is never tied by the time it started, even inside a launcher window", async () => {
+  const sandbox = Root.make("pdpp-test-");
+  roots.push(sandbox);
+  const port = await freePort();
+  const from = uptimeMs();
+  const pid = bystander(`require("node:net").createServer().listen(${port}, "127.0.0.1")`, tmpdir());
+  await until("the listener", () => readFileSync("/proc/net/tcp", "utf8").toUpperCase().includes(`:${port.toString(16).toUpperCase().padStart(4, "0")} `));
+  // The window is still open and began before the process: before this change that was enough to signal it.
+  const sweep = sweepFind(handLedger(sandbox.path, port, [{ from }]));
+  assert.equal(sweep.tied.some((item) => item.pid === pid), false);
+  assert.ok(sweep.unclaimed.some((item) => item.pid === pid && /listens on a port/u.test(item.reason)));
+});
+
+test("D: a process that holds the state folder is tied only while a launcher call was running, never by a window written in advance", async () => {
+  const sandbox = Root.make("pdpp-test-");
+  roots.push(sandbox);
+  const port = await freePort();
+  const from = uptimeMs();
+  const pid = bystander(IDLE, sandbox.path);
+  await until("the process to appear", () => alive(pid));
+  const open = sweepFind(handLedger(sandbox.path, port, [{ from }]));
+  assert.ok(open.tied.some((item) => item.pid === pid), "started inside an open call: tied");
+  // A call that ended before the process started is a closed window; so is one that is only ever written as ending later.
+  const closed = sweepFind(handLedger(sandbox.path, port, [{ from: from - 5000, to: from - 2000 }]));
+  assert.equal(closed.tied.some((item) => item.pid === pid), false);
+  assert.ok(closed.unclaimed.some((item) => item.pid === pid));
+});
+
+test("D: a ledger with a good signature but the wrong shape is refused, field by field, before anything in it is used", () => {
+  const sandboxRoot = Root.make("pdpp-test-");
+  roots.push(sandboxRoot);
+  const key = newKey();
+  const path = join(sandboxRoot.path, "ledger.json");
+  const good = handLedger(sandboxRoot.path, 4000, [{ from: 1 }]);
+  writeLedger(path, good, key);
+  assert.equal(readLedger(path, key).runId, "hand");
+  const bad: [string, Record<string, unknown>][] = [
+    ["a scratch root that is not text", { scratchRoot: 5 }],
+    ["a process id that is not a number", { suitePid: "1" }],
+    ["a window with a start that is not a number", { windows: [{ from: "x" }] }],
+    ["a window that ends before it starts", { windows: [{ from: 10, to: 5 }] }],
+    ["an instance with a state folder that is not text", { instances: [{ env: {}, n: 1, ports: {}, stateDir: 7, downDone: false }] }],
+    ["a port that is not a number", { instances: [{ env: {}, n: 1, ports: { APP: "80" }, stateDir: "/x", downDone: false }] }],
+    ["a launcher command that is not a list", { launcher: { command: "bash", cwd: "/", verbs: [] } }],
+    ["a token that is not text", { token: 5 }],
+    ["another format", { format: "pdpp-run-ledger/1" }],
+  ];
+  for (const [what, change] of bad) {
+    writeLedger(path, { ...good, ...change } as unknown as Ledger, key);
+    assert.throws(() => readLedger(path, key), LedgerRefused, what);
+  }
 });
 
 // Keeps the lint rule about unused imports quiet for the types a reader may want in this file.

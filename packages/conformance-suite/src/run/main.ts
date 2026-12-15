@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compareFolders, renderComparison } from "./compare.ts";
 import type { Executor } from "./executor.ts";
-import { cleanup } from "./fence.ts";
+import { cleanup, redactorFor } from "./fence.ts";
 import { EXIT, run } from "./lifecycle.ts";
 import { sessionExecutor } from "./session-executor.ts";
 import { suiteExecutor } from "./suite-executor.ts";
@@ -100,8 +100,10 @@ async function runCommand(argv: string[]): Promise<number> {
       process.stderr.write("run cleanup needs --ledger FILE (the ledger.json under `fence` in run.json, for a run that died on a machine without its watchdog).\n");
       return EXIT.usage;
     }
-    const report = await cleanup(resolve(values.ledger));
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    const ledgerPath = resolve(values.ledger);
+    const report = await cleanup(ledgerPath);
+    // What the report prints (the command lines of processes it found) is hidden by the same rule as the result folder.
+    process.stdout.write(redactorFor(ledgerPath).text(`${JSON.stringify(report, null, 2)}\n`));
     return report.ok ? 0 : EXIT.cleanupUnconfirmed;
   }
   const product = values.product ? resolve(values.product) : undefined;

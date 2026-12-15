@@ -33,12 +33,36 @@ export interface VerbCall {
   readonly verb: string;
 }
 
-const tail = (text: string) => (text.length > KEEP ? text.slice(-KEEP) : text);
-/** Output is trimmed as it arrives, so a chatty launcher cannot grow the suite's memory. */
-const append = (text: string, chunk: Buffer) => {
-  const joined = text + chunk.toString("utf8");
-  return joined.length > KEEP * 2 ? joined.slice(-KEEP) : joined;
-};
+/**
+ * The last `KEEP` characters of what a verb printed. Output is trimmed as it arrives, so a chatty launcher cannot grow the
+ * suite's memory. A cut can land inside a word, and inside a secret with it, so a trimmed text starts at its next whole line.
+ */
+class Capture {
+  private text = "";
+  private cut = false;
+
+  add(chunk: Buffer): void {
+    this.text += chunk.toString("utf8");
+    if (this.text.length > KEEP * 2) {
+      this.text = this.text.slice(-KEEP);
+      this.cut = true;
+    }
+  }
+
+  addText(text: string): void {
+    this.text += text;
+  }
+
+  value(): string {
+    const kept = this.text.length > KEEP ? this.text.slice(-KEEP) : this.text;
+    if (!(this.cut || this.text.length > KEEP)) {
+      return kept;
+    }
+    // Nothing is kept of a cut text that has no line break: where the cut fell inside a word, the word is gone with it.
+    const lineBreak = kept.indexOf("\n");
+    return `[earlier output not kept]\n${lineBreak < 0 ? "" : kept.slice(lineBreak + 1)}`;
+  }
+}
 
 /** The names of the runner's environment a launcher gets, besides what the suite sets: enough to find programs and a home. */
 const BASE_NAMES = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TERM"];
@@ -75,8 +99,8 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
   const started = Date.now();
   const [executable = "", ...leading] = call.command;
   return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
+    const stdout = new Capture();
+    const stderr = new Capture();
     let settled = false;
     let stopReason: "timeout" | "aborted" | undefined;
     let timer: NodeJS.Timeout | undefined;
@@ -90,7 +114,7 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
       settled = true;
       clearTimeout(timer);
       call.signal?.removeEventListener("abort", onAbort);
-      resolve({ verb: call.verb, status, exit, ms: Date.now() - started, stdout: tail(stdout), stderr: tail(stderr) });
+      resolve({ verb: call.verb, status, exit, ms: Date.now() - started, stdout: stdout.value(), stderr: stderr.value() });
     };
     let child: ReturnType<typeof spawn>;
     try {
@@ -102,7 +126,7 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
-      stderr = String(error);
+      stderr.addText(String(error));
       finish("spawn-failed", null);
       return;
     }
@@ -123,13 +147,13 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
       call.signal?.addEventListener("abort", onAbort, { once: true });
     }
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout = append(stdout, chunk);
+      stdout.add(chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderr = append(stderr, chunk);
+      stderr.add(chunk);
     });
     child.on("error", (error) => {
-      stderr += `${error.message}\n`;
+      stderr.addText(`${error.message}\n`);
       finish("spawn-failed", null);
     });
     // A verb that starts a product leaves it holding the verb's pipes. Judge the verb by its own exit, not by pipe close.
@@ -147,7 +171,7 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
           finish("not-offered", NOT_OFFERED);
         } else {
           if (code === null) {
-            stderr += `killed by ${signal}\n`;
+            stderr.addText(`killed by ${signal}\n`);
           }
           finish("error", code);
         }

@@ -4,9 +4,7 @@
 // The result folder of one run: `run.json` (what was run and how it ended), `records.json` (one row per record), and
 // the launcher's and executor's own files. Credentials never enter it.
 
-import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 
 export const RUN_FORMAT = "pdpp-run/1";
 export const RECORDS_FORMAT = "pdpp-run-records/1";
@@ -29,19 +27,7 @@ export interface RunManifest {
   status: RunStatus;
 }
 
-export function atomicWrite(path: string, text: string, mode = 0o644): void {
-  mkdirSync(dirname(path), { recursive: true });
-  // A name nobody can guess, created only if new: a planted link or file in a shared folder cannot take the write.
-  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(tmp, text, { mode, flag: "wx" });
-  renameSync(tmp, path);
-}
-
 export const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
-
-export function writeManifest(outDir: string, manifest: RunManifest): void {
-  atomicWrite(join(outDir, "run.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-}
 
 export function countVerdicts(rows: readonly RecordRow[]): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -51,12 +37,10 @@ export function countVerdicts(rows: readonly RecordRow[]): Record<string, number
   return counts;
 }
 
-export function writeRecords(outDir: string, rows: readonly RecordRow[]): void {
+/** The text of `records.json`: rows sorted by role and id, with the count of each verdict. */
+export function recordsDocument(rows: readonly RecordRow[]): unknown {
   const sorted = [...rows].sort((a, b) => `${a.role}\0${a.id}`.localeCompare(`${b.role}\0${b.id}`));
-  atomicWrite(
-    join(outDir, "records.json"),
-    `${JSON.stringify({ format: RECORDS_FORMAT, counts: countVerdicts(sorted), rows: sorted }, null, 2)}\n`
-  );
+  return { format: RECORDS_FORMAT, counts: countVerdicts(sorted), rows: sorted };
 }
 
 interface AssessmentRecord {
@@ -113,6 +97,9 @@ export function rowsProblem(rows: readonly RecordRow[]): string | undefined {
 }
 
 export interface Coverage {
+  /** How many records the suite's catalogue has, and how many of them this run has a row for. A run that decided fewer is a slice. */
+  readonly catalogueRecords: number;
+  readonly decidedRecords: number;
   /** Not-run rows by the action the run could show the kit does not offer (`control:<name>` reason codes). */
   readonly actionsNotRun: Readonly<Record<string, number>>;
   /** True when the run decided no record at all. An empty run is never complete. */
@@ -143,9 +130,14 @@ const isProvedUnoffered = (code: string, proved: ReadonlySet<string>) => {
  * Two facts a CI job can tell apart: everything ran, or everything the kit offers ran. The command states both and
  * does not say what either one lets a product claim. An action counts as not offered only when the run can show it:
  * a launcher verb it does not list or answered with exit 3, or an action the declaration lists as not offered.
- * An empty run, or a selection that matched nothing, is neither fact.
+ * An empty run, a selection that matched nothing, or a run that has no row for part of the catalogue is neither fact.
  */
-export function coverage(rows: readonly RecordRow[], proved: ReadonlySet<string> = new Set(), selectedButUnmatched: readonly string[] = []): Coverage {
+export function coverage(
+  rows: readonly RecordRow[],
+  proved: ReadonlySet<string> = new Set(),
+  selectedButUnmatched: readonly string[] = [],
+  catalogueRecords = rows.length
+): Coverage {
   const notRun = rows.filter((row) => row.verdict === "not-run");
   const unoffered = notRun.filter((row) => row.reasons.length > 0 && row.reasons.every((code) => isProvedUnoffered(code, proved)));
   const actionsNotRun: Record<string, number> = {};
@@ -156,8 +148,11 @@ export function coverage(rows: readonly RecordRow[], proved: ReadonlySet<string>
   }
   const uncovered = rows.filter((row) => row.verdict === "uncovered").length;
   const empty = rows.length === 0;
-  const sound = !empty && selectedButUnmatched.length === 0 && uncovered === 0;
+  // Every record of the catalogue needs a row: an executor that decided one record of 278 has not run "every record".
+  const sound = !empty && selectedButUnmatched.length === 0 && uncovered === 0 && rows.length >= catalogueRecords;
   return {
+    catalogueRecords,
+    decidedRecords: rows.length,
     empty,
     notRun: notRun.length,
     notRunForUnofferedAction: unoffered.length,

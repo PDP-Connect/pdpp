@@ -10,12 +10,12 @@ pdpp-conformance run --product DIR --out OUT [--executor suite --target T | --ex
                      [--select a,b] [--skip a,b] [--case-timeout S] [--run-timeout S] [--accept-unoffered]
                      [--pass-env NAME]...
 pdpp-conformance compare A B [--json] [--regressions-only] [--allow-suite-change] [--allow-product-change]
-pdpp-conformance run cleanup --ledger FENCE/ledger.json     # FENCE is the `fence.ledger` path in OUT/run.json
+pdpp-conformance run cleanup --ledger FENCE/ledger.json     # the `fence.ledger` path in OUT/run.json, present only when cleanup was not confirmed
 ```
 
 `--product DIR` means `DIR/declaration.json`, `DIR/parameters.json`, and the launcher run from `DIR`. Exit status of `run`: 0
 complete pass, 1 a record failed, 2 evidence incomplete, 64 contract or usage refused, 70 the launcher or the product did
-not start, 75 cleanup could not be confirmed, 128+n a signal. Exit status of `compare`: 0 no difference, 1 a difference,
+not start or a result was refused as not measured (below), 75 cleanup could not be confirmed, 128+n a signal. Exit status of `compare`: 0 no difference, 1 a difference,
 2 not comparable.
 
 ## What the command does not take on trust
@@ -25,6 +25,24 @@ not start, 75 cleanup could not be confirmed, 128+n a signal. Exit status of `co
   one record twice makes the run `failed`. A `--select` id that no record, case or control case matched makes the run exit 2
   and is listed in `coverage.selectedButUnmatched`. The suite executor refuses `--skip` (its command line has `--cases` and no
   `--skip`) and any `--suite-arg` that sets an option the run command sets itself.
+- **What an executor hands back.** Every row must be whole and unique and must be a record of the suite's own catalogue
+  (`CORE_RECORDS`, 1631 records). A row for any other record makes the run `failed` with exit 70 and no rows are reported;
+  it is never turned into "not run" rows. An executor that decides only some of the catalogue (the `session` executor
+  decides two records) is a slice: `coverage.decidedRecords` and `coverage.catalogueRecords` say how many, `everyRecordRan`
+  and `everyOfferedRecordRan` are false, and a note says so. The exit still says that what the executor decided passed.
+- **The suite executor's assessment.** Its child runs a target module the product's team supplies, so `assessment.json` is a
+  claim until checked (`src/run/assessment-check.ts`). The run command checks:
+  *schema* (it validates against `schema/assessment-3.schema.json`);
+  *digest* (the suite name and revision, clean or changed, are this checkout's; the Core text shipped with the suite still
+  hashes to the digest the suite pins and the file carries that digest; its counts equal the counts of its own rows; its
+  exit code equals the exit of the command line that wrote it);
+  *origin* (the rows are exactly the suite's catalogue, each record once and worded as in the suite; every case a row names
+  is a case the suite has; a row that says Pass, Warning or Fail names at least one case).
+  Any problem refuses the whole file: status `failed`, exit 70, no rows. `run.json` `verified` lists the checks that passed.
+  **Not proved:** that a case named in a Pass row ran against the product and saw what the row says. A target module that
+  writes a complete, consistent file of its own passes these checks, because it runs in the suite's child. Until the suite
+  builds the target from the contract's files itself, a result from the `suite` executor is as trustworthy as the target
+  module's authors.
 - **Coverage.** An empty run is neither `everyRecordRan` nor `everyOfferedRecordRan`. A `control:<name>` reason counts as an
   action the kit does not offer only when the run can show it: the launcher does not list the verb, the verb answered exit 3
   in this run, or the declaration lists the action in `notOffered`. Any other `control:` gap is counted as `notRunOther`, and
@@ -54,19 +72,40 @@ environment (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `T
 launcher's `env` output or the suite's values, never from the runner's environment. The names passed on are recorded in
 `run.json` (names only).
 
-Where each credential lives during a run, and when it is removed:
+### The rule for secrets, and where it is enforced
+
+*Secret values* are: the run token; the value of every name given with `--pass-env`; every string the launcher's `env`
+prints; the key of the run's ledger. Each must be at least 4 characters: a `--pass-env` value or an `env` string that is
+shorter is refused (exit 64, or a refused run), because it cannot be hidden in a log.
+
+*A secret may exist* in the memory of the suite and the watchdog, in the environment of the launcher and the executor's child
+(the ones it was passed to), and in the private fence folder (`pdpp-fence-*`, mode 0700, in the runner's temporary directory;
+removed after a confirmed cleanup). *A secret must never be* in the result folder (content or file name) or in anything the
+command prints.
+
+*Enforcement is in one file, `src/run/output.ts`.* Every file of the result folder is written through `ResultFolder.put`
+(which hides secrets in the text and in each path segment, refuses `..`, and does not write through a link). Every message
+the command prints goes through `Redactor.say` (`run`, the watchdog, and `run cleanup`). At the end `ResultFolder.seal` reads
+the whole folder once more, hides secrets in files the executor's child wrote itself, and renames any file or folder whose
+name holds one. Secrets are hidden as written, JSON-escaped, URL-encoded, as base64 (padded, unpadded, URL alphabet), as hex,
+and each line of a multi-line secret on its own, in each of those forms. A test (`test/run-output.test.ts`) leaks every
+secret into every path the code has, in every form, and searches the whole folder and the output. A second test reads the
+sources of `src/run` and fails if any file other than those named there writes a file or prints directly.
 
 | Credential | Where | Removed |
 | --- | --- | --- |
-| Values the launcher's `env` prints | The suite's memory; the executor's context file; the watchdog's memory (sent over its stdin, never written) | The context file with the run; memory when the process ends |
-| The context file the executor's child reads | `pdpp-fence-*/context-<n>.json`, mode 0600, in a private folder of the runner's temporary directory | After a confirmed cleanup |
-| The run token (marks the run's own processes) | The environment of the launcher's verbs and the executor's child; the ledger in the private folder | After a confirmed cleanup |
-| The ledger, its key, the watchdog's log | `pdpp-fence-*/`, mode 0600 in a 0700 folder | After a confirmed cleanup, by the suite or by the watchdog. Kept when cleanup is not confirmed, so `run cleanup` can finish it |
-| Launcher output of `up` and `prepare` | Held in memory until the `env` output is read, then written with every learned value hidden | Stays in the result folder, masked |
+| Values the launcher's `env` prints | The suite's memory; the executor's context file; `secrets.json` in the private folder (so the watchdog can hide them) | With the private folder |
+| The context file the executor's child reads | `pdpp-fence-*/context-<n>.json`, mode 0600 | After a confirmed cleanup |
+| The run token | The environment of the launcher's verbs and the executor's child; the ledger in the private folder | After a confirmed cleanup |
+| The ledger, its key, the secrets file, the watchdog's log | `pdpp-fence-*/`, mode 0600 in a 0700 folder | After a confirmed cleanup, by the suite or by the watchdog. Kept when cleanup is not confirmed, so `run cleanup` can finish it |
+| Raw output of the launcher's verbs | `pdpp-fence-*/launcher/`, then published to `launcher/` with every learned value hidden when the run ends (also by the watchdog if the suite died). Output is cut at a whole line; a text with no line break in what is kept is not kept | The raw copy with the private folder |
 | What `env` prints, stdout and stderr | Never stored | n/a |
-| Product logs (`*.log` under the state folder) | Copied, the last 1 MB of each regular file, with learned values hidden; links are not followed | Stays in the result folder, masked |
+| Output of `down` and `release` called by the cleanup | Not stored (status only in `cleanup.json`) | n/a |
+| Product logs (`*.log` under the state folder) | Copied, the last 1 MB of each regular file, hidden; links are not followed, a file reached through a folder link is not read | Stays in the result folder, hidden |
+| Command lines of processes the cleanup could not claim | `cleanup.json`, hidden | Stays, hidden |
 
-The result folder never holds the run token, the ledger or its key. A value the parameters use that is shorter than 4 characters, or is not a string, is refused: it cannot be hidden in a log.
+The watchdog and `run cleanup` get the `--pass-env` names (and so the values) the run had, because cleanup calls `down` and
+`release` with the same environment the run gave them.
 
 ## Stopping what the run started
 
@@ -74,15 +113,23 @@ Cleanup stops processes only when the run itself made the link to them. This mac
 people's servers; a port or a folder name alone is never enough.
 
 A process is stopped when it carries the run token in its environment; or it holds the run's state folder (working folder or
-open file) or listens on a port the run allocated, and it started while a launcher call of this run was in progress (start
-time and call windows are read from the same uptime clock); or it was started, after its parent, by a process found this way.
-Before each signal the process is read again: a process id that now names a different process is left alone. A process that
-holds the state folder or a run port without that link is listed as `unclaimed` in `run.json` and `cleanup.json`, is not
-signalled, and the cleanup is reported as not confirmed (exit 75). The processes the suite runs for the executor are protected
+open file) and it started while a launcher call of this run was in progress (start time and call windows are read from the
+same uptime clock; a call that has not ended counts until the moment of the sweep, never until a time written in advance); or
+it was started, after its parent, by a process found this way. A port is a number anyone can bind, so a listener on a run port
+is never linked by the time it started. Before each signal the process is read again: a process id that now names a different
+process is left alone. A process that holds the state folder or a run port without that link is listed as `unclaimed` in
+`run.json` and `cleanup.json`, is not signalled, and the cleanup is reported as not confirmed (exit 75). The processes the suite runs for the executor are protected
 from a `crash`; the final cleanup stops them.
 
 The ledger carries a keyed check. A ledger that was changed after the suite wrote it is refused, and nothing it names is
-stopped or removed. Only the run's own scratch folder (a real folder, owned by this user, marked with the run id) is removed.
+stopped or removed. A ledger with a good signature but a field of the wrong type (a path that is not text, a time span that
+ends before it starts) is refused too. Deletes: every recursive delete in the run command, and in its tests, goes through
+`Root` in `src/run/safe-remove.ts`: a folder this code made, with a fixed name prefix and a marker file only its maker knows,
+and a path is removed only if it is inside that folder and not reached through a link out of it. The scratch folder and the
+private fence folder are removed that way; a test reads the sources and the tests and fails on any other delete. Signals
+are sent only by `signalIfSame` in `src/run/fence.ts` (process id and start time recorded by the run's own sweep) and, for
+the child the run itself spawned, by `killGroup` in `src/run/launcher.ts` and `src/run/suite-executor.ts`; no code or test
+signals by name or pattern.
 Cleanup is not confirmed when `down` or `release` failed, when a process is left, when a port is still bound, or when a folder
 is left.
 
@@ -90,12 +137,18 @@ is left.
 
 - Linux only. The sweep reads `/proc`; without it the run refuses to start rather than claim a cleanup it cannot prove.
   Start times assume 100 clock ticks per second.
-- A product that runs as the same user as the suite can read the key next to the ledger. The keyed check stops a stray or
-  careless change; it is not a boundary against a product built to attack the runner.
+- A product that runs as the same user as the suite can read the key next to the ledger, `secrets.json`, the raw launcher
+  logs and the context file, and can read the token from its own environment. The keyed check stops a stray or careless
+  change, and the rules above keep secrets out of the result folder; neither is a boundary against a product built to attack
+  the runner. The marker that lets a folder be removed is a value a same-user product could also read.
+- Between reading a process's start time and signalling it, and between checking that a log's path has no link and opening
+  it, a same-user product can win a race. The signal path re-reads the start time immediately before the signal; the open
+  refuses a link as the last component.
+- A process started by one the run found is stopped on that ground alone (the descendant rule): a bystander that a found
+  process starts is stopped with it.
 - The nonce is one value per instance, so a launcher that logs the order of its verbs can infer where a case begins.
   Separating cases without a new instance is a change to the contract.
 - Peers are per product instance. A launcher that wants a shared peer cannot have one.
-- A secret shorter than 4 characters passed with `--pass-env` is not hidden in logs.
 - The classification of a gap as "not offered" is limited to the three proofs above. A suite whose `control:` reasons name
   something else counts them as `notRunOther` until the declaration says the action is not provided.
 
@@ -130,6 +183,10 @@ write end (Node opens child pipes close-on-exec), so a living product never keep
 ## Result folder
 
 `run.json` (manifest and final status: `complete`, `failed`, `refused`, `interrupted`, `killed`), `records.json` (one row per
-record: role, id, verdict, sorted reason codes, case ids), `launcher/` (stderr and stdout of each verb except `env`),
+record: role, id, verdict, sorted reason codes, case ids), `launcher/` (stderr and stdout of `prepare` and `up`, with secrets hidden; `env` is never stored),
 `instances/<n>/` (product logs, secrets masked), `executor/` (the suite's own reports), `cleanup.json`. `run.json` has `fence`:
-`{ removed: true }` after a confirmed cleanup, or `{ kept, ledger }` naming the private folder that `run cleanup` needs.
+`{ state: ... }` while the run lives (no path: the private folder holds the key), `{ removed: true }` after a confirmed cleanup, or
+`{ kept, ledger }` naming the private folder that `run cleanup` needs. `compare` refuses a folder whose `exit` is 75 or whose
+`cleanup.ok` is not true, whose coverage does not equal what its rows give, or that holds a verdict this suite does not use.
+A pass that lost cases, a failure or warning that is no longer shown, a record that vanished with evidence, and a new record that
+fails are regressions. The `--allow-*` flags the caller used are printed and recorded as `allowed`.

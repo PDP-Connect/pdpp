@@ -41,6 +41,8 @@ export interface CompareOptions {
 }
 
 export interface Comparison {
+  /** The differences the caller allowed (--allow-*-change). A comparison that needed one says so. */
+  readonly allowed: readonly string[];
   readonly changes: Change[];
   readonly coverage: { a: Coverage | undefined; b: Coverage | undefined };
   /** B ran fewer records, or left more of them unexplained, than A. It is a difference even when no row changed. */
@@ -55,9 +57,15 @@ export interface Comparison {
 const keyOf = (row: { id: string; role: string }) => `${row.role}\0${row.id}`;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** The verdicts and states a row can have. A word outside this list is not a result of this suite. */
+const VERDICTS = new Set(["pass", "warning", "fail", "inconclusive", "not-run", "error", "not-applicable", "uncovered"]);
+/** A row that shows evidence: what a run measured, as against one that says nothing was. */
+const EVIDENCE = new Set(["pass", "warning", "fail"]);
+
 /**
  * Pass to anything but pass is a regression. A record that was not applicable and now fails, or is not run, is one too:
- * it has become something the product must answer for. Not applicable to pass is an improvement.
+ * it has become something the product must answer for. A failure or a warning that is no longer shown (not run, an error,
+ * uncovered, inconclusive) is a regression too: the evidence is gone, not the problem. Not applicable to pass is an improvement.
  */
 function isRegression(before: string, after: string): boolean {
   if (before === "pass") {
@@ -65,6 +73,9 @@ function isRegression(before: string, after: string): boolean {
   }
   if (before === "not-applicable") {
     return after !== "pass" && after !== "not-applicable";
+  }
+  if (before === "fail" || before === "warning") {
+    return !EVIDENCE.has(after) && after !== "not-applicable" ? true : before === "warning" && after === "fail";
   }
   return false;
 }
@@ -107,16 +118,49 @@ function load(path: string, reasons: string[], label: string): Folder | undefine
   if (records.rows.length === 0) {
     bad("the run decided no record: two empty results say nothing about each other");
   }
+  const strange = records.rows.find((row) => !VERDICTS.has(row.verdict));
+  if (strange) {
+    bad(`record ${strange.role} ${strange.id} has the verdict ${JSON.stringify(strange.verdict)}, which is not a verdict of this suite`);
+  }
+  // A result is complete only when the run also confirmed its cleanup: a run that left a product running proved nothing.
+  if (!(typeof manifest.exit === "number" && manifest.cleanup?.ok === true)) {
+    bad(`run.json does not show an exit and a confirmed cleanup (exit ${JSON.stringify(manifest.exit)}, cleanup ok ${JSON.stringify(manifest.cleanup?.ok)})`);
+  }
   if (!same(records.counts, countVerdicts(records.rows))) {
     bad("records.json counts do not match its rows");
   }
-  if (!(manifest.coverage && typeof manifest.coverage === "object")) {
+  if (manifest.coverage && typeof manifest.coverage === "object") {
+    const problem = coverageProblem(manifest.coverage as Coverage, records.rows);
+    if (problem) {
+      bad(`the coverage in run.json does not match records.json: ${problem}`);
+    }
+  } else {
     bad("run.json has no coverage: it was not written by a finished run of this command");
   }
   if (!(manifest.digests?.declaration && manifest.digests?.parameters && manifest.subject?.id && manifest.executor)) {
     bad("run.json does not say which declaration, parameters, product and executor it measured");
   }
   return { path: dir, manifest, rows: new Map(records.rows.map((row) => [keyOf(row), row])) };
+}
+
+/** The first way the stated coverage disagrees with the rows it describes, or undefined. */
+function coverageProblem(stated: Coverage, rows: readonly RecordRow[]): string | undefined {
+  const count = (verdict: string) => rows.filter((row) => row.verdict === verdict).length;
+  const numbers = [stated.notRun, stated.uncovered, stated.decidedRecords, stated.catalogueRecords, stated.notRunOther, stated.notRunForUnofferedAction];
+  if (!numbers.every((value) => Number.isInteger(value) && value >= 0)) {
+    return "a count is missing or not a whole number";
+  }
+  if (stated.notRun !== count("not-run") || stated.uncovered !== count("uncovered") || stated.decidedRecords !== rows.length) {
+    return "its counts of not-run, uncovered and decided records are not the rows' own";
+  }
+  if (stated.notRunOther + stated.notRunForUnofferedAction !== stated.notRun) {
+    return "its split of not-run records does not add up";
+  }
+  const sound = rows.length > 0 && stated.uncovered === 0 && rows.length >= stated.catalogueRecords && (stated.selectedButUnmatched ?? []).length === 0;
+  if (stated.everyRecordRan !== (sound && stated.notRun === 0) || stated.everyOfferedRecordRan !== (sound && stated.notRunOther === 0)) {
+    return "everyRecordRan or everyOfferedRecordRan is not what its counts give";
+  }
+  return undefined;
 }
 
 /** What must be equal for two runs to measure the same thing, and what may differ when the suite itself is the change. */
@@ -137,6 +181,7 @@ const PRODUCT_FIELDS: [string, (m: Folder["manifest"]) => unknown][] = [
 ];
 
 const refuse = (reasons: string[]): Comparison => ({
+  allowed: [],
   changes: [],
   onlyInA: [],
   onlyInB: [],
@@ -184,6 +229,7 @@ export function compareFolders(pathA: string, pathB: string, options: CompareOpt
   if (reasons.length > 0) {
     return { ...refuse(reasons), provenance };
   }
+  const allowed = [options.allowSuiteChange ? "--allow-suite-change" : "", options.allowProductChange ? "--allow-product-change" : ""].filter(Boolean);
 
   const changes: Change[] = [];
   const onlyInA: RecordRow[] = [];
@@ -194,6 +240,8 @@ export function compareFolders(pathA: string, pathB: string, options: CompareOpt
       continue;
     }
     const casesChanged = !same([...(before.cases ?? [])].sort(), [...(after.cases ?? [])].sort());
+    // A pass that lost the cases that decided it is no longer the same pass.
+    const lostCases = before.verdict === "pass" && after.verdict === "pass" && (before.cases ?? []).some((id) => !(after.cases ?? []).includes(id));
     if (before.verdict !== after.verdict || !same(before.reasons, after.reasons) || casesChanged) {
       changes.push({
         role: before.role,
@@ -203,7 +251,7 @@ export function compareFolders(pathA: string, pathB: string, options: CompareOpt
         reasonsBefore: before.reasons,
         reasonsAfter: after.reasons,
         casesChanged,
-        regression: isRegression(before.verdict, after.verdict),
+        regression: isRegression(before.verdict, after.verdict) || lostCases,
       });
     }
   }
@@ -226,10 +274,13 @@ export function compareFolders(pathA: string, pathB: string, options: CompareOpt
   }
 
   const regressions = changes.filter((change) => change.regression);
-  const missingPass = onlyInA.filter((row) => row.verdict === "pass");
-  const worse = regressions.length + missingPass.length + coverageRegression.length > 0;
+  // A record with evidence that vanished, and a new record that fails, are as bad as a change.
+  const vanished = onlyInA.filter((row) => EVIDENCE.has(row.verdict));
+  const newFailures = onlyInB.filter((row) => row.verdict === "fail" || row.verdict === "error");
+  const worse = regressions.length + vanished.length + newFailures.length + coverageRegression.length > 0;
   const differs = options.regressionsOnly ? worse : worse || changes.length + onlyInA.length + onlyInB.length > 0;
   return {
+    allowed,
     changes,
     onlyInA,
     onlyInB,
@@ -248,6 +299,9 @@ export function renderComparison(pathA: string, pathB: string, result: Compariso
   if (result.notComparable.length > 0) {
     lines.push("", "Not comparable:", ...result.notComparable.map((reason) => `  - ${reason}`));
     return `${lines.join("\n")}\n`;
+  }
+  if (result.allowed.length > 0) {
+    lines.push(`allowed: ${result.allowed.join(" ")}`);
   }
   for (const { field, a, b } of result.provenance) {
     lines.push(`differs: ${field}: ${JSON.stringify(a)} -> ${JSON.stringify(b)}`);

@@ -6,14 +6,14 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import type { Executor } from "../src/run/executor.ts";
 import { EXIT } from "../src/run/lifecycle.ts";
 import { guardedFetch } from "../src/run/origin.ts";
 import { rowsFromAssessment } from "../src/run/result-folder.ts";
 import { ownedOption, suiteExecutor } from "../src/run/suite-executor.ts";
-import { filesUnder, fixtureProduct, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
+import { filesUnder, fixtureProduct, passRow, removeFixtureRoots, runCaptured, wholeCatalogue } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
 
@@ -35,15 +35,15 @@ test("A: an executor that decided no record is a failed run, never a pass", asyn
 });
 
 test("A: failed rows give exit 1 even when the executor says 0", async () => {
-  const failing: Executor = { name: "liar", run: async () => ({ rows: [{ ...passRow("F-1"), verdict: "fail" }], notes: [], exit: 0 }) };
+  const failing: Executor = { name: "liar", run: async () => ({ rows: [{ ...passRow("3.0-1"), verdict: "fail" }], notes: [], exit: 0 }) };
   const result = await runCaptured(fixtureProduct(), failing);
   assert.equal(result.exit, 1);
-  const unfinished: Executor = { name: "liar", run: async () => ({ rows: [{ ...passRow("F-1"), verdict: "not-run" }], notes: [], exit: 0 }) };
+  const unfinished: Executor = { name: "liar", run: async () => ({ rows: [{ ...passRow("3.0-1"), verdict: "not-run" }], notes: [], exit: 0 }) };
   assert.equal((await runCaptured(fixtureProduct(), unfinished)).exit, 2);
 });
 
 test("A: duplicate rows, or a row without a verdict, make the run failed", async () => {
-  const twice = await runCaptured(fixtureProduct(), rowsOf(passRow("D-1"), passRow("D-1")));
+  const twice = await runCaptured(fixtureProduct(), rowsOf(passRow("3.0-1"), passRow("3.0-1")));
   assert.ok(twice.exit >= 2);
   assert.match(twice.manifest.notes.join(" "), /appears twice/u);
   assert.throws(() => rowsFromAssessment({ records: [{ record: { id: "X", role: "server" } }] }), /no id, role and verdict/u);
@@ -51,24 +51,24 @@ test("A: duplicate rows, or a row without a verdict, make the run failed", async
 });
 
 test("A: an id given to --select that no record or case matched makes the run incomplete and is listed", async () => {
-  const result = await runCaptured(fixtureProduct(), rowsOf(passRow("X-1")), { select: ["X-1", "no-such-record"] });
+  const result = await runCaptured(fixtureProduct(), rowsOf(passRow("3.0-1")), { select: ["3.0-1", "no-such-record"] });
   assert.equal(result.exit, 2);
   assert.deepEqual(result.manifest.coverage.selectedButUnmatched, ["no-such-record"]);
   assert.equal(result.manifest.coverage.everyRecordRan, false);
   assert.equal(result.manifest.coverage.everyOfferedRecordRan, false);
-  const matched = await runCaptured(fixtureProduct(), rowsOf(passRow("X-1")), { select: ["quick/X-1"] });
+  const matched = await runCaptured(fixtureProduct(), rowsOf(passRow("3.0-1")), { select: ["quick/3.0-1"] });
   assert.equal(matched.exit, 0, "a case id of a row also matches");
 });
 
 test("A: a `control:` reason is an unoffered action only when the run can show the action is not offered", async () => {
-  const gap: Executor = { name: "gap", run: async () => ({ exit: 2, notes: [], rows: [passRow("A-1"), { ...passRow("B-1"), verdict: "not-run", reasons: ["control:backup"] }] }) };
+  const gap: Executor = { name: "gap", run: async () => ({ exit: 2, notes: [], rows: wholeCatalogue((row) => (row.id === "3.0-3" && row.role === "resource-server" ? { verdict: "not-run", reasons: ["control:backup"] } : {})) }) };
   // `backup` is listed and the launcher was never asked: nothing shows it is not offered.
   const listed = await runCaptured(fixtureProduct({ verbs: ["prepare", "up", "env", "down", "release", "backup"] }), gap, { acceptUnoffered: true });
   assert.equal(listed.exit, 2, "--accept-unoffered does not turn an unexplained gap into a pass");
   assert.equal(listed.manifest.coverage.notRunOther, 1);
   assert.equal(listed.manifest.coverage.everyOfferedRecordRan, false);
   // Left out of the launcher's verbs, it is shown.
-  const absentGap: Executor = { name: "gap", run: async () => ({ exit: 2, notes: [], rows: [passRow("A-1"), { ...passRow("B-1"), verdict: "not-run", reasons: ["control:clock"] }] }) };
+  const absentGap: Executor = { name: "gap", run: async () => ({ exit: 2, notes: [], rows: wholeCatalogue((row) => (row.id === "3.0-3" && row.role === "resource-server" ? { verdict: "not-run", reasons: ["control:clock"] } : {})) }) };
   const absent = await runCaptured(fixtureProduct(), absentGap, { acceptUnoffered: true });
   assert.equal(absent.exit, 0);
   assert.equal(absent.manifest.coverage.notRunForUnofferedAction, 1);
@@ -77,7 +77,7 @@ test("A: a `control:` reason is an unoffered action only when the run can show t
   const declaration = JSON.parse(readFileSync(declared.declarationFile, "utf8")) as Record<string, unknown>;
   declaration.notOffered = [{ action: "seed.ingest", reason: "the product takes no seeded data" }];
   writeFileSync(declared.declarationFile, JSON.stringify(declaration));
-  const seedGap: Executor = { name: "gap", run: async () => ({ exit: 2, notes: [], rows: [passRow("A-1"), { ...passRow("B-1"), verdict: "not-run", reasons: ["control:seed"] }] }) };
+  const seedGap: Executor = { name: "gap", run: async () => ({ exit: 2, notes: [], rows: wholeCatalogue((row) => (row.id === "3.0-3" && row.role === "resource-server" ? { verdict: "not-run", reasons: ["control:seed"] } : {})) }) };
   const byDeclaration = await runCaptured(declared, seedGap);
   assert.equal(byDeclaration.exit, 2, byDeclaration.stderr);
   assert.deepEqual(byDeclaration.manifest.coverage.unofferedActions.declared, ["seed.ingest"]);
@@ -270,6 +270,10 @@ test("C: a link the product plants is neither followed when the state is saved n
       const { stateDir } = context.instance();
       symlinkSync(victim, join(stateDir, "planted-link"));
       symlinkSync(victim, join(stateDir, "planted.log"));
+      // A folder link leading to a folder of logs, and a link in the middle of a path, are not walked either.
+      const victimDir = dirname(victim);
+      writeFileSync(join(victimDir, "victim-dir.log"), "victim-private-text");
+      symlinkSync(victimDir, join(stateDir, "linked-dir"));
       const copy = context.saveState();
       copyHasLink = lstatSync(join(copy, "planted-link")).isSymbolicLink();
       assert.throws(() => context.restoreState(join(stateDir, "..", "..")), /takes a copy this run made/u);

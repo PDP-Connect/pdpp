@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { fixtureProduct, removeFixtureRoots } from "./fixtures/run-fixture.ts";
+import { fenceLedgerFor, fixtureProduct, removeFixtureRoots } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
 
@@ -57,13 +57,16 @@ async function startHeld(flags: string[]): Promise<Started> {
   // Plain node, not a package-manager wrapper: the pid below is the suite's own.
   const child = spawn(process.execPath, ["--import", "tsx", DRIVER, product.parametersFile, outDir], { stdio: "ignore" });
   await until("the executor to start", () => existsSync(join(outDir, "executor-running")));
-  // The ledger is in a private folder outside the result folder; run.json says where.
-  const fence = (JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as { fence: { ledger: string } }).fence;
+  // The ledger is in a private folder outside the result folder, and run.json does not say where it is.
+  const manifest = JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as { fence: Record<string, unknown> };
+  assert.deepEqual(Object.keys(manifest.fence), ["state"], "the running manifest names no path to the key");
   assert.equal(existsSync(join(outDir, ".fence")), false, "no ledger or key in the result folder");
-  const ledger = (JSON.parse(readFileSync(fence.ledger, "utf8")) as { ledger: Started["ledger"] }).ledger;
+  const fenceLedger = fenceLedgerFor(outDir) ?? "";
+  assert.notEqual(fenceLedger, "", "the fence folder exists while the run lives");
+  const ledger = (JSON.parse(readFileSync(fenceLedger, "utf8")) as { ledger: Started["ledger"] }).ledger;
   const stateDir = ledger.instances[0]?.stateDir ?? "";
   const productPid = Number(readFileSync(join(stateDir, "pid"), "utf8"));
-  return { child, ledger, fenceLedger: fence.ledger, outDir, productPid };
+  return { child, ledger, fenceLedger, outDir, productPid };
 }
 
 async function assertNothingLeft(started: Started): Promise<void> {

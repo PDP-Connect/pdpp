@@ -10,8 +10,10 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Executor, ExecContext, ExecResult } from "./executor.ts";
+import { readSuiteRevision } from "../suite-revision.ts";
+import { checkAssessment } from "./assessment-check.ts";
 import { launcherEnv } from "./launcher.ts";
-import { type RecordRow, rowsFromAssessment } from "./result-folder.ts";
+import type { RecordRow } from "./result-folder.ts";
 
 const SUITE_DIR = new URL("../../", import.meta.url).pathname;
 const GRACE_MS = 5000;
@@ -107,15 +109,22 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       context.signal.removeEventListener("abort", onAbort);
       closeSync(stdout);
       closeSync(stderr);
-      let rows: RecordRow[] = [];
+      let parsed: unknown;
       try {
-        rows = rowsFromAssessment(JSON.parse(readFileSync(assessment, "utf8")) as { records: never[] });
+        parsed = JSON.parse(readFileSync(assessment, "utf8"));
       } catch (error) {
         const reason = `the suite wrote no usable assessment (exit ${code}): ${(error as Error).message}; see executor/suite.stderr`;
         notes.push(reason);
-        return { exit: 2, rows, notes, failed: reason };
+        return { exit: 2, rows: [], notes, failed: reason };
       }
-      return { exit: code, rows, notes };
+      // The file is a claim until it is checked against what the suite itself holds (see assessment-check.ts).
+      const checked = await checkAssessment(parsed, { exit: code, revision: readSuiteRevision() });
+      if ("problems" in checked) {
+        const reason = `the assessment was refused, so nothing in it is reported as measured: ${checked.problems.join("; ")}`;
+        notes.push(reason);
+        return { exit: 70, rows: [], notes, failed: reason };
+      }
+      return { exit: code, rows: checked.rows, notes, verified: checked.checks };
     },
   };
 }

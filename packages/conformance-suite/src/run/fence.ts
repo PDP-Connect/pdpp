@@ -25,33 +25,20 @@
 // The sweep reads Linux /proc. Without /proc the run command refuses to start, because it could not prove cleanup.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  readSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { launcherEnv, runVerb, type VerbResult } from "./launcher.ts";
+import { Redactor, ResultFolder, writePrivate } from "./output.ts";
+import { Root } from "./safe-remove.ts";
 
 export const TOKEN_VARIABLE = "PDPP_RUN_TOKEN";
 const TERM_GRACE_MS = 5000;
 const KILL_GRACE_MS = 5000;
 const DOWN_TIMEOUT_MS = 60_000;
 const LOG_KEEP_BYTES = 1024 * 1024;
-const SCRATCH_PREFIX = "pdpp-run-";
-const MARKER = ".pdpp-run";
+export const SCRATCH_PREFIX = "pdpp-run-";
+export const FENCE_PREFIX = "pdpp-fence-";
 // A start time is read in whole ticks of 10 ms: a process may look up to one tick earlier than it began.
 const TICK_MS = 20;
 const AFTER_MS = 100;
@@ -83,8 +70,12 @@ export interface Ledger {
   readonly scratchRoot: string;
   readonly suitePid: number;
   readonly token: string;
-  /** Time spans, in milliseconds on the machine's uptime clock (`uptimeMs`), during which a launcher call of this run was in progress. */
-  windows: { from: number; to: number }[];
+  /**
+   * Time spans, in milliseconds on the machine's uptime clock (`uptimeMs`), during which a launcher call of this run was in
+   * progress. A span with no `to` is still open: the call had not ended when the ledger was last written, and it counts as
+   * open until the moment of the sweep, never until a time written in advance.
+   */
+  windows: { from: number; to?: number }[];
 }
 
 export interface Killed {
@@ -120,6 +111,40 @@ export const newKey = () => randomBytes(32).toString("hex");
 /** Where the key of a ledger is kept for `run cleanup` after both the suite and its watchdog died. */
 export const keyFileOf = (ledgerPath: string) => join(dirname(ledgerPath), "key");
 
+/** The shape of a ledger, checked after its keyed check: a reader never acts on a field that is not what it expects. */
+function ledgerShapeProblem(ledger: Ledger): string | undefined {
+  const text = (value: unknown) => typeof value === "string" && value.length > 0;
+  const numbers = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "number" && Number.isFinite(item));
+  if (!(ledger.format === "pdpp-run-ledger/2" && text(ledger.runId) && text(ledger.token) && text(ledger.outDir) && text(ledger.scratchRoot))) {
+    return "a field of the ledger is missing";
+  }
+  if (!(Number.isInteger(ledger.suitePid) && numbers(ledger.protectedPids) && Array.isArray(ledger.passEnv) && ledger.passEnv.every((name) => typeof name === "string"))) {
+    return "a process field of the ledger is not what it should be";
+  }
+  if (!(Array.isArray(ledger.windows) && ledger.windows.every((span) => typeof span?.from === "number" && (span.to === undefined || (typeof span.to === "number" && span.to >= span.from))))) {
+    return "the time spans of the ledger are not numbers, or end before they start";
+  }
+  const launcher = ledger.launcher;
+  if (launcher !== undefined && !(Array.isArray(launcher.command) && launcher.command.every((part) => typeof part === "string") && text(launcher.cwd) && Array.isArray(launcher.verbs))) {
+    return "the launcher of the ledger is not what it should be";
+  }
+  if (ledger.reaperPid !== undefined && !Number.isInteger(ledger.reaperPid)) {
+    return "the watchdog's process id is not a number";
+  }
+  if (
+    !(
+      Array.isArray(ledger.instances) &&
+      ledger.instances.every(
+        (instance) =>
+          Number.isInteger(instance?.n) && text(instance.stateDir) && numbers(Object.values(instance.ports ?? {})) && typeof instance.downDone === "boolean"
+      )
+    )
+  ) {
+    return "an instance of the ledger is not what it should be";
+  }
+  return undefined;
+}
+
 export function readLedger(path: string, key?: string): Ledger {
   const wrapped = JSON.parse(readFileSync(path, "utf8")) as { ledger?: Ledger; mac?: string };
   const secret = key ?? readFileSync(keyFileOf(path), "utf8").trim();
@@ -131,15 +156,33 @@ export function readLedger(path: string, key?: string): Ledger {
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) {
     throw new LedgerRefused("the ledger was changed after the suite wrote it; nothing it names will be stopped or removed");
   }
+  const problem = ledgerShapeProblem(wrapped.ledger);
+  if (problem) {
+    throw new LedgerRefused(`the ledger is not usable: ${problem}`);
+  }
   return wrapped.ledger;
 }
 
 export function writeLedger(path: string, ledger: Ledger, key: string): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ ledger, mac: macOf(key, ledger) }, null, 2), { mode: 0o600, flag: "wx" });
   // rename is atomic on one filesystem: a reader sees the old ledger or the new one, never half of it.
-  renameSync(tmp, path);
+  writePrivate(path, JSON.stringify({ ledger, mac: macOf(key, ledger) }, null, 2));
+}
+
+/** The secrets the run learned, in the private folder, for the watchdog and for `run cleanup` to hide in what they copy. */
+export const secretsFileOf = (ledgerPath: string) => join(dirname(ledgerPath), "secrets.json");
+
+export function readSecrets(ledgerPath: string): string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(secretsFileOf(ledgerPath), "utf8")) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A redactor that knows what the run knew, and writes down anything it learns. */
+export function redactorFor(ledgerPath: string): Redactor {
+  return new Redactor((all) => writePrivate(secretsFileOf(ledgerPath), JSON.stringify(all)), readSecrets(ledgerPath));
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -278,9 +321,10 @@ export function sweepFind(ledger: Ledger, extraExcluded: ReadonlySet<number> = n
       procs.set(pid, proc);
     }
   }
+  const now = uptimeMs();
   const inWindow = (proc: Proc) => {
     const at = startedAtMs(proc);
-    return ledger.windows.some((window) => at >= window.from - TICK_MS && at <= window.to + AFTER_MS);
+    return ledger.windows.some((window) => at >= window.from - TICK_MS && at <= (window.to ?? now) + AFTER_MS);
   };
   const tied = new Map<number, Found>();
   const unclaimed: Found[] = [];
@@ -290,8 +334,11 @@ export function sweepFind(ledger: Ledger, extraExcluded: ReadonlySet<number> = n
     if (ties.token) {
       tied.set(proc.pid, found(proc, "carries the run token"));
     } else if (ties.holdsState || ties.listens) {
-      const what = ties.listens ? "listens on a port of the run" : "holds the run's state folder";
-      if (inWindow(proc)) {
+      // A port is a number anyone can bind, and the suite frees it before `up`; a state folder has a name nobody else knows.
+      // So a launcher-window start links a process through the folder only; a listener on a run port without the folder
+      // or the token is reported and left alone.
+      const what = ties.holdsState ? "holds the run's state folder" : "listens on a port of the run";
+      if (ties.holdsState && inWindow(proc)) {
         tied.set(proc.pid, found(proc, `${what}, and started while the launcher was bringing the instance up`));
       } else {
         unclaimed.push(found(proc, `${what}, but nothing links it to this run`));
@@ -359,21 +406,17 @@ function portIsFree(port: number): Promise<boolean> {
 // ---------------------------------------------------------------------------------------------------------------------
 // Logs, crash, cleanup
 
-const MIN_MASKED = 4;
-export function maskSecrets(text: string, secrets: readonly string[]): string {
-  let masked = text;
-  for (const secret of secrets) {
-    if (secret.length >= MIN_MASKED) {
-      masked = masked.split(secret).join("«redacted»");
-    }
-  }
-  return masked;
-}
-
-/** A regular file read without following a link, the last `LOG_KEEP_BYTES` of it. */
+/**
+ * A regular file read without following a link, the last `LOG_KEEP_BYTES` of it. No part of the path may be a link either:
+ * the path must be its own real path, so a folder the product swapped for a link cannot lead the read out of the state folder.
+ * (A swap between this check and the open is a race a same-user product can win; docs/run-command.md lists it.)
+ */
 function readTail(path: string): string | undefined {
   let fd: number | undefined;
   try {
+    if (realpathSync(path) !== resolve(path)) {
+      return undefined;
+    }
     fd = openSync(path, constants.O_RDONLY + constants.O_NOFOLLOW);
     const info = fstatSync(fd);
     if (!info.isFile()) {
@@ -382,7 +425,14 @@ function readTail(path: string): string | undefined {
     const length = Math.min(info.size, LOG_KEEP_BYTES);
     const buffer = Buffer.alloc(length);
     readSync(fd, buffer, 0, length, info.size - length);
-    return buffer.toString("utf8");
+    const text = buffer.toString("utf8");
+    // A cut can leave half a line, and half of a secret with it: start at the next whole line.
+    if (length >= info.size) {
+      return text;
+    }
+    // With no line break in what is kept, nothing of it is kept: the cut fell inside one line.
+    const lineBreak = text.indexOf("\n");
+    return `[earlier output not kept]\n${lineBreak < 0 ? "" : text.slice(lineBreak + 1)}`;
   } catch {
     return undefined;
   } finally {
@@ -405,18 +455,40 @@ function logFiles(root: string, relative = ""): string[] {
   );
 }
 
-/** Product logs are evidence. Keep a bounded, redacted copy in the result folder before the state folder goes. */
-export function keepLogs(ledger: Ledger, secrets: readonly string[]): void {
+/** Where the launcher's raw output waits, in the private folder, until every secret is known. */
+export const rawLogDirOf = (ledgerPath: string) => join(dirname(ledgerPath), "launcher");
+
+/**
+ * Copy what the launcher printed into the result folder, hidden. The raw text stays in the private folder until now so a
+ * secret that only a later verb names (`env` comes after `prepare` and `up`) is hidden in the earlier logs too.
+ * `env`'s own output is never kept anywhere.
+ */
+export function publishLauncherLogs(ledgerPath: string, folder: ResultFolder): void {
+  const dir = rawLogDirOf(ledgerPath);
+  let names: string[];
+  try {
+    names = readdirSync(dir).sort();
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const text = readTail(join(dir, name));
+    if (text !== undefined) {
+      folder.put(join("launcher", name), text);
+    }
+  }
+}
+
+/** Product logs are evidence. Keep a bounded, hidden copy in the result folder before the state folder goes. */
+export function keepLogs(ledger: Ledger, folder: ResultFolder): void {
   for (const instance of ledger.instances) {
-    const target = join(ledger.outDir, "instances", String(instance.n));
     for (const name of logFiles(instance.stateDir)) {
       const text = readTail(join(instance.stateDir, name));
       if (text === undefined) {
         continue;
       }
       try {
-        mkdirSync(dirname(join(target, name)), { recursive: true });
-        writeFileSync(join(target, name), maskSecrets(text, secrets));
+        folder.put(join("instances", String(instance.n), name), text);
       } catch {
         // A log that cannot be copied is not a reason to leave the product running.
       }
@@ -459,26 +531,8 @@ export interface CleanupOptions {
   /** The ledger's key, when the caller holds it; otherwise the key file next to the ledger. */
   readonly key?: string;
   readonly keepState?: boolean;
-  /** Values to hide in copied logs. */
-  readonly secrets?: readonly string[];
-}
-
-/** The folder is a real folder this user owns, made by this run: not a link, not someone else's, and it says which run. */
-function isRunFolder(ledger: Ledger, path: string): boolean {
-  try {
-    const info = lstatSync(path);
-    if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.()) {
-      return false;
-    }
-    return basename(ledger.scratchRoot).startsWith(SCRATCH_PREFIX) && readFileSync(join(ledger.scratchRoot, MARKER), "utf8").trim() === ledger.runId;
-  } catch {
-    return false;
-  }
-}
-
-/** Create the scratch folder of a run, with the marker cleanup checks before it removes anything. */
-export function markRunFolder(scratchRoot: string, runId: string): void {
-  writeFileSync(join(scratchRoot, MARKER), `${runId}\n`, { mode: 0o600, flag: "wx" });
+  /** What is hidden in everything the cleanup writes. Default: what the run wrote into its secrets file. */
+  readonly redact?: Redactor;
 }
 
 /** Stop everything the ledger names and confirm nothing is left. Safe to run twice, and from either process. */
@@ -504,6 +558,8 @@ export async function cleanup(ledgerPath: string, options: CleanupOptions = {}):
     };
     return report;
   }
+  const redact = options.redact ?? redactorFor(ledgerPath);
+  const folder = new ResultFolder(ledger.outDir, redact);
   const env = launcherEnv(process.env, ledger.passEnv);
   const launcher = ledger.launcher;
   const verbOffered = (verb: string) => launcher?.verbs.includes(verb) === true;
@@ -571,24 +627,48 @@ export async function cleanup(ledgerPath: string, options: CleanupOptions = {}):
     }
   }
 
-  keepLogs(ledger, options.secrets ?? []);
+  keepLogs(ledger, folder);
   const foldersLeft: string[] = [];
-  if (!options.keepState) {
+  // A scratch folder that is already gone (an earlier cleanup removed it) leaves nothing to remove.
+  const scratchPresent = (() => {
+    try {
+      lstatSync(ledger.scratchRoot);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  if (!options.keepState && scratchPresent) {
+    // Every delete is inside the scratch folder this run made: `Root.remove` refuses a path outside it, a path through a
+    // link out of it, and a folder without this run's marker. A link in a state folder's place goes as a link.
+    let scratch: Root | undefined;
+    try {
+      scratch = Root.adopt(ledger.scratchRoot, SCRATCH_PREFIX, ledger.runId);
+    } catch (error) {
+      note("remove", `refused to remove anything: ${(error as Error).message}`);
+    }
     for (const instance of ledger.instances) {
       const expected = join(ledger.scratchRoot, `i${instance.n}`);
-      if (instance.stateDir !== expected || !isRunFolder(ledger, ledger.scratchRoot)) {
+      if (!scratch || instance.stateDir !== expected) {
         foldersLeft.push(instance.stateDir);
-        note("remove", `refused to remove ${instance.stateDir}: it is not ${expected} inside a scratch folder this run marked`);
+        note("remove", `refused to remove ${instance.stateDir}: it is not ${expected} inside a scratch folder this run made`);
         continue;
       }
-      // A link planted in the state folder's place is removed as a link; rmSync does not follow it.
-      rmSync(instance.stateDir, { recursive: true, force: true });
+      try {
+        scratch.remove(instance.stateDir);
+      } catch (error) {
+        note("remove", `refused to remove ${instance.stateDir}: ${(error as Error).message}`);
+      }
       if (existsSync(instance.stateDir)) {
         foldersLeft.push(instance.stateDir);
       }
     }
-    if (existsSync(ledger.scratchRoot) && foldersLeft.length === 0 && isRunFolder(ledger, ledger.scratchRoot)) {
-      rmSync(ledger.scratchRoot, { recursive: true, force: true });
+    if (scratch && foldersLeft.length === 0 && existsSync(ledger.scratchRoot)) {
+      try {
+        scratch.dispose();
+      } catch (error) {
+        note("remove", `refused to remove ${ledger.scratchRoot}: ${(error as Error).message}`);
+      }
       if (existsSync(ledger.scratchRoot)) {
         foldersLeft.push(ledger.scratchRoot);
       }
@@ -606,7 +686,6 @@ export async function cleanup(ledgerPath: string, options: CleanupOptions = {}):
     steps,
     sweep: HAS_PROC ? "proc" : "unavailable",
   };
-  mkdirSync(ledger.outDir, { recursive: true });
-  writeFileSync(join(ledger.outDir, "cleanup.json"), `${JSON.stringify(report, null, 2)}\n`);
+  folder.putJson("cleanup.json", report);
   return report;
 }
