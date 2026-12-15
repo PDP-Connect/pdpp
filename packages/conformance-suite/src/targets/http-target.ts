@@ -344,6 +344,11 @@ export class HttpTargetAdapter implements TargetAdapter {
               : buildResources
                 ? sameOriginQueryBasePath(advertised, this.baseUrl)
                 : undefined;
+            if (this.queryBase === undefined && buildResources) {
+              process.stderr.write(
+                `resources and tokens families not built: pdpp_core_query_base ${JSON.stringify(advertised)} is not a query base path on the resource server's origin ${new URL(this.baseUrl).origin} (no credentials, query or fragment)\n`
+              );
+            }
           }
         }
       }
