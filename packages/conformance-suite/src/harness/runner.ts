@@ -573,7 +573,7 @@ export interface CaseContext {
   path: (suffix: string) => string;
   readonly streams: readonly SeededStream[];
   /** A seeded stream by semantics, for cases that need a particular kind. */
-  streamWith: (semantics: SeededStream["semantics"]) => SeededStream | undefined;
+  streamWith: (semantics: NonNullable<SeededStream["semantics"]>) => SeededStream | undefined;
   /** Where this target publishes its RFC 9728 metadata document. */
   wellKnownPath: () => string;
 }

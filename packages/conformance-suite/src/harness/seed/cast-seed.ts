@@ -8,6 +8,7 @@
 // passes or fails on records that are not there.
 
 import { createHash } from "node:crypto";
+import type { SeededStream } from "../adapter.ts";
 import { stop } from "../case-stop.ts";
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
@@ -566,4 +567,27 @@ export function guardCast(
     },
     time,
   };
+}
+
+/**
+ * The streams the seed loaded, as a case reads them (`TargetAdapter.setup`): every fact is one the suite wrote into its own
+ * declaration or read back from the product, the primary stream first. What the suite did not declare stays absent (no
+ * semantics: the kit's declaration route decides how the product holds the stream).
+ */
+export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "fixture" | "readback">): SeededStream[] {
+  const primary = seeded.fixture.cast.streams.primary;
+  const ordered = [...seeded.fixture.streams].sort((a, b) => Number(b.name === primary) - Number(a.name === primary));
+  return ordered.map((stream) => {
+    const declared = seeded.declaration.streams.find(({ name }) => name === stream.name);
+    const held = [...seeded.readback.present].filter((key) => key.split("/")[1] === stream.name).length;
+    return {
+      name: stream.name,
+      fields: [...stream.fields],
+      primaryKey: [...(declared?.primaryKey ?? ["id"])],
+      recordCount: held,
+      ...(declared?.cursorField && { cursorField: declared.cursorField }),
+      ...(stream.consentTime && { consentTimeField: stream.consentTime.field, consentTimeFieldFormat: stream.consentTime.type }),
+      ...(stream.expectedOwnerMetadata && { expectedOwnerMetadata: structuredClone(stream.expectedOwnerMetadata) }),
+    };
+  });
 }

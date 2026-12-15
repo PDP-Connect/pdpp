@@ -60,7 +60,7 @@ import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
-import { seedResourceCast } from "../harness/seed/cast-seed.ts";
+import { seedResourceCast, seededStreamsOf } from "../harness/seed/cast-seed.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
@@ -460,6 +460,13 @@ export class HttpTargetAdapter implements TargetAdapter {
         }
       } catch (error) {
         process.stderr.write(`tokens family not built: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    }
+    // The kit path names no streams of its own: the cases read the ones the suite's seed loaded, when it loaded them.
+    if (this.config.streams.length === 0 && this.seeding) {
+      const seeded = await this.seeding;
+      if (seeded.fixture && "readback" in seeded) {
+        return { streams: seededStreamsOf(seeded) };
       }
     }
     return { streams: this.config.streams };

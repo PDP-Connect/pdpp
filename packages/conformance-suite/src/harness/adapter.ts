@@ -290,8 +290,12 @@ export interface SeededStream {
   readonly primaryKey: readonly string[];
   /** Number of records the adapter seeded into this stream. */
   readonly recordCount: number;
-  /** Core Section 4 stream semantics. Gates the `changes_since` requirements. */
-  readonly semantics: "append_only" | "mutable_state";
+  /**
+   * Core Section 4 stream semantics. Gates the `changes_since` requirements. Absent when the adapter does not know what
+   * the product holds the stream as (the suite's own seed through a kit: the kit's declaration route decides it); a
+   * case that needs a `mutable_state` stream then finds none and is not run.
+   */
+  readonly semantics?: "append_only" | "mutable_state";
 }
 
 /**
