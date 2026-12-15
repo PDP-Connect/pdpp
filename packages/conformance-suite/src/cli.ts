@@ -165,7 +165,18 @@ See REVIEW.md for the review manifest format and assessment instructions.
  */
 const ENV_PLACEHOLDER = /^\$\{(?<name>[A-Z0-9_]+)\}$/u;
 
-class CliError extends Error {}
+class CliError extends Error {
+  /** A failure to load the adapter module, whose cause the private diagnostic file may record. */
+  readonly loadFailure: boolean;
+
+  constructor(message: string, options?: { readonly cause?: unknown; readonly loadFailure?: boolean }) {
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    this.loadFailure = options?.loadFailure ?? false;
+  }
+}
+
+const SAFE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,40}$/u;
+const SAFE_CODE = /^[A-Z][A-Z0-9_]{2,40}$/u;
 
 /**
  * Resolves `${ENV_VAR}` placeholders in a target config against the environment.
@@ -250,9 +261,24 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
       return await module.default();
     }
   } catch (cause) {
-    throw new CliError("Could not initialize the target adapter module.", { cause });
+    throw new CliError(
+      `Could not initialize the target adapter module (${loadFailureReason(cause)}). Rerun with --private-diagnostics <new file> for detail.`,
+      { cause, loadFailure: true }
+    );
   }
   throw new CliError("Target adapter module must default-export a function returning a TargetAdapter.");
+}
+
+/**
+ * The error class and a stable reason code of a failed adapter load, and nothing else. The cause's message can hold a
+ * local path or a value from the adapter's own configuration, which the private diagnostic file exists to keep out of
+ * the default output, so it is never printed here. The code is the Node error code when there is one, otherwise a fixed word.
+ */
+function loadFailureReason(cause: unknown): string {
+  const className = cause instanceof Error && SAFE_NAME.test(cause.name) ? cause.name : "Error";
+  const { code } = (cause ?? {}) as { code?: unknown };
+  const reasonCode = typeof code === "string" && SAFE_CODE.test(code) ? code : "adapter-module-threw";
+  return `${className}, ${reasonCode}`;
 }
 
 async function loadPreparedTarget(target: string, validate: (adapter: TargetAdapter) => void): Promise<TargetAdapter> {
@@ -320,24 +346,29 @@ async function checkTarget(target: string | undefined, role: string, options: re
   return 0;
 }
 
+/** Write the raw cause of a failed run to a new private file, never over an existing one. */
+function recordRunError(privatePath: string, error: unknown): void {
+  // On failure a report may never have validated its input artifacts. Only
+  // create a new file. An existing input, symlink or prior run is preserved.
+  const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  try {
+    writeFileSync(privatePath, JSON.stringify({ disclosure: "private-diagnostics", status: "run-error", message }), {
+      flag: "wx",
+      mode: 0o600,
+    });
+  } catch (cause) {
+    throw new CliError("The suite failed and could not create the private diagnostic file. Use a new file path.", {
+      cause,
+    });
+  }
+}
+
 function executionFailure(error: unknown, privatePath?: string): never {
   if (error instanceof CliError || error instanceof ReviewEvidenceError) {
     throw error;
   }
   if (privatePath) {
-    // On failure a report may never have validated its input artifacts. Only
-    // create a new file. An existing input, symlink or prior run is preserved.
-    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
-    try {
-      writeFileSync(privatePath, JSON.stringify({ disclosure: "private-diagnostics", status: "run-error", message }), {
-        flag: "wx",
-        mode: 0o600,
-      });
-    } catch (cause) {
-      throw new CliError("The suite failed and could not create the private diagnostic file. Use a new file path.", {
-        cause,
-      });
-    }
+    recordRunError(privatePath, error);
     throw new CliError("The suite stopped before producing a report. Details are in the private diagnostic file.");
   }
   throw new CliError(
@@ -791,6 +822,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   ]);
   const spec = readSpecText();
   const targetPath = values.target;
+  const privatePath = values["private-diagnostics"];
   const adapter = await loadPreparedTarget(targetPath, (candidate) => {
     verifyWorksheetTarget(worksheets, candidate);
     if (answers) {
@@ -805,6 +837,12 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     }
     // Before any case runs: a rerun continues one product, suite release and configuration, or none.
     verifyRerunIdentity(parent, identityOf(candidate));
+  }).catch((error: unknown) => {
+    // The default message names only the error class and a reason code; the cause itself goes to the private file.
+    if (privatePath && error instanceof CliError && error.loadFailure) {
+      recordRunError(privatePath, error.cause);
+    }
+    throw error;
   });
   const identity = identityOf(adapter);
   // The diagnostic alone still compares an empty answer set with what the target's setup observed.
