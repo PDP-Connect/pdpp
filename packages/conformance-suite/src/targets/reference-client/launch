@@ -1,0 +1,3 @@
+#!/bin/sh
+# The reference client's launcher, as the kit's one launcher file (contract section 6.7): it runs launch.ts beside it.
+exec node --import tsx "$(dirname "$0")/launch.ts" "$@"

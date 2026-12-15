@@ -90,6 +90,9 @@ export class Session {
     if (typeof this.values["appUser.secret"] === "string" && this.values["appUser.secret"].length > 0) {
       this.secretValues.push(this.values["appUser.secret"]);
     }
+    // Version 3 names the signing-in actor `{actor.login}` and `{actor.secret}` (section 6.3); version 2 `{appUser.*}`.
+    this.values["actor.login"] = this.values["appUser.login"];
+    this.values["actor.secret"] = this.values["appUser.secret"];
     const alias = Object.values((context.parameters.sourceAliases ?? {}) as Record<string, string>)[0];
     this.values.sourceAlias = alias ?? "";
     this.values.streams = [STREAM];
@@ -161,7 +164,8 @@ export function sessionExecutor(): Executor {
   return {
     name: "session",
     async peers(parameters) {
-      const roles = parameters.peers?.roles ?? [];
+      // Version 3 names the peers a product needs `peers.needs`; version 2 named them `peers.roles`.
+      const roles = parameters.peers?.needs ?? parameters.peers?.roles ?? [];
       if (!(roles.includes("authorization-server") && roles.includes("resource-server"))) {
         throw new Error("the session executor needs the product to name both peers: authorization-server and resource-server");
       }

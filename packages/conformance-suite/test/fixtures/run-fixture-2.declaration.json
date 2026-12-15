@@ -1,0 +1,50 @@
+{
+  "contract": "pdpp-conformance-controls/2",
+  "kind": "declaration",
+  "schemaVersion": 2,
+  "coreRevision": "v0.1.0",
+  "product": {
+    "name": "pdpp-suite-reference-client",
+    "version": "0.1.0",
+    "publisher": "PDP-Connect Contributors"
+  },
+  "roles": [
+    "client"
+  ],
+  "items": {
+    "confidential-clients": {
+      "answer": true,
+      "source": "repo:packages/conformance-suite/src/targets/reference-client/app.ts"
+    },
+    "refresh-tokens": {
+      "answer": false,
+      "source": "repo:packages/conformance-suite/src/targets/reference-client/app.ts",
+      "note": "The stand-in reader refreshes in process; the product-form app has no refresh route."
+    },
+    "multi-grant-credentials": {
+      "answer": false,
+      "source": "repo:packages/conformance-suite/src/targets/reference-client/app.ts"
+    },
+    "live-passthrough": {
+      "answer": false,
+      "source": "repo:packages/conformance-suite/src/targets/reference-client/app.ts"
+    }
+  },
+  "notOffered": [
+    {
+      "action": "app-driver.sync",
+      "reason": "The reference client has no incremental-sync route."
+    }
+  ],
+  "client": {
+    "requestedSelection": [
+      {
+        "source": "https://fixture.invalid/source",
+        "streams": [
+          "fixture_stream"
+        ]
+      }
+    ],
+    "source": "repo:packages/conformance-suite/src/targets/reference-client/app.ts"
+  }
+}

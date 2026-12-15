@@ -22,17 +22,18 @@ const CLEAN = target("self-test-client.parameters.json");
 const FAULTY = target("self-test-client-faulty.parameters.json");
 
 test("the kit's files validate against the contract schemas they were written to", () => {
+  // Contract version 3 (port plan step 5): the reference client's kit is on the one contract version the suite runs.
   const schemas = [
-    ["adapter-declaration-2", ["self-test-client.declaration.json"]],
-    ["adapter-parameters-2", ["self-test-client.parameters.json", "self-test-client-faulty.parameters.json"]],
+    ["adapter-declaration-3", ["self-test-client.declaration.json"]],
+    ["adapter-parameters-3", ["self-test-client.parameters.json", "self-test-client-faulty.parameters.json", "self-test-client-ungranted.parameters.json"]],
   ] as const;
   for (const [schema, files] of schemas) {
-    const schemaFile = new URL(`./fixtures/contract-schemas/${schema}.schema.json`, import.meta.url);
+    const schemaFile = new URL(`../schema/${schema}.schema.json`, import.meta.url);
     // An absent schema fails the test: readFileSync throws.
     const validate = new Ajv({ strict: false, allErrors: true }).compile(JSON.parse(readFileSync(schemaFile, "utf8")));
     for (const file of files) {
       const parsed = JSON.parse(readFileSync(target(file), "utf8")) as { contract: string };
-      assert.equal(parsed.contract, "pdpp-conformance-controls/2", file);
+      assert.equal(parsed.contract, "pdpp-conformance-controls/3", file);
       assert.ok(validate(parsed), `${file}: ${JSON.stringify(validate.errors)}`);
     }
   }

@@ -35,7 +35,8 @@ export function fixtureProduct(options: { flags?: string[]; startSeconds?: numbe
   roots.push(sandbox);
   const root = sandbox.path;
   const declarationFile = join(root, "declaration.json");
-  writeFileSync(declarationFile, readFileSync(join(SUITE, "targets", "self-test-client.declaration.json")));
+  // A version 2 declaration for the version 2 fixture, until intake retires version 2 (port plan step 9).
+  writeFileSync(declarationFile, readFileSync(join(HERE, "run-fixture-2.declaration.json")));
   const parameters: Record<string, any> = {
     contract: "pdpp-conformance-controls/2",
     kind: "parameters",
