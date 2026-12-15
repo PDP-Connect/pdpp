@@ -63,6 +63,11 @@ import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixt
 import type { ResourceControls } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Role } from "../requirements/catalog.ts";
+import type { AbsenceProbeRow } from "../harness/absence-probes.ts";
+import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
+import { type AbsenceDecision, PROBES_WRITTEN, decideAbsence } from "../run/absence-3.ts";
+import type { ReadRepoFile } from "../run/citations-3.ts";
+import { probeWorldFor } from "../run/probe-world-3.ts";
 
 /** A grant the operator minted out of band, described so cases can match it. */
 export interface PreprovisionedGrant extends GrantRequest {
@@ -101,6 +106,13 @@ export interface HttpTargetConfig {
    * contract `parameters.json`, with the run's private values). Absent: the resources family stops at the fixture.
    */
   readonly kit?: KitRun;
+  /**
+   * The product's version 3 declaration. With it, setup() sends the probe of every item answered `false` once the
+   * product is seeded and granted, and reads the lines the answers cite through `readRepoFile`. Absent: nothing is probed.
+   */
+  readonly declaration?: Readonly<Record<string, unknown>>;
+  /** The files of the product at its pin; a citation outside them fails the declaration. */
+  readonly readRepoFile?: ReadRepoFile;
   /**
    * The release owner's signed contract inventory, once the suite has verified it, and where the product serves each
    * contract's document. Absent: the contract-inventory records keep their not-run reason.
@@ -205,6 +217,11 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly reviewIdentity?: TargetReviewIdentity;
   readonly roles: readonly Role[];
   readonly capabilities: TargetCapabilities;
+  /** Records the suite observed Not applicable from the declaration's `false` answers (set by setup()). */
+  declarations?: TargetDeclarations;
+  /** What setup() decided from the declaration's `false` answers: contradictions, failed citations, not-run reasons. */
+  absenceDecision?: AbsenceDecision;
+  private probeRows: readonly AbsenceProbeRow[] | undefined;
   private readonly config: HttpTargetConfig;
   private journey: Promise<AuthorizationJourney> | undefined;
   private seeding: ReturnType<HttpTargetAdapter["seed"]> | undefined;
@@ -343,6 +360,9 @@ export class HttpTargetAdapter implements TargetAdapter {
         kit && seeded?.fixture && !seeded.error
           ? await this.observeReceipts({ queryBase, seeded: { ...seeded, fixture: seeded.fixture }, grant: grantFor })
           : undefined;
+      if (kit && seeded?.fixture && !seeded.error) {
+        await this.probeAbsence({ queryBase, seeded: { fixture: seeded.fixture }, grant: grantFor });
+      }
       this.families = {
         ...this.families,
         resources: resourceFamilyFromReads(
@@ -394,6 +414,51 @@ export class HttpTargetAdapter implements TargetAdapter {
       }
     }
     return { streams: this.config.streams };
+  }
+
+  /** The probe rows setup() sent, joined by the report to the records they confirm; undefined when none was sent. */
+  absenceProbes = (): readonly AbsenceProbeRow[] | undefined => this.probeRows;
+
+  /**
+   * Send the probe of every declaration item answered `false`, on the seeded and granted product, before any case runs.
+   * The grant is the probes' client credential. A grant that cannot be had leaves the client probes unable to read, so
+   * they show nothing (not-run), never a pass.
+   */
+  private async probeAbsence(options: {
+    readonly queryBase: string;
+    readonly seeded: { readonly fixture: NonNullable<Awaited<ReturnType<HttpTargetAdapter["seed"]>>["fixture"]> };
+    readonly grant: ResourceKitParts["grant"];
+  }): Promise<void> {
+    const { declaration, readRepoFile } = this.config;
+    if (!declaration) {
+      return;
+    }
+    const items = declaration.items && typeof declaration.items === "object" ? (declaration.items as Record<string, { answer?: unknown }>) : {};
+    const probed = Object.entries(items).some(([item, answer]) => answer?.answer === false && PROBES_WRITTEN.has(item));
+    const { fixture } = options.seeded;
+    const stream = fixture.streams.find(({ name }) => name === fixture.cast.streams.primary);
+    let grant: Awaited<ReturnType<ResourceKitParts["grant"]>> | undefined;
+    if (probed && stream) {
+      try {
+        grant = await options.grant([{ name: stream.name, fields: stream.fields, instanceIds: [fixture.cast.instances.first] }]);
+      } catch (error) {
+        process.stderr.write(`absence probes: no grant for the client credential: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    }
+    const origin = new URL(options.queryBase).origin;
+    const world = probeWorldFor({
+      addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
+      ...(grant && { grant }),
+      ...(this.config.ownerToken && { ownerToken: this.config.ownerToken }),
+      ...(stream && { stream: stream.name }),
+    });
+    const decision = await decideAbsence(declaration, { world, ...(readRepoFile && { readRepoFile }) });
+    this.absenceDecision = decision;
+    this.probeRows = decision.rows;
+    this.declarations = { ...this.declarations, inapplicable: [...(this.declarations?.inapplicable ?? []), ...decision.inapplicable] };
+    for (const line of [...decision.declarationFailures, ...decision.contradictions, ...decision.notRun]) {
+      process.stderr.write(`${line}\n`);
+    }
   }
 
   /** The authorization fixture source is put into the product once per run; a refusal is kept and handed to the cases. */

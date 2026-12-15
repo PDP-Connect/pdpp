@@ -60,7 +60,7 @@ export function fixtureProduct(options: { flags?: string[]; startSeconds?: numbe
  * The same throwaway product under contract version 3: `up` stays in the foreground and writes $PDPP_ENV_FILE (section 4.1).
  * The declaration is the version 3 server example; the parameters name only what a run needs.
  */
-export function fixtureProduct3(options: { flags?: string[]; startSeconds?: number; editParameters?: (p: Record<string, any>) => void } = {}): FixtureProduct {
+export function fixtureProduct3(options: { flags?: string[]; startSeconds?: number; verbs?: string[]; editParameters?: (p: Record<string, any>) => void } = {}): FixtureProduct {
   const sandbox = Root.make("pdpp-test-");
   roots.push(sandbox);
   const root = sandbox.path;
@@ -72,7 +72,7 @@ export function fixtureProduct3(options: { flags?: string[]; startSeconds?: numb
     schemaVersion: 3,
     subject: { id: "run-fixture-product", pins: { suite: readSuiteRevision().revision, product: PIN } },
     instance: { kind: "throwaway" },
-    launcher: { command: ["./run3-fixture-launcher.sh", ...(options.flags ?? [])], verbs: ["prepare", "up", "down", "release"], envNames: ["FIXTURE_SECRET"] },
+    launcher: { command: ["./run3-fixture-launcher.sh", ...(options.flags ?? [])], verbs: options.verbs ?? ["prepare", "up", "down", "release"], envNames: ["FIXTURE_SECRET"] },
     listeners: ["APP"],
     addresses: { authorizationServer: "{listener.APP}", resourceServer: "{listener.APP}", health: "{as}/health" },
     configurations: { builds: ["lifetimes"] },

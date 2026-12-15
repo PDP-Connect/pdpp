@@ -56,6 +56,18 @@ export interface ExecContext {
    * version 2 kit throws: its `down` reports nothing the suite can call clean.
    */
   readonly stopProduct: () => Promise<{ readonly clean: boolean }>;
+  /**
+   * Version 3 (section 4.8): move the product's clock with the launcher's `clock` verb, then read the move back from the
+   * product's HTTP Date header (2 s tolerance; a different move refuses the run). "not-offered" when the kit binds no clock.
+   */
+  readonly clock: (move: "advance" | "set-back", seconds: number) => Promise<"moved" | "not-offered">;
+  /**
+   * Version 3 (section 4.1): start the disposable second instance, with its own listeners, state folder and
+   * PDPP_INSTANCE=2; `restoreFrom` (a saveState copy) becomes its state before `up`. The current instance stays current.
+   */
+  readonly startSecond: (options?: { readonly configuration?: Readonly<Record<string, unknown>>; readonly restoreFrom?: string }) => Promise<InstanceView>;
+  /** Stop the second instance as stopProduct stops the first. */
+  readonly endSecond: (view: InstanceView) => Promise<{ readonly clean: boolean }>;
   readonly select: readonly string[];
   readonly signal: AbortSignal;
   readonly skip: readonly string[];

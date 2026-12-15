@@ -1,0 +1,48 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The world the suite's absence probes run in (`run/absence-3.ts`): where the product's two servers are, how a request
+// of each credential kind is sent, and what the run arranged first. The credential values stay here; a probe row and a
+// report carry the kind only.
+
+import type { AbsenceProbeAnswer } from "../harness/absence-probes.ts";
+import type { ResourceGrant } from "../harness/families/resources.ts";
+import { request } from "../harness/http.ts";
+import type { ProbeWorld } from "./absence-3.ts";
+
+export interface ProbeWorldInput {
+  /** The product's origins as the run resolved them. */
+  readonly addresses: { readonly as?: string; readonly rs?: string };
+  /** The grant the suite obtained for the probes' client credential, with the token response it captured. */
+  readonly grant?: ResourceGrant;
+  readonly ownerToken?: string;
+  /** A seeded stream with records the grant may read. */
+  readonly stream?: string;
+}
+
+const answerOf = (reply: Awaited<ReturnType<typeof request>>): AbsenceProbeAnswer => ({
+  status: reply.status,
+  headers: Object.fromEntries(reply.headers.entries()),
+  body: reply.text,
+});
+
+export function probeWorldFor(input: ProbeWorldInput): ProbeWorld {
+  const { addresses, grant, ownerToken, stream } = input;
+  const issued = grant?.issuanceCapture;
+  return {
+    addresses,
+    arrangement: {
+      ...(stream !== undefined && { stream }),
+      ...(issued && { tokenResponse: answerOf(issued) }),
+    },
+    async send({ credential, method, url, headers }) {
+      const token = credential === "owner" ? ownerToken : credential === "client" ? grant?.token : undefined;
+      const reply = await request(new URL(url).origin, url, {
+        method,
+        ...(headers && { headers: { ...headers } }),
+        ...(token !== undefined && { token }),
+      });
+      return answerOf(reply);
+    },
+  };
+}
