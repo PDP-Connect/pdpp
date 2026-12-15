@@ -143,6 +143,14 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
     const offered = decidedOrRerun(await read(filtered, { limit: "1" }), "an owner exact filter");
     if (!(offered.status >= 400 && offered.status < 500)) {
       changed.push(["an owner filter", filtered, await issuedCursor(read, ownerRead, "the owner's read"), true]);
+    } else {
+      // A 4xx declines an optional filter only when the owner's plain read works; otherwise the refusal is about the
+      // owner's read itself, and this leg is not run for want of it rather than left out.
+      const plain = decidedOrRerun(await read(ownerRead, { limit: "1" }), "the owner's read");
+      established(
+        decodedListReply(plain),
+        reason.fixture("first-page-continuation-original-query", "A first page of the owner's read with a continuation.")
+      );
     }
   }
   const restarts = await settleResourceRequests(
