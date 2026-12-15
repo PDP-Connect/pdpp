@@ -260,7 +260,7 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
     readingPending({
       kind: "owner review time bounds",
       text: maskedWording(wording),
-      asks: `Does the review's time explanation convey the declared meaning of the time field, the exact inclusive lower bound and the exact exclusive upper bound? The suite could not decide it: ${lacks}`,
+      asks: `Does the review's time explanation convey the declared meaning of the time field, the exact approved lower bound ${DATE_RANGE.since}, included, and the exact approved upper bound ${DATE_RANGE.until}, not included? The suite could not decide it: ${lacks}`,
     });
   switch (sampleReviewBounds(wording, DATE_RANGE, "date")) {
     case "wrong-bound":
@@ -3974,16 +3974,17 @@ export const AUTHORIZATION_GRANT_CASES = [
         return observed(source, false, "", `The review denies that ${what}: ${quote(judged.denied)}. ${read}`);
       }
       if (cues.test(ownerShown)) {
+        const sentences = sentencesOf(ownerShown)
+          .map((sentence) => sentence.text)
+          .filter((sentence) => cues.test(sentence));
+        if (sentences.length === 0) {
+          return observed(source, false, "", `The review does not disclose in any wording that ${what}. ${read}`);
+        }
         return readingPending({
           kind: `owner review time disclosure, ${kind}`,
           // Only the sentences that touch the disclosure are signed, so a per-run value elsewhere on the page cannot change the digest.
-          text: maskedText(
-            sentencesOf(ownerShown)
-              .map((sentence) => sentence.text)
-              .filter((sentence) => cues.test(sentence))
-              .join("\n")
-          ),
-          asks: `Does the review disclose that ${what}? The suite found no sentence that states it, and other words can convey it.`,
+          text: maskedText(sentences.join("\n")),
+          asks: `In the sentences shown, does the review disclose that ${what}? The suite found no sentence that states it, and other words can convey it.`,
         });
       }
       return observed(source, false, "", `The review does not disclose in any wording that ${what}. ${read}`);

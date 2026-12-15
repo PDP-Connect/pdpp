@@ -45,12 +45,14 @@ const MEANING = "The statement's posted day.";
 
 test("AS-28a: bounds in words the suite cannot read wait for a reading of the captured words", async () => {
   const words = `statement_day: ${MEANING} Counted from the opening morning of the quarter and stopping as its final day begins.`;
+  // No bound at all in a form the suite can read is a reading on purpose: only a person can say what the words mean.
   const out = await byRecord(withExplanation(() => words));
   const item = out["AS-28a"];
   assert.ok(item && item.outcome === "not-run", JSON.stringify(item));
   assert.ok("readings" in item && item.readings?.length === 1);
   assert.equal(item.readings?.[0]?.kind, "owner review time bounds");
   assert.equal(item.readings?.[0]?.text, words);
+  assert.ok(item.readings?.[0]?.asks.includes("2026-01-01") && item.readings?.[0]?.asks.includes("2026-02-01"));
   assert.ok("observedPass" in item && item.observedPass === true);
 });
 

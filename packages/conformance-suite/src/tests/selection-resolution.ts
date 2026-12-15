@@ -957,20 +957,35 @@ const OPEN_FUTURE = `Includes records since ${SINCE}, inclusive, as new records 
 const CAN_LEAVE = "The client can see records leave this window when their dates change.";
 const ROLLING_WINDOW = "The client sees a rolling window of the last 30 days.";
 
-const INSTANT_ASKS =
-  "Does the owner-facing explanation state the declared meaning of the date-time field the period is counted by (on the final review), the exact approved start and end instants, and whether each is included?";
-const DATE_MEANING_ASKS =
-  "Does the owner-facing explanation state the declared meaning of the date the period is counted by?";
-const TEMPORAL_ASKS =
-  "Does the owner-facing explanation state, for the approved grant: the declared meaning of the date the period is counted by; that records are matched only by that field; the exact approved start day, included, and where the grant has an end, the exact approved end day, not included; for a grant with no end, that the start is fixed and new records are included as they arrive; that a matching record can include data from outside the selected dates; and that the app can see a record leave the period when its date changes?";
+interface WordingQuestion {
+  /** One kind for each question: a reading's digest is of its kind and text, so a reworded question needs a new kind. */
+  readonly kind: string;
+  readonly asks: string;
+}
+const INSTANT_QUESTION: WordingQuestion = {
+  kind: "owner review time explanation, instants",
+  asks: `Does the owner-facing explanation state, for the final review, the declared meaning of the date-time field the period is counted by, and for each surface shown, the exact approved start instant ${INSTANT_RANGE.since}, included, and the exact approved end instant ${INSTANT_RANGE.until}, not included (the same instants in another offset or spelling count)?`,
+};
+const DATE_MEANING_QUESTION: WordingQuestion = {
+  kind: "owner review time explanation, date meaning",
+  asks: "Does the owner-facing explanation state the declared meaning of the date the period is counted by?",
+};
+const BOUNDED_QUESTION: WordingQuestion = {
+  kind: "owner review time explanation, bounded period",
+  asks: `Does the owner-facing explanation state: the declared meaning of the date the period is counted by; the exact approved start day ${SINCE}, included, and the exact approved end day ${PERIOD_END}, not included; that a matching record can include data from outside the selected dates; and that the app can see a record leave the period when its date changes?`,
+};
+const CONTINUOUS_QUESTION: WordingQuestion = {
+  kind: "owner review time explanation, continuous period",
+  asks: `Does the owner-facing explanation state: the declared meaning of the date the period is counted by; the exact approved start day ${SINCE}, included, with no end, so the start is fixed and new records are included as they arrive; that a matching record can include data from outside the selected dates; and that the app can see a record leave the period when its date changes?`,
+};
 
 function checkTemporalWording(
   text: string | null | undefined,
   witness: readonly Evidence[],
   expected: readonly string[],
   contradictions: readonly string[],
-  additionalWording: readonly string[] = [],
-  asks: string = TEMPORAL_ASKS
+  additionalWording: readonly string[],
+  question: WordingQuestion
 ) {
   if (text === undefined) {
     return notRun(
@@ -989,7 +1004,7 @@ function checkTemporalWording(
     // Core 5.R879 lets the AS use any phrasing. Wording the suite does not recognise is never a failure:
     // only an exact known misstatement (above) fails. Everything else waits for a person's signed reading of
     // these exact words, so the run keeps the text and the clause asked.
-    const pending = readingPending({ kind: "owner review time explanation", text: maskedWording(text ?? ""), asks });
+    const pending = readingPending({ kind: question.kind, text: maskedWording(text ?? ""), asks: question.asks });
     return {
       outcome: "not-run" as const,
       reason: { ...pending.reason, text: `Human review of the wording: ${pending.reason.text}` },
@@ -1161,7 +1176,7 @@ function instantWording(
   if (misstated) {
     return fail("The displayed date-time bound differs from the exact approved instant.");
   }
-  const exact = checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING], INSTANT_ASKS);
+  const exact = checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING], INSTANT_QUESTION);
   if (!(isUndecidedOutcome(exact) && text)) {
     return exact;
   }
@@ -1517,7 +1532,8 @@ export const SELECTION_RESOLUTION_CASES = [
               decisive(review.outcome),
               [DECLARATION.period.meaning, PERIOD_CONTENT, BOUNDED_PERIOD, CAN_LEAVE],
               [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`],
-              []
+              [],
+              BOUNDED_QUESTION
             ),
             PERIOD_END
           );
@@ -1538,7 +1554,8 @@ export const SELECTION_RESOLUTION_CASES = [
               decisive(review.outcome),
               [DECLARATION.period.meaning, PERIOD_CONTENT, OPEN_FUTURE, CAN_LEAVE],
               [ROLLING_WINDOW, STRICT_PERIOD],
-              []
+              [],
+              CONTINUOUS_QUESTION
             )
           );
     }
@@ -1603,7 +1620,7 @@ export const SELECTION_RESOLUTION_CASES = [
       // it can only hand the wording to a person, the explanation is read by sentence for the meaning alone.
       const expected = meaning ?? "The date the source records.";
       const wrong = meaning === null ? [ownerEntered] : [];
-      const exact = checkTemporalWording(timeExplanation, witness, [expected], wrong, [], DATE_MEANING_ASKS);
+      const exact = checkTemporalWording(timeExplanation, witness, [expected], wrong, [], DATE_MEANING_QUESTION);
       if (!(isUndecidedOutcome(exact) && timeExplanation)) {
         return exact;
       }

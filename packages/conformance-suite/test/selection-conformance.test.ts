@@ -1917,7 +1917,9 @@ for (const [suffix, defect] of TIME_READING_TRIALS) {
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     assert.equal(outcome.readings?.length, 1, JSON.stringify(result).slice(0, 400));
     const [reading] = outcome.readings ?? [];
-    assert.equal(reading?.kind, "owner review time explanation");
+    assert.ok(reading);
+    assert.ok(reading.kind.startsWith("owner review time explanation, "), reading.kind);
+    assert.ok(reading.asks.includes("approved") || reading.kind.endsWith("date meaning"), reading.asks);
     assert.ok(reading.text.length > 0 && reading.asks.length > 0 && /^[0-9a-f]{64}$/u.test(reading.sha256));
   });
 }
@@ -1929,11 +1931,13 @@ it("an instant wording the suite cannot recognise waits for a reading of the cap
   adapter.selectionFixture = async () => fixture("alternative-instant-wording");
   const result = await runCase(testCase, makeContext(adapter, []));
   const outcome = result as { readings?: readonly { kind: string }[] };
-  assert.equal(outcome.readings?.[0]?.kind, "owner review time explanation", JSON.stringify({ o: result.outcome, r: (result as {reason?: unknown}).reason, rd: (result as {readings?: unknown}).readings }));
+  assert.equal(outcome.readings?.[0]?.kind, "owner review time explanation, instants", JSON.stringify({ o: result.outcome, r: (result as {reason?: unknown}).reason, rd: (result as {readings?: unknown}).readings }));
 });
 
 it("a known misstatement or a missing fact never becomes a reading", async () => {
   for (const [suffix, defect] of [
+    ["instant-review-and-artifact-preserve-exact-boundaries", "change-shown-instant-until"],
+    ["instant-review-and-artifact-preserve-exact-boundaries", "omit-instant-until"],
     ["period-review-explains-content-beyond-the-bound", "omit-matched-day"],
     ["period-review-explains-content-beyond-the-bound", "claim-strict-period"],
     ["period-review-explains-content-beyond-the-bound", "omit-period-bounds"],
@@ -1966,6 +1970,6 @@ it("a period wording waiting for a reading reaches the records of the case with 
   assert.ok(waiting.length > 0, "at least one record of the case waits for a reading");
   for (const item of waiting) {
     assert.ok("observedPass" in item && item.observedPass === true);
-    assert.equal("readings" in item && item.readings?.[0]?.kind, "owner review time explanation");
+    assert.ok("readings" in item && item.readings?.[0]?.kind.startsWith("owner review time explanation, bounded"));
   }
 });
