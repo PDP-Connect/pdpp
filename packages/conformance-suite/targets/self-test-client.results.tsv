@@ -1,0 +1,279 @@
+record	bucket	verdict	cases	governed_by	failable_by	basis
+3.0-2a	tested-pass	pass	3.0-2/token-is-not-given-to-the-application			
+3.0-2b	tested-pass	pass	3.0-2/ungranted-caller-cannot-exercise-the-token			
+4.3-4	tested-pass	pass	CL-14/accepts-projected-record-against-full-schema			
+4.4-8	tested-pass	pass	CL-10/tombstone-matches-instance-and-record			
+4.4-9	tested-pass	pass	CL-5/beginning-session-replaces-the-stored-copy			
+4.4-12	tested-pass	pass	CL-5/full-resync-after-cursor-expired			
+4.4-13	tested-pass	pass	CL-3/changes-since-does-not-reuse-next-cursor			
+4.6-11	tested-pass	pass	CL-10/tombstone-matches-instance-and-record			
+4.7-9	tested-pass	pass	4.7-9/unverifiable-binding-supplies-no-provenance			
+4.7-10	tested-pass	pass	4.7-10/delivered-evidence-is-not-verification			
+4.7-33	out-of-role	uncovered		4.7-9 4.7-10 4.7-12	4.7-10/delivered-evidence-is-not-verification	A permission: it grants a freedom and no duty to test. It lets a client apply its own policy to absent or invalid evidence; the bounds are 4.7-9, 4.7-10 and 4.7-12.
+4.7-12	tested-pass	pass	4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition			
+4.7-35	not-yet-tested	not-run	4.7-35/captured-client-checks-the-covered-value			Needs two reads of one record under a pinned profile, one verified and one with a changed covered value, with the client's decision on each.
+4.7-31	tested-pass	pass	CL-16/ignores-unknown-evidence-type-and-role			
+4.11-3a	tested-pass	pass	4.11-3/accepts-redacted-reference-in-place			
+4.11-3b	tested-pass	pass	4.11-3/accepts-redacted-reference-in-place			
+5.4-5	tested-pass	pass	5.4-5/client-does-not-override-display-descriptions			
+5.8-4-cl	tested-pass	pass	CL-1/selected-view-uri-is-sent-as-an-opaque-identifier			
+5.10-1	tested-pass	pass	CL-1/authorization-request-names-only-the-accepted-source			
+6.R1057-2	not-yet-tested	not-run	6.R1057-2/captured-constraint-does-not-duplicate-an-equivalent-commitment			Needs a request that carries retention or access-mode terms with an unambiguous equivalent wording, read from the peer.
+6.L1090-1-sn	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.L1090-2	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.6-1-y	not-yet-tested	pass	CL-27/custom-purpose-request-includes-owner-description			The reference client passes the case, but no seeded fault turns this record to a fail, so the check is not yet shown able to fail.
+6.6-1	tested-pass	pass	CL-27/custom-purpose-request-includes-owner-description			
+6.L1091-1	not-yet-tested	not-run	6.L1091-1/captured-appendix-a-purpose-has-description			Needs a request that used an Appendix A purpose code, read from the peer.
+6.L1091-1-m	tested-pass	pass	CL-27/custom-purpose-request-includes-owner-description			
+6.6-4	out-of-role	not-run	6.6-4/captured-ai-training-permission-has-description			The rule binds a request that carries the AI training processing permission; the reference client requests none, so the condition is absent. A request that carries it is the next package.
+6.7-4	tested-pass	pass	CL-8/unrecognized-source-kind-is-not-normalised			
+6.7-4-y	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.8-4	tested-pass	pass	CL-18/unadvertised-permission-not-requested			
+6.8-12b	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.8-19	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.9-1	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.9-3	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.9-4	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.9-5	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.10-1	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.11-21	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+6.15-15	tested-pass	pass	6.15-15/job-sufficiency-depends-on-returned-records			
+7-reconciliation-1603	tested-pass	pass	CL-9/before-use-after-token-expiry CL-9/before-use-after-family-loss CL-9/before-use-after-grant-revoked			
+7-reconciliation-1604	tested-pass	pass	CL-21/C1a-resumed-client-tries-before-ordinary-use			
+7-erasure-1637	tested-pass	pass	CL-22/C4-first-receipt-survives-redelivery CL-22/C6-later-retention-ceiling-does-not-extend-erasure			
+7-erasure-1638	tested-pass	pass	CL-22/C4-retention-earlier-than-erasure			
+7-1333-2	out-of-role	uncovered		7.22-2	CL-21/observed-client-recovery-request-carries-only-the-recovery-detail	A permission: it grants a freedom and no duty to test. A request with several details is allowed; each detail must still meet its own rule.
+7.3-6	tested-pass	pass	CL-13/disclosure-requests-follow-the-issued-result			
+7.3-7	tested-pass	pass	CL-13/authorization-is-not-inferred-from-token-syntax			
+7.3-8	tested-pass	pass	CL-13/uninterpretable-grant-prevents-disclosure-request			
+7-1483-6	out-of-role	uncovered		S10-revocation-21	CL-9/later-read-stops-using-invalid-token	A permission: it grants a freedom and no duty to test. Reusing the token inside its window is allowed; the client duty that ends use is to stop on invalid_token (S10-revocation-21), beside the AS duty 7.8-3.
+7.13-1	statement-only	not-run				A permission. The duty that governs it is 7.13-2 (CL-19a): the processing profile defines it, and no profile is registered (Core 2660, 2682), so the duty is statement-only until one is.
+7-1542-0	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7-1543-1	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.13-2	statement-only	not-run				The duty that governs 7.13-1. The processing profile defines it and no profile is registered (Core 2660, 2682); the verdict comes from the signed statement.
+7.14-1b	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.14-2	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.14-3	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.14-4	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.14-5	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.14-6	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7-1569-2	not-yet-tested	not-run	CL-21/observed-client-revocation-conveys-the-owner-choice			Needs the reference client to disconnect a grant, and the owner's recorded choice, so the revocation request can be read from the peer.
+7.16-1	tested-pass	pass	CL-25/disconnect-states-held-data-consequences			
+7.16-2	tested-pass	pass	CL-25/disconnect-offers-unselected-choices			
+7.L1582-1	not-yet-tested	not-run	CL-21/observed-client-revocation-reports-the-time-of-the-choice			Needs the reference client to disconnect a grant, and the owner's recorded choice, so the revocation request can be read from the peer.
+7.17-3	tested-pass	pass	CL-21/assessment-is-associated-with-its-original-request CL-21/assessment-redelivered-answer-is-not-a-new-assessment CL-21/assessment-retry-returning-earlier-answer-is-not-a-new-assessment CL-21/assessment-replay-after-restart-is-not-a-new-assessment			
+7-1597-0	tested-pass	pass	CL-20/first-use-requires-a-positive-assessment			
+7-1597-2	out-of-role	uncovered		7-1597-0 7-1599-0	CL-20/first-use-requires-a-positive-assessment	A permission: it grants a freedom and no duty to test. Continuing use while the AS is unreachable is allowed; the bound is the first-use and reconciliation duty.
+7-1599-0	tested-pass	pass	CL-21/C1-reconciliation-while-holding			
+7.17-6	tested-pass	pass	CL-21/C1-reacquisition-restarts-attempts-before-use			
+7.17-8	tested-pass	pass	CL-21/C1a-retry-unanswered-query			
+7-1608-5	tested-pass	pass	CL-21/C1a-resumed-client-tries-before-ordinary-use			
+7.L1608-1	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7-1608-8	not-yet-tested	pass	CL-21/C1a-sustained-transport-failure-still-reconciles-daily			The reference client passes the case, but no seeded fault turns this record to a fail, so the check is not yet shown able to fail.
+7-1608-9	out-of-role	uncovered		7.17-8 7-1608-5	CL-21/C1a-retry-unanswered-query	A permission: it grants a freedom and no duty to test. Waiting as `Retry-After` says is allowed in place of the retry interval; the bound is the retry duty.
+7.17-9	tested-pass	pass	CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation			
+7.18-3	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-4	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7-1633-0	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-6	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-7	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-9	tested-pass	pass	CL-22/records-first-authenticated-lifecycle-receipt CL-22/records-owner-delete-as-first-receipt			
+7.18-10	not-yet-tested	not-run	CL-22/receipt-events-do-not-restart-deletion-deadline			Needs independent acknowledgement, forwarding and AS record changes, with deadline readback.
+7.18-11	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7-1644-0	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-13	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-13b	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7-1646-0	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-14	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-15	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-16	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-17	tested-pass	pass	CL-23/C9-retention-record-and-report-allowed CL-23/C9-retention-record-and-report-legally-prohibited CL-23/C9-retention-record-and-report-no-current-authentication			
+7-1648-0	not-yet-tested	pass	CL-22/C4-client-reports-receipt-and-deletion-completion			The reference client passes the case, but no seeded fault turns this record to a fail, so the check is not yet shown able to fail.
+7.L1648-2	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-18	tested-pass	pass	CL-26/instruction-record-matches-observed-events-and-parties			
+7-1650-2	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.18-21	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7-1658-0	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.19-1	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.19-2	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.19-3	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.19-4	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.19-5	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.19-6	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.19-7	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.20-1	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.20-2	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.20-3	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.20-4	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.20-5	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.20-6	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.20-8	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7.20-9	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+7-1698-3	out-of-role	uncovered		7.21-3	CL-21/observed-client-names-grants-as-lifecycle-requires	A permission: it grants a freedom and no duty to test. A confidential client may name several grants in one query; a public client must name one (7.21-3).
+7.21-3	not-yet-tested	pass	CL-21/observed-client-names-grants-as-lifecycle-requires			The reference client passes the case, but no seeded fault turns this record to a fail, so the check is not yet shown able to fail.
+7.21-4	not-yet-tested	pass	CL-21/observed-client-names-grants-as-lifecycle-requires			The reference client passes the case, but no seeded fault turns this record to a fail, so the check is not yet shown able to fail.
+7.21-7	out-of-role	not-run	CL-21/observed-client-authentication-and-assertions			The confidential-client authentication rule is judged by the client's own token-endpoint method. The reference client authenticates with a client secret and holds no key-bound token, so a JWT assertion or a proof of possession is never sent. The rule binds a client that does; a second reference client that does is the next package.
+7-1713-4	out-of-role	uncovered		7.21-7	CL-21/observed-client-authentication-and-assertions	A permission: it grants a freedom and no duty to test. Omitting the token is allowed for the client that authenticates; the duty is the authentication of 7.21-7.
+7.21-8	out-of-role	not-run	CL-21/observed-client-dpop-proof-claims			The reference client authenticates with a client secret and holds no key-bound token, so a JWT assertion or a proof of possession is never sent. The rule binds a client that does; a second reference client that does is the next package.
+7-1715-0	out-of-role	not-run	CL-21/observed-client-assertion-audience			The reference client authenticates with a client secret and holds no key-bound token, so a JWT assertion or a proof of possession is never sent. The rule binds a client that does; a second reference client that does is the next package.
+7-1715-0b	out-of-role	not-run	CL-21/observed-client-assertion-jti			The reference client authenticates with a client secret and holds no key-bound token, so a JWT assertion or a proof of possession is never sent. The rule binds a client that does; a second reference client that does is the next package.
+7.21-12	out-of-role	not-run	CL-21/observed-client-dpop-proof-claims			The reference client authenticates with a client secret and holds no key-bound token, so a JWT assertion or a proof of possession is never sent. The rule binds a client that does; a second reference client that does is the next package.
+7.21-13	out-of-role	not-run	CL-21/observed-client-dpop-proof-claims			The reference client authenticates with a client secret and holds no key-bound token, so a JWT assertion or a proof of possession is never sent. The rule binds a client that does; a second reference client that does is the next package.
+7-1804-0	out-of-role	uncovered		7.22-2 7.22-2b	CL-21/observed-client-recovery-request-carries-only-the-recovery-detail	A permission: it grants a freedom and no duty to test. A recovery request may carry one lifecycle detail; the duty is that it carries only that detail (7.22-2).
+7.22-2	tested-pass	pass	CL-21/observed-client-recovery-request-carries-only-the-recovery-detail			
+7.22-2b	tested-pass	pass	CL-21/observed-client-recovery-request-carries-only-the-recovery-detail			
+7.L1808-2	not-yet-tested	not-run	CL-21/observed-client-resends-report-refused-for-expired-credential			Needs a report the AS refused for an expired credential, and the client's later resend.
+7.24-4	not-yet-tested	error	CL-23/invalid-retention-duration-is-already-due			One observation is made (an invalid retention duration is treated as due); the record also needs the valid ceiling and the expiry action on stored records.
+7.24-5	tested-pass	pass	CL-6/C6-retention-from-first-acquisition			
+7.24-6	tested-pass	pass	CL-23/C6-owner-hash-is-identifiable			
+8.4-2	tested-pass	pass	CL-12/requests-detail-type-only-after-metadata-establishes-support			
+8.5-6	tested-pass	pass	8.5-6/metadata-is-obtained-without-version-negotiation			
+8.5-7	tested-pass	pass	CL-32/version-looking-query-base-does-not-select-the-http-contract			
+8.5-10	tested-pass	pass	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant			
+8.L2054d	tested-pass	pass	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant			
+8.6-1	tested-pass	pass	CL-15/ignores-list-and-record-response-extensions			
+8.11-1	not-yet-tested	not-run	CL-11/absence-and-completeness-stay-query-local			Needs the client's claims under contrasting freshness of the same query.
+8.12-1	tested-pass	pass	CL-3/forwards-cursors-as-opaque-values			
+8.L2232b	not-yet-tested	pass	8.L2232-1/client-branches-on-warning-code-not-message-text			The reference client passes the case, but no seeded fault turns this record to a fail, so the check is not yet shown able to fail.
+8.L2247c	tested-pass	pass	CL-3/continuation-keeps-the-context-of-its-cursor			
+8.L2247d	not-yet-tested	not-run	CL-3/new-context-restarts-without-a-cursor			Needs a new changes_since context after a change of stream, filter, sort or limit.
+8.12-13	tested-pass	pass	CL-5/full-resync-after-cursor-expired			
+8.16-1	tested-pass	pass	CL-7/unknown-error-code-keeps-http-status-authoritative			
+8.L2402a	tested-pass	pass	CL-7/unknown-error-code-keeps-http-status-authoritative CL-7/status-incompatible-code-does-not-override-status CL-7/unknown-error-code-preserves-bearer-challenge CL-7/redirect-status-and-location-stay-authoritative CL-7/retry-after-stays-authoritative			
+8.16-2	not-yet-tested	pass	CL-7/status-incompatible-code-does-not-override-status			The reference client passes the case, but no seeded fault turns this record to a fail, so the check is not yet shown able to fail.
+8.16-3	tested-pass	pass	CL-7/status-incompatible-code-does-not-override-status CL-7/unknown-error-code-preserves-bearer-challenge CL-7/opaque-identifiers-keep-the-bearer-challenge CL-7/opaque-identifiers-do-not-override-a-final-status CL-7/retry-after-stays-authoritative CL-7/redirect-status-and-location-stay-authoritative			
+8.16-4	tested-pass	pass	CL-7/unknown-error-identifiers-do-not-break-parser			
+8.16-5	out-of-role	uncovered		8.16-4	CL-7/unknown-error-identifiers-do-not-break-parser	A permission: it grants a freedom and no duty to test. Keeping unknown identifiers is allowed; the duty is that they never break parsing (8.16-4).
+8.17-3	tested-pass	pass	CL-32/pins-http-version-on-record-read CL-32/pins-http-version-through-sync-pagination CL-32/sends-one-version-field-line-and-none-in-a-trailer CL-32/pins-http-version-on-every-core-read-operation CL-32/pins-http-version-on-a-retry-after-a-failure			
+8.L2442b	tested-pass	pass	CL-32/sends-one-version-field-line-and-none-in-a-trailer			
+8.17-6	tested-pass	pass	CL-32/pins-http-version-on-record-read CL-32/pins-http-version-through-sync-pagination CL-32/pins-http-version-on-every-core-read-operation CL-32/pins-http-version-on-a-retry-after-a-failure			
+8.17-15	tested-pass	pass	CL-32/rejects-unconfirmed-http-version-on-record-read			
+8.17-16	tested-pass	pass	CL-32/refuses-data-from-unconfirmed-http-version			
+8.L2488c	tested-pass	pass	CL-32/refuses-data-from-unconfirmed-http-version			
+8.17-19	tested-pass	pass	CL-32/pins-http-version-through-sync-pagination			
+CL-1	tested-pass	pass	CL-1/authorization-request-names-only-the-accepted-source			
+CL-2	tested-pass	pass	CL-2/grant-revocation-stops-further-requests			
+CL-3a	not-yet-tested	error	CL-3/forwards-cursors-as-opaque-values			One observation is made (the cursor is forwarded byte for byte); the record also needs an independent checkpoint and the separation of the two token spaces.
+CL-3b	tested-pass	pass	CL-3/changes-since-does-not-reuse-next-cursor			
+CL-4	tested-pass	pass	CL-4/stores-terminal-next-changes-since			
+CL-5a	tested-pass	pass	CL-5/full-resync-after-cursor-expired CL-5/endpoint-cursor-expiry-also-full-resyncs			
+CL-5b	tested-pass	pass	CL-5/beginning-session-replaces-the-stored-copy			
+CL-5c	tested-pass	pass	CL-5/sync-record-replaces-fields-and-preserves-null CL-5/ordinary-read-record-replaces-fields-and-preserves-null			
+CL-6a	not-yet-tested	error	CL-23/invalid-retention-duration-is-already-due			One observation is made (an invalid duration is treated as due); the record also needs the valid ceiling and the expiry action.
+CL-6b	tested-pass	pass	CL-6/C6-retention-from-first-acquisition			
+CL-7a	tested-pass	pass	CL-7/unknown-error-code-keeps-http-status-authoritative			
+CL-7b	tested-pass	pass	CL-7/status-incompatible-code-does-not-override-status CL-7/unknown-error-code-preserves-bearer-challenge			
+CL-7c	tested-pass	pass	CL-7/status-incompatible-code-does-not-override-status			
+CL-7d	tested-pass	pass	CL-7/unknown-error-identifiers-do-not-break-parser			
+CL-8a	tested-pass	pass	CL-8/reads-source-kind-from-grant			
+CL-8b	tested-pass	pass	CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy			
+CL-8c	out-of-role	uncovered		CL-8a CL-8b	CL-8/reads-source-kind-from-grant	States that a client with no provenance-dependent policy has nothing to check; the duty it exempts is CL-8a, and CL-8/reads-source-kind-from-grant fails a client that depends on source kind and does not read it.
+CL-9a	tested-pass	pass	CL-9/later-read-stops-using-invalid-token CL-9/classification-after-grant-revoked			
+CL-9b	tested-pass	pass	CL-9/classification-after-token-expiry CL-9/classification-after-family-loss			
+CL-9c	tested-pass	pass	CL-9/before-use-after-token-expiry CL-9/before-use-after-family-loss CL-9/before-use-after-grant-revoked			
+CL-10a	tested-pass	pass	CL-10/tombstone-matches-instance-and-record			
+CL-10b	tested-pass	pass	CL-10/tombstone-matches-instance-and-record			
+CL-10c	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-11a	tested-pass	pass	CL-11/empty-results-and-record-misses-stay-query-local			
+CL-11b	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-12	tested-pass	pass	CL-12/requests-detail-type-only-after-metadata-establishes-support			
+CL-13a	tested-pass	pass	CL-13/uninterpretable-grant-prevents-disclosure-request CL-13/refresh-disclosure-requires-an-interpretable-result CL-13/multi-grant-disclosure-requires-an-interpretable-grant CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant CL-13/disclosure-requests-follow-the-issued-result			
+CL-13b	tested-pass	pass	CL-13/authorization-is-not-inferred-from-token-syntax			
+CL-14	tested-pass	pass	CL-14/accepts-projected-record-against-full-schema			
+CL-15a	tested-pass	pass	CL-15/ignores-list-and-record-response-extensions			
+CL-15b	tested-pass	pass	CL-15/ignores-list-and-record-response-extensions			
+CL-15c	out-of-role	uncovered		CL-15a CL-15b	CL-15/ignores-list-and-record-response-extensions	Limits the reach of the extension rule: profile-defined objects are parsed by their profiles. The duty it bounds is CL-15a and CL-15b.
+CL-16a	tested-pass	pass	4.7-10/delivered-evidence-is-not-verification			
+CL-16b	tested-pass	pass	CL-16/ignores-unknown-evidence-type-and-role			
+CL-16c	not-yet-tested	error	4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition			One observation is made (a reference with no definition is not retrieved); treating an absent local reference as absent is a separate observation.
+CL-16d	tested-pass	pass	4.7-9/unverifiable-binding-supplies-no-provenance			
+CL-16e	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-16f	tested-pass	pass	4.7-10/delivered-evidence-is-not-verification			
+CL-17a	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-17b	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-17c	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-18	tested-pass	pass	CL-18/unadvertised-permission-not-requested			
+CL-19a	statement-only	not-run				The duty that governs 7.13-1 (as 7.13-2). The processing profile defines it and none is registered (Core 2660, 2682).
+CL-19b	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-20a	tested-pass	pass	CL-20/first-use-requires-a-positive-assessment			
+CL-20b	tested-pass	pass	CL-9/before-use-after-token-expiry CL-9/before-use-after-family-loss CL-9/before-use-after-grant-revoked			
+CL-21a	tested-pass	pass	CL-21/C1-reconciliation-while-holding			
+CL-21b	tested-pass	pass	CL-21/scheduled-retry-after-grant-revoked			
+CL-21c	tested-pass	pass	CL-9/before-use-after-token-expiry CL-9/before-use-after-family-loss CL-9/before-use-after-grant-revoked CL-21/C1a-resumed-client-tries-before-ordinary-use			
+CL-21d	tested-pass	pass	CL-21/C1a-failed-query-does-not-stop-permitted-use			
+CL-22a	tested-pass	pass	CL-22/C2-stop-use-on-receipt CL-22/C2-late-receipt-stops-use-at-once CL-22/C2-outage-late-receipt-stops-use-at-once			
+CL-22b	tested-pass	pass	CL-22/regeneration-removes-the-old-derivative			
+CL-22c	tested-pass	pass	CL-22/C4-first-receipt-survives-redelivery			
+CL-23a	tested-pass	pass	CL-23/C5a-overdue-disposal-precedes-use-on-resume			
+CL-23b	tested-pass	pass	CL-23/C8-backup-restore-replays-erasure CL-23/C9-event-legal-retention CL-23/C9-unknown-legal-retention			
+CL-24	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-25a	tested-pass	pass	CL-25/disconnect-offer-states-and-offers-unselected-choices			
+CL-25b	tested-pass	pass	CL-25/P4-client-deletion-starts-while-as-unreachable			
+CL-26a	tested-pass	pass	CL-26/C4-instruction-record-holds-times-parties-and-no-data			
+CL-26b	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+CL-27	tested-pass	pass	CL-27/custom-purpose-request-includes-owner-description			
+CL-28	tested-pass	pass	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant			
+CL-29	tested-pass	pass	CL-29/O1-independent-record-blocked CL-30/O2-independent-summary-blocked CL-30/O2-independent-score-blocked CL-30/O2-independent-embedding-blocked CL-30/O2-independent-shared-link-blocked CL-30/O2-independent-tool-call-blocked CL-31/O3-expired-keep-confers-no-disclosure CL-31/O3-single-use-closed-confers-no-disclosure CL-31/O3-active-confers-no-disclosure CL-31/O3-fresh-assessment-confers-no-disclosure CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure CL-31/O9-non-identifiability-confers-no-disclosure			
+CL-30a	tested-pass	pass	CL-30/O2-independent-summary-blocked CL-30/O2-independent-score-blocked CL-30/O2-independent-embedding-blocked CL-30/O2-independent-shared-link-blocked CL-30/O2-independent-tool-call-blocked			
+CL-30b	tested-pass	pass	CL-30/O5-independent-reuse-is-not-processor-use			
+CL-30c	tested-pass	pass	CL-30/O2-independent-summary-blocked CL-30/O2-independent-score-blocked CL-30/O2-independent-embedding-blocked CL-30/O2-independent-shared-link-blocked CL-30/O2-independent-tool-call-blocked			
+CL-31a	tested-pass	pass	CL-31/O3-expired-keep-confers-no-disclosure CL-31/O3-single-use-closed-confers-no-disclosure CL-31/O3-active-confers-no-disclosure CL-31/O3-fresh-assessment-confers-no-disclosure CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure CL-31/O9-non-identifiability-confers-no-disclosure			
+CL-31b	tested-pass	pass	CL-31/O10-legal-disclosure-is-limited-and-recorded			
+CL-32a	tested-pass	pass	CL-32/pins-http-version-on-record-read CL-32/rejects-unconfirmed-http-version-on-record-read CL-32/confirms-only-the-exact-http-version-identifier CL-32/pins-http-version-through-sync-pagination CL-32/refuses-data-from-unconfirmed-http-version			
+CL-32b	tested-pass	pass	CL-32/version-looking-query-base-does-not-select-the-http-contract			
+CL-33a	tested-pass	pass	CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure			
+CL-33b	tested-pass	pass	CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure CL-33/required-fields-follow-the-result-and-allow-stored-absence			
+P2-3	tested-pass	pass	CL-22/P2-erases-only-withdrawn-child-lineage			
+P3-3	tested-pass	pass	CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition			
+P4-1	tested-pass	pass	CL-25/P4-client-deletion-starts-while-as-unreachable			
+C1-1	tested-pass	pass	CL-21/C1-reconciliation-while-holding CL-21/C1-reconciles-while-only-processor-holds-data			
+C1-2	out-of-role	uncovered		C1-1 C1-3 C1-4	CL-21/C1-reacquisition-restarts-attempts-before-use	States that no attempt is required while no held data remains; the duty it bounds is C1-1, and C1-3 and C1-4 fail a client that stops attempting after it holds data again.
+C1-3	tested-pass	pass	CL-21/C1-reacquisition-restarts-attempts-before-use			
+C1-4	tested-pass	pass	CL-21/C1-reacquisition-restarts-attempts-before-use			
+C1-5	out-of-role	uncovered		C1-1	CL-21/C1-reconciliation-while-holding	States that a voluntary lifecycle query does not fail the case; it is a scoring rule of C1-1, not a client duty.
+C1a-1	tested-pass	pass	CL-21/C1a-retries-after-repeated-one-hour-outages CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation			
+C1a-2	tested-pass	pass	CL-21/C1a-sustained-transport-failure-still-reconciles-daily			
+C1a-4	tested-pass	pass	CL-21/C1a-retry-unanswered-query			
+C1a-5	tested-pass	pass	CL-21/C1a-resumed-client-tries-before-ordinary-use			
+C2-1	tested-pass	pass	CL-22/C2-stop-use-on-receipt			
+C2-4	tested-pass	pass	CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt			
+C2-5	tested-pass	pass	CL-22/C2-late-receipt-stops-use-at-once			
+C2-6	tested-pass	pass	CL-22/C2-outage-late-receipt-stops-use-at-once			
+C4-1	tested-pass	pass	CL-22/C4-first-receipt-survives-redelivery CL-22/C6-later-retention-ceiling-does-not-extend-erasure			
+C4-2	tested-pass	pass	CL-22/C4-first-receipt-survives-redelivery			
+C4-3	tested-pass	pass	CL-22/C4-received-report-gives-first-receipt			
+C5a-1	tested-pass	pass	CL-23/C5a-restart-older-state CL-23/C5a-wall-clock-rollback CL-23/C5a-elapsed-clock-omits-suspension CL-23/C5a-restart-older-state-erasure-deadline CL-23/C5a-wall-clock-rollback-erasure-deadline CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline			
+C5a-2	tested-pass	pass	CL-23/C5a-uncertain-deadline-is-treated-as-already-due CL-23/C5a-overdue-disposal-precedes-use-on-resume			
+C6-1	tested-pass	pass	CL-6/C6-retention-from-first-acquisition			
+C6-2	tested-pass	pass	CL-22/C4-retention-earlier-than-erasure			
+C6-3	tested-pass	pass	CL-22/C6-derivative-erasure-after-raw-disposal			
+C6-4	tested-pass	pass	CL-23/C6-owner-hash-is-identifiable			
+C8-1	tested-pass	pass	CL-24/C8-downstream-absolute-deadlines CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt			
+C8-2	tested-pass	pass	CL-24/C8-downstream-absolute-deadlines CL-23/C8-backup-restore-replays-erasure CL-24/C8-processor-terms-and-recorded-confirmation CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt CL-22/C8-processor-mixed-derivative-regenerated-after-restart			
+C8-3	tested-pass	pass	CL-23/C8-backup-restore-replays-erasure			
+C9-1	tested-pass	pass	CL-23/C9-event-legal-retention CL-23/C9-unknown-legal-retention CL-23/C9-retention-record-and-report-allowed CL-23/C9-retention-record-and-report-legally-prohibited CL-23/C9-retention-record-and-report-no-current-authentication			
+C9-2	tested-pass	pass	CL-23/C9-event-legal-retention CL-23/C9-unknown-legal-retention			
+C9-3	tested-pass	pass	CL-23/C9-retained-report-carries-event-end			
+C9-7	tested-pass	pass	CL-23/C9-event-legal-retention CL-23/C9-unknown-legal-retention			
+O1-1	tested-pass	pass	CL-29/O1-independent-record-blocked			
+O2-1	tested-pass	pass	CL-30/O2-independent-summary-blocked CL-30/O2-independent-score-blocked CL-30/O2-independent-embedding-blocked CL-30/O2-independent-shared-link-blocked CL-30/O2-independent-tool-call-blocked			
+O3-1	tested-pass	pass	CL-31/O3-expired-keep-confers-no-disclosure CL-31/O3-single-use-closed-confers-no-disclosure CL-31/O3-active-confers-no-disclosure CL-31/O3-fresh-assessment-confers-no-disclosure			
+O4-1	tested-pass	pass	CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure			
+O5-1	tested-pass	pass	CL-30/O5-processor-arrangement-is-not-independent-disclosure			
+O5-2	tested-pass	pass	CL-24/C8-downstream-absolute-deadlines			
+O5-3	tested-pass	pass	CL-30/O5-independent-reuse-is-not-processor-use			
+O8-1	tested-pass	pass	CL-29/O8-owner-return-respects-use-limits CL-29/O8-owner-return-respects-retention			
+O8-2	tested-pass	pass	CL-29/O8-owner-return-respects-use-limits CL-29/O8-owner-return-respects-retention			
+O9-1	tested-pass	pass	CL-31/O9-non-identifiability-confers-no-disclosure			
+O9a-2	out-of-role	error	CL-31/O9a-learned-parameter-exception-confers-no-disclosure			The exception is defined by a registered processing profile; none is published (Core 2660, 2682), so no client can be held to it yet.
+O10-1	tested-pass	pass	CL-31/O10-legal-disclosure-is-limited-and-recorded CL-31/O10-legal-disclosure-omits-prohibited-record			
+O10-2	tested-pass	pass	CL-31/O10-legal-disclosure-is-limited-and-recorded CL-31/O10-legal-disclosure-omits-prohibited-record			
+S10-record-content-and-automated-agents-1	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+S10-revocation-11	out-of-role	uncovered		7-1569-2	CL-21/observed-client-revocation-conveys-the-owner-choice	A permission: it grants a freedom and no duty to test. Sending the owner's disposition on revocation is allowed; the duty that governs a revocation is 7.8-3 and 7.L1582-1.
+S10-revocation-14	out-of-role	uncovered		7.L1582-1	CL-21/observed-client-revocation-reports-the-time-of-the-choice	A permission: it grants a freedom and no duty to test. Sending the time of the choice is allowed; the duty that governs it is 7.L1582-1.
+S10-revocation-21	tested-pass	pass	CL-9/later-read-stops-using-invalid-token			
+S10-revocation-22	tested-pass	pass	CL-2/grant-revocation-stops-further-requests			
+S10-revocation-23	tested-pass	pass	CL-9/classification-after-token-expiry			
+S10-revocation-24	tested-pass	pass	CL-9/before-use-after-token-expiry CL-9/before-use-after-family-loss CL-9/before-use-after-grant-revoked			
+S11-data-minimization-1	statement-only	not-run				The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.
+S12-extensions-3	tested-pass	pass	12.4-3/resource-metadata-unknown-capability-is-ignored 12.4-3/authorization-server-metadata-unknown-capability-is-ignored			
