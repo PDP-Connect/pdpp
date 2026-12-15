@@ -107,6 +107,29 @@ sources of `src/run` and fails if any file other than those named there writes a
 The watchdog and `run cleanup` get the `--pass-env` names (and so the values) the run had, because cleanup calls `down` and
 `release` with the same environment the run gave them.
 
+## The case channel
+
+The `suite` executor's child runs the cases; the run command owns the product's processes. A case asks the run to act
+through the case channel (`src/run/case-channel.ts`; the case side is `src/harness/case-channel-client.ts`): HTTP on a
+Unix socket in the executor's private folder (0700), named in the child's `PDPP_RUN_CHANNEL`, each request carrying
+`PDPP_RUN_TOKEN` as a bearer credential. One action runs at a time. Every action is `POST /<name>` with a JSON body:
+
+| Action | Body | What the run does, and what it checks itself |
+|---|---|---|
+| `abilities` | none | Says which actions this run offers: `stopProduct`, `clock` and `secondInstance` need a version 3 kit, `clock` also the launcher's `clock` verb |
+| `crash` | none | Kills the product by process id; the health address must then not answer |
+| `start-again` | `configuration` (optional object, passed as `up --config`) | Starts the same state folder and ports; the health address must answer |
+| `stop` | none | SIGTERM, then SIGKILL; answers `clean`; the health address must then not answer |
+| `save-state`, `restore-state` | none; `handle` | Copies the stopped product's state folder, named by an opaque handle; copies a handle back |
+| `operator-events` | none | The operator events file, only after a clean stop |
+| `clock` | `advance` or `setBack`, whole seconds | The run's `clock`: the launcher's verb, read back from the product's `Date` header. A move the product did not make refuses the run |
+| `second-instance`, `second-instance-stop` | `configuration`, `restoreFrom` (a handle); `id` | The run's second instance (`PDPP_INSTANCE=2`); its health address must answer, and after the stop must not. Its addresses and credentials are in its private context file, never in the answer |
+
+An action the run could not confirm is answered with an error, so a product that does not restart, a crash that leaves
+the server up, or a clock that does not move is never reported as done. The generic target (`targets/http-target.ts`)
+builds `lifecycleDeployment` from the channel (`harness/run-lifecycle-deployment.ts`) when the run offers a crash and a
+start again; outside a run there is no channel and no deployment, and lifecycle cases keep their not-run reason.
+
 ## Stopping what the run started
 
 Cleanup stops processes only when the run itself made the link to them. This machine, and a test machine, run other
