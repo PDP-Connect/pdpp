@@ -71,6 +71,7 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-22/separated-date-window-uses-introspected-constraint",
   "RS-28/served-evidence-stays-inside-record-envelope",
   "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
+  "RS-26/projection-meaning-read-discloses-no-withheld-member",
   // Each deadline judges its RS-18 statement (Core 2597) and the 2376 sentence for the same deadline, each under its
   // own Core condition (signed-blob-expiry.ts DEADLINE_RECORDS).
   "RS-18/loopback-signed-url-expires-by-cache-deadline",
@@ -167,7 +168,15 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Token and grant expiration as the binding signed-URL deadlines.",
   },
-  // RS-26b has no case: maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26). See SKIPPED_RECORD_DISCLOSURE_CASES.
+  // One staged amount whose unit the grant withholds (record-disclosure-meaning.ts). The case answers each record separately.
+  "RS-26b": {
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
+    sample: "One amount whose unit the grant withholds.",
+  },
+  "8.L2427a": {
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
+    sample: "One amount whose unit the grant withholds.",
+  },
   "RS-25d": {
     caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
     sample: "A sync continuation after collection, with a separately opened session that shows the new freshness.",

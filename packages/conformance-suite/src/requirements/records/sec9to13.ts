@@ -2433,7 +2433,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2605, condition: "a read it cannot serve that way" },
     text: "Refuses a read it cannot serve that way with 403 `disclosure_unavailable`.",
   },
   {

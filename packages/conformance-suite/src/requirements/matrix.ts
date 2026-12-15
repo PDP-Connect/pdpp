@@ -441,11 +441,11 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    // No case: the maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26, Core 2605) holds the test that asked for
-    // this refusal, because Core names no declared channel by which an RS knows a projection's meaning needs a withheld field.
-    caseIds: [],
+    // Core names no channel by which an RS knows a projection's meaning needs a withheld field, so the case judges the refusal
+    // where the RS gives it and leaves the record Not run where the RS serves the permitted members alone.
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
     gapNote:
-      "The test asked for a refusal Core does not define: no Core text lets an RS know that one field's meaning depends on another. Waits on the maintainers (lead/maintainers-list-1211.md).",
+      "Observes one staged amount whose unit the grant withholds. A resource server that serves the amount alone gives no refusal to judge, so the record stays Not run there; other projections whose meaning depends on a withheld member are unobserved.",
   },
   {
     clauseId: "4.3-8",
@@ -456,10 +456,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    // No case: same maintainers' entry as 4.3-7 (legacy:RS-26). The no-nulls, no-fabrication half stays in family RS-26a.
-    caseIds: [],
+    // The same case as 4.3-7. The no-nulls, no-fabrication half stays in family RS-26a.
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
     gapNote:
-      "The test asked for a refusal Core does not define (see 4.3-7). Waits on the maintainers (lead/maintainers-list-1211.md).",
+      "Observes one staged amount whose unit the grant withholds and shows that the reply carries neither the unit member nor its value. Other withheld members of other projections are unobserved.",
   },
   {
     clauseId: "4.4-0",

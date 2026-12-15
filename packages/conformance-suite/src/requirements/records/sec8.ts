@@ -3054,7 +3054,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "The RS cannot safely serve the authorized projection and will not add unauthorized fields.",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2427, condition: "The RS cannot safely serve the authorized projection" },
   },
   {
     id: "8.L2428a",

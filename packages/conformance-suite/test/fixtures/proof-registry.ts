@@ -870,6 +870,11 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "RS-26/projection-meaning-read-discloses-no-withheld-member",
+    proof:
+      "record-disclosure-meaning.test.ts: a read that serves the withheld unit as a member, as a value under another member or in a refusal body fails 4.3-8; a refusal that carries data, or a 403 with another code, fails or leaves undecided the refusal records, and one with the wrong error type fails only 8.L2427a",
+  },
+  {
     caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
     proof:
       "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",
