@@ -44,7 +44,7 @@ const sameSet = (left: readonly string[], right: readonly string[]) => left.leng
  * streams (an added stream is a difference, as is a dropped or repeated one), the source, and, where the review lists
  * them, each stream's fields, resources and time range. The reply's own values are read; the kit only says where.
  */
-function reviewDifference(
+export function reviewDifference(
   reviewed: readonly Record<string, unknown>[],
   reviewedSource: string,
   selection: readonly ResourceStreamSelection[],
@@ -127,7 +127,7 @@ export interface ApiStage {
 }
 
 /** The data-access detail of one request: the streams and the terms the case asked for, nothing the kit chose. */
-function requestDetails(selection: readonly ResourceStreamSelection[], sourceId: string, terms: ApiRequestTerms = {}) {
+export function requestDetails(selection: readonly ResourceStreamSelection[], sourceId: string, terms: ApiRequestTerms = {}) {
   return [
     {
       type: DATA_ACCESS,
@@ -240,49 +240,73 @@ export async function stageByApi(selection: readonly ResourceStreamSelection[], 
     jsonObjectOf(decided.reply, "issueGrant");
     const code = mappedText(decided.returned, "code", "reviewDecision");
 
-    // The suite proves for itself that the product holds the challenge it sent and that the kit sends the verifier it is given:
-    // a redemption with another verifier must be refused. A product that took it enforces no PKCE, and a kit that wrote its own
-    // verifier would have redeemed the code here. A product that spends the code on a refused attempt leaves nothing to redeem.
-    const wrong = await callRoute(tokenExchange, { ...base, code, codeVerifier: randomBytes(32).toString("base64url") }, context);
-    const wrongBody = plainObject(wrong.reply.json);
-    if (wrong.reply.status >= 200 && wrong.reply.status < 300 && text(wrongBody.access_token) !== undefined) {
-      throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: { redeemedWithAnotherVerifier: true } });
-    }
-    if (wrong.reply.status < 400 || wrong.reply.status >= 500) {
-      throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: wrong.reply.json });
-    }
-
-    const redeem = () => callRoute(tokenExchange, { ...base, code, codeVerifier: verifier }, context);
-    const exchanged = await redeem();
-    // The token reply carries the token and the grant id itself, as the page flow requires.
-    const body = plainObject(exchanged.reply.json);
-    const token = text(body.access_token);
-    const grantId = text(body.grant_id);
-    if (exchanged.reply.status >= 400 && exchanged.reply.status < 500) {
-      // The code was refused after the suite's own refused attempt: the suite cannot tell a product that spends a code on a
-      // refused attempt from one that refuses the right verifier, so it decides nothing.
-      throw stop.control("owner-review", "a code that survives one refused redemption, so the suite can redeem it with the right verifier");
-    }
-    if (exchanged.reply.status !== 200 || !(token && grantId)) {
-      throw new ProductAnswer("issueGrant", { status: exchanged.reply.status, body: exchanged.reply.json });
-    }
-    const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
-    const issuedGrant = issuedDetails.map((detail) => plainObject(detail).grant).find((grant) => Object.keys(plainObject(grant)).length > 0);
-    const handles = options.handlesOf(selection, issuedDetails);
-    return {
-      kind: "granted",
-      exchanged,
-      redeemAgain: redeem,
-      grant: {
-        grantId,
-        token,
-        issuanceCapture: exchanged.reply,
-        ...(handles !== undefined && { handles }),
-        ...(issuedGrant !== undefined && { issuedGrant }),
-      },
-    };
+    return redeemCode({ run, base, code, verifier, selection, handlesOf: options.handlesOf, context });
   };
   return { sessionId, read, ...(reviewDigest !== undefined && { reviewDigest }), decide };
+}
+
+/** What a redemption needs: the run, the values every route of the request carries, the code and the request's verifier. */
+export interface RedeemInput {
+  readonly run: KitRun;
+  readonly base: Readonly<Record<string, unknown>>;
+  readonly code: string;
+  readonly verifier: string;
+  readonly selection: readonly ResourceStreamSelection[];
+  readonly handlesOf: ApiApprovalOptions["handlesOf"];
+  readonly context: RouteContext;
+}
+
+/**
+ * Redeem a code the product issued on the kit's `tokenExchange` route, after one redemption with another verifier that
+ * must be refused. Shared by every entry that ends in a code at the client (api-approval, pushed-authorization-request).
+ */
+export async function redeemCode(input: RedeemInput): Promise<Extract<ApiDecision, { kind: "granted" }>> {
+  const { run, base, code, verifier, selection, context } = input;
+  const tokenExchange = run.parameters.routes?.tokenExchange;
+  if (!tokenExchange) {
+    throw stop.control("owner-review", "the route tokenExchange");
+  }
+  // The suite proves for itself that the product holds the challenge it sent and that the kit sends the verifier it is given:
+  // a redemption with another verifier must be refused. A product that took it enforces no PKCE, and a kit that wrote its own
+  // verifier would have redeemed the code here. A product that spends the code on a refused attempt leaves nothing to redeem.
+  const wrong = await callRoute(tokenExchange, { ...base, code, codeVerifier: randomBytes(32).toString("base64url") }, context);
+  const wrongBody = plainObject(wrong.reply.json);
+  if (wrong.reply.status >= 200 && wrong.reply.status < 300 && text(wrongBody.access_token) !== undefined) {
+    throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: { redeemedWithAnotherVerifier: true } });
+  }
+  if (wrong.reply.status < 400 || wrong.reply.status >= 500) {
+    throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: wrong.reply.json });
+  }
+
+  const redeem = () => callRoute(tokenExchange, { ...base, code, codeVerifier: verifier }, context);
+  const exchanged = await redeem();
+  // The token reply carries the token and the grant id itself, as the page flow requires.
+  const body = plainObject(exchanged.reply.json);
+  const token = text(body.access_token);
+  const grantId = text(body.grant_id);
+  if (exchanged.reply.status >= 400 && exchanged.reply.status < 500) {
+    // The code was refused after the suite's own refused attempt: the suite cannot tell a product that spends a code on a
+    // refused attempt from one that refuses the right verifier, so it decides nothing.
+    throw stop.control("owner-review", "a code that survives one refused redemption, so the suite can redeem it with the right verifier");
+  }
+  if (exchanged.reply.status !== 200 || !(token && grantId)) {
+    throw new ProductAnswer("issueGrant", { status: exchanged.reply.status, body: exchanged.reply.json });
+  }
+  const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
+  const issuedGrant = issuedDetails.map((detail) => plainObject(detail).grant).find((grant) => Object.keys(plainObject(grant)).length > 0);
+  const handles = input.handlesOf(selection, issuedDetails);
+  return {
+    kind: "granted",
+    exchanged,
+    redeemAgain: redeem,
+    grant: {
+      grantId,
+      token,
+      issuanceCapture: exchanged.reply,
+      ...(handles !== undefined && { handles }),
+      ...(issuedGrant !== undefined && { issuedGrant }),
+    },
+  };
 }
 
 export async function approveByApi(selection: readonly ResourceStreamSelection[], options: ApiApprovalOptions): Promise<ApiApprovalResult> {
