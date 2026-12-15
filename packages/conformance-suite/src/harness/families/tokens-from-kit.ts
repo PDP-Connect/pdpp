@@ -66,6 +66,8 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     introspect: () => {
       throw stop.control("introspection", "A route that asks the product to introspect a token with the resource server's credential");
     },
+    // Setup only: the product's own token reply names the grant at the top level; the cases that judge where Core puts it read the reply themselves.
+    legacyGrantIdForSetup: ({ grant_id }) => (typeof grant_id === "string" && grant_id !== "" ? grant_id : undefined),
     metadataUrl: parts.metadataUrl,
     ordinaryDetail: {
       type: DATA_ACCESS,

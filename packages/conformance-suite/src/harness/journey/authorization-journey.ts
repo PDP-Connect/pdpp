@@ -135,7 +135,12 @@ export class AuthorizationJourney {
    * The owner's signed-in session, from the product's own sign-in page, when the run names one (`addresses.ownerSignIn`).
    * Undefined when the product's owner routes take the bearer alone.
    */
-  async ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
+  ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
+    this.signedIn ??= this.signInOwnerPage();
+    return this.signedIn;
+  }
+
+  private async signInOwnerPage(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
     const { run } = this;
     const entry = run.parameters.addresses?.ownerSignIn;
     const authorizationServer = run.bases.as;
@@ -172,10 +177,9 @@ export class AuthorizationJourney {
     return this.authorizeUrl;
   }
 
-  /** The owner's signed-in session, from the product's own sign-in page, opened once and kept for the run. */
+  /** The owner's signed-in session (opened once, kept for the run). */
   signedInOwner(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
-    this.signedIn ??= this.ownerSession();
-    return this.signedIn;
+    return this.ownerSession();
   }
 
   /** The client the suite registered, and the address on its own listener that the product sends the owner back to. */
