@@ -175,8 +175,37 @@ class CliError extends Error {
   }
 }
 
-const SAFE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,40}$/u;
-const SAFE_CODE = /^[A-Z][A-Z0-9_]{2,40}$/u;
+/**
+ * The error classes and codes a failed adapter load may print. The values belong to the suite, not to the adapter: a
+ * product's own error class or code can carry a configured value, so anything not listed prints as "other" and is kept
+ * only in the private diagnostic file.
+ */
+const LOAD_ERROR_CLASSES: ReadonlySet<string> = new Set([
+  "AggregateError",
+  "Error",
+  "EvalError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+]);
+const LOAD_ERROR_CODES: ReadonlySet<string> = new Set([
+  "EACCES",
+  "EISDIR",
+  "ENOENT",
+  "ENOTDIR",
+  "ERR_INVALID_MODULE_SPECIFIER",
+  "ERR_INVALID_PACKAGE_CONFIG",
+  "ERR_MODULE_NOT_FOUND",
+  "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  "ERR_REQUIRE_ASYNC_MODULE",
+  "ERR_REQUIRE_ESM",
+  "ERR_UNKNOWN_FILE_EXTENSION",
+  "ERR_UNSUPPORTED_DIR_IMPORT",
+  "ERR_UNSUPPORTED_ESM_URL_SCHEME",
+  "MODULE_NOT_FOUND",
+]);
 
 /**
  * Resolves `${ENV_VAR}` placeholders in a target config against the environment.
@@ -270,14 +299,18 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
 }
 
 /**
- * The error class and a stable reason code of a failed adapter load, and nothing else. The cause's message can hold a
- * local path or a value from the adapter's own configuration, which the private diagnostic file exists to keep out of
- * the default output, so it is never printed here. The code is the Node error code when there is one, otherwise a fixed word.
+ * The error class and a reason code of a failed adapter load, each taken from the fixed lists above, and nothing else.
+ * The cause's message can hold a local path or a value from the adapter's own configuration, which the private
+ * diagnostic file exists to keep out of the default output, so it is never printed here. A class or code that the
+ * suite does not list prints as "other"; a cause with no code prints "none".
  */
 function loadFailureReason(cause: unknown): string {
-  const className = cause instanceof Error && SAFE_NAME.test(cause.name) ? cause.name : "Error";
+  const className = cause instanceof Error && LOAD_ERROR_CLASSES.has(cause.name) ? cause.name : "other";
   const { code } = (cause ?? {}) as { code?: unknown };
-  const reasonCode = typeof code === "string" && SAFE_CODE.test(code) ? code : "adapter-module-threw";
+  let reasonCode = "none";
+  if (typeof code === "string") {
+    reasonCode = LOAD_ERROR_CODES.has(code) ? code : "other";
+  }
   return `${className}, ${reasonCode}`;
 }
 
@@ -351,8 +384,14 @@ function recordRunError(privatePath: string, error: unknown): void {
   // On failure a report may never have validated its input artifacts. Only
   // create a new file. An existing input, symlink or prior run is preserved.
   const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  // The class and code as the product wrote them: the default output prints only the suite's own listed values.
+  const { code } = (error ?? {}) as { code?: unknown };
+  const cause = {
+    ...(error instanceof Error && { class: error.name }),
+    ...(typeof code === "string" && { code }),
+  };
   try {
-    writeFileSync(privatePath, JSON.stringify({ disclosure: "private-diagnostics", status: "run-error", message }), {
+    writeFileSync(privatePath, JSON.stringify({ disclosure: "private-diagnostics", status: "run-error", message, cause }), {
       flag: "wx",
       mode: 0o600,
     });

@@ -342,14 +342,19 @@ async function observeStatus(
 }
 
 /** What a comparison reports when the client's own exchange ended before any owner review began. */
-const unreviewed = (stagedMs: number, ended: Awaited<ReturnType<typeof capture>>) => ({
+const unreviewed = (
+  stagedMs: number,
+  ended: Awaited<ReturnType<typeof capture>>,
+  /** The pushed-request receipt and the consumed second follow, when the request was accepted at the pushed-request step. */
+  earlier: { readonly receipt?: typeof ended | undefined; readonly consumed?: typeof ended | undefined } = {}
+) => ({
   stagedMs,
   completedMs: 0,
   reviewRefusedStatus: undefined as number | undefined,
   pre: {
     prior: ended,
-    receipt: undefined as typeof ended | undefined,
-    consumed: undefined as typeof ended | undefined,
+    receipt: earlier.receipt,
+    consumed: earlier.consumed,
   },
   terminal: undefined,
   denied: false,
@@ -398,7 +403,7 @@ async function comparison(
   const consumed = handle ? await capture(family, await client.follow(handle)) : undefined;
   if (stopBeforeReview && callback(pending, family.client)) {
     // The client was answered with an authorization response before the owner was ever asked.
-    return unreviewed(stagedMs, prior);
+    return unreviewed(stagedMs, prior, { receipt: receipt && (await capture(family, receipt, "par")), consumed });
   }
   const statusBefore = statusInventory
     ? await observeStatus(family, statusInventory, { entryPoint: entry, pending, receipt, phase: "before-review" })
@@ -494,6 +499,51 @@ function trialMask(first: Trial, repeat: Trial): TrialMask {
   };
   return { ...masks, stable: Object.values(masks).every(({ stable }) => stable) };
 }
+
+/**
+ * What a client-visible refusal may carry per request, by name. Everything else must be the same on an identical repeat
+ * by the same owner, or the refusal cannot be a baseline for comparing owners. Headers: the time the server answered and
+ * request or trace identifiers. JSON members: the same identifiers. A body that is not JSON must match exactly.
+ */
+const PER_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  "date",
+  "request-id",
+  "traceparent",
+  "tracestate",
+  "x-amzn-trace-id",
+  "x-correlation-id",
+  "x-request-id",
+  "x-trace-id",
+]);
+const PER_REQUEST_MEMBERS: ReadonlySet<string> = new Set(["correlation_id", "request_id", "trace_id"]);
+
+function refusalView(exchange: Exchange | undefined) {
+  if (!exchange) {
+    return undefined;
+  }
+  let body: unknown = exchange.body;
+  try {
+    const parsed: unknown = JSON.parse(exchange.body);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      body = Object.fromEntries(Object.entries(parsed).filter(([name]) => !PER_REQUEST_MEMBERS.has(name)));
+    }
+  } catch {
+    // Not JSON: the text itself is compared.
+  }
+  return {
+    status: exchange.status,
+    headers: Object.fromEntries(
+      Object.entries(exchange.headers).filter(([name]) => !PER_REQUEST_HEADERS.has(name.toLowerCase()))
+    ),
+    body,
+  };
+}
+
+const REFUSAL_PARTS = ["prior", "receipt", "consumed"] as const;
+
+/** Whether two trials' pre-review answers (the request, its pushed-request receipt and the consumed second follow) are alike apart from the named per-request members. */
+const sameRefusal = (x: Trial, y: Trial) =>
+  REFUSAL_PARTS.every((part) => isDeepStrictEqual(refusalView(x.pre[part]), refusalView(y.pre[part])));
 
 function samePre(mask: TrialMask, x: Trial, y: Trial): boolean {
   return (["prior", "receipt", "consumed"] as const).every((part) =>
@@ -3135,6 +3185,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       let reviewedAny = false;
       let refusedAtReview: number | undefined;
       let privateRefusalOn: string | undefined;
+      let unstableRefusal = false;
       for (const entry of entries) {
         // biome-ignore lint/performance/noAwaitInLoops: Record the control before sending the matched variant.
         const { first: control, mask } = await controlPair(family, entry, instantDetail, true);
@@ -3151,9 +3202,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
           const other = await decidingRun(() =>
             comparison(family, "no-instance", entry, untimedDetail, true, undefined, true)
           );
-          const refusal = exchangeMask(owner.pre.prior, repeat.pre.prior);
-          unproven ||= !refusal.stable;
-          if (!sameExchange(refusal, owner.pre.prior, other.pre.prior)) {
+          // A refusal that is not the same on two identical requests by the same owner, apart from the members named in
+          // PER_REQUEST_HEADERS and PER_REQUEST_MEMBERS, is no baseline: it cannot show that the owner's state is what moved it.
+          if (!sameRefusal(owner, repeat)) {
+            unstableRefusal = true;
+            continue;
+          }
+          if (!sameRefusal(owner, other)) {
             privateRefusalOn ??= entry;
           }
           continue;
@@ -3179,6 +3234,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
           `The target declares public acceptance, and the ${privateRefusalOn} entry refused the declaration-dependent request before review with a client-visible answer that differs with the owner's own state, so the reason is not one a public declaration makes visible (Core 1214, 1222).`
         );
       }
+      if (unstableRefusal && !reviewedAny) {
+        return {
+          outcome: "inconclusive" as const,
+          reason: reason.rerun(
+            "A refusal that is the same on two identical requests by the same owner (apart from the request identifiers and answer time); this product's refusal differed between them, so it is no baseline for comparing owners"
+          ),
+        };
+      }
       established(
         reviewedAny || acceptance.scope === "owner",
         reason.fixture(
@@ -3190,12 +3253,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
         observed(
           "Matched time-range requests, one the declaration cannot support, for an owner whose state did not change",
           matches,
-          "The client observed the same PAR, interaction and callback as for an ordinary owner decline.",
+          "The client observed the same PAR, interaction and callback as for an ordinary owner decline. The comparison varies the owner's eligibility on one source, one declaration version and each entry point; a reason that varies by another source instance or declaration version is not probed.",
           refusedAtReview === undefined
             ? "The client saw a reason that differs from an ordinary owner decline."
             : `The owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the owner could not conclude it. The client received no authorization response at all: no code, no error and no access_denied callback like an ordinary owner decline's (the dead end; Core 53, 1228, 1232).`
         ),
-        unproven
+        unproven || unstableRefusal
       );
     }),
     ownerAcceptsDeclaration: true as const,

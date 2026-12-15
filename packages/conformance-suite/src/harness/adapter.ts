@@ -1319,6 +1319,9 @@ export type ConsumedGrantIssuance =
  * a target that reads them can tell which case is coming. The suite relies on the target not to use that to answer
  * differently for the case. A measured product's adapter receives them and is expected to arrange only what the flag
  * names. The next package must replace the flags with an arrangement the target is not told about.
+ *
+ * The flags are one of several hooks through which an adapter learns which case is coming; the README's table of
+ * case-aware hooks ("Hooks that tell the adapter which case is coming") lists every one, what it receives and why.
  */
 export interface FamilyCaseNeeds {
   readonly realTime?: boolean;
@@ -2092,7 +2095,14 @@ export interface TargetAdapter {
   writeRecordField?: (stream: string, recordId: string, field: string, value: unknown) => Promise<boolean>;
 }
 
-/** A launcher-built server for the cases `matches` names; see `TargetAdapter.disposableTarget`. */
+/**
+ * A launcher-built server for the cases `matches` names; see `TargetAdapter.disposableTarget`.
+ *
+ * Both members receive the exact case id. A kit that implements this hook can tell every case apart and could tailor
+ * the throwaway server to each one. A result measured through a kit that implements it is self-assessed for that
+ * reason. The interface stays as it is in this package; the README's table of case-aware hooks lists it with the
+ * others that receive a case id or a string derived from one.
+ */
 export interface DisposableTarget {
   readonly matches: (caseId: string) => boolean;
   /** `caseId` is the id `matches` accepted, so a target can build the server that case needs. */

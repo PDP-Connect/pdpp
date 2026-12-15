@@ -621,21 +621,131 @@ test("AS-27d fails a target that declares public acceptance but whose pre-review
   assert.match(JSON.stringify(result), /differs with the owner's own state/u);
 });
 
-test("AS-27d probes every entry: a leak on one entry is not hidden by a public refusal on the other", async () => {
-  // The direct entry refuses the declaration-dependent request before review, as a public declaration allows. The pushed
-  // entry takes it into review and tells the client why.
-  const authorization = createAuthorizationStandIn(undefined, {
-    declarationAcceptance: "owner",
-    acceptanceFault: "leaks-error",
-    acceptanceFaultEntry: "direct",
-  });
-  authorization.fault("AS-27d");
+/**
+ * A public-acceptance target that takes the declaration-dependent pushed request in at the pushed-request step (201) and
+ * refuses the follow to the client before review, as Core 1222 allows. `answer` shapes the consumed second follow of that
+ * request from the owner's eligibility; the first follow and the receipt are the same for every owner.
+ */
+function pushedAcceptedThenRefused(answer: (eligibility: string, n: number) => Response) {
+  const stand = createAuthorizationStandIn();
+  let eligibility = "eligible";
+  const handles = new Map<string, { redirect: string; follows: number }>();
+  let directRefusal: Response | undefined;
+  let count = 0;
   const declared = {
-    ...authorization,
-    declarationAcceptance: { scope: "public" as const, source: authorization.declarationAcceptance?.source ?? "stand-in" },
+    ...stand,
+    controls: {
+      ...stand.controls,
+      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
+        eligibility = value;
+        await stand.controls.setEligibility(value);
+      },
+    },
+    request: async (request: Request) => {
+      const url = new URL(request.url);
+      if (request.method === "POST" && url.pathname === "/par") {
+        const form = new URLSearchParams(await request.clone().text());
+        const answered = await stand.request(request);
+        if (answered.status === 400) {
+          // The request only the declaration makes invalid: taken in at the pushed-request step instead.
+          const handle = `urn:ietf:params:oauth:request_uri:probe-${count++}`;
+          handles.set(handle, { redirect: form.get("redirect_uri") ?? "", follows: 0 });
+          return new Response(JSON.stringify({ request_uri: handle, expires_in: 60 }), {
+            status: 201,
+            headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+          });
+        }
+        return answered;
+      }
+      const handle = url.pathname === "/authorize" ? url.searchParams.get("request_uri") : null;
+      const known = handle ? handles.get(handle) : undefined;
+      if (known) {
+        known.follows += 1;
+        // The first follow is the refusal the direct entry already gave, as the product wrote it.
+        return known.follows === 1 && directRefusal
+          ? new Response(null, { status: directRefusal.status, headers: directRefusal.headers })
+          : answer(eligibility, known.follows);
+      }
+      const answered = await stand.request(request);
+      if (url.pathname === "/authorize" && answered.status === 302 && answered.headers.get("location")?.includes("error=")) {
+        directRefusal = answered.clone();
+      }
+      return answered;
+    },
   };
-  const result = await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization: declared } });
-  assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));
+  return declared;
+}
+const refusal = (description: string) =>
+  new Response(JSON.stringify({ error: "invalid_request_uri", error_description: description }), {
+    status: 400,
+    headers: { "Content-Type": "application/json" },
+  });
+
+test("AS-27d compares the consumed second follow of a pushed request accepted at the pushed-request step", async () => {
+  // The same for every owner: nothing differs, so the public refusal is consistent and the case reads Not run.
+  const same = await runLegacyFamilyCase(OWNER_DECLARATION, {
+    families: { authorization: pushedAcceptedThenRefused(() => refusal("The request URI was already used.")) },
+  });
+  assert.equal(same.outcome, "not-verified", JSON.stringify(same));
+  // A reason only an owner with an eligible instance is told, on the second follow: the receipt and the first follow match,
+  // so only the consumed exchange shows it.
+  const leaking = await runLegacyFamilyCase(OWNER_DECLARATION, {
+    families: {
+      authorization: pushedAcceptedThenRefused((eligibility) =>
+        refusal(eligibility === "eligible" ? "Your declaration lacks consent_time_field." : "The request URI was already used.")
+      ),
+    },
+  });
+  assert.equal(legacyOutcomeName(leaking.outcome), "fail", JSON.stringify(leaking));
+  assert.match(JSON.stringify(leaking), /differs with the owner's own state/u);
+});
+
+test("AS-27d reads a refusal that varies between identical repeats as inconclusive, not as consistent", async () => {
+  // Each answer carries a reason the product makes up per request. No answer can be the baseline for another owner's.
+  let n = 0;
+  const unstable = pushedAcceptedThenRefused(() => refusal(`Reason ${n++} of the declaration check.`));
+  const result = await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization: unstable } });
+  // Inconclusive reads Not verified in the legacy view; the reason is the product's own instability, not a consistent refusal.
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /no baseline for comparing owners/u);
+  assert.doesNotMatch(JSON.stringify(result), /gave every owner the same refusal/u);
+});
+
+test("AS-27d lets a refusal carry only a request identifier and answer time per request", async () => {
+  let n = 0;
+  const identified = pushedAcceptedThenRefused(
+    () =>
+      new Response(JSON.stringify({ error: "invalid_request_uri", request_id: `r-${n++}` }), {
+        status: 400,
+        headers: { "Content-Type": "application/json", "X-Request-Id": `h-${n}`, Date: new Date(1000 * n).toUTCString() },
+      })
+  );
+  const result = await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization: identified } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("AS-27d probes every entry: a leak on the pushed entry is not hidden by a clean direct entry", async () => {
+  // The direct entry takes the declaration-dependent request into the owner's review, as a private acceptance does. The
+  // pushed entry, the second the metadata offers, decides it before review and tells the client a reason that follows
+  // the owner's state. A probe of the first entry alone would pass this target; without the fault the same target passes.
+  const run = async (leaks: boolean) => {
+    const authorization = createAuthorizationStandIn(undefined, {
+      declarationAcceptance: "owner",
+      acceptanceFault: "leaks-error",
+      acceptanceFaultEntry: "pushed",
+    });
+    if (leaks) {
+      authorization.fault("AS-27d");
+    }
+    const declared = {
+      ...authorization,
+      declarationAcceptance: { scope: "public" as const, source: authorization.declarationAcceptance?.source ?? "stand-in" },
+    };
+    return runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization: declared } });
+  };
+  assert.equal(legacyOutcomeName((await run(false)).outcome), "pass");
+  const leaking = await run(true);
+  assert.equal(legacyOutcomeName(leaking.outcome), "fail", JSON.stringify(leaking));
 });
 
 test("the case that judges a privately accepted declaration is the one that asks the target for it", () => {

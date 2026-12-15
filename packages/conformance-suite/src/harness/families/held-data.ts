@@ -15,14 +15,20 @@ export type HeldDataReader = "record" | "authorization-result";
 export interface HeldDataClientOptions {
   /** Capabilities the client declares it does not have (a processor, a backup, a summary operation ...). */
   readonly absent?: readonly string[];
-  /** The case this client serves; the stand-in uses it to apply that case's own defect when its requirement is faulted. */
   /** A conforming variation of the held-data deployment, for proving a case accepts it. */
   readonly alternative?: string;
+  /**
+   * The exact case this client serves; the suite's own stand-ins use it to apply that case's own defect when its
+   * requirement is faulted. A held-data family a product supplies receives it too and could tailor the client per
+   * case, so a result measured through a family that reads it is self-assessed for that reason (README, "Hooks that
+   * tell the adapter which case is coming").
+   */
   readonly caseId?: string;
   readonly declaresProvenancePolicy?: boolean;
   /** Clock for the synthetic source AS, independent of the product clock. */
   readonly peerClock?: () => number;
   readonly reader?: HeldDataReader;
+  /** The record the case judges; the stand-ins use it for the same defect switch and the same caution applies. */
   readonly requirementId?: string;
   /** Every record the case cites, so the stand-in can switch the defect of any one cited cell. */
   readonly requirementIds?: readonly string[];
