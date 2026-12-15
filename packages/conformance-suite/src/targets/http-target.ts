@@ -344,6 +344,11 @@ export class HttpTargetAdapter implements TargetAdapter {
               : buildResources
                 ? sameOriginQueryBasePath(advertised, this.baseUrl)
                 : undefined;
+            if (this.queryBase !== undefined && !isQueryBasePath(advertised) && URL.parse(advertised)?.origin !== new URL(this.baseUrl).origin) {
+              process.stderr.write(
+                `note: pdpp_core_query_base ${JSON.stringify(advertised)} names the resource server ${new URL(this.baseUrl).origin} by another loopback name; taken as the same server\n`
+              );
+            }
             if (this.queryBase === undefined && buildResources) {
               process.stderr.write(
                 `resources and tokens families not built: pdpp_core_query_base ${JSON.stringify(advertised)} is not a query base path on the resource server's origin ${new URL(this.baseUrl).origin} (no credentials, query or fragment)\n`
@@ -797,10 +802,21 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 }
 
-function sameOriginQueryBasePath(value: string, base: string): string | undefined {
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The same origin, or (departure, local throwaway runs only) two loopback names of one server: equal scheme and port,
+ * both hosts loopback. Only the advertised query base is read this way; issuer, redirect and audience checks stay exact.
+ */
+function sameServer(url: URL, base: URL): boolean {
+  if (url.origin === base.origin) return true;
+  return url.protocol === base.protocol && url.port === base.port && LOOPBACK_HOSTS.has(url.hostname) && LOOPBACK_HOSTS.has(base.hostname);
+}
+
+export function sameOriginQueryBasePath(value: string, base: string): string | undefined {
   const url = URL.parse(value);
   return url &&
-    url.origin === new URL(base).origin &&
+    sameServer(url, new URL(base)) &&
     !(url.username || url.password || url.search || url.hash) &&
     isQueryBasePath(url.pathname)
     ? url.pathname
