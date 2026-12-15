@@ -230,9 +230,46 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
       assert.equal(result.outcome, "fail");
     });
 
-    it("decides nothing from a 200 that carries the dropped member with another value", async () => {
-      const result = await run(alone, FIXTURE, { afterRevision: () => list({ id: "row", amount: 12, unit: "other" }) });
-      assert.equal(result.byRecord?.["4.3-7"]?.outcome, "inconclusive");
+    it("fails the three records for a 200 that serves the unit with a changed, null or missing amount (served means every member as it was)", async () => {
+      for (const data of [
+        { id: "row", amount: 13, unit: UNIT },
+        { id: "row", amount: null, unit: UNIT },
+        { id: "row", unit: UNIT },
+      ]) {
+        const result = await run(alone, FIXTURE, { afterRevision: () => list(data) });
+        assert.deepEqual(outcomes(result), { "4.3-7": "fail", "4.3-8": "pass", "8.L2427a": "fail", "RS-26b": "fail" }, JSON.stringify(data));
+      }
+    });
+
+    it("fails the three records for a 200 that carries the dropped member null, empty or with another value", async () => {
+      for (const unit of [null, "", "other"]) {
+        const result = await run(alone, FIXTURE, { afterRevision: () => list({ id: "row", amount: 12, unit }) });
+        assert.deepEqual(outcomes(result), { "4.3-7": "fail", "4.3-8": "pass", "8.L2427a": "fail", "RS-26b": "fail" }, String(unit));
+      }
+    });
+
+    it("fails the three records for a 403 that is not the named refusal", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: (reply) => reply(403, refusal({ type: "permission_error", code: "forbidden" })),
+      });
+      assert.deepEqual(outcomes(result), { "4.3-7": "fail", "4.3-8": "pass", "8.L2427a": "fail", "RS-26b": "fail" });
+      assert.match(result.byRecord?.["4.3-7"]?.detail ?? "", /forbidden/u);
+    });
+
+    it("decides nothing from a 204, a 206 or a 200 without the record", async () => {
+      for (const reply of [
+        (r: Reply) => r(204, {}),
+        (r: Reply) => r(206, list({ id: "row", amount: 12, unit: UNIT })),
+        (r: Reply) => r(200, { object: "list", has_more: false, data: [] }),
+      ]) {
+        const result = await run(alone, FIXTURE, { afterRevision: reply });
+        assert.deepEqual(outcomes(result), {
+          "4.3-7": "inconclusive",
+          "4.3-8": "pass",
+          "8.L2427a": "inconclusive",
+          "RS-26b": "inconclusive",
+        });
+      }
     });
 
     it("decides nothing from a server error after the revision", async () => {
@@ -296,18 +333,31 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
     it("fails 8.L2110g and RS-15c for stream metadata that now shows the revised declaration", async () => {
       const result = await run(alone, FIXTURE, {
         afterRevision: refuse,
-        metadataRead: () => ({ ...METADATA, fields: ["amount"] }),
+        metadataRead: () => ({ ...METADATA, schema: { properties: { amount: {} } } }),
       });
       assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "fail", "RS-15c": "fail" });
       assert.match(result.byRecord?.["8.L2110g"]?.detail ?? "", /differs from the one read before/u);
     });
 
-    it("lets the stream metadata differ in freshness alone", async () => {
-      const result = await run(alone, FIXTURE, {
-        afterRevision: refuse,
-        metadataRead: () => ({ ...METADATA, freshness: [{ last_success_at: "2026-01-01T00:00:00Z" }] }),
-      });
-      assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "pass", "RS-15c": "pass" });
+    it("lets the stream metadata differ in members that are per-request by definition", async () => {
+      for (const extra of [
+        { freshness: [{ last_success_at: "2026-01-01T00:00:00Z" }] },
+        { generated_at: "2026-01-01T00:00:00Z", etag: "w/2" },
+      ]) {
+        const result = await run(alone, FIXTURE, { afterRevision: refuse, metadataRead: () => ({ ...METADATA, ...extra }) });
+        assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "pass", "RS-15c": "pass" }, JSON.stringify(extra));
+      }
+    });
+
+    it("fails 8.L2110g and RS-15c for a changed schema, view or relationship in the metadata", async () => {
+      for (const member of [
+        { schema: { properties: { amount: {} } } },
+        { views: [{ id: "basic", fields: ["amount"] }] },
+        { relationships: [{ name: "notes" }] },
+      ]) {
+        const result = await run(alone, FIXTURE, { afterRevision: refuse, metadataRead: () => ({ ...METADATA, ...member }) });
+        assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "fail", "RS-15c": "fail" }, JSON.stringify(member));
+      }
     });
 
     it("does not pass 8.L1969a for a 200 whose row lost what it carried before", async () => {
