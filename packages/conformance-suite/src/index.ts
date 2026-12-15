@@ -68,6 +68,9 @@ export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
 export { adapterStep, CaseStop, established, needed, stop } from "./harness/case-stop.ts";
 export type { SeedExtra, SeededResources } from "./harness/seed/cast-seed.ts";
 export { seedResourceCast } from "./harness/seed/cast-seed.ts";
+export type { SignedOutEntry } from "./harness/journey/signed-out-entry.ts";
+export { signedOutEntry } from "./harness/journey/signed-out-entry.ts";
+export type { KitRun } from "./harness/kit/kit-config.ts";
 // ---- Reads a kit used to make itself, over Core routes (ADAPTER-MIGRATION.md B7, first slice) ------------------
 export type { OwnerRecordCountObservation, RecordReadMembers } from "./harness/core-route-reads.ts";
 export { fixtureClientRoster, ownerRecordCount, recordReadMembers } from "./harness/core-route-reads.ts";
