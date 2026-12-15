@@ -267,6 +267,8 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
     await seen.get(family, path, {
       token,
       method: "PATCH",
+      // Core defines no PATCH on this route, so the version duty (Core 2486, "for that operation") has no answer to judge here.
+      observeVersion: true,
       query,
       headers: json,
       body: JSON.stringify({ title: "changed by a data grant" }),
@@ -274,6 +276,8 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
     await seen.get(family, path, {
       token,
       method: "PUT",
+      // Core defines no PUT on this route, so the version duty (Core 2486, "for that operation") has no answer to judge here.
+      observeVersion: true,
       query,
       headers: json,
       body: JSON.stringify({ id: records.deletable, title: "replaced by a data grant" }),
@@ -281,6 +285,8 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
     await seen.get(family, collection, {
       token,
       method: "POST",
+      // Core defines no POST on this route, so the version duty (Core 2486, "for that operation") has no answer to judge here.
+      observeVersion: true,
       query,
       headers: json,
       body: JSON.stringify({ id: "posted-by-a-data-grant", title: "posted by a data grant" }),

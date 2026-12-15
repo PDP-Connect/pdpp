@@ -172,14 +172,17 @@ function renderRecords(report: ReportView): string {
   const selected = records.flatMap((row) => (row.state === "selected" ? [row.verdict] : []));
   const count = (verdict: string) => selected.filter((value) => value === verdict).length;
   const states = (wanted: string) => records.filter((row) => row.state === wanted).length;
+  const answered = records.filter(
+    (row) => row.state === "selected" && row.verdict === "not-run" && row.reasons.some(({ code }) => code.startsWith("product-answered:"))
+  ).length;
   return [
     "## Records",
     "",
     "The same result per Core record as `assessment.json`.",
     "",
-    "| Selected | Pass | Warning | Fail | Inconclusive | Not run | Error | Not applicable | Uncovered |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    `| ${selected.length} | ${count("pass")} | ${count("warning")} | ${count("fail")} | ${count("inconclusive")} | ${count("not-run")} | ${count("error")} | ${states("not-applicable")} | ${states("uncovered")} |`,
+    "| Selected | Pass | Warning | Fail | Inconclusive | Not run | Not run, product refused a setup step | Error | Not applicable | Uncovered |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    `| ${selected.length} | ${count("pass")} | ${count("warning")} | ${count("fail")} | ${count("inconclusive")} | ${count("not-run")} | ${answered} | ${count("error")} | ${states("not-applicable")} | ${states("uncovered")} |`,
   ].join("\n");
 }
 

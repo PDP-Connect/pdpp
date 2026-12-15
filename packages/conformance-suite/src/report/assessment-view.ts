@@ -34,6 +34,10 @@ function recordWord(row: RecordResult): string {
   return row.state === "not-applicable" && row.basis.code === "role:data-holder" ? "other-party" : row.state;
 }
 
+/** A not-run record whose case stopped because the product refused a setup step, not because the run lacked a control. */
+const isProductAnswered = (row: RecordResult): boolean =>
+  row.state === "selected" && row.verdict === "not-run" && row.reasons.some(({ code }) => code.startsWith("product-answered:"));
+
 const isDataHolderDuty = (row: RecordResult): boolean =>
   row.state === "not-applicable" && row.basis.code === "role:data-holder";
 
@@ -505,6 +509,7 @@ export function assessmentView(report: AssessmentReport) {
       fail: verdict("fail"),
       inconclusive: verdict("inconclusive"),
       notRun: verdict("not-run"),
+      notRunProductAnswered: rows.filter(isProductAnswered).length,
       error: verdict("error"),
       notApplicable: rows.filter((row) => row.state === "not-applicable" && !isDataHolderDuty(row)).length,
       otherParty: rows.filter(isDataHolderDuty).length,
@@ -639,6 +644,7 @@ export function assessmentView(report: AssessmentReport) {
     scope: {
       records: report.counts.records,
       selected: report.counts.selected,
+      selectedNotRunProductAnswered: selectedRows.filter(isProductAnswered).length,
       notApplicable: report.counts.notApplicable,
       uncovered: report.counts.uncovered,
       otherParty,

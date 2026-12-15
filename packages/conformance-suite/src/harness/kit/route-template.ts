@@ -1,0 +1,293 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A product's routes that Core does not name (declaration submit, record ingest, client registration, ...), written as
+// templates the suite fills and sends (adapter contract, `parameters.routes`). The suite sends every request and reads
+// every answer; the product only supplies the method, the address, which actor's credential to send and the shape of
+// the body it expects.
+//
+// Placeholders:
+//   `${NAME}`   a credential or private value by reference, from the run's secrets. Never logged or reported.
+//   `{name}`    a case value the suite supplies (`{source}`, `{stream}`, `{records}`, `{as}`, `{rs}`, `{client.name}`).
+//               In an address it is percent-encoded, except the product's own base addresses (`as`, `rs`, `app`, `peer.*`).
+//   `{name?}`   as above, optional: when the suite has no value, the member that holds it is left out.
+// A body that is exactly one placeholder keeps the value's type. Two repeat forms go beyond the contract's open
+// question Q1: `{"$each": "streams", "as": "stream", "body": {...}}` repeats `body` for each item of a list, and
+// `{"$lines": "records", "as": "record", "body": {...}}` does the same into newline-delimited JSON text.
+
+import { stop } from "../case-stop.ts";
+import type { CaseStop } from "../case-stop.ts";
+import type { PdppResponse } from "../http.ts";
+import { request } from "../http.ts";
+
+export type Actor = "none" | "owner" | "secondOwner" | "appUser" | "operator" | "client";
+
+export interface RouteTemplate {
+  readonly as: Actor;
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly method: string;
+  /** JSON paths into the reply the suite extracts: `{ "clientId": "$.client_id" }`. These arrange a case; they never decide a result. */
+  readonly returns?: Readonly<Record<string, string>>;
+  readonly url: string;
+}
+
+export type TemplateValues = Readonly<Record<string, unknown>>;
+
+export interface RouteContext {
+  /** The credential each actor sends, resolved from the run's secrets. */
+  readonly credentials: Readonly<Partial<Record<Actor, string>>>;
+  /** The owner's signed-in browser session, for a product whose owner routes need it with the bearer. Sent to its own origin only. */
+  readonly session?: { readonly cookie: string; readonly origin: string };
+  /** The origins the product declared (`as`, `rs`, `app`, `peer.*`). A route to any other origin is never sent. */
+  readonly origins: ReadonlySet<string>;
+  readonly secrets: Readonly<Record<string, string>>;
+}
+
+/** A fault in what the kit supplied: the case stops, naming the kit, and the product is not judged. */
+export const kitFault = (where: string, text: string): CaseStop => stop.control(`kit.${where}`, `The kit's ${text}`);
+
+/** Headers a kit may not set: the suite sends the actor's credential and the session itself, and frames its own request. */
+const FORBIDDEN_HEADERS = new Set([
+  "authorization",
+  "connection",
+  "content-length",
+  "cookie",
+  "host",
+  "proxy-authorization",
+  "transfer-encoding",
+]);
+
+const TOKEN = /\$\{([A-Z][A-Z0-9_]*)\}|\{([A-Za-z][A-Za-z0-9_.]*)(\?)?\}/gu;
+const WHOLE = /^\{([A-Za-z][A-Za-z0-9_.]*)(\?)?\}$/u;
+const BASE_ADDRESS = /^(?:as|rs|app|peer\..+)$/u;
+const LOOP_NAME = /^[a-z][A-Za-z0-9]*$/u;
+
+function lookup(values: TemplateValues, path: string, optional = false): unknown {
+  let current: unknown = values;
+  for (const part of path.split(".")) {
+    if (typeof current !== "object" || current === null || !Object.hasOwn(current, part)) {
+      if (optional) {
+        return undefined;
+      }
+      throw kitFault("template", `route template names {${path}}, which the suite does not supply here.`);
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+/**
+ * Fill every `${NAME}` and `{name}` of a string in one pass, so a value that was just filled in is never read as a
+ * placeholder again. `{name?}` is allowed only as a whole value: inside longer text the member cannot be dropped.
+ */
+function fillText(
+  text: string,
+  values: TemplateValues,
+  secrets: Readonly<Record<string, string>>,
+  encode: (value: string, name: string, secret: boolean) => string
+): string {
+  return text.replace(TOKEN, (_all, secretName: string | undefined, name: string | undefined, optional: string | undefined) => {
+    if (secretName !== undefined) {
+      const value = secrets[secretName];
+      if (value === undefined) {
+        throw kitFault("template", `route template names \${${secretName}}, which the run does not supply.`);
+      }
+      return encode(value, secretName, true);
+    }
+    if (optional) {
+      throw kitFault("template", `route template writes {${name}?} inside longer text. An optional value is allowed only as a whole value.`);
+    }
+    return encode(String(lookup(values, name as string)), name as string, false);
+  });
+}
+
+function repeat(
+  record: Record<string, unknown>,
+  values: TemplateValues,
+  secrets: Readonly<Record<string, string>>,
+  dropped: string[] | undefined,
+  path: string
+) {
+  const source = (record.$each ?? record.$lines) as string;
+  const name = typeof record.as === "string" ? record.as : "item";
+  if (!LOOP_NAME.test(name) || Object.hasOwn(values, name)) {
+    throw kitFault("template", `route template repeats with the name "${name}", which is not a free name (it is one the suite supplies or is not a plain word).`);
+  }
+  const list = lookup(values, source);
+  if (!Array.isArray(list)) {
+    throw kitFault("template", `route template repeats over {${source}}, which is not a list.`);
+  }
+  return list.map((item) => walk(record.body, { ...values, [name]: item }, secrets, dropped, `${path}[]`));
+}
+
+function walk(
+  template: unknown,
+  values: TemplateValues,
+  secrets: Readonly<Record<string, string>>,
+  dropped: string[] | undefined,
+  path: string
+): unknown {
+  if (typeof template === "string") {
+    const whole = WHOLE.exec(template);
+    if (whole) {
+      const value = lookup(values, whole[1] as string, whole[2] === "?");
+      if (value === undefined) {
+        dropped?.push(path);
+      }
+      return value;
+    }
+    return fillText(template, values, secrets, (value) => value);
+  }
+  if (Array.isArray(template)) {
+    return template.map((item, index) => walk(item, values, secrets, dropped, `${path}[${index}]`)).filter((item) => item !== undefined);
+  }
+  if (typeof template === "object" && template !== null) {
+    const record = template as Record<string, unknown>;
+    if (typeof record.$each === "string") {
+      return repeat(record, values, secrets, dropped, path);
+    }
+    if (typeof record.$lines === "string") {
+      return repeat(record, values, secrets, dropped, path)
+        .map((line) => `${JSON.stringify(line)}\n`)
+        .join("");
+    }
+    return Object.fromEntries(
+      Object.entries(record)
+        .map(([key, value]) => [key, walk(value, values, secrets, dropped, `${path}.${key}`)] as const)
+        .filter(([, value]) => value !== undefined)
+    );
+  }
+  return template;
+}
+
+/**
+ * Fill a template value. Strings are filled, objects and arrays are walked, repeat forms expand, unsupplied optional
+ * members are dropped. A member dropped for want of an optional value is named in `dropped` (by its path in the
+ * template), so the record of what was sent can say what was left out.
+ */
+export function expandTemplate(
+  template: unknown,
+  values: TemplateValues,
+  secrets: Readonly<Record<string, string>>,
+  dropped?: string[]
+): unknown {
+  return walk(template, values, secrets, dropped, "$");
+}
+
+/**
+ * An address: each case value and each credential is percent-encoded, so a source URL can sit in a path or a query and
+ * a credential cannot add to the address. The product's own base addresses are inserted as they are.
+ */
+export function expandAddress(
+  address: string,
+  values: TemplateValues,
+  secrets: Readonly<Record<string, string>>
+): string {
+  return fillText(address, values, secrets, (value, name, secret) =>
+    !secret && BASE_ADDRESS.test(name) ? value : encodeURIComponent(value)
+  );
+}
+
+function jsonPath(body: unknown, path: string): unknown {
+  let current = body;
+  for (const part of path.replace(/^\$\.?/u, "").split(".").filter(Boolean)) {
+    if (typeof current !== "object" || current === null) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+export interface RouteReply {
+  /** Members left out of what was sent because the suite had no value for their optional placeholder. */
+  readonly dropped: readonly string[];
+  readonly reply: PdppResponse;
+  readonly returned: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * An endpoint the product's discovery document names: on a declared origin, and bare. A query would duplicate the
+ * parameters the suite sets; a fragment would take them out of the request.
+ */
+export function declaredEndpoint(url: string, origins: ReadonlySet<string>, what: string): string {
+  declaredAddress(url, origins, what);
+  const { hash, search } = new URL(url);
+  if (search !== "" || hash !== "") {
+    throw kitFault("origin", `${what} carries a query or a fragment, which the suite does not send a request through.`);
+  }
+  return url;
+}
+
+/** The address, once filled, is on an origin the product declared. Otherwise nothing is sent and the kit is named. */
+export function declaredAddress(url: string, origins: ReadonlySet<string>, what: string): string {
+  let origin: string;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+    origin = parsed.origin;
+  } catch (cause) {
+    // The address is not quoted: a kit may have written a credential into it.
+    throw Object.assign(kitFault("origin", `${what} is not an address.`), { cause });
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw kitFault("origin", `${what} carries a user name or password in its address.`);
+  }
+  if (!origins.has(origin)) {
+    throw kitFault(
+      "origin",
+      `${what} is not at one of the origins the product declared (${[...origins].join(", ")}). The suite sent nothing there.`
+    );
+  }
+  return url;
+}
+
+function checkedHeaders(headers: Readonly<Record<string, string>>, values: TemplateValues, secrets: Readonly<Record<string, string>>, dropped: string[]) {
+  const out: Record<string, string> = {};
+  for (const [name, template] of Object.entries(headers)) {
+    const value = expandTemplate(template, values, secrets, dropped);
+    if (value === undefined) {
+      continue;
+    }
+    const text = String(value);
+    if (!/^[A-Za-z0-9-]+$/u.test(name) || FORBIDDEN_HEADERS.has(name.toLowerCase()) || /[\r\n]/u.test(text)) {
+      throw kitFault("headers", `route sets the header "${name.slice(0, 40)}", which a kit may not set or which holds a line break.`);
+    }
+    out[name] = text;
+  }
+  return out;
+}
+
+/** Send one templated route and read the values it names from the reply. */
+export async function callRoute(
+  route: RouteTemplate,
+  values: TemplateValues,
+  context: RouteContext
+): Promise<RouteReply> {
+  const url = declaredAddress(expandAddress(route.url, values, context.secrets), context.origins, `route ${route.method} ${route.url.slice(0, 60)}`);
+  const token = route.as === "none" ? undefined : context.credentials[route.as];
+  if (route.as !== "none" && token === undefined) {
+    throw stop.control(`identities.${route.as}`, `A credential for the ${route.as}, to send the product's own route`);
+  }
+  const dropped: string[] = [];
+  const body = route.body === undefined ? undefined : expandTemplate(route.body, values, context.secrets, dropped);
+  const headers = checkedHeaders(route.headers ?? {}, values, context.secrets, dropped);
+  const text = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+  if (route.as === "owner" && context.session && new URL(url).origin === context.session.origin) {
+    headers.cookie = context.session.cookie;
+  }
+  if (text !== undefined && !Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
+    headers["content-type"] = "application/json";
+  }
+  const reply = await request(url, "", {
+    method: route.method,
+    headers,
+    ...(token !== undefined && { token }),
+    ...(text !== undefined && { body: text }),
+  });
+  const returned = Object.fromEntries(
+    Object.entries(route.returns ?? {}).map(([name, where]) => [name, jsonPath(reply.json, where)])
+  );
+  return { dropped, reply, returned };
+}

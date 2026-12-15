@@ -1643,6 +1643,20 @@ const CLIENT_METADATA_DIAGNOSTIC_MEMBERS = [
   "expansions",
   "aggregations",
 ] as const;
+/**
+ * Core 2110 (client token): the response "contains the granted stream's explicitly granted fields and immutable or
+ * frozen grant facts, including `sort_field` only when the grant freezes it", and "Current metadata MAY report
+ * availability or `freshness`". The frozen facts of a grant's stream entry are those Core 1398-1403 lists:
+ * `instance_ids`, `time_constraint` and `resources` (with `name`, `fields` shown as `schema`, and `sort_field`).
+ */
+const CLIENT_METADATA_GRANT_FACTS = ["instance_ids", "time_constraint", "resources"] as const;
+/**
+ * Core defines no `links` or `meta` member on stream metadata, and 2060 has a client ignore a member it does not
+ * recognize, while 2110 closes the projection. A member that only navigates (`links`) or counts (`meta`) names no
+ * field and no capability, so it is not judged as widening the grant; it is still judged as a leak when it names a
+ * field the grant withholds.
+ */
+const CLIENT_METADATA_ENVELOPE_MEMBERS = ["links", "meta"] as const;
 const CLIENT_METADATA_MEMBERS = new Set([
   "object",
   "name",
@@ -1650,6 +1664,8 @@ const CLIENT_METADATA_MEMBERS = new Set([
   "sort_field",
   "freshness",
   "availability",
+  ...CLIENT_METADATA_GRANT_FACTS,
+  ...CLIENT_METADATA_ENVELOPE_MEMBERS,
   ...CLIENT_METADATA_DIAGNOSTIC_MEMBERS,
 ]);
 
@@ -1707,7 +1723,10 @@ function observeMetadataMembers(
   // is a leak as much as one named in properties.
   const withheld = hasFieldEvidence ? METADATA_PROBE_FIELDS.filter((field) => !grantedFields.includes(field)) : [];
   const hasGrantedProjection =
-    hasFieldEvidence && sameSet(properties, grantedFields) && !mentionsAny(body.schema, withheld);
+    hasFieldEvidence &&
+    sameSet(properties, grantedFields) &&
+    !mentionsAny(body.schema, withheld) &&
+    !CLIENT_METADATA_ENVELOPE_MEMBERS.some((member) => mentionsAny(body[member], withheld));
 
   if (!hasFieldEvidence) {
     closed.unresolved("An independently captured issued stream field set");

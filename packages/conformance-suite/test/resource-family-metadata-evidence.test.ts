@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
@@ -357,6 +358,39 @@ test("client metadata reflects the field set actually frozen into the grant", as
     };
     const results = await runLegacyFamilyAssertions(probe, { families: { resources } });
     assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome, "pass");
+  });
+});
+
+test("client metadata may carry the grant's frozen facts and navigation members, and nothing that widens the grant", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-15a/"));
+  assert.ok(probe);
+  const withMembers = (extra: (peer: ResourcesFamily) => Record<string, unknown>) => (peer: ResourcesFamily) => ({
+    edit: ({ url }: { url: URL }, answer: Parameters<typeof json>[0]) =>
+      url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`) && answer.status === 200
+        ? json(answer, { ...parsed(answer), ...extra(peer) })
+        : answer,
+  });
+  await behind(
+    withMembers((peer) => ({
+      instance_ids: [peer.fixture.cast.instances.first],
+      links: { self: "/v1/streams/notes" },
+      meta: { warnings: [] },
+    })),
+    async (family) => {
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome, "pass");
+    }
+  );
+  for (const extra of [{ primary_key: ["id"] }, { field_capabilities: {} }, { expand_capabilities: [] }]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one member at a time.
+    await behind(withMembers(() => extra), async (family) => {
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome, "fail", Object.keys(extra).join());
+    });
+  }
+  await behind(withMembers(() => ({ meta: { fields: ["created_at"] } })), async (family) => {
+    const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome, "fail", "a withheld field named in meta");
   });
 });
 

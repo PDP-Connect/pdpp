@@ -81,6 +81,12 @@ export interface ResourceGrant {
   readonly issuanceCapture?: PdppResponse;
   /** Frozen grant from the target's own issuance response when it exposes one. */
   readonly issuedGrant?: unknown;
+  /** What the suite did on the product's own pages to get this grant: tasks run, the pages as shown, where the browser ended. */
+  readonly ownerPages?: {
+    readonly captures: readonly import("../browser/owner-pages.ts").PageCapture[];
+    readonly finalOrigin: string;
+    readonly ran: readonly import("../browser/owner-pages.ts").RanTask[];
+  };
   /** Bearer for exactly this grant. */
   readonly token: string;
 }
@@ -822,6 +828,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly openOtherOwnerServer?: () => Promise<OtherOwnerServer | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
+  /**
+   * Query members the product needs on every owner-token read, such as the connector the owner's records belong to.
+   * Added to a request that carries the owner token; a member the case sets itself wins.
+   */
+  readonly ownerReadScope?: Readonly<Record<string, string>>;
   /**
    * The owner's own list of the client grants held for this store (the deployment's ordinary owner route), read with
    * `ownerToken`. `idsOf` reads the grant identifiers from that route's JSON body and returns undefined for a body that

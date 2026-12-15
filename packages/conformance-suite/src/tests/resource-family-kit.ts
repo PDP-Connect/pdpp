@@ -9,6 +9,7 @@ import { describeResourceExchange } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { isNonDecision, request, requestCore, resolveResponseLink } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
+import { suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
@@ -26,7 +27,7 @@ const decodedReplies = new WeakMap<object, object>();
 /** Binds protocol decisions to safe metadata of the responses actually used for the assertion. */
 export class Observation {
   private readonly captured = new WeakMap<object, string>();
-  private readonly deciding = new Map<object, string>();
+  private readonly deciding = new Map<object, AssertionEvidence>();
   private readonly problems: string[] = [];
   /** The exchanges of the responses a failed expectation judged, kept for the private evidence pack. */
   private readonly failedExchanges: Evidence[] = [];
@@ -54,8 +55,12 @@ export class Observation {
   ): Promise<PdppResponse> {
     const { observeVersion, ...requestOptions } = options;
     const send = family.requireCoreVersion && !observeVersion ? requestCore : request;
+    const scoped =
+      family.ownerReadScope && options.token !== undefined && options.token === family.ownerToken
+        ? { ...requestOptions, query: { ...family.ownerReadScope, ...requestOptions.query } }
+        : requestOptions;
     const response = await send(family.queryBase, `${family.queryBase}${path}`, {
-      ...requestOptions,
+      ...scoped,
       advertisedEvidenceQueryBase: family.queryBase,
     });
     if (!isNonDecision(response.status)) {
@@ -83,14 +88,18 @@ export class Observation {
 
   /** Cite a shape-only capture the target handed back (not a response this observation fetched) as deciding evidence. */
   cite(capture: string): void {
-    this.deciding.set({}, capture);
+    this.deciding.set({}, { source: this.source, observation: capture });
   }
 
   expect(matches: boolean, success: string, failure: string, replies: readonly object[] = []): void {
     for (const response of replies) {
       const captured = this.captured.get(response);
       if (captured !== undefined) {
-        this.deciding.set(response, captured);
+        this.deciding.set(response, {
+          source: this.source,
+          observation: captured,
+          ...(suiteBuildsResourceFamily() && { origin: "product-capture" }),
+        });
       }
     }
     if (matches) {
@@ -198,7 +207,7 @@ export class Observation {
         source: this.source,
         observation,
       },
-      ...[...this.deciding.values()].map((exchange) => ({ source: this.source, observation: exchange })),
+      ...this.deciding.values(),
     ];
     if (this.problems.length > 0) {
       return {
