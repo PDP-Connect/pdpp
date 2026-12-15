@@ -21,7 +21,28 @@ export const LEGACY_STREAMS = {
   referrers: "legacy_referrers",
   /** Empty at seed time: a fixture writes the instants a case names. */
   instants: "legacy_instants",
+  /** One record with a granted field and two fields no grant covers (generated `pdpp_fixture_` names). */
+  fieldRefusal: "legacy_field_refusal",
+  /** Records that refer to blobs: in a granted field, in a field a projection leaves out, and outside a time window. */
+  blobs: "legacy_blobs",
+  /** A record in a stream the blob grants leave out, with its own blob. */
+  blobsOutside: "legacy_blobs_outside",
 } as const;
+
+export const FIELD_REFUSAL = {
+  denied: ["pdpp_fixture_denied_a", "pdpp_fixture_denied_b"],
+  granted: "pdpp_fixture_granted",
+  recordId: "field-refusal-1",
+} as const;
+
+/** The blob fixtures' records, and the window that leaves the late one out. */
+export const BLOB_RECORDS = {
+  late: "blob-late",
+  main: "blob-main",
+  outside: "blob-outside",
+  window: { field: "at", from: "2026-01-01T00:00:00Z", to: "2026-03-01T00:00:00Z" },
+} as const;
+const PENDING = { blob_id: "pending", mime_type: "text/plain", size_bytes: 1, sha256: "0".repeat(64) };
 
 /** The record of the cast's related stream the referring records point at. It is held by the first instance only. */
 export const REFERENCE_TARGET = "f2";
@@ -64,10 +85,44 @@ export function legacySeedExtra(): SeedExtra {
       { name: LEGACY_STREAMS.ownerKeyOrder, fields: ["id", "label"], requiredFields: ["id"] },
       { name: LEGACY_STREAMS.referrers, fields: ["id", "label", "ref"], requiredFields: ["id"] },
       { name: LEGACY_STREAMS.instants, fields: ["id", "event_at"], cursorField: "event_at", requiredFields: ["id"] },
+      { name: LEGACY_STREAMS.fieldRefusal, fields: ["id", FIELD_REFUSAL.granted, ...FIELD_REFUSAL.denied], requiredFields: ["id"] },
+      {
+        name: LEGACY_STREAMS.blobs,
+        fields: ["id", "at", "blob_ref", "hidden_ref"],
+        cursorField: "at",
+        consentTime: { field: "at", type: "date-time" },
+        requiredFields: ["id"],
+      },
+      { name: LEGACY_STREAMS.blobsOutside, fields: ["id", "blob_ref"], requiredFields: ["id"] },
+    ],
+    blobs: [
+      { stream: LEGACY_STREAMS.blobs, instance: "first", id: BLOB_RECORDS.main, field: "blob_ref", contentType: "text/plain", text: "legacy blob: granted\n" },
+      { stream: LEGACY_STREAMS.blobs, instance: "first", id: BLOB_RECORDS.main, field: "hidden_ref", contentType: "text/plain", text: "legacy blob: left out of the projection\n" },
+      { stream: LEGACY_STREAMS.blobs, instance: "first", id: BLOB_RECORDS.late, field: "blob_ref", contentType: "text/plain", text: "legacy blob: outside the window\n" },
+      { stream: LEGACY_STREAMS.blobsOutside, instance: "first", id: BLOB_RECORDS.outside, field: "blob_ref", contentType: "text/plain", text: "legacy blob: outside the grant\n" },
     ],
     rows: [
       ...ORDER_ROWS.map(([instance, id, data]) => ({ stream: LEGACY_STREAMS.ownerOrder, instance, id, data: { id, ...data } })),
       ...KEY_ROWS.map(([instance, id]) => ({ stream: LEGACY_STREAMS.ownerKeyOrder, instance, id, data: { id, label: id } })),
+      {
+        stream: LEGACY_STREAMS.fieldRefusal,
+        instance: "first" as const,
+        id: FIELD_REFUSAL.recordId,
+        data: { id: FIELD_REFUSAL.recordId, [FIELD_REFUSAL.granted]: "granted-value", [FIELD_REFUSAL.denied[0]]: "denied-value-a", [FIELD_REFUSAL.denied[1]]: "denied-value-b" },
+      },
+      {
+        stream: LEGACY_STREAMS.blobs,
+        instance: "first" as const,
+        id: BLOB_RECORDS.main,
+        data: { id: BLOB_RECORDS.main, at: "2026-02-01T00:00:00Z", blob_ref: PENDING, hidden_ref: PENDING },
+      },
+      {
+        stream: LEGACY_STREAMS.blobs,
+        instance: "first" as const,
+        id: BLOB_RECORDS.late,
+        data: { id: BLOB_RECORDS.late, at: "2026-09-01T00:00:00Z", blob_ref: PENDING },
+      },
+      { stream: LEGACY_STREAMS.blobsOutside, instance: "first" as const, id: BLOB_RECORDS.outside, data: { id: BLOB_RECORDS.outside, blob_ref: PENDING } },
       // The same record is held by both instances; only the first holds what it points at.
       ...(["first", "second"] as const).map((instance) => ({
         stream: LEGACY_STREAMS.referrers,

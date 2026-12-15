@@ -17,6 +17,7 @@ import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
 import { legacySeedExtra } from "../src/harness/seed/legacy-extras.ts";
+import { declaredFieldControl } from "../src/harness/seed/legacy-declaration.ts";
 import { legacyFixtures } from "../src/harness/seed/legacy-fixtures.ts";
 import { kitResourceControls } from "../src/harness/seed/record-writes.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../src/harness/families/resources.ts";
@@ -43,35 +44,38 @@ const grantFor =
     };
   };
 
+const journeys: AuthorizationJourney[] = [];
+
 async function built(product: StandIn, run: KitRun, options: { scopes?: boolean; fanInRefused?: boolean; fullCredential?: boolean } = {}) {
   const journey = await AuthorizationJourney.open(run);
-  try {
-    const session = await journey.ownerSession();
-    const queryBase = `${product.origin}/v1`;
-    const seeded = await seedResourceCast({ queryBase, run, session, extra: legacySeedExtra() });
-    const store = kitResourceControls({ queryBase, run, session, originals: seeded.originals });
-    const { first, second } = seeded.fixture.cast.instances;
-    const scope = options.scopes
-      ? {
-          stream: "notes",
-          inside: "n2",
-          insideToken: options.fullCredential ? OWNER_TOKEN : `scoped:${first}`,
-          outside: [{ boundary: "connection" as const, id: "n6", token: `scoped:${second}` }],
-        }
-      : undefined;
-    const fixtures = legacyFixtures({
-      grant: grantFor(options.fanInRefused),
-      multiInstance: run.multiInstance,
-      ownerToken: OWNER_TOKEN,
-      ownerScope: () => scope,
-      queryBase,
-      seeded,
-      ...(store && { write: store.controls.write as NonNullable<typeof store.controls.write> }),
-    });
-    return { fixtures, queryBase, seeded, store };
-  } finally {
-    await journey.close();
-  }
+  // The owner's session stays open for the whole test: a later declaration change is sent with it.
+  journeys.push(journey);
+  const session = await journey.ownerSession();
+  const queryBase = `${product.origin}/v1`;
+  const seeded = await seedResourceCast({ queryBase, run, session, extra: legacySeedExtra() });
+  const store = kitResourceControls({ queryBase, run, session, originals: seeded.originals });
+  const { first, second } = seeded.fixture.cast.instances;
+  const scope = options.scopes
+    ? {
+        stream: "notes",
+        inside: "n2",
+        insideToken: options.fullCredential ? OWNER_TOKEN : `scoped:${first}`,
+        outside: [{ boundary: "connection" as const, id: "n6", token: `scoped:${second}` }],
+      }
+    : undefined;
+  const declaredField = declaredFieldControl({ ownerToken: OWNER_TOKEN, queryBase, run, seeded, session, sourceAlias: "fixture-source" });
+  const fixtures = legacyFixtures({
+    declaredField,
+    grant: grantFor(options.fanInRefused),
+    multiInstance: run.multiInstance,
+    ownerToken: OWNER_TOKEN,
+    ownerScope: () => scope,
+    queryBase,
+    seeded,
+    withdrawStream: seeded.declarationControls.withdrawStream,
+    ...(store && { write: store.controls.write as NonNullable<typeof store.controls.write> }),
+  });
+  return { fixtures, queryBase, seeded, store };
 }
 
 const stopsNotPresent = (error: unknown) => error instanceof CaseStop && /seed-not-present/u.test(JSON.stringify(error.outcome));
@@ -81,6 +85,9 @@ const withProduct = async (flags: (product: StandIn) => void, body: (product: St
   try {
     await body(product);
   } finally {
+    for (const journey of journeys.splice(0)) {
+      await journey.close();
+    }
     await product.close();
   }
 };
@@ -315,6 +322,89 @@ describe("exact instant list fixture", () => {
       const { fixtures } = await built(product, twoInstanceRun(product));
       product.flags.ingestStatus = 422;
       assert.equal(await fixtures.exactInstantListFixture?.(ROWS), null);
+    });
+  });
+});
+
+describe("field refusal fixture", () => {
+  it("names a grant over one generated field, and a declaration change that read back shows only the first denied field moving", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      const fixture = await fixtures.fieldRefusalFixture?.();
+      assert.ok(fixture);
+      assert.deepEqual(fixture.frozenFields, ["id", "pdpp_fixture_granted"]);
+      assert.deepEqual(fixture.deniedFields, ["pdpp_fixture_denied_a", "pdpp_fixture_denied_b"]);
+      assert.equal(fixture.withdrawStream, undefined, "the kit declares no withdrawal route, so none is offered");
+      const without = await fixture.stageSchema(false);
+      assert.ok(without && !without.includes("pdpp_fixture_denied_a") && without.includes("pdpp_fixture_denied_b") && without.includes("pdpp_fixture_granted"));
+      const withField = await fixture.stageSchema(true);
+      assert.ok(withField?.includes("pdpp_fixture_denied_a"));
+      await fixture.stageSchema(false);
+      await fixtures.restore();
+      const back = await request(`${product.origin}/v1`, `${product.origin}/v1/streams/legacy_field_refusal`, { token: OWNER_TOKEN });
+      assert.ok(Object.keys((back.json as { schema: { properties: object } }).schema.properties).includes("pdpp_fixture_denied_a"), "restore puts the seed's declaration back");
+    });
+  });
+
+  it("broken twin: a product that refuses the revised declaration is a refusal the case sees, not a staged schema", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      const fixture = await fixtures.fieldRefusalFixture?.();
+      assert.ok(fixture);
+      product.flags.declarationStatus = 500;
+      await assert.rejects(async () => fixture.stageSchema(false), ProductAnswer);
+    });
+  });
+
+  it("broken twin: a lost record is a stop naming it", async () => {
+    await withProduct((product) => product.dropped.add("field-refusal-1"), async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      await assert.rejects(async () => fixtures.fieldRefusalFixture?.(), stopsNotPresent);
+    });
+  });
+});
+
+describe("blob fixture", () => {
+  it("names the granted blob with its digest, one outside the grant, one outside the projection, one outside the window", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      const fixture = await fixtures.blobFixture?.();
+      assert.ok(fixture);
+      assert.equal(fixture.blobId, "blob-for-blob-main");
+      assert.equal(fixture.mimeType, "text/plain");
+      assert.equal(fixture.digest?.length, "legacy blob: granted\n".length);
+      assert.equal(fixture.outOfGrantBlobId, "blob-for-blob-outside");
+      assert.equal(fixture.projectionExcluded?.blobId, "blob-for-blob-main-hidden_ref");
+      assert.equal(fixture.windowExcluded?.blobId, "blob-for-blob-late");
+      assert.deepEqual(fixture.grantRequest.streams, [{ name: "legacy_blobs", fields: ["id", "at", "blob_ref"] }]);
+      assert.equal(fixture.windowExcluded?.grantRequest.timeConstraint?.field, "at");
+    });
+  });
+
+  it("broken twin: a blob the product serves other bytes for is left out, and the blobs it serves as sent stay", async () => {
+    await withProduct((product) => (product.flags.blobServedFor = { key: "blob-late", bytes: "other bytes" }), async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      const fixture = await fixtures.blobFixture?.();
+      assert.equal(fixture?.blobId, "blob-for-blob-main");
+      assert.equal(fixture?.windowExcluded, undefined);
+      assert.ok(fixture?.projectionExcluded && fixture.outOfGrantBlobId);
+    });
+  });
+
+  it("broken twin: a product with no blob upload route gets no blob fixture, and the seed carries on", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const run = runFor(product.origin);
+      const { blobUpload: _upload, ...routes } = run.parameters.routes ?? {};
+      const { fixtures, seeded } = await built(product, { ...run, parameters: { ...run.parameters, routes } });
+      assert.equal(await fixtures.blobFixture?.(), null);
+      assert.deepEqual(seeded.extraBlobs, []);
+    });
+  });
+
+  it("broken twin: a lost record is a stop naming it", async () => {
+    await withProduct((product) => product.dropped.add("blob-main"), async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      await assert.rejects(async () => fixtures.blobFixture?.(), stopsNotPresent);
     });
   });
 });

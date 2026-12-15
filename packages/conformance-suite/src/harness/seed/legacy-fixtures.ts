@@ -10,10 +10,11 @@
 // cases that need it keep their "not run" reason. Nothing here answers for the product.
 
 import { CaseStop, stop } from "../case-stop.ts";
-import type { IssuedGrant, ResourceReferenceFixture, SparseProjectionFixture, TargetAdapter } from "../adapter.ts";
+import type { BlobFixture, GrantRequest, IssuedGrant, ResourceReferenceFixture, SparseProjectionFixture, TargetAdapter } from "../adapter.ts";
 import type {
   OwnerQueryFixture,
   ResourceControls,
+  ResourcesFamily,
   ResourceGrant,
   ResourceStreamSelection,
 } from "../families/resources.ts";
@@ -21,7 +22,8 @@ import { request } from "../http.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { compareCodePoints } from "../record-order.ts";
 import type { SeededResources } from "./cast-seed.ts";
-import { expectedOwnerOrders, LEGACY_STREAMS, REFERENCE_TARGET, REFERRING_ID } from "./legacy-extras.ts";
+import type { DeclaredFieldControl } from "./legacy-declaration.ts";
+import { BLOB_RECORDS, expectedOwnerOrders, FIELD_REFUSAL, LEGACY_STREAMS, REFERENCE_TARGET, REFERRING_ID } from "./legacy-extras.ts";
 
 type Role = "first" | "second";
 
@@ -31,7 +33,11 @@ export interface LegacyFixtureInput {
   /** The owner credential the seed read the cast back with. */
   readonly ownerToken: string;
   readonly queryBase: string;
-  readonly seeded: Pick<SeededResources, "fixture" | "originals" | "ownerReadScope" | "readback">;
+  readonly seeded: Pick<SeededResources, "extraBlobs" | "fixture" | "originals" | "ownerReadScope" | "readback">;
+  /** Change one declared field of one stream, from `declaredFieldControl`. Without it no fixture needs a changed declaration. */
+  readonly declaredField?: DeclaredFieldControl | undefined;
+  /** The product's stream withdrawal, from the declaration controls, where the kit declares a route for it. */
+  readonly withdrawStream?: ResourcesFamily["withdrawStream"] | undefined;
   /** A grant the owner approves for exactly this selection (the suite's own journey). */
   readonly grant: (selection: readonly ResourceStreamSelection[]) => Promise<ResourceGrant>;
   /** The suite's store control, which puts every record a case changed back to the seed. */
@@ -42,7 +48,9 @@ export interface LegacyFixtureInput {
 
 export type LegacyFixtures = Pick<
   TargetAdapter,
+  | "blobFixture"
   | "exactInstantListFixture"
+  | "fieldRefusalFixture"
   | "resourceReferenceFixture"
   | "singleInstanceClientReadFixture"
   | "singleInstanceOwnerReadFixture"
@@ -50,6 +58,8 @@ export type LegacyFixtures = Pick<
 > & {
   /** The owner list orders for `ownerQuery.order`; absent when the seed did not confirm the records they name. */
   readonly ownerOrder: () => OwnerQueryFixture["order"] | undefined;
+  /** Put the declaration back as the seed sent it, after a fixture changed it. Call it with the target's other restores. */
+  readonly restore: () => Promise<void>;
 };
 
 const object = (value: unknown): Record<string, unknown> =>
@@ -261,8 +271,57 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     };
   };
 
+  const fieldRefusalFixture: NonNullable<TargetAdapter["fieldRefusalFixture"]> = async () => {
+    const stream = LEGACY_STREAMS.fieldRefusal;
+    need("first", stream, FIELD_REFUSAL.recordId, "record for the field refusal");
+    const { declaredField, withdrawStream } = input;
+    if (!declaredField) return null;
+    // A same-client grant over the one granted field. The two others are declared and stored, and no grant covers them.
+    const frozenFields = ["id", FIELD_REFUSAL.granted];
+    const selection = [{ name: stream, instanceIds: [first], fields: frozenFields }];
+    const given = await grant(selection);
+    return {
+      deniedFields: FIELD_REFUSAL.denied,
+      frozenFields,
+      grant: issued(given, selection),
+      grantedField: FIELD_REFUSAL.granted,
+      recordId: FIELD_REFUSAL.recordId,
+      stageSchema: (present) => declaredField.stage(stream, FIELD_REFUSAL.denied[0], present),
+      stream,
+      ...(withdrawStream && { withdrawStream: (withdrawn: boolean) => withdrawStream(stream, withdrawn) }),
+    };
+  };
+
+  const blobFixture: NonNullable<TargetAdapter["blobFixture"]> = async (): Promise<BlobFixture | null> => {
+    need("first", LEGACY_STREAMS.blobs, BLOB_RECORDS.main, "record that refers to a blob");
+    const blobOf = (stream: string, recordId: string, field: string) =>
+      seeded.extraBlobs.find((blob) => blob.stream === stream && blob.recordId === recordId && blob.field === field);
+    const main = blobOf(LEGACY_STREAMS.blobs, BLOB_RECORDS.main, "blob_ref");
+    // No upload route, or a blob the product did not serve back as sent, leaves the fixture out; the cases keep their reason.
+    if (!main) return null;
+    const grantRequest: GrantRequest = { streams: [{ name: LEGACY_STREAMS.blobs, fields: ["id", "at", "blob_ref"] }] };
+    const hidden = blobOf(LEGACY_STREAMS.blobs, BLOB_RECORDS.main, "hidden_ref");
+    const late = blobOf(LEGACY_STREAMS.blobs, BLOB_RECORDS.late, "blob_ref");
+    const outside = blobOf(LEGACY_STREAMS.blobsOutside, BLOB_RECORDS.outside, "blob_ref");
+    const { field, from, to } = BLOB_RECORDS.window;
+    return {
+      blobId: main.blobId,
+      digest: { sha256: main.sha256, length: Buffer.byteLength(main.text, "utf8") },
+      grantRequest,
+      mimeType: main.contentType,
+      rawBytes: Buffer.from(main.text, "utf8"),
+      ...(outside && { outOfGrantBlobId: outside.blobId }),
+      ...(hidden && { projectionExcluded: { blobId: hidden.blobId, grantRequest } }),
+      ...(late && { windowExcluded: { blobId: late.blobId, grantRequest: { ...grantRequest, timeConstraint: { field, from, to } } } }),
+    };
+  };
+
   return {
+    blobFixture,
     exactInstantListFixture,
+    fieldRefusalFixture,
+    restore: async () => input.declaredField?.restore(),
+
     ownerOrder,
     resourceReferenceFixture,
     singleInstanceClientReadFixture,
