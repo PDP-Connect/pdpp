@@ -11,7 +11,9 @@ import type { ResourceControls, ResourcesFamily } from "../families/resources.ts
 export interface ObserverContext {
   /** The product's query base as an absolute URL (the suite's HTTP client reads under it). */
   readonly queryBase: string;
-  readonly fixture: ResourcesFamily["fixture"];
+  /** What the observers read of the seeded store: its blobs and cast, and where it has them, the owner scopes it minted. */
+  readonly fixture: Pick<ResourcesFamily["fixture"], "blobs" | "cast"> &
+    Partial<Pick<ResourcesFamily["fixture"], "ownerQuery" | "storedInstances">>;
   /** The owner's credential, with the query the product needs on an owner read (`ownerReadScope`). */
   readonly ownerToken?: string;
   readonly ownerReadScope?: Readonly<Record<string, string>>;
