@@ -363,3 +363,7 @@ without a slot. The first product kit's 40,318 non-test lines split as about 36,
 (case families, captures, page reading, browser driving, admission gate, report joins, signing tools) and about 3,500
 lines that become slot fills, most of them `statements` and launcher code. The client kit moves about 220 lines
 (provenance, capture, peer setup, HTTP executor, run script) and keeps its launcher.
+
+### Signed-out client entry (`addresses.ownerSignIn`)
+
+For a product that takes the client's push at its app and shows the owner a page for it, the suite pushes through `routes.pushedRequest`, opens `addresses.consentEntry` with no credential and without following a redirect, and reads the reply itself. A reply is recognised as the product's sign-in only when it redirects to `addresses.ownerSignIn` with a single `next` parameter that names the consent entry page with a query. The suite judges whether the reply repeats the client's callback, state, challenge or selected data outside that continuation. A push answered 429 is sent again after `retry-after` (at most 65 s, three times).
