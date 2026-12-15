@@ -68,7 +68,11 @@ export interface StandIn {
     loginBroken?: boolean;
     /** The consent page redirects the owner back with an OAuth error. */
     decideError?: boolean;
+    /** The push route answers this status instead of a request reference. */
+    pushStatus?: number;
   };
+  /** The body of each request pushed to the product, as received. */
+  readonly pushes: string[];
   /** The body of each sign-in the product received. */
   readonly logins: string[];
   /** The query of each owner read of a list, as the product received it. */
@@ -128,6 +132,7 @@ export async function standIn(): Promise<StandIn> {
     flags: { multi: false } as StandIn["flags"],
     listQueries: [] as URLSearchParams[],
     logins: [] as string[],
+    pushes: [] as string[],
     redirects: [] as string[],
   };
   const handleFor = (instance: string | null) => (state.flags.multi ? (handles[instance ?? ""] ?? "cin_a") : "cin_1");
@@ -148,6 +153,11 @@ export async function standIn(): Promise<StandIn> {
         });
       }
       if (path === "/register") return json(response, 201, { client_id: "client-1" });
+      if (path === "/par") {
+        state.pushes.push(body);
+        if (state.flags.pushStatus) return json(response, state.flags.pushStatus, { error: "invalid_request" });
+        return json(response, 201, { request_uri: `urn:fixture:request:${state.pushes.length}`, expires_in: 60 });
+      }
       if (path === "/connectors") {
         if (!signedIn) return json(response, 401, {});
         return json(response, state.flags.declarationStatus ?? 201, {});
@@ -235,6 +245,14 @@ export async function standIn(): Promise<StandIn> {
           return response.writeHead(302, { location: `/signin?return_to=${encodeURIComponent(`/authorize${url.search}`)}` }).end();
         }
         if (state.refusing.value) return json(response, 400, { error: "invalid_authorization_details" });
+        // A pushed request is opened by its reference: the page takes redirect_uri and state from the pushed body.
+        const pushedRef = /^urn:fixture:request:(\d+)$/u.exec(url.searchParams.get("request_uri") ?? "");
+        if (url.searchParams.has("request_uri") && !pushedRef) return json(response, 400, { error: "invalid_request_uri" });
+        if (pushedRef) {
+          const pushed = JSON.parse(state.pushes[Number(pushedRef[1]) - 1] ?? "{}") as { redirect_uri?: string; state?: string };
+          url.searchParams.set("redirect_uri", pushed.redirect_uri ?? "");
+          url.searchParams.set("state", pushed.state ?? "");
+        }
         if (state.flags.consentOn) {
           return response.writeHead(302, { location: `${state.flags.consentOn}/authorize${url.search}` }).end();
         }

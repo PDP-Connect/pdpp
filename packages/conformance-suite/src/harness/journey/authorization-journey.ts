@@ -21,6 +21,7 @@ import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, valid
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { approveByApi } from "./api-approval.ts";
+import { pushedStartUrl } from "./pushed-request.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
 const FORM = "application/x-www-form-urlencoded";
@@ -78,7 +79,7 @@ export class AuthorizationJourney {
     if (authorizationServer === undefined || (run.parameters.pages === undefined && !byApi)) {
       throw stop.control("owner-review", "The product's authorization server address and its page tasks");
     }
-    if (authorizationEntry !== undefined && authorizationEntry.flow !== "authorization-code" && !byApi) {
+    if (authorizationEntry !== undefined && authorizationEntry.flow !== "authorization-code" && authorizationEntry.flow !== "pushed-authorization-request" && !byApi) {
       throw stop.control("owner-review", `An authorization entry the suite can start (${authorizationEntry.flow} is not built yet)`);
     }
     const listener = createServer((incoming, outgoing) => {
@@ -349,6 +350,20 @@ export class AuthorizationJourney {
     });
     const owner = run.parameters.identities?.owner;
     const decision = options.decision ?? "approve";
+    // A product that takes the request by push gets it from the suite first; the owner then opens the product's consent
+    // entry with the reference it answered and decides on its own pages, as in the plain flow.
+    const startUrl =
+      run.parameters.authorizationEntry?.flow === "pushed-authorization-request"
+        ? await pushedStartUrl({
+            authorizeUrl: this.authorizeUrl,
+            authorizationDetails: details,
+            clientId: this.clientId,
+            codeChallenge: parameters.get("code_challenge") ?? "",
+            redirectUri: `${origin}/callback`,
+            run,
+            state,
+          })
+        : `${this.authorizeUrl}?${parameters}`;
     const outcome = await playOwner({
       decision,
       origins: declaredOrigins(run),
@@ -356,10 +371,10 @@ export class AuthorizationJourney {
       returned: () => this.arrivals.has(state),
       script: run.parameters.pages ?? [],
       secrets: run.secrets,
-      startUrl: `${this.authorizeUrl}?${parameters}`,
+      startUrl,
       values: {
         ...run.bases,
-        request: new URL(this.authorizeUrl).origin,
+        request: new URL(startUrl).origin,
         "actor.login": owner?.login ?? "",
         "actor.secret": secretOf(owner?.secret, run.secrets) ?? "",
       },
