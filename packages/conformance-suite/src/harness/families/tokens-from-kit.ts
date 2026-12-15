@@ -11,7 +11,11 @@ import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
+import { reviewBySession } from "../journey/api-approval-review.ts";
+import type { KitRun } from "../kit/kit-config.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import { reviewsByRoutes } from "./authorization-from-kit.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -26,6 +30,8 @@ export interface KitTokensParts {
   readonly queryBase: string;
   /** The owner's ending of one grant, when the product declares a route for it. */
   readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
+  /** The run, when its owner approves by the product's own routes (see authorization-from-kit.ts `reviewsByRoutes`). */
+  readonly run?: KitRun;
 }
 
 /** The per-family switch: the tokens family comes from the suite, not the kit, when the run says so. */
@@ -37,12 +43,13 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
   const { journey, fixture, queryBase } = parts;
   const client = journey.client();
   const approve = async (authorizationUrl: string, choice?: TokenOwnerChoice): Promise<string | null> => {
-    if (choice?.expiresAt !== undefined) {
+    if (choice?.expiresAt !== undefined && !reviewsByRoutes(parts.run)) {
       throw stop.control("owner-review.set-expiry", "A page task that sets the grant's expiry on the owner's review");
     }
     if (choice?.approveProcessing !== undefined) {
       throw stop.control("owner-review.approve", "A page task that approves the separate processing detail");
     }
+    if (reviewsByRoutes(parts.run)) return approveByRoutes(parts.run, authorizationUrl, choice?.expiresAt);
     const opened = await journey.openReview(authorizationUrl);
     if (opened.outcome.kind === "returned") {
       return callbackOf(journey.lastArrival(), client.redirectUri);
@@ -56,6 +63,29 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     }
     const decided = await journey.decideOpenReview("approve", opened.arrivedBefore);
     return decided.arrival === undefined ? null : callbackOf(decided.arrival, client.redirectUri);
+  };
+  /**
+   * The owner's approval on the product's own routes: the client's request is sent (or played) by the shared entry, the
+   * review read from the routes and approved with its own revision. The callback is the product's own redirect.
+   */
+  const approveByRoutes = async (run: KitRun, authorizationUrl: string, expiresAt: string | undefined): Promise<string | null> => {
+    const session = await journey.signedInOwner();
+    const entered = await enterByApi({
+      run,
+      request: new Request(authorizationUrl),
+      session,
+      direct: (outbound) => fetch(new Request(outbound, { redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })),
+    });
+    const location = entered.response.headers.get("location");
+    const sessionId = location === null ? undefined : sessionOfLocation(run, location, authorizationUrl);
+    if (sessionId === undefined) {
+      if (location !== null && location.startsWith(client.redirectUri)) return new URL(location, authorizationUrl).href;
+      const body = await entered.response.json().catch(() => undefined);
+      throw new ProductAnswer("authorization.review", { status: entered.response.status, body, request: { method: "GET", url: authorizationUrl } });
+    }
+    const review = await reviewBySession({ run, sessionId, session, ...(expiresAt !== undefined && { choice: { expiresAt } }) });
+    const finished = await review.finish("approve", review.revision);
+    return finished.status >= 300 && finished.status < 400 ? finished.headers.get("location") : null;
   };
   return {
     kind: "tokens",

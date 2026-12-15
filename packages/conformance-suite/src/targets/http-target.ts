@@ -285,7 +285,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         this.journey ??= AuthorizationJourney.open(this.config.kit);
         const journey = await this.journey;
         const selection = await this.selectionSeed(journey);
-        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: this.config.kit.bases.as ?? this.baseUrl, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }) }) };
+        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: this.config.kit.bases.as ?? this.baseUrl, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit }) };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;
@@ -358,6 +358,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(kit.parameters.authorizationEntry && kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: kit.parameters.authorizationEntry.flow }),
               queryBase,
               ...endGrantOf(kit),
+              run: kit,
               fixture: { sourceId: seeded.fixture.sourceId, stream: primary.name, fields: primary.fields },
             }),
           };

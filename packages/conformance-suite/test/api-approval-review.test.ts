@@ -102,7 +102,7 @@ const ROUTES: Record<string, RouteTemplate> = {
     method: "GET",
     url: "{as}/api/review?session={sessionId}",
     as: "owner",
-    headers: { "x-owner-choices": "{ownerChoicesJson?}", "x-expires": "{expiresAt?}", "accept-language": "{language?}" },
+    headers: { "x-owner-choices": "{ownerChoicesJson?}", "x-expires": "{ownerExpiresAt?}", "accept-language": "{ownerLanguage?}" },
     returns: {
       reviewDigest: "$.review.digest",
       streams: "$.review.streams",
@@ -118,7 +118,7 @@ const ROUTES: Record<string, RouteTemplate> = {
     method: "POST",
     url: "{as}/api/decide",
     as: "owner",
-    body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}", owner_choices: "{ownerChoices?}", expires_at: "{expiresAt?}" },
+    body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}", owner_choices: "{ownerChoices?}", expires_at: "{ownerExpiresAt?}" },
     returns: { grantId: "$.grant_id", redirectUri: "$.redirect_uri" },
   },
   ownerGrants: { method: "GET", url: "{as}/api/grants", as: "owner", returns: { grants: "$.grants" } },

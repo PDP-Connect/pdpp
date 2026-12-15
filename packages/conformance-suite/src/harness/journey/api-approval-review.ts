@@ -13,7 +13,8 @@ import { stop } from "../case-stop.ts";
 import type { AuthorizationOwnerChoice, AuthorizationReview, AuthorizationReviewTerms } from "../families/authorization.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, plainObject, text } from "../kit/reply-reading.ts";
-import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import { suiteMaySendAs } from "../kit/route-rules.ts";
+import { type Actor, callRoute, type RouteContext, type RouteReply } from "../kit/route-template.ts";
 import { routeCarries } from "./api-approval-members.ts";
 
 const strings = (value: unknown): string[] | undefined => (Array.isArray(value) && value.every((item) => typeof item === "string") ? (value as string[]) : undefined);
@@ -92,8 +93,11 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
   const carried = (...names: string[]) => names.some((name) => routeCarries(reviewRead, name) || routeCarries(reviewDecision, name));
   const values: Record<string, unknown> = {};
   if (choice.representativeSessions !== undefined && choice.representativeSessions.length > 0) {
-    // The decision route is the owner's alone (route rules): a grantor cannot be sent on it.
-    throw stop.control("owner-review.approve-as-grantor", "A decision route the grantor may send, which the route rules do not allow");
+    // A representative decides on the same route, sent as the grantor (route rules); one the kit gives no identity cannot.
+    const unsendable = choice.representativeSessions.filter((name) => !(reviewDecision && suiteMaySendAs("reviewDecision", reviewDecision, name as Actor) && run.parameters.identities?.[name as "grantor"]));
+    if (unsendable.length > 0) {
+      throw stop.control("owner-review.approve-as-grantor", `A decision route the representative ${unsendable.join(", ")} may send, as an actor the kit gives an identity`);
+    }
   }
   if (choice.streams !== undefined && Object.keys(choice.streams).length > 0) {
     if (!carried("ownerChoices", "ownerChoicesJson")) {
@@ -115,12 +119,12 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
     Object.assign(values, { ownerChoices: narrowed, ownerChoicesJson: JSON.stringify(narrowed) });
   }
   if (choice.expiresAt !== undefined) {
-    if (!carried("expiresAt")) throw stop.control("owner-review.set-expiry", "A review or decision route that carries the owner's expiry ({expiresAt})");
-    values.expiresAt = choice.expiresAt;
+    if (!carried("ownerExpiresAt")) throw stop.control("owner-review.set-expiry", "A review or decision route that carries the owner's expiry ({ownerExpiresAt})");
+    values.ownerExpiresAt = choice.expiresAt;
   }
   if (choice.language !== undefined) {
-    if (!carried("language")) throw stop.control("owner-review.set-language", "A review or decision route that carries the owner's language ({language})");
-    values.language = choice.language;
+    if (!carried("ownerLanguage")) throw stop.control("owner-review.set-language", "A review or decision route that carries the owner's language ({ownerLanguage})");
+    values.ownerLanguage = choice.language;
   }
   return values;
 }
@@ -152,7 +156,35 @@ export async function reviewBySession(input: ReviewBySessionInput): Promise<Auth
   jsonObjectOf(read.reply, "authorization.review");
   const terms = reviewTermsOf(read.returned);
   let grantId: string | undefined;
+  const asResponse = (decided: RouteReply): Response => {
+    grantId = text(decided.returned.grantId) ?? grantId;
+    const redirect = text(decided.returned.redirectUri);
+    if (redirect !== undefined && decided.reply.status >= 200 && decided.reply.status < 300) {
+      return new Response(null, { status: 302, headers: { location: redirect } });
+    }
+    return new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
+  };
+  const decide = (decision: "approve" | "deny", revision: string, actor = reviewDecision.as) =>
+    callRoute({ ...reviewDecision, as: actor }, { ...values, decision, ...(revision !== "" && { reviewDigest: revision }) }, context);
+  // A representative's approval: the same decision route, sent as that actor. Its redirect, when it gives one, ends the review.
+  const representatives = input.choice?.representativeSessions ?? [];
+  const events: { phase: "approval"; session: string }[] = [];
+  let representativeRedirect: Response | undefined;
   return {
+    ...(representatives.length > 0 && {
+      representative: {
+        surface: "the product's reviewDecision route, sent as each representative",
+        events,
+        approve: async (session: string, revision: string) => {
+          if (!representatives.includes(session)) return false;
+          const decided = await decide("approve", revision, session as Actor);
+          events.push({ phase: "approval", session });
+          const answered = asResponse(decided);
+          if (answered.status === 302) representativeRedirect = answered;
+          return decided.reply.status >= 200 && decided.reply.status < 300;
+        },
+      },
+    }),
     artifact: terms,
     shown: terms,
     revision: text(read.returned.reviewDigest) ?? "",
@@ -163,18 +195,7 @@ export async function reviewBySession(input: ReviewBySessionInput): Promise<Auth
       const row = listed.returned.grants.map(plainObject).find((grant) => grant.grant_id === grantId);
       return row === undefined ? null : retainedTermsOf(row);
     },
-    finish: async (decision, revision) => {
-      const decided = await callRoute(
-        reviewDecision,
-        { ...values, decision: decision === "approve" ? "approve" : "deny", ...(revision !== "" && { reviewDigest: revision }) },
-        context
-      );
-      grantId = text(decided.returned.grantId);
-      const redirect = text(decided.returned.redirectUri);
-      if (redirect !== undefined && decided.reply.status >= 200 && decided.reply.status < 300) {
-        return new Response(null, { status: 302, headers: { location: redirect } });
-      }
-      return new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
-    },
+    finish: async (decision, revision) =>
+      decision === "approve" && representativeRedirect ? representativeRedirect : asResponse(await decide(decision === "approve" ? "approve" : "deny", revision)),
   };
 }
