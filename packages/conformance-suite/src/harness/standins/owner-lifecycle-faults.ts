@@ -20,6 +20,7 @@ export type OwnerLifecycleFault =
   | "apply-one-choice-to-all"
   | "ignore-erasure-after-keep"
   | "hide-security-reason"
+  | "split-security-display"
   | "hide-client-ending-reason"
   | "security-ending-erases"
   | "ignore-security-delete"

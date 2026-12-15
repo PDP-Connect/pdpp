@@ -324,10 +324,16 @@ export function ownerLifecycleRoutes(
       });
     } else if (method === "GET" && ["erasure", "security", "decommission", "unrequested"].includes(route)) {
       const visible = route === "decommission" && hasFault("omit-decommission-grant") ? grants.slice(1) : grants;
-      const rows = visible.map((state) => ({
-        ...historyRow(owner, state, route, hasFault),
-        ...(route === "erasure" && { processingStopsBy: processingStopBy?.(state) ?? undefined }),
-      }));
+      const rows = visible.map((state) => {
+        const row = {
+          ...historyRow(owner, state, route, hasFault),
+          ...(route === "erasure" && { processingStopsBy: processingStopBy?.(state) ?? undefined }),
+        };
+        if (route !== "security" || !hasFault("split-security-display")) return row;
+        // A display that keeps a reason code apart from the operator's text and offers the choice on the review instead.
+        const { choices: _choices, stage: _stage, reason, ...rest } = row;
+        return { ...rest, reason: "security", ...(typeof reason === "string" && { reasonDetail: reason }) };
+      });
       const [first] = rows;
       if (first && route === "decommission" && hasFault("extra-decommission-grant")) {
         rows.push({ ...first, grantId: "synthetic-extra-grant" });
