@@ -7,7 +7,8 @@
 // unit tests set the same values). No case changes: each still waits past the ending its subject answered, and a run
 // against a real product keeps the defaults.
 
-import type { DeploymentLifetimes } from "../harness/lifecycle-deployment.ts";
+import type { DeploymentLifetimes, LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../harness/standins/lifecycle-deployment.ts";
 import { realExpiry } from "../tests/lifecycle-real-expiry.ts";
 import { cacheLapse } from "../tests/resource-family-separated.ts";
 
@@ -40,5 +41,23 @@ const REAL_TIME_LIFETIMES: Readonly<Record<string, DeploymentLifetimes>> = {
   "RS-3/D1a-positive-cache-expires-by-sixty-seconds": { positiveCacheSeconds: SHORT_LIFETIME_SECONDS },
 };
 
-/** The short real lifetimes the self-test's lifecycle stand-in starts with for one case, or none. */
-export const selfTestRealTimeFor = (caseId: string): DeploymentLifetimes | undefined => REAL_TIME_LIFETIMES[caseId];
+/**
+ * The deployments this module built. Membership is the only thing that makes a deployment the self-test's own, and no
+ * export adds an object to it, so a deployment a product adapter supplies can never be in it.
+ */
+const OWN_DEPLOYMENTS = new WeakSet<object>();
+
+/** The self-test's lifecycle stand-in, recorded as the suite's own. */
+export function createSelfTestLifecycleDeployment(): LifecycleDeployment {
+  const deployment = createLifecycleDeployment();
+  OWN_DEPLOYMENTS.add(deployment);
+  return deployment;
+}
+
+/**
+ * The short real lifetimes to start `deployment` with for one case: only for a deployment built by
+ * `createSelfTestLifecycleDeployment`, and only for the cases above. Any other deployment gets none.
+ */
+export function selfTestLifetimesFor(deployment: object, caseId: string): DeploymentLifetimes | undefined {
+  return OWN_DEPLOYMENTS.has(deployment) ? REAL_TIME_LIFETIMES[caseId] : undefined;
+}

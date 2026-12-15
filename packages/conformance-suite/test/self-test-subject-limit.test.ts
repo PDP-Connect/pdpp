@@ -10,6 +10,8 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { assessFamilies } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { SELF_TEST_LIMIT, SelfTestFamilies, tokenClockOptions } from "../src/targets/self-test-families.ts";
+import { selfTestLifetimesFor } from "../src/targets/self-test-waits.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
 import { TOKEN_LIFECYCLE_CASES as WINDOW_CASES } from "../src/tests/token-lifecycle.ts";
@@ -105,20 +107,21 @@ test("the owner-lifecycle fixture runs on the running clock only for a real-time
 /** Any starting instant will do: the deployment's clock is its own. */
 const HELD_START = Date.now();
 
-test("the lifecycle stand-in starts on short real lifetimes for the three cases that wait one out, and for no other", async () => {
+const REAL_TIME_IDS = [
+  "AS-10/first-single-use-read-window-closes-at-expiry",
+  "RS-3/D1a-positive-cache-expires-by-sixty-seconds",
+  "RS-3/D1a-positive-cache-never-outlives-token-exp",
+];
+
+test("the self-test's lifecycle stand-in starts on short real lifetimes for the three cases that wait one out, and for no other", async () => {
   const deployment = new SelfTestAdapter(undefined, undefined, { families: true }).lifecycleDeployment;
-  assert.ok(deployment?.realTimeFor);
-  const ids = [
-    "AS-10/first-single-use-read-window-closes-at-expiry",
-    "RS-3/D1a-positive-cache-expires-by-sixty-seconds",
-    "RS-3/D1a-positive-cache-never-outlives-token-exp",
-  ];
-  for (const id of ids) {
-    assert.ok(deployment.realTimeFor(id), id);
+  assert.ok(deployment);
+  for (const id of REAL_TIME_IDS) {
+    assert.ok(selfTestLifetimesFor(deployment, id), id);
   }
-  assert.equal(deployment.realTimeFor("AS-10/first-single-use-token-has-bounded-expiry"), undefined);
+  assert.equal(selfTestLifetimesFor(deployment, "AS-10/first-single-use-token-has-bounded-expiry"), undefined);
   const ordinary = await deployment.open(HELD_START);
-  const short = await deployment.open(HELD_START, deployment.realTimeFor(ids[0] as string));
+  const short = await deployment.open(HELD_START, selfTestLifetimesFor(deployment, REAL_TIME_IDS[0] as string));
   try {
     assert.equal(ordinary?.lifetimes, undefined);
     assert.equal(short?.lifetimes?.accessTokenSeconds, 4);
@@ -126,6 +129,35 @@ test("the lifecycle stand-in starts on short real lifetimes for the three cases 
     await ordinary?.close();
     await short?.close();
   }
+});
+
+test("a deployment a product adapter supplies is never asked about a case and never started on lifetimes the suite chose", async () => {
+  // Product-shaped: the stand-in's behaviour behind an object the suite did not build, offering the member round 4 had on
+  // the interface (`realTimeFor`) and answering it with short lifetimes, as a kit trying to learn the case would.
+  const asked: string[] = [];
+  const opened: unknown[] = [];
+  const stand = createLifecycleDeployment();
+  const product = {
+    ...stand,
+    realTimeFor: (caseId: string) => {
+      asked.push(caseId);
+      return { accessTokenSeconds: 4, positiveCacheSeconds: 4 };
+    },
+    open: (started: number, requested?: unknown) => {
+      opened.push(requested);
+      return stand.open(started, requested as never);
+    },
+  };
+  assert.equal(selfTestLifetimesFor(product, REAL_TIME_IDS[0] as string), undefined);
+  const adapter = Object.assign(new SelfTestAdapter(undefined, undefined, { families: true }), {
+    lifecycleDeployment: product,
+  });
+  const testCase = WINDOW_CASES.find(({ caseId }) => caseId === REAL_TIME_IDS[0]);
+  assert.ok(testCase);
+  await runCase(testCase, makeContext(adapter, []));
+  assert.deepEqual(asked, []);
+  assert.ok(opened.length > 0);
+  assert.deepEqual(opened.filter((requested) => requested !== undefined), []);
 });
 
 test("the cases that wait a real lifetime out are decided on the self-test, each on its own short lifetime", async () => {

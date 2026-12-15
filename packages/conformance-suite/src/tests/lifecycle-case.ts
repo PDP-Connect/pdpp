@@ -22,6 +22,7 @@ import { inconclusive, notApplicable, notRun, suiteError } from "../harness/runn
 import type { CaseObservation, DeclaredAbsentPath, Evidence } from "../report/result.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { selfTestLifetimesFor } from "../targets/self-test-waits.ts";
 import { DAY, HOUR as VIRTUAL_HOUR, T0 } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -489,8 +490,10 @@ export function deploymentCase(
         },
       };
       let fixture = await deployment.open(T0);
-      // A stand-in that moves a virtual clock may still arrange this one case on short real lifetimes (`realTimeFor`).
-      const arranged = deployment.realTimeFor?.(caseId);
+      // The suite's own self-test stand-in, and only it, may be started on short real lifetimes for a case it cannot decide
+      // on its moved clock. The suite decides that here from the case and from the deployment it built; the deployment
+      // is given lifetimes, never the case, and a deployment a product adapter supplies is never asked.
+      const arranged = selfTestLifetimesFor(deployment, caseId);
       if (fixture && (arranged || options?.lifetimes) && (arranged || (await lifecycleClock(fixture)).real)) {
         // Cleanup of the ordinary fixture cannot decide the case; the reopened one is the one judged.
         await Promise.resolve()
