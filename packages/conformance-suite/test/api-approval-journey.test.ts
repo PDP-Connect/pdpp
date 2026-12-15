@@ -59,7 +59,7 @@ interface Faults {
 }
 
 async function product(faults: Faults = {}) {
-  const seen = { challenge: "", decisions: [] as string[], authorize: [] as string[], token: [] as string[], spent: false };
+  const seen = { challenge: "", decisions: [] as string[], authorize: [] as string[], token: [] as string[], register: [] as string[], spent: false };
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -67,7 +67,10 @@ async function product(faults: Faults = {}) {
       const body = Buffer.concat(chunks).toString("utf8");
       const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
       const path = new URL(request.url ?? "/", "http://stand-in").pathname;
-      if (path === "/register") return send(201, { client_id: "client-1" });
+      if (path === "/register") {
+        seen.register.push(body);
+        return send(201, { client_id: "client-1" });
+      }
       const owner = request.headers.authorization === `Bearer ${OWNER_TOKEN}`;
       if ((path === "/api/review" || path === "/api/decide") && !owner) return send(401, {});
       if (path === "/api/authorize") {
@@ -227,6 +230,17 @@ const kitFault = (match: RegExp) => (error: unknown) => {
 };
 
 describe("a grant for a product whose owner approves by its own routes", () => {
+  it("registers the suite's client with the redirect address the journey will use (contract {client.redirectUri})", () =>
+    withJourney(
+      {},
+      { routes: { clientRegister: { method: "POST", url: "{as}/register", as: "none", body: { client_name: "{client.name}", redirect_uris: ["{client.redirectUri}"] }, returns: { clientId: "$.client_id" } } } },
+      async (journey, live) => {
+        const sent = JSON.parse(live.seen.register[0] ?? "{}") as { client_name?: string; redirect_uris?: string[] };
+        assert.deepEqual(sent.redirect_uris, [journey.client().redirectUri]);
+        assert.equal(typeof sent.client_name, "string");
+      }
+    ));
+
   it("returns the grant the product issued, with the handle it served for the selected instance, redeemed with the PKCE verifier", () =>
     withJourney({}, {}, async (journey, live) => {
       const grant = await journey.grant(SELECTION, { sourceId: SOURCE });

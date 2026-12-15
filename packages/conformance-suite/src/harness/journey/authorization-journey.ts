@@ -142,7 +142,8 @@ export class AuthorizationJourney {
         }
         const registered = await callRoute(
           register,
-          { ...baseValues(run), client: { name: "Conformance suite client" }, peer: { client: origin } },
+          // The redirect address is the one client() hands every later request, so the registration and the flow agree.
+          { ...baseValues(run), client: { name: "Conformance suite client", redirectUri: `${origin}/callback` }, peer: { client: origin } },
           routeContext(run)
         );
         if (registered.reply.status < 200 || registered.reply.status >= 300) {
