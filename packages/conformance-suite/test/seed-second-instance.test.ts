@@ -57,7 +57,7 @@ describe("seeding a second stored instance", () => {
     product.flags.multi = true;
     product.flags.registerRequired = true;
     try {
-      await assert.rejects(seed(product, twoInstanceRun(product, false)), (error: unknown) => error instanceof CaseStop && /seed-not-present|more than one instance|tell which/u.test(error.message));
+      await assert.rejects(seed(product, twoInstanceRun(product, false)), (error: unknown) => error instanceof CaseStop && /one handle only/u.test(error.message));
     } finally {
       await product.close();
     }
@@ -77,9 +77,36 @@ describe("seeding a second stored instance", () => {
   it("reports the product's refusal to register as its answer", async () => {
     const product = await standIn();
     product.flags.multi = true;
-    product.flags.registerStatus = 409;
+    product.flags.registerStatus = 500;
     try {
-      await assert.rejects(seed(product, twoInstanceRun(product)), (error: unknown) => error instanceof ProductAnswer && error.status === 409);
+      await assert.rejects(seed(product, twoInstanceRun(product)), (error: unknown) => error instanceof ProductAnswer && error.status === 500);
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("seeds again against a product that already holds the instance: a conflict is the instance being there, not a refusal", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    product.flags.registerRequired = true;
+    product.flags.registerConflictsWhenKnown = true;
+    try {
+      await seed(product, twoInstanceRun(product));
+      const again = await seed(product, twoInstanceRun(product));
+      assert.equal(again.readback.missing.size, 0);
+      assert.deepEqual(product.registered, ["inst-b"]);
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("refuses a kit that registers the instance as anyone but the owner", async () => {
+    const product = await standIn();
+    try {
+      const run = twoInstanceRun(product);
+      const bad = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, instanceRegister: { ...(run.parameters.routes?.instanceRegister as NonNullable<typeof run.parameters.routes>[string]), as: "none" as const } } } };
+      await assert.rejects(seed(product, bad), (error: unknown) => error instanceof CaseStop && /instanceRegister/u.test(error.message));
+      assert.deepEqual(product.registered, []);
     } finally {
       await product.close();
     }

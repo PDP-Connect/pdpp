@@ -232,7 +232,9 @@ export async function seedResourceCast(options: {
   const register = routes.instanceRegister;
   if (run.multiInstance && register) {
     const registered = await callRoute(register, { ...caseValues, instanceId: second }, context);
-    if (!accepted(registered.reply.status)) {
+    // A product that already holds the instance (a second seed, or a run against a product that kept it) answers 409:
+    // that is the instance being there, which the read-back below confirms or refuses. Any other refusal is its answer.
+    if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
       throw routeRefusal("instanceRegister", "instance registration route", registered.reply, register.as !== "none");
     }
   }
@@ -273,6 +275,12 @@ export async function seedResourceCast(options: {
       const title = object(row?.data).title;
       if (title === DEFAULT_NAMES.titles.sharedFirst) handleOf.set("first", handle);
       else if (title === DEFAULT_NAMES.titles.sharedSecond) handleOf.set("second", handle);
+    }
+    if (handles.length === 1) {
+      throw stop.fixture(
+        "seed-not-present",
+        "The product holds the suite's records under one handle only, though the suite wrote two instances: the second instance was not registered, was dropped, or was folded into the first"
+      );
     }
     if (handles.length !== 2 || !handleOf.has("first") || !handleOf.has("second")) {
       throw stop.fixture(

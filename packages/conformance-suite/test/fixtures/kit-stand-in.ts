@@ -78,6 +78,8 @@ export interface StandIn {
     unusableScopedToken?: boolean;
     /** A second instance must be registered through `PUT /instances/{id}` before its records are taken. */
     registerRequired?: boolean;
+    /** A second registration of an instance already registered answers 409. */
+    registerConflictsWhenKnown?: boolean;
     /** The registration route answers this status. */
     registerStatus?: number;
     /** The product keeps every instance under the first one's handle. */
@@ -176,7 +178,9 @@ export async function standIn(): Promise<StandIn> {
       const registerMatch = /^\/instances\/([^/]+)$/u.exec(path);
       if (registerMatch && request.method === "PUT") {
         if (state.flags.registerStatus) return json(response, state.flags.registerStatus, { error: "nope" });
-        state.registered.push(decodeURIComponent(registerMatch[1] ?? ""));
+        const known = decodeURIComponent(registerMatch[1] ?? "");
+        if (state.flags.registerConflictsWhenKnown && state.registered.includes(known)) return json(response, 409, { error: "exists" });
+        state.registered.push(known);
         return json(response, 200, {});
       }
       if (path === "/owner-token" && request.method === "POST") {
