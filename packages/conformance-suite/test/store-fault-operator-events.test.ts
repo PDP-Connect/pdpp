@@ -23,7 +23,7 @@ function product(twin: Twin): { start: StoreFaultStart; started: { fault?: strin
   const started: { fault?: string }[] = [];
   const start: StoreFaultStart = async (configuration) => {
     started.push({ ...(configuration.storeFault && { fault: configuration.storeFault }) });
-    const armed = twin !== "not-armed" && configuration.storeFault === "record-store-read";
+    const armed = twin !== "not-armed" && configuration.storeFault === "internal-fault";
     if (twin !== "writes-no-file") writeFileSync(configuration.operatorEvents, "");
     const server = createServer((incoming, outgoing) => {
       const trace = String(incoming.headers.traceparent ?? "").split("-")[1] ?? "";
@@ -57,7 +57,7 @@ describe("a storage fault the suite chose, the suite's request, and the operator
   it("arms the named fault at start, sees the request fail closed, and finds the report in the events file", async () => {
     const { start, started } = product("honest");
     const result = await run(start);
-    assert.deepEqual(started, [{ fault: "record-store-read" }]);
+    assert.deepEqual(started, [{ fault: "internal-fault" }]);
     assert.equal(result.failedClosed.ok, true);
     assert.equal(result.reported, "reported");
   });

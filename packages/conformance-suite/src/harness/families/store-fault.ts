@@ -22,8 +22,12 @@ import { needed, stop } from "../case-stop.ts";
 import { type PdppResponse, request } from "../http.ts";
 import { reason } from "../../report/verdict.ts";
 
-/** The faults the suite may arm. A fault is a name the suite chose; the product maps it to its own store. */
-export const STORE_FAULTS = ["record-store-read"] as const;
+/**
+ * The faults the suite may arm. A fault is a name the suite chose; the product maps it to its own store. The name is one of
+ * the contract's `storeFault` values (docs/adapter-contract.md section 4.1, schema/adapter-io-3.schema.json); a read of
+ * the record store that fails inside the product is `internal-fault`.
+ */
+export const STORE_FAULTS = ["internal-fault"] as const;
 export type StoreFault = (typeof STORE_FAULTS)[number];
 
 /** The configuration a start carries (the contract's `configurations`; the launcher's env file carries it). */
@@ -108,7 +112,7 @@ export async function runStoreFault(options: {
   const dir = mkdtempSync(join(tmpdir(), "store-fault-"));
   const operatorEvents = join(dir, "operator-events.jsonl");
   try {
-    const product = await start({ operatorEvents, storeFault: "record-store-read" });
+    const product = await start({ operatorEvents, storeFault: "internal-fault" });
     const traceId = randomBytes(16).toString("hex");
     let reply: PdppResponse;
     let stopped: { readonly clean: boolean } | undefined;
