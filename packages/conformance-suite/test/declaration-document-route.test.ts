@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { kitTargetMembers } from "../src/harness/kit-target-members.ts";
 import { validateKit } from "../src/harness/kit/kit-config.ts";
+import { declarationDocumentMember } from "../src/harness/seed/declaration-submit.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
 const DOCUMENT = { protocol_version: "0.1.0", source: { kind: "connector", id: "https://fixture.invalid/source" }, streams: [{ name: "notes", semantics: "sometimes" }], x_unknown_member: { kept: true } };
@@ -38,7 +38,7 @@ test("the product receives the exact document, unknown members included, and its
   try {
     const run = kitWith(server.origin, { method: "POST", url: "{as}/declarations", as: "owner", body: "{document}" });
     validateKit(run);
-    const submit = kitTargetMembers({ run }).submitDeclarationDocument;
+    const submit = declarationDocumentMember({ run });
     assert.ok(submit, "the member is built from the route");
     const outcome = await submit(DOCUMENT);
     assert.deepEqual(JSON.parse(server.bodies[0] ?? ""), DOCUMENT);
@@ -55,5 +55,5 @@ test("broken twin: a route whose body rebuilds the document is refused before an
 });
 
 test("no input: a kit with no such route has no member, so the cases keep their missing-member reason", () => {
-  assert.equal(kitTargetMembers({ run: kitWith("http://127.0.0.1:9") }).submitDeclarationDocument, undefined);
+  assert.equal(declarationDocumentMember({ run: kitWith("http://127.0.0.1:9") }), undefined);
 });

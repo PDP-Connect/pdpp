@@ -29,8 +29,8 @@ export interface VerbResult {
   readonly stderr: string;
   readonly stdout: string;
   readonly verb: string;
-  /** A foreground verb the suite ended itself: `stop` (SIGTERM first) or `kill` (SIGKILL). */
-  readonly endedBy?: "stop" | "kill";
+  /** A foreground verb the suite ended itself: `stop` (SIGTERM first) or `forced` (SIGKILL). */
+  readonly endedBy?: "stop" | "forced";
 }
 
 export interface VerbCall {
@@ -263,7 +263,7 @@ export function startForeground(call: Omit<VerbCall, "timeoutMs">): ForegroundVe
     stderr: stderr.value(),
   });
   /** What the suite did to end it, set before the signal is sent. */
-  let ending: "stop" | "kill" | undefined;
+  let ending: "stop" | "forced" | undefined;
   const exited = new Promise<VerbResult>((resolve) => {
     if (!child) {
       stderr.addText(spawnError ?? "");
@@ -285,7 +285,7 @@ export function startForeground(call: Omit<VerbCall, "timeoutMs">): ForegroundVe
         }
         const stopped = ending === "stop" && (code === 0 || code === SIGTERM_EXIT || signal === "SIGTERM");
         const status: VerbStatus =
-          ending === "kill" ? "killed" : stopped ? "stopped" : code === 0 ? "done" : code === NOT_OFFERED ? "not-offered" : "error";
+          ending === "forced" ? "killed" : stopped ? "stopped" : code === 0 ? "done" : code === NOT_OFFERED ? "not-offered" : "error";
         resolve({ ...result(status, code), ...(ending && { endedBy: ending }) });
       }, DRAIN_MS);
     });
@@ -302,14 +302,14 @@ export function startForeground(call: Omit<VerbCall, "timeoutMs">): ForegroundVe
       killGroup(pid, "SIGTERM");
       const clean = await groupGone(pid, graceMs);
       if (!clean) {
-        ending = "kill";
+        ending = "forced";
         killGroup(pid, "SIGKILL");
         await groupGone(pid, GRACE_MS);
       }
       return { clean };
     },
     async kill() {
-      ending = "kill";
+      ending = "forced";
       killGroup(pid, "SIGKILL");
       return { gone: await groupGone(pid, GRACE_MS) };
     },
