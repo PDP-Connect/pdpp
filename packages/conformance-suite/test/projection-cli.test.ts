@@ -239,8 +239,11 @@ test("an adapter module that throws on load yields the error class and a reason 
       target,
       `
       export default () => {
-        const failure = new RangeError("cannot read /home/someone/.config/kit.json with token synthetic-secret-value");
-        failure.code = "ERR_SYNTHETIC_KIT";
+        class AcmeTenant7Error extends RangeError {
+          name = "AcmeTenant7Error";
+        }
+        const failure = new AcmeTenant7Error("cannot read /home/someone/.config/kit.json with token synthetic-secret-value");
+        failure.code = "ACME_TENANT_7_FAILED";
         throw failure;
       };
     `
@@ -251,14 +254,18 @@ test("an adapter module that throws on load yields the error class and a reason 
       (error: { code?: number; stderr: string }) => error
     );
     assert.equal(failed?.code, 1);
-    assert.match(failed?.stderr ?? "", /Could not initialize the target adapter module \(RangeError, ERR_SYNTHETIC_KIT\)\./u);
+    assert.match(failed?.stderr ?? "", /Could not initialize the target adapter module \(other, other\)\./u);
     assert.match(failed?.stderr ?? "", /--private-diagnostics/u);
     assert.equal((failed?.stderr ?? "").includes("synthetic-secret-value"), false);
     assert.equal((failed?.stderr ?? "").includes("/home/someone"), false);
+    // The product's own class name and code are product-controlled text: neither reaches the default output.
+    assert.equal((failed?.stderr ?? "").includes("AcmeTenant7"), false);
+    assert.equal((failed?.stderr ?? "").includes("ACME_TENANT"), false);
     await assert.rejects(run(process.execPath, [...args, "--private-diagnostics", private_]), { code: 1 });
     const recorded = JSON.parse(await readFile(private_, "utf8"));
     assert.equal(recorded.disclosure, "private-diagnostics");
     assert.match(recorded.message, /synthetic-secret-value/u);
+    assert.deepEqual(recorded.cause, { class: "AcmeTenant7Error", code: "ACME_TENANT_7_FAILED" });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
