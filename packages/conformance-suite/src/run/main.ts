@@ -17,6 +17,7 @@ import { writeMeasure } from "./flip-runtool-measure.ts";
 import { runInstances } from "./flip-runtool-parallel.ts";
 import { assembleParameters, parametersForRun, writeAssembled } from "./flip-zero-assemble.ts";
 import { EXIT, run } from "./lifecycle.ts";
+import { checkKit } from "./check-kit.ts";
 import { printErr, printOut } from "./output.ts";
 import { sessionExecutor } from "./session-executor.ts";
 import { suiteExecutor } from "./suite-executor.ts";
@@ -231,6 +232,22 @@ function assembleCommand(argv: string[]): number {
   return 0;
 }
 
+// `check-kit DIR`: the kit's own typecheck and tests, so a kit needs no test script (src/run/check-kit.ts).
+function checkKitCommand(argv: string[]): number {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { help: { type: "boolean", short: "h" } } });
+  if (values.help || positionals.length !== 1) {
+    printOut("pdpp-conformance check-kit DIR — run DIR/tsconfig.json's typecheck and each *.test.{ts,mts,js,mjs} file under DIR. Exit 0 all passed, 1 one failed, 2 nothing to check.\n");
+    return values.help ? 0 : EXIT.usage;
+  }
+  const result = checkKit(resolve(positionals[0] as string));
+  for (const one of result.steps) {
+    printOut(`${one.status} ${one.name}\n`);
+    if (one.status === "fail" && one.detail) printErr(`${one.detail}\n`);
+  }
+  printOut(`check-kit: ${result.note}; exit ${result.exit}\n`);
+  return result.exit;
+}
+
 export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   try {
@@ -243,6 +260,9 @@ export async function main(argv: string[]): Promise<number> {
     // flip:zero
     if (command === "assemble") {
       return assembleCommand(rest);
+    }
+    if (command === "check-kit") {
+      return checkKitCommand(rest);
     }
   } catch (error) {
     printErr(`${(error as Error).message}\n`);

@@ -11,6 +11,7 @@ pdpp-conformance run --product DIR --out OUT [--executor suite [--target T] | --
                      [--pass-env NAME]...
                      [--group FILE] [--before DIR] [--instances K]
 pdpp-conformance compare A B [--json] [--regressions-only] [--allow-suite-change] [--allow-product-change]
+pdpp-conformance check-kit DIR                              # the kit's own typecheck (DIR/tsconfig.json) and *.test.* files; 0 passed, 1 failed, 2 nothing to check
 pdpp-conformance run cleanup --ledger FENCE/ledger.json     # the `fence.ledger` path in OUT/run.json, present only when cleanup was not confirmed
 ```
 

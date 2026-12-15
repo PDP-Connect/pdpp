@@ -101,7 +101,9 @@ finding is closed by a condition.
    first: a refusal stops the run with exit 64 and names each refused input; a gap (an action not bound, no lifetime
    control) does not stop it but leaves the claim `incomplete`. The run ends with one summary line; `records.json` holds
    one row per record with its verdict and reasons.
-6. Fix what the reasons name and run again. `pdpp-conformance compare A B` shows what changed between two runs.
+6. Check the kit's own code with `pdpp-conformance check-kit <kit folder>`: it runs the kit's `tsconfig.json`
+   typecheck and each `*.test.{ts,mts,js,mjs}` file under the suite's TypeScript, so a kit needs no test script.
+7. Fix what the reasons name and run again. `pdpp-conformance compare A B` shows what changed between two runs.
 
 ## 3. What decides a verdict
 
