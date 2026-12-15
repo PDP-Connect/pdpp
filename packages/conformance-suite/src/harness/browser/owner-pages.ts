@@ -191,5 +191,8 @@ export async function signInOwner(options: {
     return { signedIn: false, reason: error instanceof Error ? error.message : String(error) };
   }
   await page.waitForLoad();
-  return { signedIn: (await page.url()) !== url };
+  // Signed in when the page no longer offers the control the sign-in task started with.
+  const [, by, selector] = task.commands[0] as PageCommand;
+  const stillAsking = await page.evaluate<boolean>(`${finder(by, selector)} !== null`).catch(() => false);
+  return stillAsking ? { signedIn: false, reason: "The sign-in page still asks for the owner's sign-in." } : { signedIn: true };
 }
