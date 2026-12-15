@@ -1,0 +1,180 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The owner's review of one pending request, read from the product's own review and decision routes (adapter contract:
+// flow `api-approval`). The suite reads the review as the owner, applies the owner's choice where the kit's routes carry
+// it, sends the decision, and reads back what the product retained from the owner's grant listing. The kit says where each
+// reply carries a value (`returns`); every term a case judges is the product's own.
+//
+// A choice the routes do not carry, or a term the kit does not map, is not observed: the choice stops with its name, and a
+// term is left out (an artifact that cannot be read at all is null). Nothing is filled from the request or a default.
+
+import { stop } from "../case-stop.ts";
+import type { AuthorizationOwnerChoice, AuthorizationReview, AuthorizationReviewTerms } from "../families/authorization.ts";
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { jsonObjectOf, plainObject, text } from "../kit/reply-reading.ts";
+import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import { routeCarries } from "./api-approval-members.ts";
+
+const strings = (value: unknown): string[] | undefined => (Array.isArray(value) && value.every((item) => typeof item === "string") ? (value as string[]) : undefined);
+
+/** One stream row as Core names its members. A row the suite cannot read makes the whole list unread. */
+function streamOf(entry: unknown): AuthorizationReviewTerms["streams"][number] | undefined {
+  const row = plainObject(entry);
+  const name = text(row.name);
+  const fields = strings(row.fields);
+  if (name === undefined || fields === undefined) return undefined;
+  const window = plainObject(row.time_constraint);
+  const field = text(window.field);
+  const type = window.type === "date" || window.type === "date-time" ? window.type : undefined;
+  return {
+    name,
+    fields,
+    instance_ids: strings(row.instance_ids) ?? [],
+    // A floor the reply does not state is absent, never an empty list.
+    ...(strings(row.required_fields) && { required_fields: strings(row.required_fields) }),
+    ...(strings(row.resources) && { resources: strings(row.resources) }),
+    ...(text(row.sort_field) && { sort_field: text(row.sort_field) }),
+    ...(field &&
+      type && {
+        time_constraint: { field, type, ...(text(window.since) && { since: text(window.since) }), ...(text(window.until) && { until: text(window.until) }) },
+      }),
+  } as AuthorizationReviewTerms["streams"][number];
+}
+
+/**
+ * The terms one reply states, from the values the kit mapped out of it. Null when the reply states no readable streams or
+ * no access mode: the suite does not guess either.
+ */
+export function reviewTermsOf(returned: Readonly<Record<string, unknown>>): AuthorizationReviewTerms | null {
+  const listed = Array.isArray(returned.streams) ? returned.streams.map(streamOf) : [];
+  const accessMode = returned.accessMode === "single_use" || returned.accessMode === "continuous" ? returned.accessMode : undefined;
+  if (listed.length === 0 || listed.some((row) => row === undefined) || accessMode === undefined) return null;
+  const retention = plainObject(returned.retention);
+  const claims = strings(returned.clientClaims);
+  const display = plainObject(returned.clientDisplay);
+  return {
+    accessMode,
+    earlierDeclarationLabels: [],
+    streams: listed as AuthorizationReviewTerms["streams"],
+    ...(text(returned.clientId) && { clientId: text(returned.clientId) }),
+    ...(Object.keys(display).length > 0 && { clientDisplay: display }),
+    ...(claims && { clientClaims: claims }),
+    ...(text(returned.requesterLabel) && { requesterLabel: text(returned.requesterLabel) }),
+    ...(text(returned.purposeCode) && { purposeCode: text(returned.purposeCode) }),
+    ...(text(returned.purposeDescription) && { purposeDescription: text(returned.purposeDescription) }),
+    ...((retention.max_duration !== undefined || retention.on_expiry !== undefined) && { retention: retention as AuthorizationReviewTerms["retention"] }),
+    // An expiry the reply states as null is an observed absence; one it does not state is unread.
+    ...((typeof returned.expiresAt === "string" || returned.expiresAt === null) && { expiresAt: returned.expiresAt as string | null }),
+  } as AuthorizationReviewTerms;
+}
+
+/** A grant row from the owner's listing, in Core's names, read as the terms the product retained. */
+function retainedTermsOf(row: Record<string, unknown>): AuthorizationReviewTerms | null {
+  return reviewTermsOf({
+    streams: row.streams,
+    accessMode: row.access_mode,
+    clientId: plainObject(row.client).client_id,
+    purposeCode: row.purpose_code,
+    purposeDescription: row.purpose_description,
+    retention: row.retention,
+    expiresAt: row.expires_at,
+  });
+}
+
+/**
+ * The case values that carry the owner's choice, or the stop that names the choice the routes cannot carry. The control
+ * names are the ones the page flow stops with, so a product with neither keeps the same reason.
+ */
+export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice | undefined): Readonly<Record<string, unknown>> {
+  if (choice === undefined) return {};
+  const { reviewRead, reviewDecision } = run.parameters.routes ?? {};
+  const carried = (...names: string[]) => names.some((name) => routeCarries(reviewRead, name) || routeCarries(reviewDecision, name));
+  const values: Record<string, unknown> = {};
+  if (choice.representativeSessions !== undefined && choice.representativeSessions.length > 0) {
+    // The decision route is the owner's alone (route rules): a grantor cannot be sent on it.
+    throw stop.control("owner-review.approve-as-grantor", "A decision route the grantor may send, which the route rules do not allow");
+  }
+  if (choice.streams !== undefined && Object.keys(choice.streams).length > 0) {
+    if (!carried("ownerChoices", "ownerChoicesJson")) {
+      throw stop.control("owner-review.narrow", "A review or decision route that carries the owner's narrowing ({ownerChoices})");
+    }
+    const narrowed = Object.fromEntries(
+      Object.entries(choice.streams).map(([name, kept]) => [
+        name,
+        kept === null
+          ? null
+          : {
+              ...(kept.fields && { fields: kept.fields }),
+              ...(kept.instanceIds && { instance_ids: kept.instanceIds }),
+              ...(kept.resources && { resources: kept.resources }),
+              ...(kept.timeRange && { time_range: kept.timeRange }),
+            },
+      ])
+    );
+    Object.assign(values, { ownerChoices: narrowed, ownerChoicesJson: JSON.stringify(narrowed) });
+  }
+  if (choice.expiresAt !== undefined) {
+    if (!carried("expiresAt")) throw stop.control("owner-review.set-expiry", "A review or decision route that carries the owner's expiry ({expiresAt})");
+    values.expiresAt = choice.expiresAt;
+  }
+  if (choice.language !== undefined) {
+    if (!carried("language")) throw stop.control("owner-review.set-language", "A review or decision route that carries the owner's language ({language})");
+    values.language = choice.language;
+  }
+  return values;
+}
+
+export interface ReviewBySessionInput {
+  readonly run: KitRun;
+  /** The pending request's session, as the product named it when the request was started. */
+  readonly sessionId: string;
+  readonly session?: RouteContext["session"];
+  readonly choice?: AuthorizationOwnerChoice;
+}
+
+/**
+ * Read the owner's review of one pending request. `artifact` and `shown` are the review route's own terms (a product that
+ * approves by its routes shows the owner that review); `retained` reads the owner's listing for the grant the decision
+ * created; `finish` sends the decision and hands back the product's reply, or the product's own redirect when the decision
+ * reply names one.
+ */
+export async function reviewBySession(input: ReviewBySessionInput): Promise<AuthorizationReview> {
+  const { run, sessionId } = input;
+  const { reviewRead, reviewDecision, ownerGrants } = run.parameters.routes ?? {};
+  if (!(reviewRead && reviewDecision)) {
+    throw stop.control("owner-review", "the routes reviewRead and reviewDecision");
+  }
+  const choiceValues = ownerChoiceValues(run, input.choice);
+  const context = routeContext(run, input.session);
+  const values = { ...choiceValues, ...baseValues(run), sessionId };
+  const read = await callRoute(reviewRead, values, context);
+  jsonObjectOf(read.reply, "authorization.review");
+  const terms = reviewTermsOf(read.returned);
+  let grantId: string | undefined;
+  return {
+    artifact: terms,
+    shown: terms,
+    revision: text(read.returned.reviewDigest) ?? "",
+    retained: async () => {
+      if (grantId === undefined || ownerGrants === undefined) return null;
+      const listed = await callRoute(ownerGrants, { ...baseValues(run), grantId }, context);
+      if (listed.reply.status !== 200 || !Array.isArray(listed.returned.grants)) return null;
+      const row = listed.returned.grants.map(plainObject).find((grant) => grant.grant_id === grantId);
+      return row === undefined ? null : retainedTermsOf(row);
+    },
+    finish: async (decision, revision) => {
+      const decided = await callRoute(
+        reviewDecision,
+        { ...values, decision: decision === "approve" ? "approve" : "deny", ...(revision !== "" && { reviewDigest: revision }) },
+        context
+      );
+      grantId = text(decided.returned.grantId);
+      const redirect = text(decided.returned.redirectUri);
+      if (redirect !== undefined && decided.reply.status >= 200 && decided.reply.status < 300) {
+        return new Response(null, { status: 302, headers: { location: redirect } });
+      }
+      return new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
+    },
+  };
+}
