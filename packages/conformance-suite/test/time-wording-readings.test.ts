@@ -96,3 +96,10 @@ test("the words a person signs keep the instants and dates, and lose only per-ru
     "Since 2026-01-01T00:00:00Z for {grant} via {handle}."
   );
 });
+
+test("the question asked is part of the digest a signature binds to", async () => {
+  const { readingOf } = await import("../src/report/readings.ts");
+  const first = readingOf("kind", "same words", "Is the first thing stated?");
+  assert.notEqual(first.sha256, readingOf("kind", "same words", "Is the second thing stated?").sha256);
+  assert.equal(first.sha256, readingOf("kind", "same words", "Is the first thing stated?").sha256);
+});

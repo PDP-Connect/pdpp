@@ -18,19 +18,24 @@ export interface ReadingToSign {
   readonly asks: string;
   /** The kind of text: which section or notice of which owner surface. Part of the digest. */
   readonly kind: string;
-  /** `readingSha256(kind, text)`. A statement names this digest to say which words it read. */
+  /** `readingSha256(kind, text, asks)`. A statement names this digest to say which words it read. */
   readonly sha256: string;
   /** The exact text, as captured. */
   readonly text: string;
 }
 
-/** The digest a statement binds to: the kind and the exact captured text, with no normalisation. */
-export function readingSha256(kind: string, text: string): string {
-  return createHash("sha256").update(`${kind}\n${text}`, "utf8").digest("hex");
+/**
+ * The digest a statement binds to: the kind, the exact captured text and the question asked of it, with no
+ * normalisation. The question is in the digest, so rewording it leaves no earlier signature standing for the new one.
+ * Without a question the digest is of the kind and the text alone.
+ */
+export function readingSha256(kind: string, text: string, asks?: string): string {
+  const bound = asks === undefined ? `${kind}\n${text}` : `${kind}\n${text}\n${asks}`;
+  return createHash("sha256").update(bound, "utf8").digest("hex");
 }
 
 export function readingOf(kind: string, text: string, asks: string): ReadingToSign {
-  return { kind, text, asks, sha256: readingSha256(kind, text) };
+  return { kind, text, asks, sha256: readingSha256(kind, text, asks) };
 }
 
 /** True when every digest the run needs is among the digests the statements name. */
