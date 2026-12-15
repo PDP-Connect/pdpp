@@ -228,6 +228,16 @@ async function observeCheckpoint(family: ResourcesFamily, path: string, token: s
   return seen.outcome();
 }
 
+/**
+ * A session page that carries the very cursor it was asked with, while more remains, did not advance: a client that
+ * follows it reads the same page for ever. Core 2247 binds a page cursor to the query context of the first page,
+ * including the `changes_since` token, so a client that repeats the token with the cursor is asking for the next page.
+ */
+export function sessionDidNotAdvance(sentCursor: string | undefined, page: { readonly json?: unknown }): boolean {
+  const body = object(page.json);
+  return sentCursor !== undefined && body.has_more === true && body.next_cursor === sentCursor;
+}
+
 const terminalOnly: FamilyCase<"resources"> = {
   ...defineCase(
     "continuation-token-on-the-terminal-page-only",
@@ -242,6 +252,7 @@ const terminalOnly: FamilyCase<"resources"> = {
       let cursor: string | undefined;
       let terminalCheckpoint: string | undefined;
       let sawInterim = false;
+      let stalled = false;
       for (let pages = 0; pages < 10; pages += 1) {
         // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
         const page = await paging.get(family, path, {
@@ -289,6 +300,16 @@ const terminalOnly: FamilyCase<"resources"> = {
           );
         }
         const nextCursor = object(page.json).next_cursor;
+        if (sessionDidNotAdvance(cursor, page)) {
+          stalled = true;
+          paging.expect(
+            false,
+            "",
+            "A session page asked for with its cursor and the changes_since token that opened the session was the same page again, so the session never reached its terminal page.",
+            [page]
+          );
+          break;
+        }
         if (!more || typeof nextCursor !== "string") {
           break;
         }
@@ -304,7 +325,12 @@ const terminalOnly: FamilyCase<"resources"> = {
       const continuing = interim.outcome();
       return {
         byRecord: {
-          "RS-8": worst(ending, continuing, await observeCheckpoint(family, path, token, terminalCheckpoint)),
+          "RS-8": worst(
+            ...(stalled ? [paging.outcome()] : []),
+            ending,
+            continuing,
+            await observeCheckpoint(family, path, token, terminalCheckpoint)
+          ),
           "4.4-14": ending,
           "8.12-19": ending,
           "4.4-15": continuing,
