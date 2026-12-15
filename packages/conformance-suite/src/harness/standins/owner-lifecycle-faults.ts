@@ -21,6 +21,8 @@ export type OwnerLifecycleFault =
   | "ignore-erasure-after-keep"
   | "hide-security-reason"
   | "split-security-display"
+  | "split-security-no-reason"
+  | "split-security-no-choices"
   | "hide-client-ending-reason"
   | "security-ending-erases"
   | "ignore-security-delete"
