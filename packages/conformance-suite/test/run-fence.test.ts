@@ -46,6 +46,7 @@ const portFree = (port: number) =>
 interface Started {
   readonly child: ChildProcess;
   readonly ledger: { instances: { ports: Record<string, number>; stateDir: string }[]; reaperPid?: number; scratchRoot: string };
+  readonly fenceLedger: string;
   readonly outDir: string;
   readonly productPid: number;
 }
@@ -56,10 +57,13 @@ async function startHeld(flags: string[]): Promise<Started> {
   // Plain node, not a package-manager wrapper: the pid below is the suite's own.
   const child = spawn(process.execPath, ["--import", "tsx", DRIVER, product.parametersFile, outDir], { stdio: "ignore" });
   await until("the executor to start", () => existsSync(join(outDir, "executor-running")));
-  const ledger = JSON.parse(readFileSync(join(outDir, ".fence", "ledger.json"), "utf8")) as Started["ledger"];
+  // The ledger is in a private folder outside the result folder; run.json says where.
+  const fence = (JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as { fence: { ledger: string } }).fence;
+  assert.equal(existsSync(join(outDir, ".fence")), false, "no ledger or key in the result folder");
+  const ledger = (JSON.parse(readFileSync(fence.ledger, "utf8")) as { ledger: Started["ledger"] }).ledger;
   const stateDir = ledger.instances[0]?.stateDir ?? "";
   const productPid = Number(readFileSync(join(stateDir, "pid"), "utf8"));
-  return { child, ledger, outDir, productPid };
+  return { child, ledger, fenceLedger: fence.ledger, outDir, productPid };
 }
 
 async function assertNothingLeft(started: Started): Promise<void> {
@@ -73,6 +77,7 @@ async function assertNothingLeft(started: Started): Promise<void> {
     assert.equal(existsSync(instance.stateDir), false, "the state folder is gone");
   }
   assert.equal(existsSync(ledger.scratchRoot), false, "the scratch folder is gone");
+  assert.equal(existsSync(started.fenceLedger), false, "the private fence folder (ledger, key, context) is gone");
   const manifest = JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as { status: string; cleanup?: { ok: boolean } };
   assert.equal(manifest.status, "killed");
   assert.equal(manifest.cleanup?.ok, true);

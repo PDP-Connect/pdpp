@@ -34,9 +34,33 @@ export interface VerbCall {
 }
 
 const tail = (text: string) => (text.length > KEEP ? text.slice(-KEEP) : text);
+/** Output is trimmed as it arrives, so a chatty launcher cannot grow the suite's memory. */
+const append = (text: string, chunk: Buffer) => {
+  const joined = text + chunk.toString("utf8");
+  return joined.length > KEEP * 2 ? joined.slice(-KEEP) : joined;
+};
+
+/** The names of the runner's environment a launcher gets, besides what the suite sets: enough to find programs and a home. */
+const BASE_NAMES = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TERM"];
+
+/**
+ * What a launcher, the product it starts and the cleanup see of the runner's environment: a short fixed list, plus the
+ * names an operator passes with `--pass-env`. The runner's credentials and tokens stay in the runner.
+ */
+export function launcherEnv(source: NodeJS.ProcessEnv, pass: readonly string[] = []): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of [...BASE_NAMES, ...pass]) {
+    const value = source[name];
+    if (value !== undefined) {
+      env[name] = value;
+    }
+  }
+  return env;
+}
 
 function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
-  if (pid === undefined) {
+  // Never a group of 0 or 1: those name the caller's own group or every process.
+  if (pid === undefined || pid <= 1) {
     return;
   }
   try {
@@ -99,10 +123,10 @@ export function runVerb(call: VerbCall): Promise<VerbResult> {
       call.signal?.addEventListener("abort", onAbort, { once: true });
     }
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+      stdout = append(stdout, chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
+      stderr = append(stderr, chunk);
     });
     child.on("error", (error) => {
       stderr += `${error.message}\n`;

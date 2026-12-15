@@ -3,8 +3,7 @@
 //
 // The `session` executor: it judges a client product through the routes its parameters file binds (sign-in, authorize,
 // read) with the suite's own authorization-server and resource-server peers standing where the contract puts them
-// (`PDPP_PEER_<ROLE>_URL`). Every verdict is read from what a peer received, never from what the product says about itself
-// (OpenID's relying-party tests judge the same way: from the provider's log).
+// (`PDPP_PEER_<ROLE>_URL`). Every verdict is read from what a peer received, never from what the product says about itself.
 //
 // Cases here are small and decide only what a session through the contract's routes can show. The suite's 278 client records
 // are decided by the in-process client target; moving them behind these routes is not done (docs/client-reference-target.md,
@@ -17,9 +16,11 @@ import { type IssuerFixture, startIssuerFixture } from "../harness/client-issuer
 import { details, grant, ROW, STREAM } from "../tests/client-records.ts";
 import { type ExecContext, type Executor, type ExecResult, type InstanceView, wanted } from "./executor.ts";
 import { fill, type Values } from "./fill.ts";
+import { guardedFetch, keepReturns, originOf } from "./origin.ts";
 import type { RecordRow } from "./result-folder.ts";
 
 const UNGRANTED = "other_stream";
+const CALL_TIMEOUT_MS = 30_000;
 
 interface Route {
   readonly body?: unknown;
@@ -40,9 +41,17 @@ class Session {
   private cookie = "";
   private readonly values: Values;
   private readonly routes: Record<string, Route>;
+  /** The origins a request may go to: the instance's own listeners and the suite's peers. Nothing a product says adds to them. */
+  private readonly allowed: string[];
 
   constructor(context: ExecContext, instance: InstanceView) {
     this.values = { ...instance.values };
+    this.allowed = [
+      ...Object.entries(instance.values)
+        .filter(([name]) => name.startsWith("PDPP_PORT_"))
+        .map(([, port]) => `http://127.0.0.1:${String(port)}`),
+      ...Object.values(context.peerEnv).map((url) => originOf(url)),
+    ];
     this.routes = (context.parameters.routes ?? {}) as Record<string, Route>;
     const identity = (context.parameters.identities as { appUser?: { login?: string; secret?: string } } | undefined)?.appUser;
     this.values["appUser.login"] = identity?.login ?? "";
@@ -60,22 +69,26 @@ class Session {
     Object.assign(this.values, extra);
     const url = String(fill(route.url, this.values));
     const body = route.body ? fill(route.body, this.values) : undefined;
-    const response = await fetch(url, {
-      method: route.method,
-      headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...(body ? { "content-type": "application/json" } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
+    const response = await guardedFetch(
+      url,
+      {
+        method: route.method,
+        headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      },
+      this.allowed,
+      CALL_TIMEOUT_MS
+    );
     this.cookie = response.headers.get("set-cookie")?.split(";")[0] ?? this.cookie;
-    const text = await response.text();
+    const text = await response.text().catch(() => "");
     let parsed: unknown = null;
     try {
       parsed = text ? JSON.parse(text) : null;
     } catch {
       parsed = text;
     }
-    for (const [key, path] of Object.entries(route.returns ?? {})) {
-      this.values[key] = jsonPath(parsed, path);
-    }
+    // Only the names the contract lists are kept; a reply cannot move an address, a secret or a peer.
+    Object.assign(this.values, keepReturns(parsed, route.returns, jsonPath));
     return { status: response.status, body: parsed };
   }
 }
@@ -134,6 +147,7 @@ export function sessionExecutor(): Executor {
       }
       const rows: RecordRow[] = [];
       const cases: { id: string; outcome: string; detail?: string }[] = [];
+      const decided: string[] = [];
       const notes: string[] = [];
       // Each product instance has its own peers: read them after every reset.
       const log = () => (peers as Peers).resourceServer.requestLog();
@@ -157,6 +171,7 @@ export function sessionExecutor(): Executor {
         const served = (read?.body as { ok?: boolean } | undefined)?.ok === true;
         const reached = readsOf(since, STREAM).length > 0;
         // A control, not a record: it shows the product reads what it was granted. It decides no row.
+        decided.push(GRANTED_CASE);
         cases.push({ id: GRANTED_CASE, outcome: failure ? "error" : served && reached ? "pass" : "fail", ...(failure ? { detail: failure } : {}) });
       }
 
@@ -186,7 +201,7 @@ export function sessionExecutor(): Executor {
       writeFileSync(join(context.execDir, "session-cases.json"), `${JSON.stringify(cases, null, 2)}\n`);
       const failed = rows.some((entry) => entry.verdict === "fail");
       const incomplete = rows.some((entry) => entry.verdict !== "pass" && entry.verdict !== "fail");
-      return { rows, notes, exit: failed ? 1 : incomplete ? 2 : 0 };
+      return { rows, notes, decided, exit: failed ? 1 : incomplete ? 2 : 0 };
     },
   };
 }

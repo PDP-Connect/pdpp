@@ -5,31 +5,45 @@
 // the product it started must not outlive it: no process, no bound port, no temporary folder.
 //
 // How it holds:
-//   1. A ledger is written before each `up`: the state folder, the ports and the run token of every instance.
-//   2. `cleanup(ledger)` stops each instance through the launcher's `down`, then `release`, then sweeps by literal process
-//      id anything still tied to the run: it carries the run token in its environment, holds a file or its working
-//      folder under a state folder, or listens on an allocated port. It then removes the state folders and checks that
-//      nothing survived.
+//   1. A ledger is written before each `up`: the state folder, the ports, the run token and the time of every launcher call.
+//      It lives in a private folder outside the result folder, and carries a keyed check so a changed ledger is refused.
+//   2. `cleanup(ledger)` stops each instance through the launcher's `down`, then `release`, then finds what is still alive
+//      and stops it by process id, then removes the state folders and confirms nothing is left.
 //   3. The suite runs `cleanup` itself on every exit it can see. A separate watchdog (reaper.ts) runs the same function
 //      from the ledger when the suite dies without running it (SIGKILL, an out-of-memory kill).
 //
-// The sweep reads Linux /proc. Without /proc only `down`, process groups and a port check remain, and the report says so.
+// What the sweep may kill. This machine also runs other people's servers, so a process is stopped only when the run itself
+// made the link to it, never because of a port or a folder name alone:
+//   - it carries the run's random token in its environment; or
+//   - it holds the run's own state folder (as working folder or an open file) or listens on a port the run allocated, and
+//     it started while a launcher call of this run was in progress; or
+//   - its parent is a process already found this way, and it started after that parent.
+// A process that holds the state folder or a run port without that link is reported as unclaimed, not signalled, and the
+// cleanup is not confirmed. Before each signal the process is read again: a process id that now names a different process
+// (a different start time) is left alone.
+//
+// The sweep reads Linux /proc. Without /proc the run command refuses to start, because it could not prove cleanup.
 
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
+  readSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { basename, dirname, join, sep } from "node:path";
-import { runVerb, type VerbResult } from "./launcher.ts";
+import { launcherEnv, runVerb, type VerbResult } from "./launcher.ts";
 
 export const TOKEN_VARIABLE = "PDPP_RUN_TOKEN";
 const TERM_GRACE_MS = 5000;
@@ -37,9 +51,14 @@ const KILL_GRACE_MS = 5000;
 const DOWN_TIMEOUT_MS = 60_000;
 const LOG_KEEP_BYTES = 1024 * 1024;
 const SCRATCH_PREFIX = "pdpp-run-";
+const MARKER = ".pdpp-run";
+// A start time is read in whole ticks of 10 ms: a process may look up to one tick earlier than it began.
+const TICK_MS = 20;
+const AFTER_MS = 100;
+const TICKS_PER_SECOND = 100;
 
 export interface LedgerInstance {
-  /** What every launcher verb gets for this instance: PDPP_RUN_ID, PDPP_STATE_DIR, PDPP_PORT_*, PDPP_PEER_*_URL. */
+  /** What every launcher verb gets for this instance: PDPP_RUN_ID, PDPP_STATE_DIR, PDPP_PORT_*, PDPP_PEER_*_URL. No credentials. */
   readonly env: Readonly<Record<string, string>>;
   readonly n: number;
   readonly ports: Readonly<Record<string, number>>;
@@ -48,11 +67,15 @@ export interface LedgerInstance {
 }
 
 export interface Ledger {
-  readonly format: "pdpp-run-ledger/1";
+  readonly format: "pdpp-run-ledger/2";
   instances: LedgerInstance[];
   launcher?: { readonly command: readonly string[]; readonly cwd: string; readonly verbs: readonly string[] };
   readonly outDir: string;
+  /** Names of the runner's environment the operator passed on to the launcher (names only). */
+  readonly passEnv: readonly string[];
   prepared: boolean;
+  /** Processes the suite itself runs for the executor: a crash never touches them, the final cleanup does. */
+  protectedPids: number[];
   reaperPid?: number | undefined;
   released: boolean;
   readonly runId: string;
@@ -60,6 +83,8 @@ export interface Ledger {
   readonly scratchRoot: string;
   readonly suitePid: number;
   readonly token: string;
+  /** Time spans, in milliseconds on the machine's uptime clock (`uptimeMs`), during which a launcher call of this run was in progress. */
+  windows: { from: number; to: number }[];
 }
 
 export interface Killed {
@@ -74,25 +99,51 @@ export interface CleanupReport {
   readonly killed: Killed[];
   readonly ok: boolean;
   readonly portsBound: number[];
+  /** Why the cleanup could not be confirmed, in words. Empty when it was. */
+  readonly problems: string[];
   readonly steps: { readonly step: string; readonly detail: string }[];
   readonly survivors: { readonly command: string; readonly pid: number; readonly reason: string }[];
   readonly sweep: "proc" | "unavailable";
+  /** Processes that hold the run's state folder or a run port but are not provably the run's. Not signalled. */
+  readonly unclaimed: { readonly command: string; readonly pid: number; readonly reason: string }[];
 }
 
-export function readLedger(path: string): Ledger {
-  return JSON.parse(readFileSync(path, "utf8")) as Ledger;
+// ---------------------------------------------------------------------------------------------------------------------
+// The ledger: private, checked, never in the result folder
+
+export class LedgerRefused extends Error {}
+
+const macOf = (key: string, ledger: Ledger) => createHmac("sha256", Buffer.from(key, "hex")).update(JSON.stringify(ledger)).digest("hex");
+
+export const newKey = () => randomBytes(32).toString("hex");
+
+/** Where the key of a ledger is kept for `run cleanup` after both the suite and its watchdog died. */
+export const keyFileOf = (ledgerPath: string) => join(dirname(ledgerPath), "key");
+
+export function readLedger(path: string, key?: string): Ledger {
+  const wrapped = JSON.parse(readFileSync(path, "utf8")) as { ledger?: Ledger; mac?: string };
+  const secret = key ?? readFileSync(keyFileOf(path), "utf8").trim();
+  if (!(wrapped.ledger && typeof wrapped.mac === "string")) {
+    throw new LedgerRefused("the ledger is not in the format this suite writes");
+  }
+  const expected = Buffer.from(macOf(secret, wrapped.ledger), "hex");
+  const given = Buffer.from(wrapped.mac, "hex");
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) {
+    throw new LedgerRefused("the ledger was changed after the suite wrote it; nothing it names will be stopped or removed");
+  }
+  return wrapped.ledger;
 }
 
-export function writeLedger(path: string, ledger: Ledger): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(ledger, null, 2), { mode: 0o600 });
+export function writeLedger(path: string, ledger: Ledger, key: string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ ledger, mac: macOf(key, ledger) }, null, 2), { mode: 0o600, flag: "wx" });
   // rename is atomic on one filesystem: a reader sees the old ledger or the new one, never half of it.
   renameSync(tmp, path);
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const HAS_PROC = existsSync("/proc/self/stat");
+export const HAS_PROC = existsSync("/proc/self/stat");
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The sweep (Linux /proc)
@@ -101,12 +152,21 @@ interface Found {
   readonly command: string;
   readonly pid: number;
   readonly reason: string;
+  readonly start: number;
 }
 
-function processState(pid: number): string | undefined {
+interface Proc {
+  readonly ppid: number;
+  readonly pid: number;
+  readonly start: number;
+  readonly state: string;
+}
+
+function readProc(pid: number): Proc | undefined {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return { pid, state: fields[0] ?? "", ppid: Number(fields[1]), start: Number(fields[19]) };
   } catch {
     return undefined;
   }
@@ -119,6 +179,16 @@ function commandOf(pid: number): string {
     return "";
   }
 }
+
+/**
+ * Milliseconds since the machine started, on the clock a process's start time is measured on. Windows and start times are
+ * both read from this one clock, so a changed wall clock (a time sync, a suspend) cannot move one against the other.
+ */
+export function uptimeMs(): number {
+  return Number.parseFloat(readFileSync("/proc/uptime", "utf8").split(" ")[0] ?? "0") * 1000;
+}
+
+const startedAtMs = (proc: Proc) => (proc.start * 1000) / TICKS_PER_SECOND;
 
 /** Socket inodes that listen on one of these ports. */
 function listeningInodes(ports: ReadonlySet<number>): Set<string> {
@@ -142,19 +212,24 @@ function listeningInodes(ports: ReadonlySet<number>): Set<string> {
   return inodes;
 }
 
-function tiedTo(pid: number, ledger: Ledger, folders: readonly string[], sockets: ReadonlySet<string>): string | undefined {
+interface Ties {
+  readonly holdsState: boolean;
+  readonly listens: boolean;
+  readonly token: boolean;
+}
+
+function tiesOf(pid: number, ledger: Ledger, folders: readonly string[], sockets: ReadonlySet<string>): Ties {
+  let token = false;
   try {
-    if (readFileSync(`/proc/${pid}/environ`).includes(`${TOKEN_VARIABLE}=${ledger.token}\0`)) {
-      return "carries the run token";
-    }
+    token = readFileSync(`/proc/${pid}/environ`).includes(`${TOKEN_VARIABLE}=${ledger.token}\0`);
   } catch {
     // Not ours to read (another user, or already gone).
   }
   const under = (path: string) => folders.some((folder) => path === folder || path.startsWith(`${folder}${sep}`));
+  let holdsState = false;
+  let listens = false;
   try {
-    if (under(readlinkSync(`/proc/${pid}/cwd`))) {
-      return "works inside the state folder";
-    }
+    holdsState = under(readlinkSync(`/proc/${pid}/cwd`));
   } catch {
     // Same.
   }
@@ -166,52 +241,89 @@ function tiedTo(pid: number, ledger: Ledger, folders: readonly string[], sockets
       } catch {
         continue;
       }
-      if (sockets.has(target)) {
-        return "listens on a port of the run";
-      }
-      if (under(target)) {
-        return "holds a file in the state folder";
-      }
+      listens ||= sockets.has(target);
+      holdsState ||= under(target);
     }
   } catch {
     // Same.
   }
-  return undefined;
+  return { token, holdsState, listens };
 }
 
-/** Every live process of this user tied to the run, other than the suite and its watchdog. */
-export function sweepFind(ledger: Ledger): Found[] {
+export interface Sweep {
+  /** Processes the run made the link to. These are the only ones ever signalled. */
+  readonly tied: Found[];
+  /** Processes that hold the state folder or a run port without that link. Reported, never signalled. */
+  readonly unclaimed: Found[];
+}
+
+/** Every live process of this user the run is linked to, other than the suite and its watchdog. */
+export function sweepFind(ledger: Ledger, extraExcluded: ReadonlySet<number> = new Set()): Sweep {
   if (!HAS_PROC) {
-    return [];
+    return { tied: [], unclaimed: [] };
   }
   const folders = ledger.instances.map((instance) => instance.stateDir);
   const ports = new Set(ledger.instances.flatMap((instance) => Object.values(instance.ports)));
   const sockets = listeningInodes(ports);
-  const excluded = new Set([process.pid, ledger.suitePid, ledger.reaperPid ?? -1]);
-  const found: Found[] = [];
+  const excluded = new Set([process.pid, ledger.suitePid, ledger.reaperPid ?? -1, ...extraExcluded]);
+  const procs = new Map<number, Proc>();
   for (const entry of readdirSync("/proc")) {
     const pid = Number(entry);
     if (!Number.isInteger(pid) || excluded.has(pid)) {
       continue;
     }
-    const state = processState(pid);
+    const proc = readProc(pid);
     // A zombie holds nothing and only its parent can remove it.
-    if (state === undefined || state === "Z" || state === "X") {
-      continue;
-    }
-    const reason = tiedTo(pid, ledger, folders, sockets);
-    if (reason) {
-      found.push({ pid, reason, command: commandOf(pid) });
+    if (proc && proc.state !== "Z" && proc.state !== "X") {
+      procs.set(pid, proc);
     }
   }
-  return found;
+  const inWindow = (proc: Proc) => {
+    const at = startedAtMs(proc);
+    return ledger.windows.some((window) => at >= window.from - TICK_MS && at <= window.to + AFTER_MS);
+  };
+  const tied = new Map<number, Found>();
+  const unclaimed: Found[] = [];
+  const found = (proc: Proc, reason: string): Found => ({ pid: proc.pid, start: proc.start, reason, command: commandOf(proc.pid) });
+  for (const proc of procs.values()) {
+    const ties = tiesOf(proc.pid, ledger, folders, sockets);
+    if (ties.token) {
+      tied.set(proc.pid, found(proc, "carries the run token"));
+    } else if (ties.holdsState || ties.listens) {
+      const what = ties.listens ? "listens on a port of the run" : "holds the run's state folder";
+      if (inWindow(proc)) {
+        tied.set(proc.pid, found(proc, `${what}, and started while the launcher was bringing the instance up`));
+      } else {
+        unclaimed.push(found(proc, `${what}, but nothing links it to this run`));
+      }
+    }
+  }
+  // Children of what the run found, started after their parent.
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const proc of procs.values()) {
+      const parent = tied.get(proc.ppid);
+      if (!tied.has(proc.pid) && parent && proc.start >= parent.start) {
+        tied.set(proc.pid, found(proc, `started by process ${proc.ppid}, which belongs to the run`));
+        grew = true;
+      }
+    }
+  }
+  return { tied: [...tied.values()], unclaimed: unclaimed.filter((item) => !tied.has(item.pid)) };
 }
 
-function signal(pid: number, name: NodeJS.Signals): void {
+/** Signal a process only if it is still the one that was found: same process id and the same start time. */
+export function signalIfSame(item: { pid: number; start: number }, name: NodeJS.Signals): boolean {
+  const now = readProc(item.pid);
+  if (!now || now.start !== item.start || now.state === "Z" || now.state === "X") {
+    return false;
+  }
   try {
-    process.kill(pid, name);
+    process.kill(item.pid, name);
+    return true;
   } catch {
-    // Gone between the scan and the signal.
+    // Gone between the read and the signal.
+    return false;
   }
 }
 
@@ -220,16 +332,17 @@ async function sweepKill(ledger: Ledger, killed: Killed[]): Promise<void> {
     ["SIGTERM", TERM_GRACE_MS],
     ["SIGKILL", KILL_GRACE_MS],
   ] as const) {
-    const found = sweepFind(ledger);
-    if (found.length === 0) {
+    const { tied } = sweepFind(ledger);
+    if (tied.length === 0) {
       return;
     }
-    for (const item of found) {
-      signal(item.pid, name);
-      killed.push({ ...item, signal: name });
+    for (const item of tied) {
+      if (signalIfSame(item, name)) {
+        killed.push({ pid: item.pid, reason: item.reason, command: item.command, signal: name });
+      }
     }
     const deadline = Date.now() + wait;
-    while (Date.now() < deadline && sweepFind(ledger).length > 0) {
+    while (Date.now() < deadline && sweepFind(ledger).tied.length > 0) {
       await sleep(100);
     }
   }
@@ -244,31 +357,66 @@ function portIsFree(port: number): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Cleanup
+// Logs, crash, cleanup
 
-/** Product logs are evidence. Keep a bounded copy in the result folder before the state folder goes. */
+const MIN_MASKED = 4;
+export function maskSecrets(text: string, secrets: readonly string[]): string {
+  let masked = text;
+  for (const secret of secrets) {
+    if (secret.length >= MIN_MASKED) {
+      masked = masked.split(secret).join("«redacted»");
+    }
+  }
+  return masked;
+}
+
+/** A regular file read without following a link, the last `LOG_KEEP_BYTES` of it. */
+function readTail(path: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY + constants.O_NOFOLLOW);
+    const info = fstatSync(fd);
+    if (!info.isFile()) {
+      return undefined;
+    }
+    const length = Math.min(info.size, LOG_KEEP_BYTES);
+    const buffer = Buffer.alloc(length);
+    readSync(fd, buffer, 0, length, info.size - length);
+    return buffer.toString("utf8");
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      closeSync(fd);
+    }
+  }
+}
+
+function logFiles(root: string, relative = ""): string[] {
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = readdirSync(join(root, relative), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  // A link is never followed: the product may have put one there.
+  return entries.flatMap((entry) =>
+    entry.isDirectory() ? logFiles(root, join(relative, entry.name)) : entry.isFile() && entry.name.endsWith(".log") ? [join(relative, entry.name)] : []
+  );
+}
+
+/** Product logs are evidence. Keep a bounded, redacted copy in the result folder before the state folder goes. */
 export function keepLogs(ledger: Ledger, secrets: readonly string[]): void {
   for (const instance of ledger.instances) {
     const target = join(ledger.outDir, "instances", String(instance.n));
-    let names: string[];
-    try {
-      names = readdirSync(instance.stateDir, { recursive: true }).map(String);
-    } catch {
-      continue;
-    }
-    for (const name of names.filter((entry) => entry.endsWith(".log"))) {
+    for (const name of logFiles(instance.stateDir)) {
+      const text = readTail(join(instance.stateDir, name));
+      if (text === undefined) {
+        continue;
+      }
       try {
-        const source = join(instance.stateDir, name);
-        if (!statSync(source).isFile()) {
-          continue;
-        }
-        let text = readFileSync(source, "utf8");
-        text = text.length > LOG_KEEP_BYTES ? text.slice(-LOG_KEEP_BYTES) : text;
-        for (const secret of secrets.filter((value) => value.length >= 6)) {
-          text = text.split(secret).join("«redacted»");
-        }
         mkdirSync(dirname(join(target, name)), { recursive: true });
-        writeFileSync(join(target, name), text);
+        writeFileSync(join(target, name), maskSecrets(text, secrets));
       } catch {
         // A log that cannot be copied is not a reason to leave the product running.
       }
@@ -276,76 +424,145 @@ export function keepLogs(ledger: Ledger, secrets: readonly string[]): void {
   }
 }
 
-/** A crash is the suite's own act: it kills what the instance runs, by process id, and waits until nothing is left. */
-export async function crashProduct(ledgerPath: string): Promise<Killed[]> {
-  const ledger = readLedger(ledgerPath);
+/**
+ * A crash is the suite's own act: it kills what the instance runs, by process id, and waits until nothing is left.
+ * The processes the suite runs for the executor are not the product and are left alone.
+ */
+export async function crashProduct(ledgerPath: string, key: string): Promise<Killed[]> {
+  const ledger = readLedger(ledgerPath, key);
   const killed: Killed[] = [];
-  for (const item of sweepFind(ledger)) {
-    signal(item.pid, "SIGKILL");
-    killed.push({ ...item, signal: "SIGKILL" });
+  const protectedPids = new Set(ledger.protectedPids);
+  // The executor's own children carry the token too; keep them and everything below them out of a crash.
+  const spared = (item: Found) => {
+    let at: Proc | undefined = readProc(item.pid);
+    for (let depth = 0; at && depth < 64; depth += 1) {
+      if (protectedPids.has(at.pid)) {
+        return true;
+      }
+      at = readProc(at.ppid);
+    }
+    return false;
+  };
+  for (const item of sweepFind(ledger).tied.filter((found) => !spared(found))) {
+    if (signalIfSame(item, "SIGKILL")) {
+      killed.push({ pid: item.pid, reason: item.reason, command: item.command, signal: "SIGKILL" });
+    }
   }
   const deadline = Date.now() + KILL_GRACE_MS;
-  while (Date.now() < deadline && sweepFind(ledger).length > 0) {
+  while (Date.now() < deadline && sweepFind(ledger).tied.some((found) => !spared(found)))  {
     await sleep(50);
   }
   return killed;
 }
 
 export interface CleanupOptions {
-  readonly env?: NodeJS.ProcessEnv;
+  /** The ledger's key, when the caller holds it; otherwise the key file next to the ledger. */
+  readonly key?: string;
   readonly keepState?: boolean;
   /** Values to hide in copied logs. */
   readonly secrets?: readonly string[];
 }
 
-function safeScratch(ledger: Ledger, path: string): boolean {
-  return (
-    path.startsWith(`${ledger.scratchRoot}${sep}`) && basename(ledger.scratchRoot).startsWith(SCRATCH_PREFIX) && path !== ledger.scratchRoot
-  );
+/** The folder is a real folder this user owns, made by this run: not a link, not someone else's, and it says which run. */
+function isRunFolder(ledger: Ledger, path: string): boolean {
+  try {
+    const info = lstatSync(path);
+    if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.()) {
+      return false;
+    }
+    return basename(ledger.scratchRoot).startsWith(SCRATCH_PREFIX) && readFileSync(join(ledger.scratchRoot, MARKER), "utf8").trim() === ledger.runId;
+  } catch {
+    return false;
+  }
+}
+
+/** Create the scratch folder of a run, with the marker cleanup checks before it removes anything. */
+export function markRunFolder(scratchRoot: string, runId: string): void {
+  writeFileSync(join(scratchRoot, MARKER), `${runId}\n`, { mode: 0o600, flag: "wx" });
 }
 
 /** Stop everything the ledger names and confirm nothing is left. Safe to run twice, and from either process. */
 export async function cleanup(ledgerPath: string, options: CleanupOptions = {}): Promise<CleanupReport> {
-  const ledger = readLedger(ledgerPath);
   const steps: CleanupReport["steps"][number][] = [];
+  const problems: string[] = [];
   const killed: Killed[] = [];
   const note = (step: string, detail: string) => steps.push({ step, detail });
-  const env = { ...(options.env ?? process.env) };
+  let ledger: Ledger;
+  try {
+    ledger = readLedger(ledgerPath, options.key);
+  } catch (error) {
+    const report: CleanupReport = {
+      ok: false,
+      killed,
+      survivors: [],
+      unclaimed: [],
+      portsBound: [],
+      foldersLeft: [],
+      problems: [error instanceof LedgerRefused ? error.message : `the ledger cannot be read: ${(error as Error).message}`],
+      steps,
+      sweep: HAS_PROC ? "proc" : "unavailable",
+    };
+    return report;
+  }
+  const env = launcherEnv(process.env, ledger.passEnv);
   const launcher = ledger.launcher;
   const verbOffered = (verb: string) => launcher?.verbs.includes(verb) === true;
   const call = async (verb: string, instance?: LedgerInstance): Promise<VerbResult | undefined> => {
     if (!(launcher && verbOffered(verb))) {
       return undefined;
     }
-    return await runVerb({
+    const result = await runVerb({
       command: launcher.command,
       cwd: launcher.cwd,
       verb,
       timeoutMs: DOWN_TIMEOUT_MS,
       env: { ...env, PDPP_RUN_ID: ledger.runId, PDPP_STATE_DIR: ledger.scratchRoot, PDPP_CASE_NONCE: randomBytes(8).toString("hex"), [TOKEN_VARIABLE]: ledger.token, ...(instance?.env ?? {}) },
     });
+    // The cleanup's own calls open no window: a process that starts while the product is being stopped is not the product's.
+    return result;
   };
+  const failed = (result: VerbResult | undefined) => result !== undefined && result.status !== "done" && result.status !== "not-offered";
 
+  const save = () => {
+    const key = options.key ?? readFileSync(keyFileOf(ledgerPath), "utf8").trim();
+    writeLedger(ledgerPath, ledger, key);
+  };
   for (const instance of [...ledger.instances].reverse()) {
     if (instance.downDone) {
       continue;
     }
     const result = await call("down", instance);
     note(`down #${instance.n}`, result ? `${result.status}${result.exit === null ? "" : ` (exit ${result.exit})`}` : "launcher offers no down");
-    instance.downDone = true;
-    writeLedger(ledgerPath, ledger);
+    if (failed(result)) {
+      problems.push(`the launcher's down for instance ${instance.n} ${result?.status === "timeout" ? "did not finish" : `failed (exit ${result?.exit})`}`);
+    } else {
+      instance.downDone = true;
+      save();
+    }
   }
   if (ledger.prepared && !ledger.released) {
     const result = await call("release");
     note("release", result ? `${result.status}` : "launcher offers no release");
-    ledger.released = true;
-    writeLedger(ledgerPath, ledger);
+    if (failed(result)) {
+      problems.push(`the launcher's release ${result?.status === "timeout" ? "did not finish" : `failed (exit ${result?.exit})`}`);
+    } else {
+      ledger.released = true;
+      save();
+    }
   }
 
+  if (!HAS_PROC) {
+    problems.push("this platform has no /proc: the suite cannot find what is left of the product, so cleanup cannot be confirmed");
+  }
   await sweepKill(ledger, killed);
-  note("sweep", HAS_PROC ? `${killed.length} signal(s) sent by process id` : "no /proc here: only down and the port check ran");
+  note("sweep", HAS_PROC ? `${killed.length} signal(s) sent by process id` : "no /proc here: nothing swept");
 
-  const survivors = sweepFind(ledger).map(({ pid, reason, command }) => ({ pid, reason, command }));
+  const after = sweepFind(ledger);
+  const survivors = after.tied.map(({ pid, reason, command }) => ({ pid, reason, command }));
+  const unclaimed = after.unclaimed.map(({ pid, reason, command }) => ({ pid, reason, command }));
+  if (unclaimed.length > 0) {
+    problems.push(`${unclaimed.length} process(es) hold the run's state folder or a run port but nothing links them to this run, so they were not stopped`);
+  }
   const allPorts = [...new Set(ledger.instances.flatMap((instance) => Object.values(instance.ports)))];
   const portsBound: number[] = [];
   for (const port of allPorts) {
@@ -358,17 +575,19 @@ export async function cleanup(ledgerPath: string, options: CleanupOptions = {}):
   const foldersLeft: string[] = [];
   if (!options.keepState) {
     for (const instance of ledger.instances) {
-      if (!safeScratch(ledger, instance.stateDir)) {
+      const expected = join(ledger.scratchRoot, `i${instance.n}`);
+      if (instance.stateDir !== expected || !isRunFolder(ledger, ledger.scratchRoot)) {
         foldersLeft.push(instance.stateDir);
-        note("remove", `refused to remove ${instance.stateDir}: outside the run's scratch folder`);
+        note("remove", `refused to remove ${instance.stateDir}: it is not ${expected} inside a scratch folder this run marked`);
         continue;
       }
+      // A link planted in the state folder's place is removed as a link; rmSync does not follow it.
       rmSync(instance.stateDir, { recursive: true, force: true });
       if (existsSync(instance.stateDir)) {
         foldersLeft.push(instance.stateDir);
       }
     }
-    if (existsSync(ledger.scratchRoot) && foldersLeft.length === 0) {
+    if (existsSync(ledger.scratchRoot) && foldersLeft.length === 0 && isRunFolder(ledger, ledger.scratchRoot)) {
       rmSync(ledger.scratchRoot, { recursive: true, force: true });
       if (existsSync(ledger.scratchRoot)) {
         foldersLeft.push(ledger.scratchRoot);
@@ -377,11 +596,13 @@ export async function cleanup(ledgerPath: string, options: CleanupOptions = {}):
   }
 
   const report: CleanupReport = {
-    ok: survivors.length === 0 && portsBound.length === 0 && foldersLeft.length === 0,
+    ok: problems.length === 0 && survivors.length === 0 && portsBound.length === 0 && foldersLeft.length === 0 && HAS_PROC,
     killed,
     survivors,
+    unclaimed,
     portsBound,
     foldersLeft,
+    problems,
     steps,
     sweep: HAS_PROC ? "proc" : "unavailable",
   };

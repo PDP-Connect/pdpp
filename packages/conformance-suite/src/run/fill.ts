@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Placeholders in parameters.json (contract section 6): `${NAME}` is a value from the launcher's `env` output, then from
-// the runner's environment; `{name}` is a value the run knows (a listener's address, a peer's address).
+// Placeholders in parameters.json (contract section 6): `${NAME}` is a value from the launcher's `env` output or a suite
+// value; it is never read from the runner's own environment, so a parameters file cannot pull a credential out of the shell
+// the suite runs in. `{name}` is a value the run knows (a listener's address, a peer's address).
 
 export type Values = Record<string, unknown>;
 
@@ -11,7 +12,7 @@ const DOLLAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu;
 const BRACE = /\{([\w.-]+)\}/gu;
 
 function dollarValue(name: string, values: Values): string | undefined {
-  const found = values[name] ?? process.env[name];
+  const found = values[name];
   return found === undefined ? undefined : String(found);
 }
 

@@ -1,8 +1,10 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: ${NAME} is the contract's own placeholder syntax, written as text on purpose.
 // Contract files for the throwaway product above, written to a scratch folder the test owns.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Executor } from "../../src/run/executor.ts";
+import { run } from "../../src/run/lifecycle.ts";
 
 const HERE = new URL(".", import.meta.url).pathname;
 const SUITE = join(HERE, "..", "..");
@@ -49,3 +51,45 @@ export function fixtureProduct(options: { flags?: string[]; startSeconds?: numbe
   writeFileSync(parametersFile, JSON.stringify(parameters, null, 2));
   return { root, declarationFile, parametersFile, launcherCwd: HERE };
 }
+
+export interface Captured {
+  readonly exit: number;
+  readonly manifest: Record<string, any>;
+  readonly outDir: string;
+  readonly stderr: string;
+}
+
+/** Run the lifecycle in this process with stderr captured. `extra` may override anything but the product's files. */
+export async function runCaptured(product: FixtureProduct, executor: Executor, extra: Partial<Parameters<typeof run>[0]> = {}): Promise<Captured> {
+  const outDir = join(product.root, "out");
+  const written: string[] = [];
+  const original = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    written.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  let exit: number;
+  try {
+    exit = await run({
+      declarationFile: product.declarationFile,
+      parametersFile: product.parametersFile,
+      launcherCwd: product.launcherCwd,
+      outDir,
+      executor,
+      select: [],
+      skip: [],
+      waitFloorSeconds: 1,
+      ...extra,
+    });
+  } finally {
+    process.stderr.write = original;
+  }
+  return { exit, outDir, manifest: JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as Record<string, any>, stderr: written.join("") };
+}
+
+/** Every file under a folder, links not followed. */
+export function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? filesUnder(join(dir, entry.name)) : [join(dir, entry.name)]));
+}
+
+export const passRow = (id = "X-1") => ({ role: "server", id, verdict: "pass", reasons: [] as string[], cases: [`quick/${id}`] });

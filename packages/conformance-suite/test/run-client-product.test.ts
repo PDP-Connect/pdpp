@@ -47,12 +47,17 @@ test("the twin that reads an ungranted stream fails 7.3-7", () => {
 });
 
 test("compare prints only the difference and exits 1; two equal runs exit 0; --regressions-only gates the same", () => {
-  const diff = node(["compare", clean, twin]);
-  assert.equal(diff.status, 1);
+  // The twin is another product id with another parameters file: not comparable until that is said.
+  // (`--allow-suite-change` keeps a checkout with local edits from deciding this test.)
+  const refused = node(["compare", clean, twin, "--allow-suite-change"]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stdout, /differ in product/u);
+  const diff = node(["compare", clean, twin, "--allow-product-change", "--allow-suite-change"]);
+  assert.equal(diff.status, 1, diff.stdout + diff.stderr);
   assert.match(diff.stdout, /REGRESSION client 7\.3-7: pass -> fail/u);
   assert.match(diff.stdout, /every record ran: yes/u);
-  assert.equal(node(["compare", clean, clean]).status, 0);
-  assert.equal(node(["compare", clean, twin, "--regressions-only"]).status, 1);
-  assert.equal(node(["compare", twin, clean, "--regressions-only"]).status, 0, "getting better is not a regression");
+  assert.equal(node(["compare", clean, clean, "--allow-suite-change"]).status, 0);
+  assert.equal(node(["compare", clean, twin, "--regressions-only", "--allow-product-change", "--allow-suite-change"]).status, 1);
+  assert.equal(node(["compare", twin, clean, "--regressions-only", "--allow-product-change", "--allow-suite-change"]).status, 0, "getting better is not a regression");
   assert.equal(node(["compare", clean, join(scratch, "missing")]).status, 2);
 });

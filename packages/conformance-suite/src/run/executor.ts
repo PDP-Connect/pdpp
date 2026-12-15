@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // An executor is the part of the suite that decides records against a running product. The run command starts and stops
-// the product; the executor only judges. Matrix Complement, the CDI TCK and Sonobuoy all split it this way: the harness
-// owns the lifecycle, the test binary owns the verdicts.
+// the product; the executor only judges: the harness owns the lifecycle, the executor owns the verdicts.
 
 import type { Parameters } from "./intake.ts";
 import type { RecordRow } from "./result-folder.ts";
@@ -30,6 +29,10 @@ export interface ExecContext {
   readonly execDir: string;
   readonly instance: () => InstanceView;
   readonly parameters: Parameters;
+  /** Names of the runner's environment the operator passed on (`--pass-env`). An executor's child gets these and nothing more. */
+  readonly passEnv: readonly string[];
+  /** Tell the suite that this process id is the executor's own: a crash of the product never signals it. */
+  readonly protect: (pid: number) => void;
   readonly peerEnv: Readonly<Record<string, string>>;
   /** Back to an empty product: the `reset` verb if offered, else `down` then `up`. */
   readonly reset: () => Promise<InstanceView>;
@@ -46,6 +49,8 @@ export interface ExecContext {
 }
 
 export interface ExecResult {
+  /** Case or record ids the executor decided without a row (a control case). A `--select` id matches a row id, a row's case, or one of these. */
+  readonly decided?: readonly string[];
   /** Set when the executor produced no verdicts at all (for example the suite refused to start): the run did not complete. */
   readonly failed?: string;
   /** Exit in the suite's own words: 0 complete pass, 1 a failure, 2 evidence incomplete. */

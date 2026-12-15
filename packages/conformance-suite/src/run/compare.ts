@@ -1,12 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// `compare A B`: two result folders, per record, only the differences. OpenID's expected-failures file turns a known
-// outcome into a pass; here the first run is the expectation and the exit status says whether the second one agrees.
+// `compare A B`: two result folders, per record, only the differences. An expected-failures file turns a known outcome
+// into a pass; here the first run is the expectation and the exit status says whether the second one agrees.
+//
+// Two runs are comparable only when they measure the same thing: same contract, same product, same files, same
+// executor, same selection, and (unless the caller says a suite change is the point) the same suite revision. Anything
+// else is exit 2, because a "no difference" between two different measurements would be false comfort. A folder that is
+// empty, malformed, unfinished or inconsistent is not a result and is never compared.
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { type Coverage, type RecordRow, readJson, type RunManifest } from "./result-folder.ts";
+import { type Coverage, countVerdicts, RECORDS_FORMAT, RUN_FORMAT, type RecordRow, readJson, type RunManifest, rowsProblem } from "./result-folder.ts";
 
 export const COMPARE_EXIT = { same: 0, differs: 1, notComparable: 2 } as const;
 
@@ -19,6 +24,7 @@ interface Folder {
 export interface Change {
   readonly after: string;
   readonly before: string;
+  readonly casesChanged: boolean;
   readonly id: string;
   readonly reasonsAfter: readonly string[];
   readonly reasonsBefore: readonly string[];
@@ -26,9 +32,19 @@ export interface Change {
   readonly role: string;
 }
 
+export interface CompareOptions {
+  /** Allow a different product id, parameters file or product pins: a new build, or a variant, of the product is the question. */
+  readonly allowProductChange?: boolean;
+  /** Allow the suite revision and a changed working tree to differ: a new suite against the same kit is the question. */
+  readonly allowSuiteChange?: boolean;
+  readonly regressionsOnly?: boolean;
+}
+
 export interface Comparison {
   readonly changes: Change[];
   readonly coverage: { a: Coverage | undefined; b: Coverage | undefined };
+  /** B ran fewer records, or left more of them unexplained, than A. It is a difference even when no row changed. */
+  readonly coverageRegression: string[];
   readonly exit: number;
   readonly notComparable: string[];
   readonly onlyInA: RecordRow[];
@@ -37,8 +53,21 @@ export interface Comparison {
 }
 
 const keyOf = (row: { id: string; role: string }) => `${row.role}\0${row.id}`;
-/** Pass to anything else is a regression; so is a record that vanished. */
-const GOOD = new Set(["pass", "not-applicable"]);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Pass to anything but pass is a regression. A record that was not applicable and now fails, or is not run, is one too:
+ * it has become something the product must answer for. Not applicable to pass is an improvement.
+ */
+function isRegression(before: string, after: string): boolean {
+  if (before === "pass") {
+    return after !== "pass";
+  }
+  if (before === "not-applicable") {
+    return after !== "pass" && after !== "not-applicable";
+  }
+  return false;
+}
 
 function load(path: string, reasons: string[], label: string): Folder | undefined {
   const dir = resolve(path);
@@ -48,34 +77,124 @@ function load(path: string, reasons: string[], label: string): Folder | undefine
     reasons.push(`${label} ${dir} has no run.json and records.json: it is not a result folder of this command, or the run did not get that far`);
     return undefined;
   }
-  const manifest = readJson<RunManifest & Record<string, any>>(manifestFile);
-  const records = readJson<{ rows: RecordRow[] }>(recordsFile);
+  let manifest: RunManifest & Record<string, any>;
+  let records: { counts?: Record<string, number>; format?: string; rows?: RecordRow[] };
+  try {
+    manifest = readJson(manifestFile);
+    records = readJson(recordsFile);
+  } catch (error) {
+    reasons.push(`${label} ${dir} holds a file that is not valid JSON (${(error as Error).message})`);
+    return undefined;
+  }
+  const bad = (why: string) => reasons.push(`${label} ${dir}: ${why}`);
+  if (manifest.format !== RUN_FORMAT) {
+    bad(`run.json is not format ${RUN_FORMAT}`);
+  }
+  if (records.format !== RECORDS_FORMAT) {
+    bad(`records.json is not format ${RECORDS_FORMAT}`);
+  }
   if (manifest.status !== "complete") {
-    reasons.push(`${label} ${dir} did not finish (status ${manifest.status}): its records are not a full result`);
+    bad(`the run did not finish (status ${manifest.status}): its records are not a full result`);
+  }
+  if (!Array.isArray(records.rows)) {
+    bad("records.json has no rows list");
+    return undefined;
+  }
+  const problem = rowsProblem(records.rows);
+  if (problem) {
+    bad(`records.json is inconsistent: ${problem}`);
+  }
+  if (records.rows.length === 0) {
+    bad("the run decided no record: two empty results say nothing about each other");
+  }
+  if (!same(records.counts, countVerdicts(records.rows))) {
+    bad("records.json counts do not match its rows");
+  }
+  if (!(manifest.coverage && typeof manifest.coverage === "object")) {
+    bad("run.json has no coverage: it was not written by a finished run of this command");
+  }
+  if (!(manifest.digests?.declaration && manifest.digests?.parameters && manifest.subject?.id && manifest.executor)) {
+    bad("run.json does not say which declaration, parameters, product and executor it measured");
   }
   return { path: dir, manifest, rows: new Map(records.rows.map((row) => [keyOf(row), row])) };
 }
 
-export function compareFolders(pathA: string, pathB: string, options: { regressionsOnly?: boolean } = {}): Comparison {
+/** What must be equal for two runs to measure the same thing, and what may differ when the suite itself is the change. */
+const MUST_MATCH: [string, (m: Folder["manifest"]) => unknown][] = [
+  ["contract", (m) => m.contract],
+  ["declaration digest", (m) => m.digests?.declaration],
+  ["executor", (m) => m.executor],
+  ["selection", (m) => ({ select: m.select, skip: m.skip })],
+];
+const SUITE_FIELDS: [string, (m: Folder["manifest"]) => unknown][] = [
+  ["suite revision", (m) => m.suite?.revision],
+  ["suite working tree changed", (m) => m.suite?.dirty],
+];
+const PRODUCT_FIELDS: [string, (m: Folder["manifest"]) => unknown][] = [
+  ["product", (m) => m.subject?.id],
+  ["parameters digest", (m) => m.digests?.parameters],
+  ["product pins", (m) => m.subject?.pins],
+];
+
+const refuse = (reasons: string[]): Comparison => ({
+  changes: [],
+  onlyInA: [],
+  onlyInB: [],
+  provenance: [],
+  coverage: { a: undefined, b: undefined },
+  coverageRegression: [],
+  notComparable: reasons,
+  exit: COMPARE_EXIT.notComparable,
+});
+
+export function compareFolders(pathA: string, pathB: string, options: CompareOptions = {}): Comparison {
   const reasons: string[] = [];
   const a = load(pathA, reasons, "A");
   const b = load(pathB, reasons, "B");
-  if (!(a && b)) {
-    return { changes: [], onlyInA: [], onlyInB: [], provenance: [], coverage: { a: undefined, b: undefined }, notComparable: reasons, exit: COMPARE_EXIT.notComparable };
+  if (!(a && b) || reasons.length > 0) {
+    return refuse(reasons);
   }
-  if (a.manifest.contract !== b.manifest.contract) {
-    reasons.push(`the runs use different contracts (${a.manifest.contract} and ${b.manifest.contract})`);
+  const provenance: Comparison["provenance"] = [];
+  for (const [field, pick] of MUST_MATCH) {
+    if (!same(pick(a.manifest), pick(b.manifest))) {
+      provenance.push({ field, a: pick(a.manifest), b: pick(b.manifest) });
+      reasons.push(`the runs differ in ${field} (${JSON.stringify(pick(a.manifest))} and ${JSON.stringify(pick(b.manifest))}), so they did not measure the same thing`);
+    }
+  }
+  for (const [fields, allowed, flag, what] of [
+    [SUITE_FIELDS, options.allowSuiteChange, "--allow-suite-change", "a new suite against the same kit"],
+    [PRODUCT_FIELDS, options.allowProductChange, "--allow-product-change", "a new build or variant of the product"],
+  ] as const) {
+    for (const [field, pick] of fields) {
+      if (!same(pick(a.manifest), pick(b.manifest))) {
+        provenance.push({ field, a: pick(a.manifest), b: pick(b.manifest) });
+        if (!allowed) {
+          reasons.push(`the runs differ in ${field} (${JSON.stringify(pick(a.manifest))} and ${JSON.stringify(pick(b.manifest))}); pass ${flag} when ${what} is the question`);
+        }
+      }
+    }
+  }
+  if (!options.allowSuiteChange) {
+    for (const [label, folder] of [["A", a], ["B", b]] as const) {
+      if (folder.manifest.suite?.dirty === true && !reasons.some((reason) => reason.includes("working tree"))) {
+        reasons.push(`${label} was run from a suite working tree with uncommitted changes: it cannot be reproduced`);
+      }
+    }
   }
   if (reasons.length > 0) {
-    return { changes: [], onlyInA: [], onlyInB: [], provenance: [], coverage: { a: undefined, b: undefined }, notComparable: reasons, exit: COMPARE_EXIT.notComparable };
+    return { ...refuse(reasons), provenance };
   }
+
   const changes: Change[] = [];
   const onlyInA: RecordRow[] = [];
   for (const [key, before] of a.rows) {
     const after = b.rows.get(key);
     if (!after) {
       onlyInA.push(before);
-    } else if (before.verdict !== after.verdict) {
+      continue;
+    }
+    const casesChanged = !same([...(before.cases ?? [])].sort(), [...(after.cases ?? [])].sort());
+    if (before.verdict !== after.verdict || !same(before.reasons, after.reasons) || casesChanged) {
       changes.push({
         role: before.role,
         id: before.id,
@@ -83,33 +202,40 @@ export function compareFolders(pathA: string, pathB: string, options: { regressi
         after: after.verdict,
         reasonsBefore: before.reasons,
         reasonsAfter: after.reasons,
-        regression: GOOD.has(before.verdict) && !GOOD.has(after.verdict),
+        casesChanged,
+        regression: isRegression(before.verdict, after.verdict),
       });
     }
   }
   const onlyInB = [...b.rows].filter(([key]) => !a.rows.has(key)).map(([, row]) => row);
-  const fields: [string, (m: Folder["manifest"]) => unknown][] = [
-    ["suite revision", (m) => m.suite?.revision],
-    ["suite working tree changed", (m) => m.suite?.dirty],
-    ["product", (m) => m.subject?.id],
-    ["product pins", (m) => m.subject?.pins],
-    ["declaration digest", (m) => m.digests?.declaration],
-    ["parameters digest", (m) => m.digests?.parameters],
-    ["executor", (m) => m.executor],
-    ["selection", (m) => ({ select: m.select, skip: m.skip })],
-  ];
-  const provenance = fields
-    .map(([field, pick]) => ({ field, a: pick(a.manifest), b: pick(b.manifest) }))
-    .filter(({ a: left, b: right }) => JSON.stringify(left) !== JSON.stringify(right));
+
+  const left = a.manifest.coverage as Coverage;
+  const right = b.manifest.coverage as Coverage;
+  const coverageRegression: string[] = [];
+  if (right.notRun > left.notRun) {
+    coverageRegression.push(`records not run: ${left.notRun} -> ${right.notRun}`);
+  }
+  if (right.uncovered > left.uncovered) {
+    coverageRegression.push(`records uncovered: ${left.uncovered} -> ${right.uncovered}`);
+  }
+  if (left.everyRecordRan && !right.everyRecordRan) {
+    coverageRegression.push("every record ran: yes -> no");
+  }
+  if (left.everyOfferedRecordRan && !right.everyOfferedRecordRan) {
+    coverageRegression.push("every record the kit offers ran: yes -> no");
+  }
+
   const regressions = changes.filter((change) => change.regression);
-  const missingPass = onlyInA.filter((row) => GOOD.has(row.verdict));
-  const differs = options.regressionsOnly ? regressions.length + missingPass.length > 0 : changes.length + onlyInA.length + onlyInB.length > 0;
+  const missingPass = onlyInA.filter((row) => row.verdict === "pass");
+  const worse = regressions.length + missingPass.length + coverageRegression.length > 0;
+  const differs = options.regressionsOnly ? worse : worse || changes.length + onlyInA.length + onlyInB.length > 0;
   return {
     changes,
     onlyInA,
     onlyInB,
     provenance,
-    coverage: { a: a.manifest.coverage, b: b.manifest.coverage },
+    coverage: { a: left, b: right },
+    coverageRegression,
     notComparable: [],
     exit: differs ? COMPARE_EXIT.differs : COMPARE_EXIT.same,
   };
@@ -128,21 +254,22 @@ export function renderComparison(pathA: string, pathB: string, result: Compariso
   }
   const show = (title: string, items: string[]) => items.length > 0 && lines.push("", title, ...items);
   show(
-    `Records whose verdict changed (${result.changes.length}):`,
+    `Records that changed (${result.changes.length}):`,
     result.changes.map(
       (change) =>
-        `  ${change.regression ? "REGRESSION " : ""}${change.role} ${change.id}: ${change.before} -> ${change.after}${cell(change.reasonsAfter)}`
+        `  ${change.regression ? "REGRESSION " : ""}${change.role} ${change.id}: ${change.before} -> ${change.after}${cell(change.reasonsAfter)}${change.casesChanged ? "  (cases changed)" : ""}`
     )
   );
   show(`Only in A (${result.onlyInA.length}):`, result.onlyInA.map((row) => `  ${row.role} ${row.id}: ${row.verdict}`));
   show(`Only in B (${result.onlyInB.length}):`, result.onlyInB.map((row) => `  ${row.role} ${row.id}: ${row.verdict}`));
-  if (result.changes.length + result.onlyInA.length + result.onlyInB.length === 0) {
+  show("Coverage got worse:", result.coverageRegression.map((item) => `  REGRESSION ${item}`));
+  if (result.changes.length + result.onlyInA.length + result.onlyInB.length + result.coverageRegression.length === 0) {
     lines.push("", "No record differs.");
   }
   // Two facts, stated side by side. What either one lets a product claim is not decided here.
   const tell = (name: string, coverage: Coverage | undefined) =>
     coverage
-      ? `  ${name}: every record ran: ${coverage.everyRecordRan ? "yes" : "no"}; every record the kit offers ran: ${coverage.everyOfferedRecordRan ? "yes" : "no"} (not run ${coverage.notRun}: ${coverage.notRunForUnofferedAction} need an action the kit does not offer, ${coverage.notRunOther} other; uncovered ${coverage.uncovered})`
+      ? `  ${name}: every record ran: ${coverage.everyRecordRan ? "yes" : "no"}; every record the kit offers ran: ${coverage.everyOfferedRecordRan ? "yes" : "no"} (not run ${coverage.notRun}: ${coverage.notRunForUnofferedAction} need an action shown not offered, ${coverage.notRunOther} other; uncovered ${coverage.uncovered})`
       : `  ${name}: no coverage recorded`;
   lines.push("", "Coverage:", tell("A", result.coverage.a), tell("B", result.coverage.b));
   return `${lines.join("\n")}\n`;

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, readFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, resolve } from "node:path";
 import Ajv from "ajv/dist/2020.js";
+import { RETURN_NAMES } from "./origin.ts";
 
 const SCHEMAS = new URL("../../schema/", import.meta.url);
 
@@ -28,7 +29,11 @@ export interface Contract {
   readonly declarationDigest: string;
   /** The only names the launcher's `env` output may supply: the `${NAME}` placeholders the parameters use outside an origin. */
   readonly envNames: readonly string[];
+  /** The launcher command with its first word resolved to the file intake checked, so the file run is the file checked. */
+  readonly launcherCommand: readonly string[];
   readonly launcherCwd: string;
+  /** Slot actions the declaration says the product does not provide. */
+  readonly notOffered: readonly string[];
   readonly parameters: Parameters;
   readonly parametersDigest: string;
 }
@@ -100,19 +105,30 @@ export function intake(input: IntakeInput): Contract {
   if (reasons.length > 0) {
     throw new IntakeRefusal(reasons);
   }
+  const [first = "", ...rest] = typed.launcher?.command ?? [];
+  const notOffered = ((declaration.value.notOffered ?? []) as { action?: string }[]).map((entry) => entry.action ?? "").filter(Boolean);
   return {
     declaration: declaration.value,
     declarationDigest: sha(declaration.text),
     envNames: placeholderNames(typed),
+    launcherCommand: [executable(first, cwd) ?? first, ...rest],
     launcherCwd: cwd,
+    notOffered,
     parameters: typed,
     parametersDigest: sha(parameters.text),
   };
 }
 
 const NAME = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
-/** An origin the suite itself allocated: a listener placeholder, never a literal host and never a launcher value. */
-const ALLOWED_ORIGIN = /^(http:\/\/127\.0\.0\.1:\$\{PDPP_PORT_[A-Za-z0-9_]+\}|\{app\}|\{as\}|\{rs\}|\{peer\.[a-z-]+\}|\/(?!\/))/;
+/**
+ * An origin the suite itself allocated: a listener placeholder or a peer, never a literal host and never a launcher value.
+ * What follows it must be a path, a query or nothing, so no character after the origin can turn it into user information
+ * (`{app}@host`) or another host (`{app}.host`).
+ */
+const ORIGIN = /^(?:http:\/\/127\.0\.0\.1:\$\{PDPP_PORT_[A-Za-z0-9_]+\}|\{app\}|\{as\}|\{rs\}|\{peer\.[a-z-]+\})(?=$|[/?#])/;
+const PAGE_ORIGIN = /^(?:\{app\}|\{as\}|\{rs\}|\{request\})(?=$|[/?#*])/;
+/** A path on the product's own listener. `//host` and `/\host` are not paths. */
+const PATH_ONLY = /^\/(?![/\\])/;
 
 function strings(value: unknown, path: string, out: { path: string; text: string }[]): void {
   if (typeof value === "string") {
@@ -136,36 +152,48 @@ function placeholderNames(parameters: Parameters): string[] {
 
 /**
  * Where the suite may send a request or look at a page: only the product's own listeners, as the suite allocated them.
- * A literal host, or an origin the launcher's `env` could supply, would let a kit point a case at a stand-in.
+ * A literal host, user information, a backslash, or any `${NAME}` the launcher could fill would let a kit point a case at
+ * a stand-in. The suite checks the filled URL again before each request (origin.ts); this is the early, readable refusal.
  */
 function reviewOrigins(parameters: Parameters, reasons: string[]): void {
-  const bound = (path: string, text: string) => {
-    if (!ALLOWED_ORIGIN.test(text)) {
+  const rule = (path: string, text: string, pattern: RegExp, allowPath: boolean) => {
+    const origin = pattern.exec(text);
+    const rest = origin ? text.slice(origin[0].length) : text;
+    const ok = origin !== null || (allowPath && PATH_ONLY.test(text));
+    if (!ok) {
       reasons.push(
-        `${path} is "${text}": a request or page address must start with {app}, {as}, {rs}, {peer.<role>}, a path, or the loopback port the suite allocated, so it names a listener the suite checked at intake`
+        `${path} is "${text}": it must start with {app}, {as}, {rs}, {peer.<role>} or the loopback port the suite allocated${allowPath ? ", or be a path" : ""}, followed by a path; anything else can name another host`
       );
+      return;
+    }
+    if (rest.includes("\\")) {
+      reasons.push(`${path} is "${text}": a backslash can change the host a client reads`);
+    }
+    const names = [...rest.matchAll(NAME)].map((match) => match[0]);
+    if (names.length > 0) {
+      reasons.push(`${path} is "${text}": ${names[0]} is filled from the launcher's output, and an address cannot depend on what the launcher prints`);
     }
   };
   for (const [name, template] of Object.entries(parameters.addresses)) {
-    bound(`addresses.${name}`, template);
-    const fromLauncher = [...template.matchAll(NAME)].filter((match) => !(match[1] as string).startsWith("PDPP_"));
-    if (fromLauncher.length > 0) {
-      reasons.push(`addresses.${name} uses ${fromLauncher[0]?.[0]}: an address cannot depend on what the launcher prints`);
-    }
+    rule(`addresses.${name}`, template, ORIGIN, false);
   }
-  const routes = (parameters.routes ?? {}) as Record<string, { url?: string }>;
+  const routes = (parameters.routes ?? {}) as Record<string, { url?: string; returns?: Record<string, string> }>;
   for (const [name, route] of Object.entries(routes)) {
     if (route.url) {
-      bound(`routes.${name}.url`, route.url);
+      rule(`routes.${name}.url`, route.url, ORIGIN, true);
+    }
+    for (const key of Object.keys(route.returns ?? {})) {
+      if (!RETURN_NAMES.includes(key)) {
+        reasons.push(`routes.${name}.returns.${key}: a route may return only ${RETURN_NAMES.join(", ")}; the suite owns every other value`);
+      }
     }
   }
   const redirects = (parameters.peers as { client?: { redirectUris?: string[] } } | undefined)?.client?.redirectUris ?? [];
-  redirects.forEach((uri, index) => bound(`peers.client.redirectUris[${index}]`, uri));
+  redirects.forEach((uri, index) => rule(`peers.client.redirectUris[${index}]`, uri, ORIGIN, true));
   const pages = (parameters.pages ?? []) as { match?: string; task?: string }[];
   pages.forEach((page, index) => {
-    const at = page.match?.indexOf("://") ?? -1;
-    if (page.match && at > 0 && !/^\{(app|as|rs)\}/.test(page.match)) {
-      reasons.push(`pages[${index}].match (${page.task}) names a literal origin; it must start with {app}, {as} or {rs}`);
+    if (page.match !== undefined) {
+      rule(`pages[${index}].match (${page.task})`, page.match, PAGE_ORIGIN, false);
     }
   });
 }

@@ -3,7 +3,7 @@
 //
 //   pdpp-conformance run     --product DIR | --declaration F --parameters F [--launcher-cwd DIR] --out DIR [...]
 //   pdpp-conformance compare A B [--json] [--regressions-only]
-//   pdpp-conformance run cleanup --ledger FILE
+//   pdpp-conformance run cleanup --ledger FILE   (the ledger.json named in run.json under `fence`)
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -25,10 +25,11 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
   --executor suite|session suite: run the suite's own cases through --target (default if --target is given)
                            session: drive a client product through its routes against the suite's peers (default otherwise)
   --target T               a target module or JSON config, as the suite's own --target takes
-  --suite-arg ARG          extra argument for the suite command line (repeatable)
+  --suite-arg ARG          extra argument for the suite command line (repeatable; not --target, --cases or an output option)
+  --pass-env NAME          pass this runner environment variable to the launcher and the executor's child (repeatable; default none)
   --fixtures DIR           fixtures folder the launcher gets as --fixtures on \`up\`
   --select a,b             run only these record or case ids (exact; no patterns)
-  --skip a,b               leave these out
+  --skip a,b               leave these out (the session executor only: the suite's command line cannot skip)
   --case-timeout SECONDS   stop one executor run that takes longer
   --run-timeout SECONDS    stop the whole run that takes longer
   --prepare-timeout SECONDS  how long \`prepare\` may take (default 1800)
@@ -43,9 +44,12 @@ Exit status: 0 complete pass, 1 a record failed, 2 evidence incomplete, 64 contr
 const COMPARE_USAGE = `pdpp-conformance compare A B — compare two result folders per record; print only the differences.
 
   --json               print the comparison as JSON
-  --regressions-only   a record that was pass and is no longer, or vanished, is a difference; nothing else is
+  --regressions-only   only a record that got worse (pass lost, not-applicable to a verdict, vanished) or lost coverage is a difference
+  --allow-suite-change    compare runs made by different suite revisions
+  --allow-product-change  compare runs of a different product id, parameters file or product pins
 
-Exit status: 0 no difference, 1 a difference, 2 not comparable (a run did not finish, or the contracts differ).
+Exit status: 0 no difference, 1 a difference, 2 not comparable (a folder is unreadable, empty or malformed, a run did not finish,
+or the runs differ in contract, declaration, executor or selection, or in product, parameters or suite unless allowed).
 `;
 
 const list = (value: string | undefined) => (value ? value.split(",").map((item) => item.trim()).filter(Boolean) : []);
@@ -72,6 +76,7 @@ async function runCommand(argv: string[]): Promise<number> {
       fixtures: { type: "string" },
       help: { type: "boolean", short: "h" },
       "keep-state": { type: "boolean" },
+      "pass-env": { type: "string", multiple: true },
       "launcher-cwd": { type: "string" },
       ledger: { type: "string" },
       out: { type: "string" },
@@ -92,7 +97,7 @@ async function runCommand(argv: string[]): Promise<number> {
   }
   if (positionals[0] === "cleanup") {
     if (!(values.ledger && existsSync(values.ledger))) {
-      process.stderr.write("run cleanup needs --ledger FILE (the .fence/ledger.json of a run that died on a machine without its watchdog).\n");
+      process.stderr.write("run cleanup needs --ledger FILE (the ledger.json under `fence` in run.json, for a run that died on a machine without its watchdog).\n");
       return EXIT.usage;
     }
     const report = await cleanup(resolve(values.ledger));
@@ -111,6 +116,10 @@ async function runCommand(argv: string[]): Promise<number> {
     return EXIT.usage;
   }
   const kind = values.executor ?? (values.target ? "suite" : "session");
+  if (kind === "suite" && list(values.skip).length > 0) {
+    process.stderr.write("--skip is refused with the suite executor: the suite's command line has --cases but no --skip, so the run would not leave those records out. Use --select.\n");
+    return EXIT.usage;
+  }
   if (kind === "suite" && !values.target) {
     process.stderr.write("--executor suite needs --target.\n");
     return EXIT.usage;
@@ -139,6 +148,7 @@ async function runCommand(argv: string[]): Promise<number> {
     ...(waitFloorSeconds ? { waitFloorSeconds } : {}),
     ...(values["accept-unoffered"] ? { acceptUnoffered: true } : {}),
     ...(values["keep-state"] ? { keepState: true } : {}),
+    ...(values["pass-env"] ? { passEnv: values["pass-env"] } : {}),
   });
 }
 
@@ -146,14 +156,14 @@ function compareCommand(argv: string[]): number {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { help: { type: "boolean", short: "h" }, json: { type: "boolean" }, "regressions-only": { type: "boolean" } },
+    options: { "allow-product-change": { type: "boolean" }, "allow-suite-change": { type: "boolean" }, help: { type: "boolean", short: "h" }, json: { type: "boolean" }, "regressions-only": { type: "boolean" } },
   });
   if (values.help || positionals.length !== 2) {
     process.stdout.write(COMPARE_USAGE);
     return values.help ? 0 : EXIT.usage;
   }
   const [a, b] = positionals as [string, string];
-  const result = compareFolders(a, b, { regressionsOnly: values["regressions-only"] === true });
+  const result = compareFolders(a, b, { regressionsOnly: values["regressions-only"] === true, allowSuiteChange: values["allow-suite-change"] === true, allowProductChange: values["allow-product-change"] === true });
   process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : renderComparison(a, b, result));
   return result.exit;
 }
