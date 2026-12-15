@@ -139,7 +139,7 @@ export async function recordMinimumComparison(fixture: SelectionFixture): Promis
     return missing("selectionFixture.approvalLink", "Requires the product's retained approval link for each issued grant.");
 
   const common = {
-    build: "personal-server-link-1",
+    build: "reference-link-1",
     sourceDigest: sha(FIXTURE.source),
     streamDigest: sha(STREAM.name),
     ownerScopeDigest: sha(fixture.clientId || "owner"),

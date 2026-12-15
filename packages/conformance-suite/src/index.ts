@@ -82,7 +82,7 @@ export type { KitOwnerEndings } from "./harness/seed/owner-ending-routes.ts";
 export { ownerEndingsFromKit } from "./harness/seed/owner-ending-routes.ts";
 export { approvalLinkFromKit } from "./harness/seed/approval-link.ts";
 export type { KitRun } from "./harness/kit/kit-config.ts";
-// ---- Reads a kit used to make itself, over Core routes (ADAPTER-MIGRATION.md B7, first slice) ------------------
+// ---- Reads a kit used to make itself, over Core routes (first slice of the kit move) ------------------
 export type { OwnerRecordCountObservation, RecordReadMembers } from "./harness/core-route-reads.ts";
 export { fixtureClientRoster, ownerRecordCount, recordReadMembers } from "./harness/core-route-reads.ts";
 export { ownerGrantList, resourceReadEndpoints, servedSourceProbes } from "./harness/resource-family-reads.ts";

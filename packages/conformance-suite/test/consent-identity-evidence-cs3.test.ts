@@ -197,7 +197,7 @@ const NO_RETRIEVAL: DeclaredInapplicability = {
   condition: { coreLine: 942, condition: "When retrieving a declaration" },
   evidence: [
     {
-      source: "personal-server-ts packages/core/src/pdpp/declaration.ts:1329",
+      source: "reference server packages/core/src/pdpp/declaration.ts:1329",
       observation: "retrieveDeclaration has no caller in the server; declarations arrive by local provisioning.",
     },
   ],

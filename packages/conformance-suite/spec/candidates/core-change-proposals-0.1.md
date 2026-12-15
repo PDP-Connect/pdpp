@@ -673,4 +673,4 @@ L1640|The first authenticated receipt is the first lifecycle answer that carries
 
 **Already answered within the field-sort proposal.** Core line 2245 already puts absent, null and invalid timestamp sorts after valid ones; the open issue concerns direction and tie breakers.
 
-**Merged notes.** The Personal Server and A-F28 query-base notes share one proposal. The first retry-timing note and Client P2-2 share one proposal. Hosted client responsibility and brokered metadata discovery share one proposal. The combined freshness/blob note is split into snapshot, semantics and blob proposals so editors can decide them independently.
+**Merged notes.** The second reference product and A-F28 query-base notes share one proposal. The first retry-timing note and Client P2-2 share one proposal. Hosted client responsibility and brokered metadata discovery share one proposal. The combined freshness/blob note is split into snapshot, semantics and blob proposals so editors can decide them independently.

@@ -20,7 +20,7 @@ const byPrefix = (prefix: string): FamilyCase<"resources"> => {
   return found;
 };
 
-/** The family as the Personal Server's kit supplies it: the Core-only configuration opens itself, the other is refused. */
+/** The family as a product's kit supplies it: the Core-only configuration opens itself, the other is refused. */
 const coreOnlyOffer = (family: ResourcesFamily): ResourcesFamily => ({
   ...family,
   openExtensionDeployment: (configuration) => {

@@ -696,7 +696,7 @@ test("AS-42a without a restart is not run for the restart, never passed", async 
   assert.equal(outcomes["AS-42a"]?.outcome, "not-verified");
 });
 
-// A target with no control for its quota keeps one of its own (the Personal Server's is an hour long). The case waits for
+// A target with no control for its quota keeps one of its own (one reference product's is an hour long). The case waits for
 // the next interval in real time and queries every grant again. The stand-in admits five queries per interval, has no
 // quota control to give, and runs on a clock the wait moves.
 async function quotaWithoutControl(fault?: OwnerLifecycleFault) {

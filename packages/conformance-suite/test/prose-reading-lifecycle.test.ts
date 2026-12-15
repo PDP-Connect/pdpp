@@ -97,7 +97,7 @@ const word = async (adapter: TargetAdapter, suffix: string) => {
   return { name: legacyOutcomeName(result.outcome), detail: legacyDetail(result) };
 };
 
-// --- Recovery review (7.22-7): prose only, as the Personal Server serves it.
+// --- Recovery review (7.22-7): prose only, as a reference server serves it.
 const proseReview = (lines: readonly string[]) => (fixture: LifecycleFixture) => {
   const probe = fixture.recoveryProbe;
   return probe

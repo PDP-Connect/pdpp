@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// AS-44 P1a on a target that runs on its real clock, as a deployed Personal Server does. The stand-in refuses a fixed
+// AS-44 P1a on a target that runs on its real clock, as a deployed product does. The stand-in refuses a fixed
 // start instant exactly as the kit's launcher does (a control stop), so the case takes the real-clock path: the ending
 // of each grant is judged inside the window of the request that ended it. A defect the virtual-clock test catches must
 // also be caught here, and a clean server must pass.

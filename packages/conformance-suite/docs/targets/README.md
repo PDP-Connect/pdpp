@@ -58,6 +58,5 @@ target in its own repository.
 | Wire OAuth fixture (`test/fixtures/wire-oauth-target.ts`)               | here                         | A neutral adapter the suite's own tests use to judge what a loopback AS answers on the wire.                                                                       |
 | Any other product target                                                | the product's own repository | Its owner runs it against a pinned suite commit.                                                                                                                   |
 
-Data Connect's target is in `PDP-Connect/data-connect`
-(`conformance/`). The Personal Server's, with its own owner consent screen, is in the Personal Server's own repository
+A product's target, including one with its own owner consent screen, lives in that product's own repository
 (`conformance/`).

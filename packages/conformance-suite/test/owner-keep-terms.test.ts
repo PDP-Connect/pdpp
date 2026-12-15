@@ -86,7 +86,7 @@ test("Core 1483: a closed window is not an ending, so it stays an end-grant entr
   assert.equal(expectedEffect(undefined), undefined);
 });
 
-// A real capture: the affected-set review as the personal server served it to the conformance check.
+// A real capture: the affected-set review as a reference server served it to the conformance check.
 const captured = JSON.parse(
   readFileSync(new URL("./fixtures/owner-affected-review.captured.json", import.meta.url), "utf8")
 ) as { reviews: { grants: Record<string, any>[] }[] };

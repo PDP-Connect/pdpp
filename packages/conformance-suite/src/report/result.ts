@@ -160,7 +160,7 @@ export interface RecordedWire {
 export const WIRE_BODY_LIMIT = 8192;
 
 /**
- * Where an evidence row came from (ADAPTER-CONTRACT.md, "Provenance"). `product-capture`: the suite captured it from
+ * Where an evidence row came from (docs/adapter-contract.md, "Provenance"). `product-capture`: the suite captured it from
  * the product's own response. `kit-supplied`: a kit control, adapter member or binding returned it to the suite.
  */
 export const EVIDENCE_ORIGINS = ["product-capture", "kit-supplied"] as const;
@@ -1130,7 +1130,7 @@ const redactedEvidence = (evidence: readonly AssertionEvidence[] | undefined): r
     }));
 
 /**
- * The provenance rule (ADAPTER-CONTRACT.md, "Provenance"): a pass decided on a value the kit supplied is refused. The
+ * The provenance rule (docs/adapter-contract.md, "Provenance"): a pass decided on a value the kit supplied is refused. The
  * deciding rows are the ones the harness did not append after the verdict. A kit-supplied row may stand beside the
  * verdict only as an appended row. A fail is not refused: a kit gains nothing by making its own product fail.
  */
