@@ -16,7 +16,8 @@ import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
-import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
+import { callRoute, kitFault, type RouteContext, type RouteReply } from "../kit/route-template.ts";
+import { requestUrlOnWire } from "../http.ts";
 import { ProductAnswer } from "../product-answer.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -66,7 +67,91 @@ function reviewDifference(
   return {};
 }
 
-export async function approveByApi(selection: readonly ResourceStreamSelection[], options: ApiApprovalOptions): Promise<ApiApprovalResult> {
+/** The terms of a request beyond its streams, as a case asks for them. Absent members take the defaults the journey always sent. */
+export interface ApiRequestTerms {
+  readonly accessMode?: "single_use" | "continuous" | "recurring";
+  readonly purposeCode?: string;
+  readonly retention?: { readonly maxDuration: string; readonly onExpiry: "delete" | "anonymize" };
+}
+
+export interface ApiStageOptions extends Omit<ApiApprovalOptions, "decision"> {
+  readonly terms?: ApiRequestTerms;
+  /**
+   * Case values every route of this approval may carry (an owner's choice, a grant version). A kit places each one in its
+   * own template; the suite never adds a member a template does not name.
+   */
+  readonly values?: Readonly<Record<string, unknown>>;
+  /** What the review must show, when the owner's choice changes it from the request. Defaults to the request. */
+  readonly shows?: readonly ResourceStreamSelection[];
+}
+
+/** One request the suite sent, as `CapturedRequest` records it: method, address and header names, no values. */
+export interface SentRequest {
+  readonly headerNames: readonly string[];
+  readonly method: string;
+  readonly url: string;
+}
+
+export const sentRequestOf = (reply: RouteReply): SentRequest => ({
+  method: reply.reply.evidence.request.method,
+  // The address as sent; the report redacts it when it records the exchange.
+  url: requestUrlOnWire(reply.reply.evidence) ?? reply.reply.evidence.request.url,
+  headerNames: Object.keys(reply.reply.evidence.request.headers),
+});
+
+export type ApiDecision =
+  | {
+      readonly kind: "granted";
+      readonly grant: ResourceGrant;
+      /** The token reply that carried the grant, as the product sent it. */
+      readonly exchanged: RouteReply;
+      /** Send the same code with the same verifier once more (a second redemption). */
+      readonly redeemAgain: () => Promise<RouteReply>;
+    }
+  | { readonly kind: "refused"; readonly error: string; readonly description?: string }
+  /** The product refused the approval on its decision route; nothing was redeemed. */
+  | { readonly kind: "approval-refused"; readonly decided: RouteReply };
+
+/** A request the suite started and whose review it read and compared, before any decision. */
+export interface ApiStage {
+  readonly sessionId: string;
+  /** The review route's reply, as the product sent it. */
+  readonly read: RouteReply;
+  /** The digest the product bound the review to, when its review names one. */
+  readonly reviewDigest?: string;
+  /**
+   * Send the owner's decision. `reviewDigest` undefined sends the review's own digest, null sends none, a string sends that
+   * value (a revision the product never issued, for a case that asks).
+   */
+  readonly decide: (decision: "approve" | "deny", reviewDigest?: string | null) => Promise<ApiDecision>;
+}
+
+/** The data-access detail of one request: the streams and the terms the case asked for, nothing the kit chose. */
+function requestDetails(selection: readonly ResourceStreamSelection[], sourceId: string, terms: ApiRequestTerms = {}) {
+  return [
+    {
+      type: DATA_ACCESS,
+      purpose_code: terms.purposeCode ?? PURPOSE_EXPORT,
+      access_mode: terms.accessMode ?? "continuous",
+      source: { id: sourceId },
+      ...(terms.retention && { retention: { max_duration: terms.retention.maxDuration, on_expiry: terms.retention.onExpiry } }),
+      streams: selection.map((stream) => ({
+        name: stream.name,
+        fields: stream.fields,
+        ...(stream.instanceIds.length > 0 && { instance_ids: stream.instanceIds }),
+        ...(stream.resources && { resources: stream.resources }),
+        ...(stream.timeRange && { time_range: stream.timeRange }),
+      })),
+    },
+  ];
+}
+
+/**
+ * Start one request as the client and read the review the owner would be shown, then stop before any decision. The review
+ * must show what was asked (or what the owner's choice made of it); a review that shows something else is the product's
+ * answer and no decision can be sent on it.
+ */
+export async function stageByApi(selection: readonly ResourceStreamSelection[], options: ApiStageOptions): Promise<ApiStage> {
   const { run, clientId, redirectUri, sourceId } = options;
   const routes = run.parameters.routes ?? {};
   // `validateKit` has refused a kit without these three, and any route sent as the wrong actor or missing a required value.
@@ -82,22 +167,9 @@ export async function approveByApi(selection: readonly ResourceStreamSelection[]
   const context = routeContext(run, options.session);
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(12).toString("base64url");
-  const details = [
-    {
-      type: DATA_ACCESS,
-      purpose_code: PURPOSE_EXPORT,
-      access_mode: "continuous",
-      source: { id: sourceId },
-      streams: selection.map((stream) => ({
-        name: stream.name,
-        fields: stream.fields,
-        ...(stream.instanceIds.length > 0 && { instance_ids: stream.instanceIds }),
-        ...(stream.resources && { resources: stream.resources }),
-        ...(stream.timeRange && { time_range: stream.timeRange }),
-      })),
-    },
-  ];
+  const details = requestDetails(selection, sourceId, options.terms);
   const base = {
+    ...options.values,
     ...baseValues(run),
     clientId,
     redirectUri,
@@ -134,7 +206,7 @@ export async function approveByApi(selection: readonly ResourceStreamSelection[]
     throw kitFault("returns", "mapping for route reviewRead found no non-empty list of named streams, or no source, in the product's well-formed reply. Fix the JSON paths; the suite does not guess.");
   }
   noteState(read.reply, text(read.returned.state));
-  const { differs, unreadable } = reviewDifference(reviewed, reviewedSource, selection, sourceId);
+  const { differs, unreadable } = reviewDifference(reviewed, reviewedSource, options.shows ?? selection, sourceId);
   if (unreadable !== undefined) {
     throw stop.control("owner-review", `a review that shows ${unreadable}, as the request names it`);
   }
@@ -144,60 +216,80 @@ export async function approveByApi(selection: readonly ResourceStreamSelection[]
   }
   const reviewDigest = text(read.returned.reviewDigest);
 
-  const decided = await callRoute(reviewDecision, { ...base, sessionId, decision: options.decision, ...(reviewDigest !== undefined && { reviewDigest }) }, context);
-  noteState(decided.reply, text(decided.returned.state) ?? text(plainObject(decided.reply.json).state));
-  if (echoes.length === 0) {
-    throw new ProductAnswer("authorizationState", { status: decided.reply.status, body: { stateEchoed: "absent" } });
-  }
-  if (options.decision === "deny") {
-    // A denial counts only as the product answered it: a success status and its own error.
-    const body = plainObject(decided.reply.json);
-    const error = decided.reply.status >= 200 && decided.reply.status < 300 ? text(body.error) : undefined;
-    if (error === undefined) {
-      throw new ProductAnswer("denyDecision", { status: decided.reply.status, body: decided.reply.json });
+  const decide = async (decision: "approve" | "deny", digest?: string | null): Promise<ApiDecision> => {
+    const sentDigest = digest === undefined ? reviewDigest : (digest ?? undefined);
+    const decided = await callRoute(reviewDecision, { ...base, sessionId, decision, ...(sentDigest !== undefined && { reviewDigest: sentDigest }) }, context);
+    noteState(decided.reply, text(decided.returned.state) ?? text(plainObject(decided.reply.json).state));
+    if (echoes.length === 0) {
+      throw new ProductAnswer("authorizationState", { status: decided.reply.status, body: { stateEchoed: "absent" } });
     }
-    const description = text(body.error_description);
-    return { kind: "refused", error, ...(description && { description }) };
-  }
-  jsonObjectOf(decided.reply, "issueGrant");
-  const code = mappedText(decided.returned, "code", "reviewDecision");
+    if (decision === "approve" && decided.reply.status >= 400 && decided.reply.status < 500) {
+      // The product refused the owner's approval on its own route. The caller says whether that was the answer it expected.
+      return { kind: "approval-refused", decided };
+    }
+    if (decision === "deny") {
+      // A denial counts only as the product answered it: a success status and its own error.
+      const body = plainObject(decided.reply.json);
+      const error = decided.reply.status >= 200 && decided.reply.status < 300 ? text(body.error) : undefined;
+      if (error === undefined) {
+        throw new ProductAnswer("denyDecision", { status: decided.reply.status, body: decided.reply.json });
+      }
+      const description = text(body.error_description);
+      return { kind: "refused", error, ...(description && { description }) };
+    }
+    jsonObjectOf(decided.reply, "issueGrant");
+    const code = mappedText(decided.returned, "code", "reviewDecision");
 
-  // The suite proves for itself that the product holds the challenge it sent and that the kit sends the verifier it is given:
-  // a redemption with another verifier must be refused. A product that took it enforces no PKCE, and a kit that wrote its own
-  // verifier would have redeemed the code here. A product that spends the code on a refused attempt leaves nothing to redeem.
-  const wrong = await callRoute(tokenExchange, { ...base, code, codeVerifier: randomBytes(32).toString("base64url") }, context);
-  const wrongBody = plainObject(wrong.reply.json);
-  if (wrong.reply.status >= 200 && wrong.reply.status < 300 && text(wrongBody.access_token) !== undefined) {
-    throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: { redeemedWithAnotherVerifier: true } });
-  }
-  if (wrong.reply.status < 400 || wrong.reply.status >= 500) {
-    throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: wrong.reply.json });
-  }
+    // The suite proves for itself that the product holds the challenge it sent and that the kit sends the verifier it is given:
+    // a redemption with another verifier must be refused. A product that took it enforces no PKCE, and a kit that wrote its own
+    // verifier would have redeemed the code here. A product that spends the code on a refused attempt leaves nothing to redeem.
+    const wrong = await callRoute(tokenExchange, { ...base, code, codeVerifier: randomBytes(32).toString("base64url") }, context);
+    const wrongBody = plainObject(wrong.reply.json);
+    if (wrong.reply.status >= 200 && wrong.reply.status < 300 && text(wrongBody.access_token) !== undefined) {
+      throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: { redeemedWithAnotherVerifier: true } });
+    }
+    if (wrong.reply.status < 400 || wrong.reply.status >= 500) {
+      throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: wrong.reply.json });
+    }
 
-  const exchanged = await callRoute(tokenExchange, { ...base, code, codeVerifier: verifier }, context);
-  // The token reply carries the token and the grant id itself, as the page flow requires.
-  const body = plainObject(exchanged.reply.json);
-  const token = text(body.access_token);
-  const grantId = text(body.grant_id);
-  if (exchanged.reply.status >= 400 && exchanged.reply.status < 500) {
-    // The code was refused after the suite's own refused attempt: the suite cannot tell a product that spends a code on a
-    // refused attempt from one that refuses the right verifier, so it decides nothing.
-    throw stop.control("owner-review", "a code that survives one refused redemption, so the suite can redeem it with the right verifier");
-  }
-  if (exchanged.reply.status !== 200 || !(token && grantId)) {
-    throw new ProductAnswer("issueGrant", { status: exchanged.reply.status, body: exchanged.reply.json });
-  }
-  const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
-  const issuedGrant = issuedDetails.map((detail) => plainObject(detail).grant).find((grant) => Object.keys(plainObject(grant)).length > 0);
-  const handles = options.handlesOf(selection, issuedDetails);
-  return {
-    kind: "granted",
-    grant: {
-      grantId,
-      token,
-      issuanceCapture: exchanged.reply,
-      ...(handles !== undefined && { handles }),
-      ...(issuedGrant !== undefined && { issuedGrant }),
-    },
+    const redeem = () => callRoute(tokenExchange, { ...base, code, codeVerifier: verifier }, context);
+    const exchanged = await redeem();
+    // The token reply carries the token and the grant id itself, as the page flow requires.
+    const body = plainObject(exchanged.reply.json);
+    const token = text(body.access_token);
+    const grantId = text(body.grant_id);
+    if (exchanged.reply.status >= 400 && exchanged.reply.status < 500) {
+      // The code was refused after the suite's own refused attempt: the suite cannot tell a product that spends a code on a
+      // refused attempt from one that refuses the right verifier, so it decides nothing.
+      throw stop.control("owner-review", "a code that survives one refused redemption, so the suite can redeem it with the right verifier");
+    }
+    if (exchanged.reply.status !== 200 || !(token && grantId)) {
+      throw new ProductAnswer("issueGrant", { status: exchanged.reply.status, body: exchanged.reply.json });
+    }
+    const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
+    const issuedGrant = issuedDetails.map((detail) => plainObject(detail).grant).find((grant) => Object.keys(plainObject(grant)).length > 0);
+    const handles = options.handlesOf(selection, issuedDetails);
+    return {
+      kind: "granted",
+      exchanged,
+      redeemAgain: redeem,
+      grant: {
+        grantId,
+        token,
+        issuanceCapture: exchanged.reply,
+        ...(handles !== undefined && { handles }),
+        ...(issuedGrant !== undefined && { issuedGrant }),
+      },
+    };
   };
+  return { sessionId, read, ...(reviewDigest !== undefined && { reviewDigest }), decide };
+}
+
+export async function approveByApi(selection: readonly ResourceStreamSelection[], options: ApiApprovalOptions): Promise<ApiApprovalResult> {
+  const staged = await stageByApi(selection, options);
+  const decided = await staged.decide(options.decision);
+  if (decided.kind === "approval-refused") {
+    throw new ProductAnswer("issueGrant", { status: decided.decided.reply.status, body: decided.decided.reply.json });
+  }
+  return decided.kind === "granted" ? { kind: "granted", grant: decided.grant } : decided;
 }

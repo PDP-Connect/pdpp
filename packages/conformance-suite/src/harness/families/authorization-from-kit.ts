@@ -11,7 +11,10 @@
 
 import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
-import { ProductAnswer } from "../product-answer.ts";
+import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
+import { reviewBySession } from "../journey/api-approval-review.ts";
+import type { KitRun } from "../kit/kit-config.ts";
+import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 
@@ -41,7 +44,16 @@ export interface KitAuthorizationParts {
   readonly selection?: { readonly failure: Error } | { readonly seeded: SeededSelection };
   /** The kit's `authorizationEntry.flow`: the entry the product's client requests take. */
   readonly entryFlow?: "authorization-code" | "pushed-authorization-request" | "device";
+  /**
+   * The run, when its owner approves by the product's own routes and the kit names the owner's review address
+   * (`reviewEntry`): the entry is sent, or played, by journey/api-approval-entry.ts and the review is read from the routes.
+   */
+  readonly run?: KitRun;
 }
+
+/** True when the owner's review of this run is read from the product's routes rather than played on its pages. */
+export const reviewsByRoutes = (run: KitRun | undefined): run is KitRun =>
+  run?.parameters.authorizationEntry?.flow === "api-approval" && run.parameters.addresses?.reviewEntry !== undefined;
 
 /**
  * What the suite builds from parameters alone. A redirect to the client's address is the product's answer to the
@@ -56,6 +68,18 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       // The seeding step's own stop or product answer, as it was: the cases that need the fixture name it.
       throw parts.selection.failure;
     }
+    const url = new URL(outbound.url);
+    const atEndpoint = outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname;
+    if (atEndpoint && reviewsByRoutes(parts.run)) {
+      const entered = await enterByApi({ run: parts.run, request: outbound, session: await journey.signedInOwner(), direct: send });
+      if (entered.played !== undefined) played.set(entered.response, { played: entered.played, sent: entered.sent ?? {} });
+      return entered.response;
+    }
+    return send(outbound);
+  };
+  /** Played client entries: what the suite sent in place of the product's entry, by the response it answered the case with. */
+  const played = new WeakMap<Response, { readonly played: string; readonly sent: SentParameters }>();
+  const send = async (outbound: Request): Promise<Response> => {
     const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const url = new URL(outbound.url);
     // The authorization endpoint is reached by the owner's browser, which carries the owner's session when the product's
@@ -71,6 +95,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     return fetch(new Request(outbound, { redirect: "manual", signal }));
   };
   const review = async (location: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+    if (reviewsByRoutes(parts.run)) {
+      const sessionId = sessionOfLocation(parts.run, location);
+      if (sessionId === undefined) {
+        throw stop.control("owner-review", "A review location at the kit's reviewEntry address, from which the suite reads the pending session");
+      }
+      return reviewBySession({ run: parts.run, sessionId, session: await journey.signedInOwner(), ...(choice && { choice }) });
+    }
     const unplayable = needsOwnerChoice(choice);
     if (unplayable !== undefined) {
       throw stop.control(unplayable, "A page task for this owner choice, which the product's page tasks do not offer");
@@ -142,6 +173,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }),
     request,
     review,
+    ...(reviewsByRoutes(parts.run) && {
+      playedEntry: {
+        exchangeOf: (response: Response) => played.get(response)?.played,
+        sentParameters: (response: Response) => played.get(response)?.sent,
+        missing: "A client-reachable authorization entry: the product's advertised authorization_endpoint serves no client request, so the suite played the step on the kit's authorizeRequest route",
+      },
+    }),
   };
 }
 

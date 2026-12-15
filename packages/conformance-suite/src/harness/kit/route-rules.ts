@@ -19,6 +19,8 @@ interface RouteRule {
   readonly actors: readonly Actor[];
   /** Placeholders the template must carry as `{name}`. An entry of several names is satisfied by any one of them. */
   readonly requires: readonly (readonly string[])[];
+  /** Other actors the suite itself may send the kit's template as, for a case that names that actor. The kit cannot choose them. */
+  readonly suiteSendsAs?: readonly Actor[];
 }
 
 const REQUEST_VALUES: readonly (readonly string[])[] = [
@@ -35,7 +37,8 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   authorizeRequest: { actors: CLIENT_SIDE, requires: REQUEST_VALUES },
   pushedRequest: { actors: CLIENT_SIDE, requires: REQUEST_VALUES },
   reviewRead: { actors: ["owner"], requires: [["sessionId"]] },
-  reviewDecision: { actors: ["owner"], requires: [["sessionId"], ["decision"]] },
+  // A representative's approval is the grantor's decision on the same route (owner-review.approve-as-grantor).
+  reviewDecision: { actors: ["owner"], requires: [["sessionId"], ["decision"]], suiteSendsAs: ["grantor"] },
   tokenExchange: { actors: CLIENT_SIDE, requires: [["code"], ["codeVerifier"]] },
   instanceRegister: { actors: ["owner"], requires: [["instanceId"]] },
   // A product may scope an owner credential by instance or by source (round-5 section 1.8: ownerNarrow, ownerForeign). The
@@ -138,8 +141,16 @@ export function checkRouteRules(parameters: KitParameters): void {
   if ((flow === "api-approval" || flow === "pushed-authorization-request") && Object.keys(authorizationEntry?.parameters ?? {}).length > 0) {
     throw kitFault("authorizationEntry", `entry parameters have no browser address to go on in the ${flow} flow; the suite does not drop them silently, so the kit must not declare them.`);
   }
+  if (addresses.reviewEntry !== undefined && addresses.reviewEntry.split("{sessionId}").length !== 2) {
+    throw kitFault("addresses", 'address "reviewEntry" does not carry {sessionId} exactly once, the session whose review the owner opens.');
+  }
   const entry = addresses.consentEntry;
   if (entry !== undefined && flow === "pushed-authorization-request" && !entry.includes("{requestUri}")) {
     throw kitFault("addresses", 'address "consentEntry" does not carry {requestUri}, the reference the product gave for the pushed request.');
   }
+}
+
+/** True when the suite may send the kit's route as this actor (the template's own actor, or one the rule lets the suite use). */
+export function suiteMaySendAs(name: KitRouteName, route: RouteTemplate, actor: Actor): boolean {
+  return route.as === actor || (ROUTE_RULES[name]?.suiteSendsAs ?? []).includes(actor);
 }
