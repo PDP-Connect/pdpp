@@ -108,6 +108,9 @@ jobs:
 
       - name: Suite tests
         working-directory: packages/conformance-suite
+        env:
+          # The runner image forbids unprivileged user namespaces, which the browser sandbox needs.
+          PDPP_CONFORMANCE_BROWSER_NO_SANDBOX: "1"
         run: >-
           node --import tsx ../../scripts/test-scratch/run-command.ts --
           node ../../scripts/run-node-tests.mjs --test --test-shard=${{ matrix.shard }}/24 --test-concurrency=2 --test-timeout=420000

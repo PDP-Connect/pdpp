@@ -221,6 +221,8 @@ export class HeadlessBrowser {
         "--no-default-browser-check",
         "--disable-extensions",
         "--disable-background-networking",
+        // A runner that forbids unprivileged user namespaces cannot start the browser sandbox. Set by the operator, never by default.
+        ...(env.PDPP_CONFORMANCE_BROWSER_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
         `--user-data-dir=${profile}`,
         "--remote-debugging-port=0",
         "about:blank",
