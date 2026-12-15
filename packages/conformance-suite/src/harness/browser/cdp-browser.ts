@@ -1,0 +1,249 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A headless browser the suite drives itself, with no browser-automation package: Chrome's DevTools protocol over the
+// WebSocket that Node ships. The suite needs a browser only to play the owner on a product's own pages (sign in,
+// approve, deny), so this offers a page, navigation, one script evaluation, a screenshot and nothing else.
+//
+// The browser program is a test arrangement (OpenID's browser control, WPT's testdriver): the tester names it with
+// PDPP_CONFORMANCE_BROWSER, or the first of the usual names found on PATH is used. Each launch gets a fresh profile
+// directory, so no sign-in, cookie or cache outlives a run.
+
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+const CANDIDATES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"];
+const START_MS = 15_000;
+const COMMAND_MS = 30_000;
+
+export class BrowserUnavailable extends Error {}
+
+/** The browser program to run: the tester's choice, else the first usual name found on PATH. */
+export function findBrowser(env: NodeJS.ProcessEnv = process.env): string {
+  const named = env.PDPP_CONFORMANCE_BROWSER;
+  if (named) {
+    if (!existsSync(named)) {
+      throw new BrowserUnavailable(`PDPP_CONFORMANCE_BROWSER names ${named}, which does not exist.`);
+    }
+    return named;
+  }
+  for (const directory of (env.PATH ?? "").split(delimiter)) {
+    for (const name of CANDIDATES) {
+      const candidate = join(directory, name);
+      if (directory && existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  throw new BrowserUnavailable("No browser found. Install Chrome or Chromium, or set PDPP_CONFORMANCE_BROWSER.");
+}
+
+interface Pending {
+  readonly reject: (error: Error) => void;
+  readonly resolve: (value: unknown) => void;
+}
+
+/** A DevTools connection to one page. */
+export class BrowserPage {
+  private readonly connection: WebSocket;
+  private readonly pending = new Map<number, Pending>();
+  private readonly waiters = new Set<(method: string, params: Record<string, unknown>) => void>();
+  private nextId = 1;
+  private session = "";
+
+  private constructor(connection: WebSocket) {
+    this.connection = connection;
+    connection.addEventListener("message", (event) => this.receive(String(event.data)));
+    connection.addEventListener("close", () => {
+      for (const { reject } of this.pending.values()) {
+        reject(new Error("The browser closed the connection."));
+      }
+      this.pending.clear();
+    });
+  }
+
+  static async attach(endpoint: string): Promise<BrowserPage> {
+    const connection = new WebSocket(endpoint);
+    await new Promise<void>((resolve, reject) => {
+      connection.addEventListener("open", () => resolve(), { once: true });
+      connection.addEventListener("error", () => reject(new Error("The browser refused the connection.")), {
+        once: true,
+      });
+    });
+    const page = new BrowserPage(connection);
+    const { targetId } = (await page.send("Target.createTarget", { url: "about:blank" }, false)) as {
+      targetId: string;
+    };
+    const { sessionId } = (await page.send("Target.attachToTarget", { targetId, flatten: true }, false)) as {
+      sessionId: string;
+    };
+    page.session = sessionId;
+    await page.send("Page.enable");
+    await page.send("Runtime.enable");
+    return page;
+  }
+
+  private receive(text: string): void {
+    const message = JSON.parse(text) as {
+      id?: number;
+      error?: { message: string };
+      method?: string;
+      params?: Record<string, unknown>;
+      result?: unknown;
+    };
+    if (message.id !== undefined) {
+      const pending = this.pending.get(message.id);
+      this.pending.delete(message.id);
+      if (message.error) {
+        pending?.reject(new Error(message.error.message));
+      } else {
+        pending?.resolve(message.result);
+      }
+      return;
+    }
+    if (message.method) {
+      for (const waiter of this.waiters) {
+        waiter(message.method, message.params ?? {});
+      }
+    }
+  }
+
+  send(method: string, params: Record<string, unknown> = {}, inSession = true): Promise<unknown> {
+    const id = this.nextId++;
+    const result = new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`The browser did not answer ${method} in ${COMMAND_MS / 1000} seconds.`));
+      }, COMMAND_MS);
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+    });
+    this.connection.send(JSON.stringify({ id, method, params, ...(inSession && this.session ? { sessionId: this.session } : {}) }));
+    return result;
+  }
+
+  /** Resolve when the page next stops loading, or after `ms`. A page that never navigates is not an error. */
+  private settled(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        this.waiters.delete(waiter);
+        clearTimeout(timer);
+        resolve();
+      };
+      const waiter = (method: string) => {
+        if (method === "Page.loadEventFired") {
+          done();
+        }
+      };
+      const timer = setTimeout(done, ms);
+      this.waiters.add(waiter);
+    });
+  }
+
+  async navigate(url: string): Promise<void> {
+    const loaded = this.settled(10_000);
+    await this.send("Page.navigate", { url });
+    await loaded;
+  }
+
+  /** Wait for a page load that a click or a submit started, if one does start. */
+  waitForLoad(ms = 4000): Promise<void> {
+    return this.settled(ms);
+  }
+
+  /** Evaluate an expression in the page and return its JSON value. */
+  async evaluate<T = unknown>(expression: string): Promise<T> {
+    const reply = (await this.send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    })) as { exceptionDetails?: { text: string; exception?: { description?: string } }; result: { value: T } };
+    if (reply.exceptionDetails) {
+      throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
+    }
+    return reply.result.value;
+  }
+
+  url(): Promise<string> {
+    return this.evaluate<string>("location.href");
+  }
+
+  html(): Promise<string> {
+    return this.evaluate<string>("document.documentElement.outerHTML");
+  }
+
+  async screenshot(): Promise<Buffer> {
+    const { data } = (await this.send("Page.captureScreenshot", { format: "png" })) as { data: string };
+    return Buffer.from(data, "base64");
+  }
+}
+
+/** One headless browser process with its own throwaway profile. */
+export class HeadlessBrowser {
+  private readonly child: ChildProcess;
+  private readonly profile: string;
+  readonly page: BrowserPage;
+
+  private constructor(child: ChildProcess, profile: string, page: BrowserPage) {
+    this.child = child;
+    this.profile = profile;
+    this.page = page;
+  }
+
+  static async launch(env: NodeJS.ProcessEnv = process.env): Promise<HeadlessBrowser> {
+    const program = findBrowser(env);
+    const profile = mkdtempSync(join(env.PDPP_CONFORMANCE_SCRATCH ?? join(homedir() || tmpdir(), ".tmp"), "pdpp-browser-"));
+    const child = spawn(
+      program,
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-networking",
+        `--user-data-dir=${profile}`,
+        "--remote-debugging-port=0",
+        "about:blank",
+      ],
+      { stdio: "ignore" }
+    );
+    const portFile = join(profile, "DevToolsActivePort");
+    const deadline = Date.now() + START_MS;
+    while (!existsSync(portFile)) {
+      if (Date.now() > deadline || child.exitCode !== null) {
+        child.kill();
+        rmSync(profile, { recursive: true, force: true });
+        throw new BrowserUnavailable(`${program} did not start in ${START_MS / 1000} seconds.`);
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: waiting for a file the browser writes once.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const [port, path] = readFileSync(portFile, "utf8").trim().split("\n");
+    try {
+      const page = await BrowserPage.attach(`ws://127.0.0.1:${port}${path}`);
+      return new HeadlessBrowser(child, profile, page);
+    } catch (error) {
+      child.kill();
+      rmSync(profile, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  async close(): Promise<void> {
+    const exited = new Promise<void>((resolve) => this.child.once("exit", () => resolve()));
+    this.child.kill();
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))]);
+    rmSync(this.profile, { recursive: true, force: true });
+  }
+}

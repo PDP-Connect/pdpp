@@ -39,11 +39,14 @@ import type {
   TargetCapabilities,
   TargetReviewIdentity,
 } from "../harness/adapter.ts";
-import { stop } from "../harness/case-stop.ts";
+import { CaseStop, stop } from "../harness/case-stop.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
+import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
+import type { KitRun } from "../harness/kit/kit-config.ts";
 import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { seedResourceCast } from "../harness/seed/cast-seed.ts";
 import type { Role } from "../requirements/catalog.ts";
 
 /** A grant the operator minted out of band, described so cases can match it. */
@@ -78,6 +81,11 @@ export interface HttpTargetConfig {
     /** Bearer credential authorizing the two endpoints above. */
     readonly adminToken?: string;
   };
+  /**
+   * What the product supplies so the suite loads its own test records and obtains owner approval itself (adapter
+   * contract `parameters.json`, with the run's private values). Absent: the resources family stops at the fixture.
+   */
+  readonly kit?: KitRun;
   readonly ownerToken?: string;
   /** Path prefix the Section 8 endpoints extend. Defaults to "/v1". */
   readonly queryBase?: string;
@@ -178,6 +186,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly roles: readonly Role[];
   readonly capabilities: TargetCapabilities;
   private readonly config: HttpTargetConfig;
+  private journey: Promise<AuthorizationJourney> | undefined;
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
@@ -234,22 +243,51 @@ export class HttpTargetAdapter implements TargetAdapter {
     }
     if (buildResources && this.queryBase && isQueryBasePath(this.queryBase)) {
       const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
+      const kit = this.config.kit;
+      const seeded = kit ? await this.seed(kit, queryBase) : undefined;
       this.families = {
         ...this.families,
         resources: resourceFamilyFromReads(
           { resource: this.baseUrl.replace(/\/$/u, ""), queryBase },
-          this.config.ownerToken
+          this.config.ownerToken,
+          kit &&
+            seeded && {
+              fixture: () => {
+                if (seeded.error) {
+                  throw seeded.error;
+                }
+                return seeded.fixture as NonNullable<typeof seeded.fixture>;
+              },
+              grant: async (selection) => {
+                if (seeded.error || !seeded.fixture) {
+                  throw seeded.error;
+                }
+                this.journey ??= AuthorizationJourney.open(kit);
+                return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId });
+              },
+            }
         ),
       };
     }
     return { streams: this.config.streams };
   }
 
+  /** Seed the suite's cast. A failure is kept and thrown by each case that needs the cast, so it reads Not run. */
+  private async seed(kit: KitRun, queryBase: string) {
+    try {
+      return { ...(await seedResourceCast({ queryBase, run: kit })), error: undefined };
+    } catch (error) {
+      return {
+        fixture: undefined,
+        error: error instanceof CaseStop ? error : stop.fixture("seed", error instanceof Error ? error.message : String(error)),
+      };
+    }
+  }
+
   async teardown(): Promise<void> {
-    // Deliberately nothing. The suite did not create this target and does not
-    // tear it down: silently deleting data on someone else's server is not a
-    // test runner's business. Records the operator seeded are theirs to remove.
-    await Promise.resolve();
+    // The suite did not create this target and does not tear it down: silently deleting data on someone else's
+    // server is not a test runner's business. It only closes what it opened itself (its client listener and browser).
+    await (await this.journey?.catch(() => undefined))?.close();
   }
 
   /** POST an arrangement request; a transport error means the step did not happen, so the case reruns. */

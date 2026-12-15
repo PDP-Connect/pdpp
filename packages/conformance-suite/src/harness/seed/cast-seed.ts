@@ -1,0 +1,284 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Put the suite's own cast of test records into a product through the product's declared routes, then read every
+// record back through the owner read before any case trusts it (adapter contract: slots `declare` and `seed`, read-back
+// `arranges`). The suite writes the records; the product only says where to send them and in what envelope. A record
+// the product dropped or changed is not present, and a case that needs it stops as "fixture not present". It never
+// passes or fails on records that are not there.
+
+import { isDeepStrictEqual } from "node:util";
+import { stop } from "../case-stop.ts";
+import type { ClientFixtureRecord } from "../client-resources.ts";
+import { DEFAULT_SOURCE } from "../client-selection.ts";
+import type { ResourceCast, ResourceStreamFixture, ResourcesFamily } from "../families/resources.ts";
+import { request } from "../http.ts";
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { callRoute, expandAddress } from "../kit/route-template.ts";
+import { DEFAULT_NAMES, resourceData } from "../standins/resources-data.ts";
+
+type Fixture = ResourcesFamily["fixture"];
+type Role = "first" | "second";
+
+interface StreamDescriptor {
+  readonly consentTimeField?: string;
+  readonly cursorField?: string;
+  readonly name: string;
+  readonly primaryKey: readonly string[];
+  readonly properties: Readonly<Record<string, unknown>>;
+  readonly required: readonly string[];
+}
+
+/** What went into the product and what came back, as `role/stream/id` (role is the cast's `first` or `second` instance). */
+export interface SeedReadback {
+  readonly altered: ReadonlySet<string>;
+  readonly missing: ReadonlySet<string>;
+  readonly present: ReadonlySet<string>;
+}
+
+export interface SeededResources {
+  readonly fixture: Fixture;
+  readonly readback: SeedReadback;
+  /** The product's own handle for the first instance. */
+  readonly handle: string;
+}
+
+const itemKey = (role: Role, stream: string, id: string) => `${role}/${stream}/${id}`;
+
+function object(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function typeOf(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value === "object" ? "object" : typeof value;
+}
+
+/** A neutral JSON-schema description of each stream, taken from the values the suite is about to write. */
+function describeStreams(
+  streams: readonly ResourceStreamFixture[],
+  records: readonly ClientFixtureRecord[],
+  cursorFields: Readonly<Record<string, string | undefined>>
+): StreamDescriptor[] {
+  return streams.map((stream) => {
+    const types = new Map<string, Set<string>>(stream.fields.map((field) => [field, new Set<string>()]));
+    for (const record of records.filter(({ stream: name }) => name === stream.name)) {
+      for (const [field, value] of Object.entries(record.data)) {
+        types.get(field)?.add(typeOf(value));
+      }
+    }
+    const properties = Object.fromEntries(
+      [...types].map(([field, seen]) => {
+        const kinds = seen.size === 0 ? ["string"] : [...seen];
+        return [field, { type: kinds.length === 1 ? kinds[0] : kinds }];
+      })
+    );
+    const cursorField = cursorFields[stream.name];
+    return {
+      name: stream.name,
+      properties,
+      required: stream.requiredFields,
+      primaryKey: ["id"],
+      ...(cursorField && { cursorField }),
+      ...(stream.consentTime && { consentTimeField: stream.consentTime.field }),
+    };
+  });
+}
+
+async function listStream(
+  queryBase: string,
+  token: string,
+  stream: string,
+  scope: Readonly<Record<string, string>>
+): Promise<readonly Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 20; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: pages are read in order.
+    const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
+      token,
+      query: { ...scope, limit: "100", ...(cursor && { cursor }) },
+    });
+    const body = object(reply.json);
+    if (reply.status !== 200 || !Array.isArray(body.data)) {
+      return rows;
+    }
+    rows.push(...body.data.map(object));
+    cursor = typeof body.next_cursor === "string" && body.has_more !== false ? body.next_cursor : undefined;
+    if (!cursor) break;
+  }
+  return rows;
+}
+
+const sameValues = (sent: Record<string, unknown>, got: Record<string, unknown>) =>
+  Object.entries(sent).every(([field, value]) => isDeepStrictEqual(got[field], value));
+
+const accepted = (status: number) => status >= 200 && status < 300;
+
+/**
+ * Seed the cast and prove what is there. Throws a case stop when the product cannot be seeded at all (no route, a
+ * refused declaration or write, no owner credential, nothing readable back).
+ */
+export async function seedResourceCast(options: {
+  readonly queryBase: string;
+  readonly run: KitRun;
+}): Promise<SeededResources> {
+  const { queryBase, run } = options;
+  const { routes = {}, sourceAliases = {}, ownerReadScope = {} } = run.parameters;
+  const { declarationSubmit: declare, ingest } = routes;
+  const context = routeContext(run);
+  const ownerToken = context.credentials.owner;
+  if (!(declare && ingest)) {
+    throw stop.control("seed", "The declaration and ingest routes, to load the suite's test records");
+  }
+  if (ownerToken === undefined) {
+    throw stop.control("identities.owner", "An owner credential, to read the seeded records back");
+  }
+  const sourceId = DEFAULT_SOURCE;
+  const planned = resourceData(DEFAULT_NAMES, sourceId);
+  const first = DEFAULT_NAMES.instances.first;
+  const roleOf = (instance: string): Role => (instance === first ? "first" : "second");
+  const records = planned.initialRecords().filter((record) => run.multiInstance || record.instance_id === first);
+  const cursors = Object.fromEntries(
+    planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))
+  );
+  const streams = describeStreams(planned.streamFixtures, records, cursors);
+  const caseValues = {
+    ...baseValues(run),
+    source: sourceId,
+    sourceAlias: sourceAliases[sourceId] ?? sourceId,
+    streams,
+    declaration: { source: { id: sourceId, name: "PDPP conformance fixture" }, streams },
+  };
+
+  const declared = await callRoute(declare, caseValues, context);
+  if (!accepted(declared.reply.status)) {
+    throw stop.fixture("seed-declaration", `The product refused the suite's source declaration with HTTP ${declared.reply.status}`);
+  }
+  for (const stream of streams) {
+    const rows = records.filter((record) => record.stream === stream.name).map(({ id, data }) => ({ id, data }));
+    // biome-ignore lint/performance/noAwaitInLoops: one stream's records, then the next.
+    const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, records: rows }, context);
+    if (!accepted(sent.reply.status)) {
+      throw stop.fixture("seed-records", `The product refused the suite's records for one stream with HTTP ${sent.reply.status}`);
+    }
+  }
+
+  const scope = Object.fromEntries(
+    Object.entries(ownerReadScope).map(([name, value]) => [name, expandAddress(value, caseValues, run.secrets)])
+  );
+  const readBack = new Map<string, readonly Record<string, unknown>[]>();
+  for (const stream of streams) {
+    // biome-ignore lint/performance/noAwaitInLoops: one stream's read, then the next.
+    readBack.set(stream.name, await listStream(queryBase, ownerToken, stream.name, scope));
+  }
+  const handles = new Set(
+    [...readBack.values()].flat().map((row) => row.instance_id).filter((id): id is string => typeof id === "string")
+  );
+  const [handle] = [...handles];
+  if (handle === undefined || handles.size > 1) {
+    throw stop.fixture(
+      "seed-not-present",
+      handle === undefined
+        ? "None of the suite's test records can be read back through the owner read"
+        : "The suite's test records are stored under more than one instance, so the cast cannot be mapped"
+    );
+  }
+
+  const present = new Set<string>();
+  const missing = new Set<string>();
+  const altered = new Set<string>();
+  for (const record of planned.initialRecords()) {
+    const key = itemKey(roleOf(record.instance_id), record.stream, record.id);
+    const stored = run.multiInstance || record.instance_id === first;
+    const got = stored ? (readBack.get(record.stream) ?? []).find((row) => row.id === record.id) : undefined;
+    if (!got) missing.add(key);
+    else if (sameValues(record.data, object(got.data))) present.add(key);
+    else altered.add(key);
+  }
+
+  const names = { ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first: handle } };
+  const seeded = resourceData(names, sourceId);
+  const readback = { present, missing, altered };
+  const fixture: Fixture = {
+    blobs: [],
+    cast: guardCast(seeded.cast, names.instances, readback, run.multiInstance),
+    sourceId,
+    streams: seeded.streamFixtures,
+    ...(run.multiInstance ? {} : { storedInstances: [handle] }),
+  };
+  return { fixture, readback, handle };
+}
+
+/**
+ * The cast, where a name that points at a record the product does not hold is a stop when a case reads it. The cast's
+ * records and lists are read by name, so the stop happens at the case that needs them and no other case is affected.
+ */
+export function guardCast(
+  cast: ResourceCast,
+  instances: ResourceCast["instances"],
+  readback: SeedReadback,
+  multiInstance: boolean
+): ResourceCast {
+  const primary = cast.streams.primary;
+  const held = (role: Role, stream: string, id: string) => readback.present.has(itemKey(role, stream, id));
+  const roleOf = (instance: string): Role => (instance === instances.first ? "first" : "second");
+  const notPresent = (what: string) =>
+    stop.fixture("seed-not-present", `The product does not hold the suite's seeded ${what}, so a case that needs it cannot be judged`);
+
+  const records = new Proxy(cast.records, {
+    get(target, name: string | symbol) {
+      if (typeof name !== "string") {
+        return Reflect.get(target, name);
+      }
+      const id = (target as Record<string, string>)[name];
+      const inFirst = ["shared", "blobbed", "deletable", "nullTime", "invalidTime"].includes(name);
+      const inSecond = name === "secondOnly" && multiInstance;
+      if ((inFirst && !held("first", primary, id as string)) || (inSecond && !held("second", primary, id as string))) {
+        throw notPresent(`${name} record`);
+      }
+      return id;
+    },
+  });
+  const order = (list: readonly string[], label: string) => {
+    for (const entry of list) {
+      const [instance, id] = entry.split("/") as [string, string];
+      if ((multiInstance || instance === instances.first) && !held(roleOf(instance), primary, id)) {
+        throw notPresent(`records of the ${label} order`);
+      }
+    }
+    return list;
+  };
+  const time = (() => {
+    const expectedIds = (probe: ResourceCast["time"]["probes"][number]) => probe.expected;
+    return {
+      get probes() {
+        for (const probe of cast.time.probes) {
+          if (!expectedIds(probe).every((id) => held("first", probe.stream, id))) throw notPresent("time probe records");
+        }
+        return cast.time.probes;
+      },
+      get constrained() {
+        for (const item of cast.time.constrained) {
+          const ids = [item.valid, ...item.invalid.map(({ id }) => id), ...(item.synced ?? [])];
+          if (!ids.every((id) => held("first", item.stream, id))) throw notPresent("time constraint records");
+        }
+        return cast.time.constrained;
+      },
+    };
+  })();
+  return {
+    ...cast,
+    records,
+    orders: {
+      get key() {
+        return order(cast.orders.key, "key");
+      },
+      get time() {
+        return order(cast.orders.time, "time");
+      },
+    },
+    time,
+  };
+}

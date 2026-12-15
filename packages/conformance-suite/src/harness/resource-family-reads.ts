@@ -27,10 +27,17 @@ export function resourceReadEndpoints({ resource, queryBase, protectedUrl }: Res
   };
 }
 
+/** What the suite built for itself from the product's kit: the seeded cast and its way to an owner's approval. */
+export interface ResourceKitParts {
+  readonly fixture: () => ResourcesFamily["fixture"];
+  readonly grant: ResourcesFamily["grant"];
+}
+
 /** Build the context for Core reads on a target configured over HTTP. */
 export function resourceFamilyFromReads(
   routes: ResourceRoutes,
-  ownerCredential?: ControlObservationsV1["identities"]["ownerCredential"]
+  ownerCredential?: ControlObservationsV1["identities"]["ownerCredential"],
+  kit?: ResourceKitParts
 ): ResourcesFamily {
   return {
     ...resourceReadEndpoints(routes),
@@ -38,11 +45,16 @@ export function resourceFamilyFromReads(
     limits: [],
     ...(ownerCredential && { ownerToken: ownerCredential }),
     get fixture(): ResourcesFamily["fixture"] {
+      if (kit) {
+        return kit.fixture();
+      }
       throw stop.fixture("resource-cast", "An independently seeded resource cast and its expected keys and values");
     },
-    grant: () => {
-      throw stop.control("owner-review", "The suite authorization journey to issue the requested grant");
-    },
+    grant:
+      kit?.grant ??
+      (() => {
+        throw stop.control("owner-review", "The suite authorization journey to issue the requested grant");
+      }),
   };
 }
 

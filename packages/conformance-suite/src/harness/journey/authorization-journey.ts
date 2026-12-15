@@ -1,0 +1,224 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The suite acts as an ordinary client app and gets an owner's approval itself (adapter contract: slots `clients` and
+// `owner-review`, form `page`). It starts an authorization request, plays the owner on the product's own sign-in and
+// approval pages in a browser, receives the redirect on its own loopback listener, and redeems the code at the token
+// endpoint. The product supplies only the client's registration, the pages' controls and the credentials by reference.
+// There is no approval shortcut inside the product, and a product whose pages cannot be driven gets "not run", never
+// a verdict.
+
+import { createHash, randomBytes } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
+import { type OwnerDecision, playOwner } from "../browser/owner-pages.ts";
+import { stop } from "../case-stop.ts";
+import { DATA_ACCESS } from "../client-selection.ts";
+import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
+import { request } from "../http.ts";
+import { baseValues, type KitRun, routeContext, secretOf } from "../kit/kit-config.ts";
+import { callRoute } from "../kit/route-template.ts";
+import { ProductAnswer } from "../product-answer.ts";
+
+const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
+const FORM = "application/x-www-form-urlencoded";
+
+function object(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+export class AuthorizationJourney {
+  private browser: HeadlessBrowser | undefined;
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly arrivals: Map<string, URLSearchParams>;
+  private readonly listener: Server;
+  private readonly run: KitRun;
+  private readonly clientId: string;
+  private readonly authorizeUrl: string;
+  private readonly tokenUrl: string;
+
+  private constructor(init: {
+    arrivals: Map<string, URLSearchParams>;
+    authorizeUrl: string;
+    clientId: string;
+    listener: Server;
+    run: KitRun;
+    tokenUrl: string;
+  }) {
+    this.run = init.run;
+    this.arrivals = init.arrivals;
+    this.clientId = init.clientId;
+    this.listener = init.listener;
+    this.authorizeUrl = init.authorizeUrl;
+    this.tokenUrl = init.tokenUrl;
+  }
+
+  /** Open the suite's loopback listener, read the authorization server's metadata and register the suite's client. */
+  static async open(run: KitRun): Promise<AuthorizationJourney> {
+    const arrivals = new Map<string, URLSearchParams>();
+    const authorizationServer = run.bases.as;
+    const { routes = {}, clients = [], addresses = {}, authorizationEntry } = run.parameters;
+    if (authorizationServer === undefined || run.parameters.pages === undefined) {
+      throw stop.control("owner-review", "The product's authorization server address and its page tasks");
+    }
+    if (authorizationEntry !== undefined && authorizationEntry.flow !== "authorization-code") {
+      throw stop.control("owner-review", `An authorization entry the suite can start (${authorizationEntry.flow} is not built yet)`);
+    }
+    const listener = createServer((incoming, outgoing) => {
+      const url = new URL(incoming.url ?? "/", "http://127.0.0.1");
+      const state = url.searchParams.get("state");
+      if (state !== null) {
+        arrivals.set(state, url.searchParams);
+      }
+      outgoing.writeHead(200, { "content-type": "text/plain" }).end("PDPP conformance client: authorization received.");
+    });
+    await new Promise<void>((resolve, reject) => {
+      listener.once("error", reject);
+      listener.listen(0, "127.0.0.1", resolve);
+    });
+    const origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+    try {
+      const discovery = addresses.authorizationServerDiscovery?.replace("{as}", authorizationServer) ??
+        `${authorizationServer.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`;
+      const metadata = await request(discovery, "");
+      const document = object(metadata.json);
+      const authorizeUrl = text(document.authorization_endpoint);
+      const tokenUrl = text(document.token_endpoint);
+      if (metadata.status !== 200 || !authorizeUrl || !tokenUrl) {
+        throw new ProductAnswer("authorizationServerMetadata", { status: metadata.status });
+      }
+      const client = clients.find(({ name }) => name === "client");
+      let clientId = client?.clientId;
+      if (client?.registration === "route") {
+        const register = routes.clientRegister;
+        if (!register) {
+          throw stop.control("clients.client", "The route that registers the suite's client app");
+        }
+        const registered = await callRoute(
+          register,
+          { ...baseValues(run), client: { name: "PDPP conformance client" }, peer: { client: origin } },
+          routeContext(run)
+        );
+        if (registered.reply.status < 200 || registered.reply.status >= 300) {
+          throw new ProductAnswer("clientRegister", { status: registered.reply.status, body: registered.reply.json });
+        }
+        clientId = text(registered.returned.clientId);
+      }
+      if (clientId === undefined) {
+        throw stop.control("clients.client", "A registered client id for the suite's client app");
+      }
+      return new AuthorizationJourney({ arrivals, authorizeUrl, clientId, listener, run, tokenUrl });
+    } catch (error) {
+      listener.close();
+      throw error;
+    }
+  }
+
+  /** Get one grant by ordinary authorization: the owner approves on the product's own pages. */
+  grant(
+    selection: readonly ResourceStreamSelection[],
+    options: { readonly decision?: OwnerDecision; readonly sourceId: string }
+  ): Promise<ResourceGrant> {
+    // One browser, one owner at a time: requests are played in order.
+    const next = this.queue.then(() => this.authorize(selection, options));
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async page(): Promise<BrowserPage> {
+    this.browser ??= await HeadlessBrowser.launch();
+    return this.browser.page;
+  }
+
+  private async authorize(
+    selection: readonly ResourceStreamSelection[],
+    options: { readonly decision?: OwnerDecision; readonly sourceId: string }
+  ): Promise<ResourceGrant> {
+    const { run } = this;
+    const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
+    const state = randomBytes(12).toString("base64url");
+    const verifier = randomBytes(32).toString("base64url");
+    const details = [
+      {
+        type: DATA_ACCESS,
+        purpose_code: PURPOSE_EXPORT,
+        access_mode: "continuous",
+        source: { id: options.sourceId },
+        streams: selection.map((stream) => ({
+          name: stream.name,
+          fields: stream.fields,
+          ...(stream.instanceIds.length > 0 && { instance_ids: stream.instanceIds }),
+          ...(stream.resources && { resources: stream.resources }),
+          ...(stream.timeRange && { time_range: stream.timeRange }),
+        })),
+      },
+    ];
+    const parameters = new URLSearchParams({
+      client_id: this.clientId,
+      redirect_uri: `${origin}/callback`,
+      response_type: "code",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      state,
+      authorization_details: JSON.stringify(details),
+      ...run.parameters.authorizationEntry?.parameters,
+    });
+    const owner = run.parameters.identities?.owner;
+    const outcome = await playOwner({
+      decision: options.decision ?? "approve",
+      page: await this.page(),
+      returned: () => this.arrivals.has(state),
+      script: run.parameters.pages ?? [],
+      secrets: run.secrets,
+      startUrl: `${this.authorizeUrl}?${parameters}`,
+      values: {
+        ...run.bases,
+        "actor.login": owner?.login ?? "",
+        "actor.secret": secretOf(owner?.secret, run.secrets) ?? "",
+      },
+    });
+    const arrival = this.arrivals.get(state);
+    this.arrivals.delete(state);
+    if (outcome.kind !== "returned" || arrival === undefined) {
+      const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
+      throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);
+    }
+    const code = arrival.get("code");
+    if (code === null) {
+      throw stop.control(
+        "owner-review",
+        `The product sent the owner back with ${arrival.get("error") ?? "no code"}, not an authorization code`
+      );
+    }
+    const issued = await request(this.tokenUrl, "", {
+      method: "POST",
+      headers: { "content-type": FORM },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: `${origin}/callback`,
+        client_id: this.clientId,
+        code_verifier: verifier,
+      }).toString(),
+    });
+    const body = object(issued.json);
+    const token = text(body.access_token);
+    const grantId = text(body.grant_id);
+    if (issued.status !== 200 || !(token && grantId)) {
+      throw new ProductAnswer("issueGrant", { status: issued.status, body: issued.json });
+    }
+    return { grantId, token, issuanceCapture: issued };
+  }
+
+  async close(): Promise<void> {
+    await this.browser?.close();
+    this.browser = undefined;
+    this.listener.closeAllConnections();
+    await new Promise<void>((resolve) => this.listener.close(() => resolve()));
+  }
+}
