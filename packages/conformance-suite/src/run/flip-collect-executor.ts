@@ -180,8 +180,12 @@ async function callCollect(context: ExecContext, input: { readonly command: read
   return { exit, ms: Date.now() - started, printed: readPrinted(stdout), served: peer.served(), status, ...(input.fault && { fault: input.fault }) };
 }
 
-/** How a run under a fault ended, judged: a failure signal is a non-zero exit, a failed DONE, or a SKIP_RESULT. */
-function faultSignal(call: Call): { readonly signalled: boolean; readonly how: string } {
+/**
+ * How a run under a fault ended, judged: a failure signal is a non-zero exit or a failed DONE. A SKIP_RESULT is not one:
+ * Collection Profile 5.5 calls it "an intentional omission", and 5.8 has a failed run emit failed DONE and exit
+ * non-zero, so a run that skips and then ends DONE succeeded with exit 0 reported itself complete (contract 4.10: fail).
+ */
+export function faultSignal(call: Pick<Call, "exit" | "printed" | "status">): { readonly signalled: boolean; readonly how: string } {
   if (call.status === "timeout" || call.status === "aborted" || call.status === "spawn-failed") {
     return { signalled: false, how: `the call ${call.status === "timeout" ? "did not end in time, so no signal came" : call.status}` };
   }
@@ -191,10 +195,8 @@ function faultSignal(call: Call): { readonly signalled: boolean; readonly how: s
   if (call.printed.done?.status === "failed") {
     return { signalled: true, how: "a failed DONE message" };
   }
-  if (call.printed.skips > 0) {
-    return { signalled: true, how: "a SKIP_RESULT message" };
-  }
-  return { signalled: false, how: `exit 0 with ${call.printed.done ? `DONE ${call.printed.done.status}` : "no DONE message"} and no failure message` };
+  const skipped = call.printed.skips > 0 ? `, after ${call.printed.skips} SKIP_RESULT message(s), which are not a failure signal` : "";
+  return { signalled: false, how: `exit 0 with ${call.printed.done ? `DONE ${call.printed.done.status}` : "no DONE message"}${skipped}` };
 }
 
 interface Decision {

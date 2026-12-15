@@ -484,13 +484,16 @@ Collection runtimes. The suite owns the inputs a run sees and the name it runs u
 - Beside the clean run, the suite runs the same inputs with faults it injects at the HTTP layer of its upstream peer
   (an error status, a dropped connection, a rate limit, a truncated page), and judges how the runtime signals a failed
   or partial collection. A fault run must end with a non-zero exit or a failure envelope; an exit 0 that reports the
-  run complete is `fail`, and no signal at all is never a pass.
+  run complete is `fail`, and no signal at all is never a pass. The failure envelope is a failed `DONE`. A `SKIP_RESULT`
+  is not one: the Collection Profile calls it "an intentional omission" (5.5) and has a failed run emit failed `DONE`
+  and exit non-zero (5.8), so a run that skips and then ends `DONE succeeded` with exit 0 is `fail`.
 - The runtime writes RECORD envelopes as the Core collection profile defines them to stdout, or ingests to the suite's
   resource server peer (`PDPP_PEER_RESOURCE_SERVER_URL`). Exit 0 means the run completed; any other exit means it did
   not, and the suite judges what the runtime reported.
 - The suite compares what it captured with what its upstream peer served and with the declaration. Provenance: every
   record's primary key value must appear in the responses the peer served in that run, or the run is `fail`; canned
-  records that never came from the upstream cannot pass. Coverage: across the clean runs every declared stream yields
+  records that never came from the upstream cannot pass. A key the runtime derives (a digest of served values) is in
+  no served byte, so it fails this check; that is a measured result about the runtime, not a gap in the suite. Coverage: across the clean runs every declared stream yields
   at least one record and every declared property is non-null in at least one record; less leaves the claim
   `incomplete` (K2). The inputs are still the kit's recordings (C6).
 
