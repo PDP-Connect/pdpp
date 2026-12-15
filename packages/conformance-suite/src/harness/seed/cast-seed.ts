@@ -8,7 +8,6 @@
 // passes or fails on records that are not there.
 
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { stop } from "../case-stop.ts";
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
@@ -16,6 +15,7 @@ import type { ResourceCast, ResourceStreamFixture, ResourcesFamily } from "../fa
 import { request } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
+import { holds } from "./record-writes.ts";
 import { DEFAULT_NAMES, resourceData } from "../standins/resources-data.ts";
 
 type Fixture = ResourcesFamily["fixture"];
@@ -133,15 +133,6 @@ async function listStream(
   return rows;
 }
 
-/** Every member the suite sent is held as sent. A product may add members of its own (a blob reference's `fetch_url`). */
-function holds(sent: unknown, got: unknown): boolean {
-  if (typeof sent === "object" && sent !== null && !Array.isArray(sent)) {
-    const held = object(got);
-    return Object.entries(sent).every(([field, value]) => holds(value, held[field]));
-  }
-  return isDeepStrictEqual(sent, got);
-}
-const sameValues = (sent: Record<string, unknown>, got: Record<string, unknown>) => holds(sent, got);
 
 const accepted = (status: number) => status >= 200 && status < 300;
 
@@ -254,7 +245,7 @@ export async function seedResourceCast(options: {
     const stored = run.multiInstance || record.instance_id === first;
     const got = stored ? (readBack.get(record.stream) ?? []).find((row) => row.id === record.id) : undefined;
     if (!got) missing.add(key);
-    else if (sameValues(sentData.get(key) ?? record.data, object(got.data))) present.add(key);
+    else if (holds(sentData.get(key) ?? record.data, object(got.data))) present.add(key);
     else altered.add(key);
   }
 
@@ -279,7 +270,9 @@ export async function seedResourceCast(options: {
     ...(run.multiInstance ? {} : { storedInstances: [handle] }),
   };
   const originals = new Map<string, Record<string, unknown>>(
-    sendable.filter((record) => run.multiInstance || record.instance_id === first).map((record) => [`${record.stream}\u0000${record.id}`, record.data])
+    sendable
+      .filter((record) => present.has(itemKey(roleOf(record.instance_id), record.stream, record.id)) && (run.multiInstance || record.instance_id === first))
+      .map((record) => [`${record.stream}\u0000${record.id}`, record.data])
   );
   return { fixture, readback, handle, originals, ownerReadScope: scope };
 }

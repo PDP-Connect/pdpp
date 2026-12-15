@@ -20,6 +20,16 @@ function object(value: unknown): Record<string, unknown> {
 }
 
 const accepted = (status: number) => status >= 200 && status < 300;
+
+/** Every member the suite sent is held as sent. A product may add members of its own (a blob reference's `fetch_url`). */
+export function holds(sent: unknown, got: unknown): boolean {
+  if (typeof sent === "object" && sent !== null && !Array.isArray(sent)) {
+    const held = object(got);
+    return Object.entries(sent).every(([field, value]) => holds(value, held[field]));
+  }
+  return isDeepStrictEqual(sent, got);
+}
+
 const EMITTED = "2026-03-01T00:00:00Z";
 
 /** The store control, and the step that puts every record a case changed back to the cast as it was seeded. */
@@ -95,8 +105,7 @@ export function kitResourceControls(options: {
       throw stop.fixture("write-not-applied", `The product refused a test record write with HTTP ${sent.reply.status}`);
     }
     const stored = await ownerRead(change.stream, change.id);
-    const held = object(object(stored.json).data);
-    if (stored.status !== 200 || !Object.entries(data).every(([field, value]) => isDeepStrictEqual(held[field], value))) {
+    if (stored.status !== 200 || !holds(data, object(object(stored.json).data))) {
       throw stop.fixture("write-not-applied", "The product does not hold the test record as it was written");
     }
   };
