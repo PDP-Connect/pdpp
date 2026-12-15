@@ -7178,12 +7178,15 @@ const SECTION_7: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "sample",
         reason:
-          "An election accepted before a declared restore, applied at natural expiry, is judged; other endings are more instances.",
+          "An election accepted before a declared restore, applied at natural expiry, and one applied at the owner's ordinary ending with deletion are judged; other endings are more instances.",
       },
     },
-    caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
+    caseIds: [
+      "AS-42/advance-election-survives-declared-restore-until-original-ending",
+      "AS-42/owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",
+    ],
     gapNote:
-      "The case covers an election accepted before a declared restore and applies it at natural expiry. Other grant endings and recovery paths remain unverified.",
+      "One case covers an election accepted before a declared restore and applies it at natural expiry. Another elects on a long-lived grant and applies it at the owner's ordinary ending with deletion, with the identifier and acceptance record unchanged. Other grant endings and recovery paths remain unverified.",
   },
   {
     clauseId: "7.15-14",
