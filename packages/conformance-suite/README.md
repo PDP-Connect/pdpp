@@ -83,6 +83,33 @@ To run your own product, write its kit to the [adapter contract](docs/adapter-co
 `node --import tsx src/cli.ts run --product DIR --out OUT`, where `DIR` holds `declaration.json`, `parameters.json`
 and the launcher. `run --help` lists every option and exit status.
 
+### /3 client kit quickstart
+
+1. Start with contract sections 4.9 (client routes), 6.2–6.4 (route bindings, case values and launcher) and 10.2
+   (the client example). In the kit, declare the client role and both peers. Bind `signIn`, `appAuthorize`
+   and `appRead` for the smoke cases. Other routes in the example, including show and lifecycle, describe the
+   larger contract; the current route-only session smoke cases do not execute them.
+2. Treat the resource server's protected-resource metadata as the authority for its authorization server.
+   Use that AS's discovery to find its endpoints. For the fixture smoke flow, use authorization code with PKCE
+   and the granted selection in `authorization_details`; use PAR if that peer advertises it. A token from the
+   separate AS fixture is not a substitute for a token issued for the RS by the AS advertised in the RS metadata.
+   The smoke runner registers each public (`none`) or `client_secret_basic` entry in `peers.registrations`,
+   with exact callback URLs on the checked application listener. Name a registered client in the authorize
+   route's client selector when needed, or omit it to use the first registration. Use `{source}` for the peer's
+   source ID, not `{sourceAlias}`. The last case's peer setup is in `executor/session-peers.json`.
+3. Run the route smoke cases before trying the wider suite:
+
+   ```sh
+   node --import tsx src/cli.ts run --product "$KIT" --executor session --out "$OUT/session"
+   ```
+
+   The session executor checks the positive granted-read control and one normative record, 7.3-7, for an
+   ungranted read. A success does not qualify the client against the full catalogue. The suite executor
+   cannot decide the full client matrix from this route-only kit; an unbound family is not a product failure.
+4. Read `records.json` for normative rows and control outcomes, `executor/session-cases.json` for the session
+   observations, and `run.json` for notes. If the product returns HTTP 500, inspect the corresponding
+   `launcher/*-up.stderr` in that result folder; that is the application's log, not an OAuth peer error.
+
 ## Published product controls
 
 [`pdpp-conformance-controls/1`](src/controls/README.md) lists the suite-owned operations a product can supply as automated bindings or documented tester steps. A missing operation or input is Not run, not a failure of the product. The contract and the adapter mapping are additive; existing adapters and cases still use their current arrangement paths.

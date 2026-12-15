@@ -38,6 +38,8 @@ test("the clean reference client passes through the run command, and nothing is 
   assert.equal(result.status, 0, result.stderr);
   const records = JSON.parse(readFileSync(join(clean, "records.json"), "utf8")) as { rows: { id: string; verdict: string }[] };
   assert.deepEqual(records.rows.map((row) => [row.id, row.verdict]), [["7.3-7", "pass"]]);
+  const peerSetup = JSON.parse(readFileSync(join(clean, "executor/session-peers.json"), "utf8")) as { selectedClient?: string };
+  assert.equal(peerSetup.selectedClient, "client", "the route uses the first declared registration");
   const manifest = JSON.parse(readFileSync(join(clean, "run.json"), "utf8")) as { status: string; cleanup: { ok: boolean }; steps: { verb: string }[] };
   assert.equal(manifest.status, "complete");
   assert.equal(manifest.cleanup.ok, true);

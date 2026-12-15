@@ -5,7 +5,7 @@
 // the product; the executor only judges: the harness owns the lifecycle, the executor owns the verdicts.
 
 import type { Parameters } from "./intake.ts";
-import type { RecordRow } from "./result-folder.ts";
+import type { ControlOutcome, RecordRow } from "./result-folder.ts";
 import type { Values } from "./fill.ts";
 
 /** The product instance a case runs against. A reset gives a new one, with a new state folder and new ports. */
@@ -89,6 +89,8 @@ export interface ExecContext {
 }
 
 export interface ExecResult {
+  /** Observed control cases; never converted into normative catalogue rows. */
+  readonly controls?: readonly ControlOutcome[];
   /** Case or record ids the executor decided without a row (a control case). A `--select` id matches a row id, a row's case, or one of these. */
   readonly decided?: readonly string[];
   /** Set when the executor produced no verdicts at all (for example the suite refused to start): the run did not complete. */

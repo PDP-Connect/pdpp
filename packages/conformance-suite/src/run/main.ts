@@ -53,7 +53,7 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
   --accept-unoffered       exit 0 when the only records not run need an action the kit does not offer
   --keep-state             leave the throwaway state folders for inspection
 
-Exit status: 0 complete pass, 1 a record failed, 2 evidence incomplete, 64 contract or usage refused,
+Exit status: 0 complete pass, 1 a record or control failed, 2 evidence incomplete, 64 contract or usage refused,
 70 the launcher or the product did not start, 75 cleanup could not be confirmed, 128+n signal n.
 `;
 

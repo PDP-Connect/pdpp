@@ -10,6 +10,7 @@ export interface ClientFixtureRegistration {
   /** Register a confidential client using OAuth client_secret_basic. */
   readonly clientSecret?: string;
   readonly redirectUri?: string;
+  readonly redirectUris?: readonly string[];
 }
 
 function secretDigest(secret: string) {
@@ -58,4 +59,22 @@ export function clientCredentials(registration?: ClientFixtureRegistration) {
       }
     },
   };
+}
+
+/** Route a request to a registered fixture client; its own auth still checks every request. */
+export function fixtureRequestClientId(target: URL, body: unknown, authentication?: string): string | null {
+  const stated = typeof body === "string" && body.length > 0
+    ? new URLSearchParams(body).get("client_id")
+    : target.searchParams.get("client_id");
+  if (stated !== null) return stated;
+  const value = BASIC.exec(authentication ?? "")?.groups?.credentials;
+  if (!value) return null;
+  const raw = Buffer.from(value, "base64").toString("utf8");
+  const separator = raw.indexOf(":");
+  if (separator < 0) return null;
+  try {
+    return decodeFormComponent(raw.slice(0, separator));
+  } catch {
+    return null;
+  }
 }

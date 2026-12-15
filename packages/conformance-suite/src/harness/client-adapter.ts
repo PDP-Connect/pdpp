@@ -15,7 +15,7 @@ import type { ClientFixtureRegistration } from "./client-authentication.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
 import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
-import { createFixtureAuthorization, FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "./client-oauth.ts";
+import { createFixtureAuthorization, createFixtureAuthorizationPool, FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "./client-oauth.ts";
 import type { AuthorizationResultSource, OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
 import type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
 import {
@@ -314,6 +314,8 @@ export interface ClientFixture {
 }
 
 export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
+  /** The legacy reference stand-in can request an empty-body seed; real kit sessions disable it. */
+  readonly allowSeedBootstrap?: boolean;
   readonly alternateResourceContract?: () => import("./client-resources.ts").FixtureAlternateContract | undefined;
   readonly blobs?: readonly ClientFixtureBlob[];
   readonly directReadHistory?: DirectReadHistory;
@@ -330,6 +332,9 @@ export interface ClientFixtureFault {
 }
 
 export interface CoreClientFixture extends ClientFixture {
+  /** Install the session kit's exact registration before any authorization is issued. */
+  readonly registerSessionClient: (client: ClientFixtureRegistration) => void;
+  readonly registerSessionClients: (clients: readonly ClientFixtureRegistration[]) => void;
   /** Return an override for a recorded exchange, or leave it to the peer. */
   readonly configureFault: (
     fault?: (request: ClientRequest) => ClientFixtureFault | undefined | Promise<ClientFixtureFault | undefined>
@@ -1061,7 +1066,9 @@ async function startFixture(
     }
     options.onTokenIssued?.(issued);
   };
-  const authorize = createFixtureAuthorization(registration, { ...options, clock, onTokenIssued });
+  const makeAuthorization = (client?: ClientFixtureRegistration) => createFixtureAuthorization(client, { ...options, clock, onTokenIssued });
+  let authorize = makeAuthorization(registration);
+  let sessionPool: ReturnType<typeof createFixtureAuthorizationPool> | undefined;
   const { ownerHistory, secondLifecycleClient } = options;
   const secondAuthorization = secondLifecycleClient
     ? createFixtureAuthorization(
@@ -1074,7 +1081,8 @@ async function startFixture(
       )
     : undefined;
 
-  const authorizationFor = (target: URL, body?: unknown) => {
+  const authorizationFor = (target: URL, body?: unknown, authentication?: string) => {
+    if (sessionPool) return sessionPool.select(target, body, authentication);
     if (!secondAuthorization) {
       return authorize;
     }
@@ -1196,7 +1204,7 @@ async function startFixture(
       return;
     }
 
-    if (tokenResponse && request.method === "POST" && url.pathname === "/token") {
+    if (options.allowSeedBootstrap !== false && tokenResponse && request.method === "POST" && url.pathname === "/token") {
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("Pragma", "no-cache");
       const form = new URLSearchParams(typeof body === "string" ? body : "");
@@ -1227,7 +1235,7 @@ async function startFixture(
     if (handleOwnerHistory?.(captured.method, url, body, response, request.headers.authorization)) {
       return;
     }
-    const handled = authorizationFor(url, body).handle(
+    const handled = authorizationFor(url, body, request.headers.authorization).handle(
       captured.method,
       url,
       body,
@@ -1534,6 +1542,14 @@ async function startFixture(
     fault: authorize.grants.fault,
   };
 
+  function registerSessionClients(clients: readonly ClientFixtureRegistration[]) {
+    if (registration || sessionPool || ownerHistory || secondAuthorization || observedTokenIssuance.size || authorize.issuedAuthorizations().length) {
+      throw new Error("session registration requires an unused fixture without other registrations");
+    }
+    sessionPool = createFixtureAuthorizationPool(clients, { ...options, clock, onTokenIssued });
+    authorize = sessionPool.primary;
+  }
+
   return {
     close: stop,
     configure: (response) => {
@@ -1541,9 +1557,11 @@ async function startFixture(
       scriptedReads = true;
       respondedWithExpiry = false;
     },
-    configureAuthorizationServer: authorize.configureMetadata,
-    configureSourceKind: authorize.configureSourceKind,
-    configureOwner: authorize.configureOwner,
+    registerSessionClient: (client) => registerSessionClients([client]),
+    registerSessionClients,
+    configureAuthorizationServer: (metadata) => authorize.configureMetadata(metadata),
+    configureSourceKind: (kind) => authorize.configureSourceKind(kind),
+    configureOwner: (choice) => authorize.configureOwner(choice),
     configureFault: (next) => {
       fault = next;
     },

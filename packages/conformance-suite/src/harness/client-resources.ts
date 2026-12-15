@@ -8,6 +8,7 @@ import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.
 import type { ClientFixtureSource, Detail, FixtureGrant, FixtureStreamGrant } from "./client-selection.ts";
 import { DEFAULT_SOURCE, object } from "./client-selection.ts";
 import { CORE_RESOURCE_QUERY, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
+import { fixtureIssuerDescription } from "./fixture-diagnostics.ts";
 import { compareCodePoints, compareRecordSortValues } from "./record-order.ts";
 
 export interface ClientFixtureRecord {
@@ -106,7 +107,8 @@ export function selectResourceVersion(
 
 export function rejectBearer(token: string | undefined, origin: string, response: ServerResponse, error?: string) {
   const challenge = token === undefined ? "" : 'error="invalid_token", ';
-  response.setHeader("WWW-Authenticate", `Bearer ${challenge}resource_metadata="${origin}${RESOURCE_METADATA_PATH}"`);
+  const issuer = JSON.stringify(fixtureIssuerDescription(origin));
+  response.setHeader("WWW-Authenticate", `Bearer ${challenge}error_description=${issuer}, resource_metadata="${origin}${RESOURCE_METADATA_PATH}"`);
   resourceError(response, 401, error ?? "authentication_error");
 }
 
