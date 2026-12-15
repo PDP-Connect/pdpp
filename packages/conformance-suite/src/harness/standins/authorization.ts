@@ -66,7 +66,7 @@ const NARROWING_DISCLOSURES = {
   },
 } as const;
 
-const source: ClientFixtureSource = {
+export const source: ClientFixtureSource = {
   id: FIXTURE.source,
   version: FIXTURE.revision,
   kind: "connector",

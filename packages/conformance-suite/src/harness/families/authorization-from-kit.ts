@@ -12,6 +12,7 @@
 import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -36,6 +37,8 @@ export interface KitAuthorizationParts {
   readonly metadataUrl: string;
   /** The product's own authorization-server origin as the launcher reported it; the owner's session goes nowhere else. */
   readonly origin: string;
+  /** What seeding the suite's fixture source did: the source in the product, or the product's own answer that kept it out. */
+  readonly selection?: { readonly failure: Error } | { readonly seeded: SeededSelection };
   /** The kit's `authorizationEntry.flow`: the entry the product's client requests take. */
   readonly entryFlow?: "authorization-code" | "pushed-authorization-request" | "device";
 }
@@ -49,6 +52,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const target = journey.client();
   const authorizationEndpoint = new URL(journey.authorizationEndpoint());
   const request = async (outbound: Request): Promise<Response> => {
+    if (parts.selection && "failure" in parts.selection) {
+      // The seeding step's own stop or product answer, as it was: the cases that need the fixture name it.
+      throw parts.selection.failure;
+    }
     const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const url = new URL(outbound.url);
     // The authorization endpoint is reached by the owner's browser, which carries the owner's session when the product's
@@ -117,6 +124,22 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
     metadataUrl: parts.metadataUrl,
+    ...(parts.selection && "seeded" in parts.selection && {
+      // The declaration as a test input only: the suite's own copy, which names the presets and views. It is not something the
+      // product served back and never stands in for `declarations.read`.
+      declarations: {
+        admit: () => {
+          throw stop.control("declarations.admit", "A route that submits a declaration document to the product's own admission");
+        },
+        input: (sourceId: string, revision: string) =>
+          Promise.resolve(
+            parts.selection && "seeded" in parts.selection && sourceId === parts.selection.seeded.sourceId &&
+              revision === parts.selection.seeded.declaration.declaration_version
+              ? parts.selection.seeded.declaration
+              : null
+          ),
+      },
+    }),
     request,
     review,
   };

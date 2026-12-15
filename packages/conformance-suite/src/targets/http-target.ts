@@ -48,6 +48,7 @@ import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/familie
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import type { KitRun } from "../harness/kit/kit-config.ts";
 import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Role } from "../requirements/catalog.ts";
@@ -251,7 +252,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       try {
         this.journey ??= AuthorizationJourney.open(this.config.kit);
         const journey = await this.journey;
-        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: this.config.kit.bases.as ?? this.baseUrl, ...(this.config.kit.parameters.authorizationEntry && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }) }) };
+        const selection = await this.selectionSeed(journey);
+        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: this.config.kit.bases.as ?? this.baseUrl, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }) }) };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;
@@ -320,6 +322,20 @@ export class HttpTargetAdapter implements TargetAdapter {
       }
     }
     return { streams: this.config.streams };
+  }
+
+  /** The authorization fixture source is put into the product once per run; a refusal is kept and handed to the cases. */
+  private async selectionSeed(journey: AuthorizationJourney) {
+    const { kit } = this.config;
+    if (!(kit && this.queryBase && isQueryBasePath(this.queryBase))) {
+      return undefined;
+    }
+    try {
+      const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
+      return { seeded: await seedSelectionSource({ queryBase, run: kit, session: await journey.ownerSession() }) };
+    } catch (error) {
+      return { failure: error instanceof Error ? error : new Error(String(error)) };
+    }
   }
 
   /** The cast is put into the product once per run, whichever family asks first. */
