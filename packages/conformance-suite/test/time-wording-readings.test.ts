@@ -82,3 +82,11 @@ test("AS-28c: a sentence that denies the disclosure fails with no reading", asyn
   assert.equal(out["AS-28c"]?.outcome, "fail", JSON.stringify(out["AS-28c"]));
   assert.equal("readings" in (out["AS-28c"] ?? {}), false);
 });
+
+test("the words a person signs keep the instants and dates, and lose only per-run handles", async () => {
+  const { maskedWording } = await import("../src/tests/reading-statement.ts");
+  assert.equal(
+    maskedWording("Since 2026-01-01T00:00:00Z for grt_abc123 via 0x0123456789abcdef."),
+    "Since 2026-01-01T00:00:00Z for {grant} via {handle}."
+  );
+});

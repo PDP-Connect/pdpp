@@ -27,6 +27,16 @@ export function maskedText(text: string, requesterLabel?: string | null): string
     .replace(/\bconn_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gu, "{connection}");
 }
 
+/**
+ * Wording whose dates and instants are the very thing a person judges: only the per-run handles are replaced, never a time.
+ */
+export function maskedWording(text: string): string {
+  return text
+    .replace(/0x[0-9a-fA-F]{8,}/gu, "{handle}")
+    .replace(/\bgrt_[0-9a-zA-Z]+/gu, "{grant}")
+    .replace(/\bconn_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gu, "{connection}");
+}
+
 /** The words a person would see in a page: no markup, one space between words. */
 export function visibleText(html: string): string {
   return html

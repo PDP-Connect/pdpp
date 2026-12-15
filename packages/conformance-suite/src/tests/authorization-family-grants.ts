@@ -35,7 +35,7 @@ import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-out
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
-import { joinWithReadings, maskedText, readingPending } from "./reading-statement.ts";
+import { joinWithReadings, maskedText, maskedWording, readingPending } from "./reading-statement.ts";
 import {
   affirmsDisclosure,
   callback,
@@ -259,7 +259,7 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
   const wordingNotMatched = (lacks: string): AssertionOutcome =>
     readingPending({
       kind: "owner review time bounds",
-      text: maskedText(wording),
+      text: maskedWording(wording),
       asks: `Does the review's time explanation convey the declared meaning of the time field, the exact inclusive lower bound and the exact exclusive upper bound? The suite could not decide it: ${lacks}`,
     });
   switch (sampleReviewBounds(wording, DATE_RANGE, "date")) {
@@ -3976,7 +3976,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       if (cues.test(ownerShown)) {
         return readingPending({
           kind: `owner review time disclosure, ${kind}`,
-          text: maskedText(ownerShown),
+          text: maskedWording(ownerShown),
           asks: `Does the review disclose that ${what}? The suite found no sentence that states it, and other words can convey it.`,
         });
       }

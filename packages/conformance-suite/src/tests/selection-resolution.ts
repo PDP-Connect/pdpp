@@ -28,7 +28,7 @@ import {
 } from "../harness/selection-fixture.ts";
 import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { ReadingToSign } from "../report/readings.ts";
-import { maskedText, readingPending } from "./reading-statement.ts";
+import { maskedWording, readingPending } from "./reading-statement.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { readDateMeaning, readStatementPeriod } from "./review-temporal-wording.ts";
@@ -958,11 +958,11 @@ const CAN_LEAVE = "The client can see records leave this window when their dates
 const ROLLING_WINDOW = "The client sees a rolling window of the last 30 days.";
 
 const INSTANT_ASKS =
-  "Does the owner-facing explanation state the exact approved start and end instants, and whether each is included?";
+  "Does the owner-facing explanation state the declared meaning of the date-time field the period is counted by (on the final review), the exact approved start and end instants, and whether each is included?";
 const DATE_MEANING_ASKS =
   "Does the owner-facing explanation state the declared meaning of the date the period is counted by?";
 const TEMPORAL_ASKS =
-  "Does the owner-facing explanation tell the owner the period the approved grant covers, including which date the period is counted by and whether each bound is included?";
+  "Does the owner-facing explanation state the declared meaning of the date the period is counted by, the period it covers with whether each bound is included, that a matching record can include data from outside the selected dates, and that the app can see a record leave the period when its date changes (only where the grant has a fixed end or can move)?";
 
 function checkTemporalWording(
   text: string | null | undefined,
@@ -989,7 +989,7 @@ function checkTemporalWording(
     // Core 5.R879 lets the AS use any phrasing. Wording the suite does not recognise is never a failure:
     // only an exact known misstatement (above) fails. Everything else waits for a person's signed reading of
     // these exact words, so the run keeps the text and the clause asked.
-    const pending = readingPending({ kind: "owner review time explanation", text: maskedText(text ?? ""), asks });
+    const pending = readingPending({ kind: "owner review time explanation", text: maskedWording(text ?? ""), asks });
     return {
       outcome: "not-run" as const,
       reason: { ...pending.reason, text: `Human review of the wording: ${pending.reason.text}` },
