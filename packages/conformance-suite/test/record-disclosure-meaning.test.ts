@@ -40,7 +40,21 @@ const refusal = (error: Record<string, unknown>, extra: Record<string, unknown> 
 const NAMED = { type: "permission_error", code: "disclosure_unavailable", message: "The projection cannot be served." };
 
 /** Run the case against a loopback RS: the whole grant sees amount and unit, the restricted grant gets `restricted(reply)`. */
-async function run(restricted: (reply: Reply) => unknown, fixture: typeof FIXTURE | null = FIXTURE) {
+interface Options {
+  /** What the whole grant is answered once the declaration revision has been applied. Omitted: no `declare` control is offered. */
+  readonly afterRevision?: (reply: Reply) => unknown;
+  /** The control accepts the revision but not the restoring one. */
+  readonly restoreFails?: boolean;
+}
+let declareCalls: { declared: unknown; field: unknown; stream: unknown }[] = [];
+
+async function run(
+  restricted: (reply: Reply) => unknown,
+  fixture: typeof FIXTURE | null = FIXTURE,
+  options: Options = {}
+) {
+  declareCalls = [];
+  let revised = false;
   const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const server = createServer((incoming, response) => {
@@ -53,7 +67,7 @@ async function run(restricted: (reply: Reply) => unknown, fixture: typeof FIXTUR
     };
     let body: unknown;
     if (incoming.headers.authorization === "Bearer client-whole") {
-      body = list({ id: "row", amount: 12, unit: UNIT });
+      body = revised && options.afterRevision ? options.afterRevision(reply) : list({ id: "row", amount: 12, unit: UNIT });
     } else if (url.searchParams.get("fields") === "id") {
       body = list({ id: "row" });
     } else {
@@ -70,6 +84,28 @@ async function run(restricted: (reply: Reply) => unknown, fixture: typeof FIXTUR
     const adapter = Object.create(inner, {
       baseUrl: { value: `http://127.0.0.1:${address.port}` },
       projectionMeaningFixture: { value: fixture && (() => Promise.resolve(fixture)), configurable: true },
+      controls: {
+        value: options.afterRevision
+          ? {
+              declare: {
+                kind: "binding",
+                run: async (request: { source: string; revision?: string; declaration?: Record<string, unknown> }) => {
+                  const { declared, field, stream } = request.declaration ?? {};
+                  declareCalls.push({ declared, field, stream });
+                  if (declared === false) {
+                    revised = true;
+                  } else if (options.restoreFails) {
+                    throw new Error("cannot restore");
+                  } else {
+                    revised = false;
+                  }
+                  return { source: request.source, ...(request.revision === undefined ? {} : { revision: request.revision }) };
+                },
+              },
+            }
+          : undefined,
+        configurable: true,
+      },
     }) as TargetAdapter;
     const [testCase] = RECORD_DISCLOSURE_MEANING_CASES;
     assert.equal(testCase?.caseId, PROJECTION_MEANING_CASE);
@@ -92,7 +128,7 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
     assert.equal(result.outcome, "pass");
   });
 
-  it("passes 4.3-8 and leaves the refusal records Not run for a read served from the amount alone", async () => {
+  it("passes 4.3-8 and leaves the refusal records Not run, naming the declare control, when the deployment offers none", async () => {
     const result = await run(() => list({ id: "row", amount: 12 }));
     assert.deepEqual(outcomes(result), {
       "4.3-7": "not-run",
@@ -100,8 +136,84 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
       "8.L2427a": "not-run",
       "RS-26b": "not-run",
     });
-    const reason = result.byRecord?.["4.3-7"]?.reason;
-    assert.equal(reason?.code, "control:capability:projection-meaning");
+    assert.match(result.byRecord?.["4.3-7"]?.reason?.code ?? "", /^control:declare/u);
+    assert.deepEqual(declareCalls, []);
+  });
+
+  describe("with a declare control that withdraws the declaration of one granted member", () => {
+    const alone = () => list({ id: "row", amount: 12 });
+
+    it("judges the refusal the revised state gives, and puts the declaration back", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: (reply) => reply(403, refusal(NAMED)) });
+      assert.deepEqual(outcomes(result), { "4.3-7": "pass", "4.3-8": "pass", "8.L2427a": "pass", "RS-26b": "pass" });
+      assert.deepEqual(declareCalls, [
+        { declared: false, field: "unit", stream: STREAM },
+        { declared: true, field: "unit", stream: STREAM },
+      ]);
+    });
+
+    it("fails the three records for a refusal that is not the Core refusal", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: (reply) => reply(403, refusal(NAMED, { data: [{ amount: 12 }] })),
+      });
+      const seen = outcomes(result);
+      assert.equal(seen["4.3-7"], "fail");
+      assert.equal(seen["RS-26b"], "fail");
+      assert.equal(seen["8.L2427a"], "fail");
+    });
+
+    it("fails only the error table row for the wrong error type", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: (reply) => reply(403, refusal({ ...NAMED, type: "invalid_request_error" })),
+      });
+      assert.deepEqual(outcomes(result), { "4.3-7": "pass", "4.3-8": "pass", "8.L2427a": "fail", "RS-26b": "pass" });
+    });
+
+    it("fails 4.3-8 for a refusal that repeats the unit", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: (reply) => reply(403, refusal({ ...NAMED, message: `needs ${UNIT}` })),
+      });
+      assert.equal(result.byRecord?.["4.3-8"]?.outcome, "fail");
+      assert.equal(result.byRecord?.["4.3-7"]?.outcome, "pass");
+    });
+
+    it("shows the condition did not arise when the server still serves the undeclared member", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: () => list({ id: "row", amount: 12, unit: UNIT }),
+      });
+      assert.deepEqual(outcomes(result), {
+        "4.3-7": "not-applicable",
+        "4.3-8": "pass",
+        "8.L2427a": "not-applicable",
+        "RS-26b": "not-applicable",
+      });
+      const applicability = result.byRecord?.["4.3-7"]?.applicability;
+      assert.equal(applicability?.condition?.coreLine, 288);
+      assert.match(applicability?.evidence?.[0]?.observation ?? "", /served the whole projection/u);
+      assert.equal(result.byRecord?.["RS-26b"]?.applicability?.condition?.coreLine, 2605);
+      assert.equal(result.byRecord?.["8.L2427a"]?.applicability?.condition?.coreLine, 2427);
+    });
+
+    it("decides nothing from a server error after the revision", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: (reply) => reply(500, refusal({ type: "api_error", code: "internal_error" })),
+      });
+      assert.equal(result.byRecord?.["4.3-7"]?.outcome, "inconclusive");
+      assert.equal(result.byRecord?.["4.3-8"]?.outcome, "pass");
+    });
+
+    it("reports nothing on a revision it could not put back", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: (reply) => reply(403, refusal(NAMED)),
+        restoreFails: true,
+      });
+      assert.equal(result.outcome, "inconclusive");
+    });
+
+    it("does not revise anything when the unrevised read is already refused", async () => {
+      await run((reply) => reply(403, refusal(NAMED)), FIXTURE, { afterRevision: (reply) => reply(403, refusal(NAMED)) });
+      assert.deepEqual(declareCalls, []);
+    });
   });
 
   it("fails 4.3-8 for a read that repairs the projection with the withheld unit member", async () => {

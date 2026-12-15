@@ -76,6 +76,8 @@ export interface OwnerLifecycleRow {
   readonly processingStopsBy?: string;
   readonly readState?: string;
   readonly reason?: string;
+  /** Free text shown for why the grant ended, when the product keeps it apart from a reason code carried in `reason`. */
+  readonly reasonDetail?: string;
   readonly receipt?: string;
   readonly retainedUntil?: string;
   readonly selected?: string | null;

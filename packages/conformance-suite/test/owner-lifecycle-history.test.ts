@@ -102,6 +102,12 @@ const mutations: readonly {
   { fault: "apply-one-choice-to-all", fails: ["7.15-9b", "AS-41a", "P1-2", "P1-3", "AS-41b"], unverified: ["P1-5"] },
   { fault: "ignore-erasure-after-keep", fails: ["P1-5"] },
   { fault: "hide-security-reason", fails: ["P7-2"] },
+  // The reason code and the operator's text apart, and the choice on the review: the same owner display, judged the same.
+  { fault: "split-security-display", fails: [] },
+  // The same split display, but the owner is never given the operator's text: the reason is missing, so P7-2 fails.
+  { fault: "split-security-no-reason", fails: ["P7-2"] },
+  // The same split display, but the review the ending leads to offers no choice: nothing is offered, so P7-2 fails.
+  { fault: "split-security-no-choices", fails: ["P7-2"] },
   // 7.15-4b is judged on the ending the client makes by revoking its own credential, not on the security ending.
   { fault: "hide-client-ending-reason", fails: ["7.15-4b"] },
   // P7-3 no longer fails here: it decided from a clock moved between the ending and the choice, which the case no longer does.

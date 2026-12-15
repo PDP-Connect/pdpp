@@ -441,11 +441,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    // Core names no channel by which an RS knows a projection's meaning needs a withheld field, so the case judges the refusal
-    // where the RS gives it and leaves the record Not run where the RS serves the permitted members alone.
+    // Core names no channel by which an RS knows a projection's meaning needs a withheld field. The case judges the refusal where
+    // the RS gives it; where it serves the permitted members alone, the case asks the deployment for a state in which the
+    // authorized projection can no longer be served (the `declare` control) and judges the read in that state.
     caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
     gapNote:
-      "Observes one staged amount whose unit the grant withholds. A resource server that serves the amount alone gives no refusal to judge, so the record stays Not run there; other projections whose meaning depends on a withheld member are unobserved.",
+      "Observes one staged amount whose unit the grant withholds. A resource server that serves the amount alone gives no refusal to judge, so the case reads again after the deployment's `declare` control withdraws the declaration of a granted member: the refusal is judged, a server that still serves the member shows the condition did not arise, and a deployment without the control leaves the record Not run naming it; other projections whose meaning depends on a withheld member are unobserved.",
   },
   {
     clauseId: "4.3-8",

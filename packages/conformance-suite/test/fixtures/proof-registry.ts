@@ -872,7 +872,7 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "RS-26/projection-meaning-read-discloses-no-withheld-member",
     proof:
-      "record-disclosure-meaning.test.ts: a read that serves the withheld unit as a member, as a value under another member or in a refusal body fails 4.3-8; a refusal that carries data, or a 403 with another code, fails or leaves undecided the refusal records, and one with the wrong error type fails only 8.L2427a",
+      "record-disclosure-meaning.test.ts: a read that serves the withheld unit as a member, as a value under another member or in a refusal body fails 4.3-8; a refusal that carries data, or a 403 with another code, fails or leaves undecided the refusal records, and one with the wrong error type fails only 8.L2427a; after a declare revision a refusal is judged the same way, a server that still serves the undeclared member shows not-applicable, and no declare control is Not run naming it",
   },
   {
     caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
