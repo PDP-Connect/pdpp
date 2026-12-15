@@ -16,6 +16,7 @@ import { request, requestBytes } from "../http.ts";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
+import { type DeclarationControls, declarationControlsFromRoutes } from "../families/resources-from-routes.ts";
 import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
 
 type Fixture = ResourcesFamily["fixture"];
@@ -41,6 +42,8 @@ export interface SeedReadback {
 }
 
 export interface SeededResources {
+  /** Controls built from the product's declaration routes, each present only when its route is declared. */
+  readonly declarationControls: DeclarationControls;
   readonly fixture: Fixture;
   readonly readback: SeedReadback;
   /** The product's own handle for the first instance. */
@@ -336,6 +339,17 @@ export async function seedResourceCast(options: {
       throw stop.fixture("seed-blob", "The product does not serve the suite's blob under the name its upload route returned, so a case that reads the blob cannot be judged");
     }
   }
+  const declarationControls = declarationControlsFromRoutes({
+    declaration: caseValues.declaration,
+    ownerReadScope: scope,
+    ownerToken,
+    primary: seeded.cast.streams.primary,
+    queryBase,
+    run,
+    sourceAlias,
+    ...(session && { session }),
+    view: { id: seeded.ownerView, stream: seeded.cast.streams.primary },
+  });
   const fixture: Fixture = {
     blobs: storedBlob
       ? [
@@ -355,7 +369,7 @@ export async function seedResourceCast(options: {
       const capabilities = seeded.declared[stream.name];
       return capabilities ? { ...stream, expectedOwnerMetadata: structuredClone(capabilities) } : stream;
     }),
-    ownerQuery: { view: seeded.ownerView },
+    ownerQuery: { view: seeded.ownerView, ...(declarationControls.changeView && { changeView: declarationControls.changeView }) },
     ...(run.multiInstance ? {} : { storedInstances: [handle] }),
   };
   const originals = new Map<string, Record<string, unknown>>(
@@ -363,7 +377,7 @@ export async function seedResourceCast(options: {
       .filter((record) => present.has(itemKey(roleOf(record.instance_id), record.stream, record.id)))
       .map((record) => [originalKey(handleOf.get(roleOf(record.instance_id)) as string, record.stream, record.id), record.data])
   );
-  return { fixture, readback, handle, originals, ownerReadScope: scope };
+  return { declarationControls, fixture, readback, handle, originals, ownerReadScope: scope };
 }
 
 /**
