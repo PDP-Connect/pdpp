@@ -848,6 +848,38 @@ const sessionShape: FamilyCase<"resources"> = {
           "A protocol decision for the session order"
         );
       }
+      // An explicit `order` on a changes_since session. Core 2220 defines `order` (`desc` default) with no exception for
+      // `changes_since`; 2245 gives the session one key order and 2292 shows it descending by default; 2247 binds a page
+      // cursor to `order` and to `changes_since` together, and 2600-21 names only `expand[]` as refused on a session.
+      // So `order=desc`, the value the default already means, must be answered with the same descending session.
+      // The direction `asc` gives a session is not stated and is not judged.
+      const explicit = await sessionSeen.get(family, `/streams/${names.primary}/records`, {
+        token,
+        query: { changes_since: "beginning", limit: "100", order: "desc" },
+      });
+      const explicitRows = dataOf(explicit);
+      if (isCursorExpired(explicit) || isNonDecision(explicit.status) || explicit.status >= 500) {
+        sessionSeen.unresolved("A decided changes_since list for an explicit order=desc");
+      } else {
+        const explicitTuples = explicitRows.flatMap(({ id, instance_id }) =>
+          typeof id === "string" && typeof instance_id === "string" ? [{ key: id, instance: instance_id }] : []
+        );
+        sessionSeen.expectResponse(
+          explicit,
+          isSessionList(explicit) &&
+            explicitTuples.length === explicitRows.length &&
+            explicitTuples.every((current, index) => {
+              const prior = explicitTuples[index - 1];
+              return (
+                !prior ||
+                (compareCodePoints(prior.instance, current.instance) || compareCodePoints(prior.key, current.key)) >= 0
+              );
+            }),
+          "An explicit order=desc on a changes_since session was answered with the descending session.",
+          `An explicit order=desc on a changes_since session was answered HTTP ${explicit.status} and not with the descending session.`,
+          "A protocol decision for an explicit order on a session"
+        );
+      }
       const resume = next(session);
       // Core 8.12-27 refuses expand[] "for every token kind": the client's first session, the resume token the
       // store issued, and the owner's session each get both parameters; an arm with no token to ask is not run.

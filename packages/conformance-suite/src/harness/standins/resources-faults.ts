@@ -171,7 +171,7 @@ function horizonFault(id: ResourceFault): Fault {
     if (!entries.some((row) => title(row) === "Sync horizon newly written record")) {
       return;
     }
-    if (id === "omit-insert-from-next-sync" && exchange.query.get("order") === "desc") {
+    if (id === "omit-insert-from-next-sync" && exchange.query.get("order") !== "asc") {
       return withJson(reply, {
         ...body,
         data: entries.filter((row) => title(row) !== "Sync horizon newly written record"),
@@ -289,7 +289,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "leak-insert-on-extra-sync-page": async ({ exchange, forward, names, records, reply }) => {
     const cursor = exchange.query.get("cursor");
     const prefix = "extra-sync-page:";
-    if (!isRecordsList(exchange.path) || cursor === null || exchange.query.get("order") !== "desc") {
+    if (!isRecordsList(exchange.path) || cursor === null || exchange.query.get("order") === "asc") {
       return;
     }
     const late = records().find(

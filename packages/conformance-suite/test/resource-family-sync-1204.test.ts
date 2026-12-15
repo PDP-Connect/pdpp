@@ -496,3 +496,28 @@ test("an owner stream that declares no range filter still fails the owner tombst
     }
   );
 });
+
+// ---- a product that refuses `order` on a changes_since session (Core 2220 makes `desc` the default and names no refusal)
+
+const refusesOrderOnSession = {
+  answer: (exchange: Exchange) =>
+    exchange.url.searchParams.has("changes_since") && exchange.url.searchParams.has("order")
+      ? {
+          status: 400,
+          headers: { "content-type": "application/json" },
+          body: '{"error":{"code":"invalid_request","type":"invalid_request_error","message":"order is not supported with changes_since"}}',
+        }
+      : undefined,
+};
+
+test("a product that refuses order on a session still has its sync horizon records decided, and the refusal is judged once", async () => {
+  await behind(refusesOrderOnSession, async (family) => {
+    const horizon = await runFamilyAssertions(byId("8.L2255a"), { families: { resources: family } });
+    for (const id of ["8.L2255a", "8.12-17", "8.L2255d", "8.L2255e", "8.L2255f"]) {
+      const outcome = horizon.find(({ caseId }) => caseId.endsWith(`@${id}`))?.outcome;
+      assert.ok(outcome === "pass" || outcome === "fail", `${id} was decided: ${String(outcome)}`);
+    }
+    const shape = await runFamilyAssertions(byId("RS-21b"), { families: { resources: family } });
+    assert.equal(shape.find(({ caseId }) => caseId.endsWith("@RS-21b"))?.outcome, "fail");
+  });
+});
