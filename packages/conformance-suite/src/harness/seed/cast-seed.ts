@@ -227,6 +227,15 @@ export async function seedResourceCast(options: {
     storedBlob && record === blobbed ? { ...record, data: { ...record.data, blob_ref: storedBlob.reference } } : record
   );
   const sentData = new Map(sendable.map((record) => [itemKey(roleOf(record.instance_id), record.stream, record.id), record.data]));
+  // A product that has to be told about a second instance before it takes records for it: the owner's route registers
+  // it under the cast's own name. Nothing is judged from the reply; the read-back below decides what is held.
+  const register = routes.instanceRegister;
+  if (run.multiInstance && register) {
+    const registered = await callRoute(register, { ...caseValues, instanceId: second }, context);
+    if (!accepted(registered.reply.status)) {
+      throw routeRefusal("instanceRegister", "instance registration route", registered.reply, register.as !== "none");
+    }
+  }
   // Each instance's records go in under that instance's own name, so a product that keeps two instances of the
   // source can tell them apart.
   for (const stream of streams) {

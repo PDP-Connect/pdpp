@@ -167,7 +167,7 @@ arrange and the suite could read back.
 
 | | |
 |---|---|
-| Forms | `route` (`ingest`), `verb` (`up --fixtures`) |
+| Forms | `route` (`ingest`, and `instanceRegister` for a product that must be told of a second instance before it takes records for it; the suite sends `instanceId`), `verb` (`up --fixtures`) |
 | Inputs | Records the suite supplies, per source and stream. `parameters.sourceAliases` maps the suite's source ids to the product's own names. |
 | Read-back | `arranges`. The suite reads the records back through the Core record read with the owner credential. |
 | Absent | Records that need data present: Not run (`seed.ingest`). |

@@ -68,9 +68,17 @@ export interface StandIn {
     loginBroken?: boolean;
     /** The consent page redirects the owner back with an OAuth error. */
     decideError?: boolean;
+    /** A second instance must be registered through `PUT /instances/{id}` before its records are taken. */
+    registerRequired?: boolean;
+    /** The registration route answers this status. */
+    registerStatus?: number;
+    /** The product keeps every instance under the first one's handle. */
+    foldsInstances?: boolean;
     /** The push route answers this status instead of a request reference. */
     pushStatus?: number;
   };
+  /** The instance ids the owner registered, in order. */
+  readonly registered: string[];
   /** The body of each request pushed to the product, as received. */
   readonly pushes: string[];
   /** The body of each sign-in the product received. */
@@ -133,9 +141,11 @@ export async function standIn(): Promise<StandIn> {
     listQueries: [] as URLSearchParams[],
     logins: [] as string[],
     pushes: [] as string[],
+    registered: [] as string[],
     redirects: [] as string[],
   };
-  const handleFor = (instance: string | null) => (state.flags.multi ? (handles[instance ?? ""] ?? "cin_a") : "cin_1");
+  const handleFor = (instance: string | null) =>
+    state.flags.multi && !state.flags.foldsInstances ? (handles[instance ?? ""] ?? "cin_a") : state.flags.multi ? "cin_a" : "cin_1";
   const rowsOf = (stream: string) => stored.filter((row) => row.id.startsWith(`${stream}\u0000`));
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
@@ -153,6 +163,12 @@ export async function standIn(): Promise<StandIn> {
         });
       }
       if (path === "/register") return json(response, 201, { client_id: "client-1" });
+      const registerMatch = /^\/instances\/([^/]+)$/u.exec(path);
+      if (registerMatch && request.method === "PUT") {
+        if (state.flags.registerStatus) return json(response, state.flags.registerStatus, { error: "nope" });
+        state.registered.push(decodeURIComponent(registerMatch[1] ?? ""));
+        return json(response, 200, {});
+      }
       if (path === "/par") {
         state.pushes.push(body);
         if (state.flags.pushStatus) return json(response, state.flags.pushStatus, { error: "invalid_request" });
@@ -166,6 +182,10 @@ export async function standIn(): Promise<StandIn> {
         if (state.flags.ingestStatus) return json(response, state.flags.ingestStatus, { error: "nope" });
         const stream = decodeURIComponent(path.slice("/ingest/".length));
         const handle = handleFor(url.searchParams.get("instance"));
+        // A product that needs the second instance registered takes no records for one it was not told about.
+        if (state.flags.registerRequired && url.searchParams.get("instance") !== "inst-a" && !state.registered.includes(url.searchParams.get("instance") ?? "")) {
+          return json(response, 200, {});
+        }
         const rows = body
           .split("\n")
           .filter(Boolean)
