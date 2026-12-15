@@ -52,6 +52,8 @@ export interface StandIn {
     blobServedFor?: { readonly key: string; readonly bytes: string };
     /** The discovery document names an authorization endpoint on another origin. */
     authorizeOn?: string;
+    /** Serve RFC 9728 protected-resource metadata naming `/v1` as the query base, as a target with no `queryBase` reads it. */
+    resourceMetadata?: boolean;
     /** Text the discovery document appends to the authorization endpoint (a query or a fragment). */
     authorizeSuffix?: string;
     /** Text the discovery document appends to the token endpoint. */
@@ -152,7 +154,7 @@ export async function lookalike() {
   };
 }
 
-export async function standIn(): Promise<StandIn> {
+export async function standIn(options: { readonly port?: number } = {}): Promise<StandIn> {
   const stored: Row[] = [];
   const handles: Record<string, string> = { "inst-a": "cin_a", "inst-b": "cin_b" };
   const state = {
@@ -188,6 +190,9 @@ export async function standIn(): Promise<StandIn> {
           authorization_endpoint: `${state.flags.authorizeOn ?? origin}/authorize${state.flags.authorizeSuffix ?? ""}`,
           token_endpoint: `${origin}/token${state.flags.tokenSuffix ?? ""}`,
         });
+      }
+      if (path === "/.well-known/oauth-protected-resource" && state.flags.resourceMetadata) {
+        return json(response, 200, { resource: origin, authorization_servers: [origin], pdpp_core_query_base: "/v1" });
       }
       if (path === "/register") return json(response, 201, { client_id: "client-1" });
       const registerMatch = /^\/instances\/([^/]+)$/u.exec(path);
@@ -362,7 +367,7 @@ export async function standIn(): Promise<StandIn> {
       return json(response, 404, {});
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(options.port ?? 0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     ...state,

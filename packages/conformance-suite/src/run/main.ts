@@ -23,9 +23,10 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
   --parameters FILE        parameters file (when not under --product)
   --launcher-cwd DIR       folder the launcher command is run from (default: the folder of the parameters file)
   --out DIR                result folder; must be new or empty
-  --executor suite|session suite: run the suite's own cases through --target (default if --target is given)
+  --executor suite|session suite: run the suite's own cases; for a version 3 kit with no --target, against the suite's
+                           own target built from the kit (default suite if --target is given)
                            session: drive a client product through its routes against the suite's peers (default otherwise)
-  --target T               a target module or JSON config, as the suite's own --target takes
+  --target T               a target module or JSON config, as the suite's own --target takes; overrides the suite's own
   --suite-arg ARG          extra argument for the suite command line (repeatable; not --target, --cases or an output option)
   --pass-env NAME          pass this runner environment variable to the launcher and the executor's child (repeatable; default none)
   --fixtures DIR           fixtures folder the launcher gets as --fixtures on \`up\`
@@ -125,11 +126,9 @@ async function runCommand(argv: string[]): Promise<number> {
     printErr("--skip is refused with the suite executor: the suite's command line has --cases but no --skip, so the run would not leave those records out. Use --select.\n");
     return EXIT.usage;
   }
-  if (kind === "suite" && !values.target) {
-    printErr("--executor suite needs --target.\n");
-    return EXIT.usage;
-  }
-  const executor: Executor = kind === "suite" ? suiteExecutor({ target: resolve(values.target ?? ""), extraArgs: values["suite-arg"] ?? [] }) : sessionExecutor();
+  // With no --target, a version 3 kit runs against the suite's own target, built from what intake checked.
+  const executor: Executor =
+    kind === "suite" ? suiteExecutor({ ...(values.target && { target: resolve(values.target) }), extraArgs: values["suite-arg"] ?? [] }) : sessionExecutor();
   const toMs = (value: string | undefined) => {
     const s = seconds(value);
     return s === undefined ? undefined : Math.round(s * 1000);

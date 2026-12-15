@@ -1,0 +1,115 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The suite's own target for a version 3 kit. The run command's `suite` executor names this module when the operator gives
+// no `--target`: the case child builds the generic HTTP target from what intake checked (the declaration and parameters),
+// what the running instance gave ($PDPP_ENV_FILE values and the addresses the suite allocated), and the product's files at
+// its pin. Nothing here names a product, and nothing here is a verdict: the target only says where to send what.
+
+import { readFileSync } from "node:fs";
+import type { TargetCapabilities } from "../harness/adapter.ts";
+import { type KitParameters, type KitRun, secretOf, validateKit } from "../harness/kit/kit-config.ts";
+import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
+import { repoFileReader } from "../run/citations-3.ts";
+import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
+
+type Json = Record<string, unknown>;
+const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
+const str = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+
+/** What the `suite` executor hands its child about the kit: the two files as intake read them, and the product's checkout. */
+export interface KitHandoff {
+  readonly declaration: Json;
+  readonly parameters: Json;
+  /** The product's files at its pin, the root `repo:` citations are read under. */
+  readonly productRoot: string;
+}
+
+/** What the run command wrote for one instance (lifecycle.ts, `context-<n>.json`). */
+export interface RunContext {
+  /** Placeholder values: the suite's addresses (`as`, `rs`, `app`, `listener.*`) and the env file's values. */
+  readonly values: Readonly<Record<string, unknown>>;
+  /** The values `up` wrote to $PDPP_ENV_FILE that the kit's `envNames` allow. These are credentials. */
+  readonly env: Readonly<Record<string, string>>;
+}
+
+const answered = (declaration: Json, item: string): boolean => obj(obj(declaration.items)[item]).answer === true;
+
+/**
+ * Which cases the suite attempts. A flag here never decides a record: it only says whether a case is sent at all. A
+ * feature the declaration answers (`views`, `refresh-tokens`, topology) follows the answer, and a `false` answer is probed
+ * on the product before it excuses anything (http-target.ts setup()); a feature with no declaration item is attempted.
+ */
+export function capabilitiesOf(declaration: Json, parameters: KitParameters, roles: readonly Role[]): TargetCapabilities {
+  const as = roles.includes("authorization-server");
+  const rs = roles.includes("resource-server");
+  const owner = parameters.identities?.owner?.credential !== undefined;
+  return {
+    separatedDeployment: declaration.topology === "separated",
+    ownerTokens: owner,
+    selfExport: owner && rs,
+    incrementalSync: rs,
+    views: answered(declaration, "views"),
+    singleUseGrants: as,
+    ...(as && { refreshTokens: answered(declaration, "refresh-tokens") }),
+    ...(rs && { blobs: true }),
+  };
+}
+
+/** The generic HTTP target's configuration for one instance of a version 3 kit. */
+export function kitTargetConfig(kit: KitHandoff, context: RunContext): HttpTargetConfig {
+  const { declaration } = kit;
+  const parameters = kit.parameters as KitParameters & Json;
+  const roles = (Array.isArray(declaration.roles) ? declaration.roles : []).filter((role): role is Role =>
+    (CORE_ROLES as readonly unknown[]).includes(role)
+  );
+  const bases: Record<string, string> = {};
+  for (const name of ["as", "rs", "app"]) {
+    const value = str(context.values[name]);
+    if (value) bases[name] = value;
+  }
+  const baseUrl = bases.rs ?? bases.as ?? bases.app;
+  if (!baseUrl) {
+    throw new Error("the run gave no address for the product: name authorizationServer or resourceServer in `addresses`");
+  }
+  const run: KitRun = {
+    bases,
+    multiInstance: answered(declaration, "multi-instance"),
+    parameters,
+    secrets: { ...context.env },
+  };
+  // The closed lists again, before anything is sent: a name outside them is something the suite would silently not do.
+  validateKit(run);
+  const subject = obj(parameters.subject);
+  const ownerToken = secretOf(parameters.identities?.owner?.credential, run.secrets);
+  return {
+    targetId: str(subject.id) ?? str(obj(declaration.product).name) ?? "kit",
+    targetVersion: str(obj(subject.pins).product) ?? str(obj(declaration.product).version) ?? "unpinned",
+    baseUrl,
+    roles,
+    capabilities: capabilitiesOf(declaration, parameters, roles),
+    // The cast is the suite's own (the kit's `ingest` route loads it), so the operator seeds nothing.
+    streams: [],
+    kit: run,
+    declaration,
+    readRepoFile: repoFileReader(kit.productRoot),
+    ...(ownerToken && { ownerToken }),
+  };
+}
+
+const readJson = (variable: string): Json => {
+  const path = process.env[variable];
+  if (!path) {
+    throw new Error(`${variable} is not set: this target is started by the run command's suite executor`);
+  }
+  return obj(JSON.parse(readFileSync(path, "utf8")));
+};
+
+/** The module the `suite` executor names as `--target` when the operator gives none. */
+export default function kitTarget(): HttpTargetAdapter {
+  const kit = readJson("PDPP_RUN_KIT") as unknown as KitHandoff;
+  const context = readJson("PDPP_RUN_CONTEXT");
+  return new HttpTargetAdapter(
+    kitTargetConfig(kit, { values: obj(context.values), env: obj(context.env) as Record<string, string> })
+  );
+}

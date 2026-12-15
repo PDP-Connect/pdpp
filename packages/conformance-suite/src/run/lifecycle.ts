@@ -828,6 +828,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       },
       instance: () => current ?? first,
       parameters,
+      declaration: contract.declaration,
+      kitDir: contract.launcherCwd,
       peerEnv,
       put: (name, text) => folder.put(join("executor", name), text),
       reset,
