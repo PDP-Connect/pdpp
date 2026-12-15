@@ -1,0 +1,161 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The version 3 intake cross-checks against the contract's refusal set: every document the contract says an intake
+// cross-check refuses is refused, every document it says intake accepts as incomplete reads incomplete, every document
+// that only a run-time rule or a printed condition answers is accepted, and the four example kits are accepted and
+// ready for review. Documents the schema refuses are test/contract-schema-3.test.ts's.
+//
+// Protected risk: a hostile kit that the contract promises to stop before anything starts reaches a run, or a valid
+// kit is refused by a check the contract does not state.
+
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import Ajv2020 from "ajv/dist/2020.js";
+import { IntakeRefusal, intake } from "../src/run/intake.ts";
+import { type Discovery, type IntakeWorld, PROBE_ITEMS, reviewContract3 } from "../src/run/intake-3.ts";
+
+type Json = Record<string, unknown>;
+const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")) as Json;
+
+// The test world the refusal set was written against (CONTRACT-ROUND5 section 4, step 1): the suite's own commit, an
+// anchor that resolves, the kit's own files, the statement list, and every probe written.
+const SUITE_PIN = "0000000000000000000000000000000000000001";
+const OUTSIDE: Readonly<Record<string, string>> = {
+  "git-tag https://example.test/data-server.git v2.4.0": "1111111111111111111111111111111111111111",
+};
+const KIT_FILES = ["launch", "launch.mjs", "run-connector", "drive"];
+const DISCOVERY: Discovery = {
+  "authorization-server": {
+    issuer: "{as}",
+    authorization_endpoint: "{as}/authorize",
+    token_endpoint: "{as}/token",
+    grant_types_supported: ["authorization_code", "refresh_token"],
+    revocation_endpoint: "{as}/revoke",
+    token_endpoint_auth_methods_supported: [],
+  },
+  "resource-server": { resource: "{rs}", authorization_servers: ["{as}"], sources: ["notes"] },
+};
+
+const io = read("../schema/adapter-io-3.schema.json");
+const ajv = new Ajv2020({ allErrors: true, strict: false });
+ajv.addSchema(io);
+const resultSummary = ajv.getSchema(`${String(io.$id)}#/$defs/resultSummary`);
+
+function worldOf(document: Json): IntakeWorld {
+  const outside = (document.outside ?? OUTSIDE) as Record<string, string>;
+  return {
+    suitePin: SUITE_PIN,
+    ...(document.discovery !== undefined && { discovery: document.discovery as Discovery }),
+    resolveAnchor: (key) => outside[key],
+    isKitFile: (path) => ((document.kitFiles as string[] | undefined) ?? KIT_FILES).includes(path),
+    ...(document.fetched !== undefined && { fetched: document.fetched as Json }),
+    resultSummaryError: (value) => (resultSummary?.(value) ? undefined : (resultSummary?.errors?.[0]?.message ?? "invalid")),
+    statementList: new Set(["core.secret-at-rest"]),
+    ...(document.statements !== undefined && { statements: document.statements as string[] }),
+    probesWritten: new Set((document.probesWritten as string[] | undefined) ?? PROBE_ITEMS),
+  };
+}
+
+describe("version 3 intake", () => {
+  for (const kit of ["server", "client", "runtime", "publisher"]) {
+    it(`accepts the ${kit} example kit, ready for review`, () => {
+      const declaration = read(`../examples/adapter-3/${kit}/declaration.json`);
+      const parameters = read(`../examples/adapter-3/${kit}/parameters.json`);
+      const review = reviewContract3(declaration, parameters, worldOf(kit === "server" ? { discovery: DISCOVERY } : {}));
+      assert.deepEqual(review.refusals, []);
+      assert.deepEqual(review.gaps, []);
+      assert.equal(review.readiness, "ready-for-review");
+    });
+  }
+
+  const negatives = readdirSync(new URL("../examples/adapter-3/negative/", import.meta.url))
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => ({ name, document: read(`../examples/adapter-3/negative/${name}`) }))
+    .filter(({ document }) => document.expect !== "schema" && document.io === undefined);
+
+  it("has the refusal set's intake, incomplete, no-pass and condition documents", () => {
+    assert.ok(negatives.length >= 50, `found ${negatives.length}`);
+  });
+
+  for (const { name, document } of negatives) {
+    const expect = String(document.expect);
+    it(`${expect.startsWith("condition") ? "prints" : expect === "intake" ? "refuses" : "accepts"} ${name}: ${String(document.trick)}`, () => {
+      const review = reviewContract3(obj(document.declaration), obj(document.parameters), worldOf(document));
+      if (expect === "intake") {
+        assert.ok(review.refusals.length > 0, "intake accepted a document the contract says it refuses");
+        return;
+      }
+      assert.deepEqual(review.refusals, []);
+      if (expect === "incomplete") {
+        assert.equal(review.readiness, "incomplete");
+        return;
+      }
+      assert.deepEqual(review.gaps, []);
+      if (expect.startsWith("condition ")) {
+        assert.ok(review.conditions.includes(expect.slice("condition ".length)), `conditions ${review.conditions.join(",")}`);
+      }
+    });
+  }
+
+  it("prints C2 when the run may not resolve anchors, even for an anchored kit", () => {
+    const declaration = read("../examples/adapter-3/server/declaration.json");
+    const parameters = read("../examples/adapter-3/server/parameters.json");
+    const { resolveAnchor: _resolved, ...offline } = worldOf({ discovery: DISCOVERY });
+    assert.ok(reviewContract3(declaration, parameters, offline).conditions.includes("C2"));
+  });
+});
+
+describe("intake reads the contract round a kit names", () => {
+  const kit = (parameters: Json, declaration: Json) => {
+    const directory = mkdtempSync(join(process.env.HOME ?? ".", ".tmp", "intake3-"));
+    writeFileSync(join(directory, "parameters.json"), JSON.stringify(parameters));
+    writeFileSync(join(directory, "declaration.json"), JSON.stringify(declaration));
+    writeFileSync(join(directory, "launch"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(directory, "launch"), 0o755);
+    return { directory, input: { declarationFile: join(directory, "declaration.json"), parametersFile: join(directory, "parameters.json") } };
+  };
+  const server = () => ({ parameters: read("../examples/adapter-3/server/parameters.json"), declaration: read("../examples/adapter-3/server/declaration.json") });
+
+  it("reads a version 3 kit, with its conditions, when it pins the running suite", () => {
+    const { parameters, declaration } = server();
+    const { directory, input } = kit(parameters, declaration);
+    try {
+      const contract = intake({ ...input, suitePin: SUITE_PIN });
+      assert.equal(contract.contractVersion, 3);
+      assert.deepEqual(contract.warnings, []);
+      assert.ok(contract.conditions.includes("C2"), "anchors are not resolved without the network");
+      assert.equal(contract.launcherCommand[0], join(directory, "launch"));
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  });
+
+  it("refuses a version 3 kit that pins another suite, or whose launcher is not a file in the kit", () => {
+    const { parameters, declaration } = server();
+    const { directory, input } = kit(parameters, declaration);
+    try {
+      assert.throws(() => intake({ ...input, suitePin: "0".repeat(40) }), (error: unknown) => error instanceof IntakeRefusal && /pins\.suite/u.test(error.message));
+      rmSync(join(directory, "launch"));
+      assert.throws(() => intake({ ...input, suitePin: SUITE_PIN }), (error: unknown) => error instanceof IntakeRefusal && /regular file inside the kit/u.test(error.message));
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  });
+
+  it("refuses a contract round it does not read", () => {
+    const { parameters, declaration } = server();
+    const { directory, input } = kit({ ...parameters, contract: "pdpp-conformance-controls/9" }, declaration);
+    try {
+      assert.throws(() => intake(input), (error: unknown) => error instanceof IntakeRefusal && /controls\/9/u.test(error.message));
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  });
+});
+
+function obj(value: unknown): Json {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
+}
