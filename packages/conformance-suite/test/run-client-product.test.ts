@@ -14,7 +14,11 @@ const sandbox = Root.make("pdpp-test-");
 const scratch = sandbox.path;
 after(() => sandbox.dispose());
 
-const node = (args: string[]) => spawnSync(process.execPath, ["--import", "tsx", MAIN, ...args], { cwd: SUITE, encoding: "utf8", timeout: 100_000 });
+// The run command chooses the product's ports itself, in its own process, so this process cannot grant them to the shared
+// network guard (test/fixtures/loopback-grant.ts). The run is started without the guard; it reaches only the product it
+// started (lifecycle.ts checks each address against that instance's ports) and the peers it binds itself.
+const RUN_ENV = { ...process.env, PDPP_HERMETIC_GUARD: "0" };
+const node = (args: string[]) => spawnSync(process.execPath, ["--import", "tsx", MAIN, ...args], { cwd: SUITE, encoding: "utf8", timeout: 100_000, env: RUN_ENV });
 
 function runClient(parameters: string, out: string) {
   return node([

@@ -17,6 +17,7 @@ import { fixtureProduct3, removeFixtureRoots, runCaptured } from "./fixtures/run
 after(removeFixtureRoots);
 
 const SUITE = new URL("..", import.meta.url).pathname;
+const problemOf = (value: unknown): string => (value && typeof value === "object" && "problem" in value ? String(value.problem) : "");
 const subject = (name: string, kind: string, url: string, origin = "published") => ({ name, kind, url, origin, digest: `sha256:${"0".repeat(64)}` });
 
 test("the suite fetches only the published kinds it reads, and a plain http address is a problem, not bytes", async () => {
@@ -29,7 +30,7 @@ test("the suite fetches only the published kinds it reads, and a plain http addr
     ],
   });
   assert.deepEqual([...fetched.keys()].sort(), ["notes", "report"]);
-  assert.match(String(Object(fetched.get("notes")).problem), /https/u);
+  assert.match(problemOf(fetched.get("notes")), /https/u);
 });
 
 test("no input: a kit with no subjects fetches nothing", async () => {
@@ -42,8 +43,8 @@ test("a declaration is read from the fetched bytes; a fetch problem or a declara
   assert.ok("streams" in read);
   assert.deepEqual(read.streams.map((stream) => stream.name), ["notes"]);
   assert.deepEqual(declarationFrom({ problem: "the address is not public" }), { problem: "the address is not public" });
-  assert.match(String(Object(declarationFrom({ bytes: Buffer.from("{}") })).problem), /no stream/u);
-  assert.match(String(Object(declarationFrom(undefined)).problem), /not fetched/u);
+  assert.match(problemOf(declarationFrom({ bytes: Buffer.from("{}") })), /no stream/u);
+  assert.match(problemOf(declarationFrom(undefined)), /not fetched/u);
 });
 
 test("a run hands the executor what it fetched, by subject name", async () => {
@@ -65,5 +66,5 @@ test("a run hands the executor what it fetched, by subject name", async () => {
   };
   const captured = await runCaptured(product, executor);
   assert.ok(seen, `the executor got no subjects: ${captured.stderr.slice(0, 800)}`);
-  assert.match(String(Object(seen.get("example-notes")).problem), /not public/u);
+  assert.match(problemOf(seen.get("example-notes")), /not public/u);
 });
