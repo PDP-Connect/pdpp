@@ -391,15 +391,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         if (!(kit && seeded) || seeded.error || !seeded.fixture) {
           throw seeded?.error;
         }
-        // A selection that names an instance the product does not hold cannot be approved by anyone.
-        const held = seeded.fixture.storedInstances;
-        const absent = selection.flatMap((stream) => stream.instanceIds).filter((id) => held && !held.includes(id));
-        if (absent.length > 0) {
-          throw stop.fixture(
-            "seed-not-present",
-            "The product holds one instance of the suite's source, and this case needs a grant that names another"
-          );
-        }
+        requireHeld(seeded.fixture.storedInstances, selection);
         this.journey ??= AuthorizationJourney.open(kit);
         return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId });
       };
@@ -650,11 +642,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const legacy = legacyFixtures({
         declaredField,
         grant: async (selection) => {
-          // A selection that names an instance the product does not hold cannot be approved by anyone.
-          const held = cast.fixture.storedInstances;
-          if (selection.some((stream) => stream.instanceIds.some((id) => held && !held.includes(id)))) {
-            throw stop.fixture("seed-not-present", "The product holds one instance of the suite's source, and this case needs a grant that names another");
-          }
+          requireHeld(cast.fixture.storedInstances, selection);
           this.journey ??= AuthorizationJourney.open(kit);
           return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId });
         },
@@ -819,6 +807,19 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 function sameServer(url: URL, base: URL): boolean {
   if (url.origin === base.origin) return true;
   return url.protocol === base.protocol && url.port === base.port && LOOPBACK_HOSTS.has(url.hostname) && LOOPBACK_HOSTS.has(base.hostname);
+}
+
+/**
+ * A selection that names an instance the product does not hold cannot be approved by anyone. What is held comes from the
+ * seed's own read-back; a seed that reported nothing leaves the case not run, never "assume held".
+ */
+export function requireHeld(held: readonly string[] | undefined, selection: readonly { readonly instanceIds: readonly string[] }[]): void {
+  if (!held) {
+    throw stop.fixture("seed-not-present", "The suite's seed did not report which instances of its source the product holds");
+  }
+  if (selection.some((stream) => stream.instanceIds.some((id) => !held.includes(id)))) {
+    throw stop.fixture("seed-not-present", "The product holds one instance of the suite's source, and this case needs a grant that names another");
+  }
 }
 
 export function sameOriginQueryBasePath(value: string, base: string): string | undefined {

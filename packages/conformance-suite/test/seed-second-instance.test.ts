@@ -47,6 +47,8 @@ describe("seeding a second stored instance", () => {
       assert.equal(seeded.readback.altered.size, 0);
       assert.ok(seeded.readback.present.has("second/notes/n1"));
       assert.equal(seeded.fixture.cast.instances.second, "cin_b");
+      // The seed names both instances it read back as held; a guard never has to assume which ones the product keeps.
+      assert.deepEqual(seeded.fixture.storedInstances, [seeded.fixture.cast.instances.first, "cin_b"]);
     } finally {
       await product.close();
     }

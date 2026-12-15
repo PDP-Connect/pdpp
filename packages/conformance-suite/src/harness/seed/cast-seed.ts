@@ -477,7 +477,8 @@ export async function seedResourceCast(options: {
       return capabilities ? { ...stream, expectedOwnerMetadata: structuredClone(capabilities) } : stream;
     }),
     ownerQuery: { view: seeded.ownerView, ...(declarationControls.changeView && { changeView: declarationControls.changeView }) },
-    ...(run.multiInstance ? {} : { storedInstances: [handle] }),
+    // The instances the seed read back as held: both handles for a product that keeps two (confirmed above), else the one.
+    storedInstances: run.multiInstance ? [names.instances.first, names.instances.second] : [handle],
   };
   const originals = new Map<string, Record<string, unknown>>(
     sendable
