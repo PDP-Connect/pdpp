@@ -64,8 +64,11 @@ const FLOW_ROUTES: Readonly<Record<string, readonly KitRouteName[]>> = {
   "pushed-authorization-request": ["pushedRequest"],
 };
 
-/** A value reaches the product only if the template carries it as a required placeholder (`{name}`, not `{name?}`). */
-const carries = (route: RouteTemplate, name: string) => JSON.stringify(route).includes(`{${name}}`);
+/**
+ * A value reaches the product only if what the route sends (URL, body, headers) carries it as a required placeholder
+ * (`{name}`, not `{name?}`). `returns` and `as` are read by the suite, never sent, so a placeholder there carries nothing.
+ */
+const carries = (route: RouteTemplate, name: string) => JSON.stringify([route.url, route.body ?? null, route.headers ?? null]).includes(`{${name}}`);
 
 /**
  * The OAuth request fields the suite governs, by the name a request carries them under, and the case value each must hold.
