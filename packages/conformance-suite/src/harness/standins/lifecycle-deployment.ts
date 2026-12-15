@@ -687,6 +687,18 @@ export function createLifecycleDeployment(
         }
         const report = fields.get("report");
         const disposition = fields.get("pdpp_disposition");
+        // Core 1709: a malformed request is refused 400 invalid_request before any credential is looked at.
+        const hint = fields.get("token_type_hint");
+        if (
+          !id ||
+          (hint !== null && hint !== "access_token" && hint !== "refresh_token") ||
+          (report !== null && !["received", "completed", "retained"].includes(report)) ||
+          (disposition !== null && disposition !== "delete") ||
+          (report !== null && disposition !== null)
+        ) {
+          answer(400, { error: "invalid_request" });
+          return;
+        }
         const operation = report || disposition ? "write" : "query";
         if (held?.operation === operation && history.get(id)?.accessToken === token) {
           const waiting = held;
@@ -1662,6 +1674,10 @@ export function createLifecycleDeployment(
           grant.currentRefresh = refreshToken;
           grant.familyAccess = [...(grant.familyAccess ?? []), accessToken];
           refreshOwners.set(refreshToken, grant.grantId);
+          // Superseding the presented token is a recorded event (Core 2742). A history restored from before it is behind
+          // the acknowledged events, so current() fails closed and the superseded token cannot redeem again.
+          sequence += 1;
+          acknowledged = sequence;
           return { status: 200, accessToken, refreshToken };
         },
         async captureMain() {

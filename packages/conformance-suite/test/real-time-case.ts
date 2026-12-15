@@ -8,18 +8,18 @@
 // A 4 s lifetime keeps each real wait near 6 s (lifetime plus the case's 2 s margin) and leaves room for the owner approval.
 process.env.PDPP_CONFORMANCE_SHORT_GRANT_SECONDS ??= "4";
 
-const REAL_TIME_CASES = new Set(["AS-44c/token-family-expiry-yields-no-token"]);
 const clean = new Map<string, Promise<unknown>>();
 
-export const runsOnRealTime = (testCase: { readonly caseId: string }) => REAL_TIME_CASES.has(testCase.caseId);
+/** A case says so itself (`realTime`), the same flag the self-test target reads to let its clock run. */
+export const runsOnRealTime = (testCase: { readonly realTime?: true }) => testCase.realTime === true;
 
 /** Fixture options for the peer: a real clock for a real-time case, the held instant for every other. */
-export const peerClock = (testCase: { readonly caseId: string }, held: number) =>
+export const peerClock = (testCase: { readonly realTime?: true }, held: number) =>
   runsOnRealTime(testCase) ? {} : { clock: () => held };
 
 /** Run live when the case is not a real-time one, or the fault names it. Otherwise share the one clean run. */
 export function sharedRealTimeRun<T, F extends string>(
-  testCase: { readonly caseId: string },
+  testCase: { readonly caseId: string; readonly realTime?: true },
   fault: F | undefined,
   namesCase: boolean,
   live: (fault: F | undefined) => Promise<T>

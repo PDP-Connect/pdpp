@@ -329,6 +329,25 @@ test("a target that supplies no owner approval control reads Not verified where 
   }
 });
 
+test("a confidential client's retry that carries delete is a new request, so the retry case does not call it a violation", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("S10-revocation-19/"));
+  assert.ok(testCase);
+  // Core 2670: a confidential client with valid current authentication records `delete` even when the target token is superseded.
+  const peer = await startClientFixture(
+    undefined,
+    { clientId: "fixture-client", clientSecret: "synthetic + secret" },
+    undefined,
+    undefined,
+    { clock: () => now }
+  );
+  try {
+    const result = await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
+    assert.equal(result.outcome, "not-verified");
+  } finally {
+    await peer.close();
+  }
+});
+
 /** Runs one case against the clean peer while `answer` may replace the reply to a token-endpoint request. */
 async function runWithTokenEndpoint(caseId: string, answer: (form: URLSearchParams) => Response | undefined) {
   const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
