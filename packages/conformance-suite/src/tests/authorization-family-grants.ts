@@ -572,7 +572,7 @@ export function relativeLabelVerdict(ownerShown: string, source: string): Assert
 /** The Core 2544 condition AS-28b is tied to: the duty arises only when a relative label is shown. */
 export const RELATIVE_LABEL_CONDITION = {
   coreLine: 2544,
-  condition: "The AS shows a relative label for the time bounds",
+  condition: "Shows a relative label",
 } as const;
 
 /** One fact a per-record case reads: it holds, fails, or cannot be read for want of an input. */

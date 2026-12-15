@@ -1035,7 +1035,8 @@ const grantContextFromAnswer = defineCase(
   }
 );
 
-const grantContext = defineCase("rs-refuses-an-invalid-grant-context", GRANT_CONTEXT_RECORDS, async (family) => {
+const grantContext = {
+  ...defineCase("rs-refuses-an-invalid-grant-context", GRANT_CONTEXT_RECORDS, async (family) => {
   facetOf(family);
   await control(family);
   const notArray = await changedRead(family, "Read under a malformed required_fields", "floor-not-array");
@@ -1094,7 +1095,10 @@ const grantContext = defineCase("rs-refuses-an-invalid-grant-context", GRANT_CON
       "RS-30b": exactFloorRefusals(),
     },
   };
-});
+  }),
+  // The case decides each record on its own (byRecord), so it says so.
+  verdict: "per-record" as const,
+};
 
 /** Read the same owner endpoint on each side of one captured AS binding change. */
 async function ownerBindingReads(
