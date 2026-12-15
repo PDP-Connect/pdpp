@@ -658,6 +658,13 @@ async function main(): Promise<number> {
   if (process.argv[2] === "admissions") {
     return runAdmissions(process.argv.slice(3));
   }
+  // The run command (start a product from its kit, run the suite, stop it) and its result comparison.
+  if (process.argv[2] === "run" || process.argv[2] === "compare") {
+    const { main: runMain } = await import("./run/main.ts");
+    // As src/run/main.ts does: everything the run started is stopped and confirmed by now; a stray handle must not keep
+    // this process waiting.
+    process.exit(await runMain(process.argv.slice(2)));
+  }
   const { values } = parseCli();
   if (values.help) {
     process.stdout.write(USAGE);
