@@ -19,11 +19,13 @@ const COMMITMENTS = [
 const REQUESTER = { client_id: "client-x", display_name: "Client X" };
 
 class ReviewModelAdapter extends SelfTestAdapter {
-  constructor(
-    private readonly review: Record<string, unknown>,
-    private readonly issuedRevision: string | undefined = "rev-1"
-  ) {
+  private readonly review: Record<string, unknown>;
+  private readonly issuedRevision: string | undefined;
+
+  constructor(review: Record<string, unknown>, issuedRevision: string | undefined = "rev-1") {
     super();
+    this.review = review;
+    this.issuedRevision = issuedRevision;
   }
   override async stageApproval(request: GrantRequest): Promise<StagedApproval | null> {
     const staged = await super.stageApproval(request);
