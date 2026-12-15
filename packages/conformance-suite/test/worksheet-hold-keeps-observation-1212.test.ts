@@ -1,6 +1,6 @@
 // A worksheet No holds a conditional case back, but when a family case that ran for another record still judged the
 // held case, that observation reaches the report. Replacing an observed error with the worksheet hold let a
-// declaration settle a rule the run had observed (8.L2000b, AS-35 family, pairwf-12120451/459).
+// declaration settle a rule the run had observed (AS-35 family, pairwf-12120451/459).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertionId } from "../src/harness/runner.ts";
@@ -9,8 +9,11 @@ import { reason } from "../src/report/verdict.ts";
 import { assessFamiliesObserved } from "../src/suite.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 
-const RULE = "8.L2000b";
-const HOLD = /PICS answered No for non-expiring-tokens/u;
+// A rule only the worksheet can show absent. 8.L2000b (non-expiring tokens) used to serve here; a request now shows its
+// absence (88294cc3e7), so a No no longer holds it.
+const RULE = "AS-23b";
+const ITEM = "representative-approval";
+const HOLD = /PICS answered No for representative-approval/u;
 
 async function assessHeld(outcome: "error" | "fail" | "pass" | "not-run") {
   const cases = registeredFamilyCaseList();
@@ -45,7 +48,7 @@ async function assessHeld(outcome: "error" | "fail" | "pass" | "not-run") {
     { targetId: "fixture", targetVersion: "1" } as Parameters<typeof assessFamiliesObserved>[0],
     ["authorization-server"],
     {
-      capabilityAnswers: { "non-expiring-tokens": false },
+      capabilityAnswers: { [ITEM]: false },
       rerun: { caseIds: new Set(), previous },
     }
   );
