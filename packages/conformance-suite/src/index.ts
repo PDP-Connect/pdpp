@@ -507,3 +507,9 @@ export { RESOURCE_CASES } from "./tests/resource-family.ts";
 export { SELECTION_RESOLUTION_CASES } from "./tests/selection-resolution.ts";
 export { TOKEN_LIFECYCLE_CASES, TOKEN_LIFECYCLE_EVIDENCE_GAPS } from "./tests/token-family.ts";
 export type { DisposableTarget } from "./harness/adapter.ts";
+// ---- The suite's own observers ---------------------------------------------------------------------
+// A product's target module that still runs the old adapter flow calls these in place of capturing the same
+// evidence in its own code (adapter contract round 5, section 2.3).
+export type { ObserverContext } from "./harness/observers/context.ts";
+export { observeBlobRange } from "./harness/observers/blob-range.ts";
+export { observeSessionComparison } from "./harness/observers/session-comparison.ts";

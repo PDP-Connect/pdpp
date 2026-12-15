@@ -44,22 +44,23 @@ const MAX_BYTES = 256;
 
 export async function observeBlobRange(ctx: ObserverContext, run: string): Promise<BlobRangeReceipt | undefined> {
   const [blob] = ctx.fixture.blobs;
-  if (!(blob?.bytes && ctx.ownerToken) || blob.bytes.length < 4 || blob.bytes.length > MAX_BYTES) {
+  if (!(blob?.bytes && (ctx.blobRead || ctx.ownerToken)) || blob.bytes.length < 4 || blob.bytes.length > MAX_BYTES) {
     return undefined;
   }
   const { bytes } = blob;
-  const token = ctx.ownerToken;
+  const token = ctx.blobRead?.token ?? (ctx.ownerToken as string);
   // A range that starts inside the blob and stops before its end, so a product that ignores the offset or the end fails.
   const first = Math.min(2, bytes.length - 3);
   const last = bytes.length - 2;
   const scopeSha256 = sha256(
     JSON.stringify({ queryBase: ctx.queryBase, instance: blob.instanceId, blob: blob.id, bytes: sha256(bytes) })
   );
-  const url = `${ctx.queryBase}/blobs/${encodeURIComponent(blob.id)}`;
+  const url = ctx.blobRead?.url ?? `${ctx.queryBase}/blobs/${encodeURIComponent(blob.id)}`;
+  const query = ctx.blobRead?.query ?? ctx.ownerReadScope;
   const read = async (leg: "full" | "range") => {
     const reply = await requestBytes(ctx.queryBase, url, {
       token,
-      query: { ...ctx.ownerReadScope },
+      query: { ...query },
       ...(leg === "range" && { headers: { Range: `bytes=${first}-${last}` } }),
     });
     return {
