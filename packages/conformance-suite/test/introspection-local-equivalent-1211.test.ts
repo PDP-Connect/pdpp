@@ -7,7 +7,7 @@
 // product's HTTP answer alone: no RS-to-AS call is required, and a change the facet cannot make leaves its record not run.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { IntrospectionAnswerChange, ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
@@ -21,6 +21,7 @@ import {
   SEPARATED_HANDLE_CASE,
 } from "../src/tests/resource-family-introspection.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
+import { resourceFront } from "./fixtures/resource-front.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const MANIFEST = {
@@ -61,12 +62,41 @@ const trace = (connects: readonly { family: string; address: string; port: numbe
   return { mark: async () => (seen += 1), since: async () => connects };
 };
 
-function colocated(
-  resources: ResourcesFamily,
+const fronts: (() => Promise<void>)[] = [];
+after(async () => {
+  await Promise.all(fronts.map((close) => close()));
+});
+
+/**
+ * A co-located product serves both roles from one origin, and a measured co-location rests on what it says there: the
+ * resource metadata names exactly one authorization server on that origin, and that origin's metadata answers for the same
+ * issuer. The stand-in is split, so this front answers those two documents as the one process would.
+ */
+async function ownOrigin(resources: ResourcesFamily): Promise<ResourcesFamily> {
+  let own = "";
+  const front = await resourceFront(resources as Parameters<typeof resourceFront>[0], {
+    request: (url) => {
+      if (url.pathname === "/.well-known/oauth-protected-resource") {
+        return Response.json({ resource: own, authorization_servers: [own] });
+      }
+      if (url.pathname === "/.well-known/oauth-authorization-server") {
+        return Response.json({ issuer: own });
+      }
+      return undefined;
+    },
+  });
+  fronts.push(front.close);
+  own = new URL(front.family.queryBase).origin;
+  return front.family;
+}
+
+async function colocated(
+  separated: ResourcesFamily,
   declared = true,
   outbound: Trace | null = trace(),
   stored: ReadonlySet<IntrospectionAnswerChange> = STORED
-): ResourcesFamily {
+): Promise<ResourcesFamily> {
+  const resources = await ownOrigin(separated);
   const facet = resources.introspection;
   assert.ok(facet);
   return {
@@ -93,7 +123,7 @@ async function outcomeRows(caseId: string, persistedReader = true) {
   const resources = await startResourceStandIn(undefined, undefined, { persistedReader });
   try {
     const rows = await runFamilyAssertions(probe, {
-      families: { resources: colocated(resources) },
+      families: { resources: await colocated(resources) },
       applicability: APPLICABILITY,
     });
     return Object.fromEntries(
@@ -117,7 +147,7 @@ async function outcomes(
   try {
     resources.fault(fault);
     const rows = await runFamilyAssertions(probe, {
-      families: { resources: colocated(resources, declared, outbound, stored) },
+      families: { resources: await colocated(resources, declared, outbound, stored) },
       applicability: APPLICABILITY,
     });
     return Object.fromEntries(rows.map((row) => [row.caseId.slice(caseId.length + 1), row.outcome]));
@@ -224,7 +254,7 @@ async function grantMajor(ignoresMajor = false, declared = true) {
   assert.ok(probe);
   const resources = await startResourceStandIn(undefined, undefined, ignoresMajor ? { separated: "ignore-grant-version" } : {});
   try {
-    const result = await runCase(probe, makeContext(coLocatedTarget(colocated(resources, declared)), []));
+    const result = await runCase(probe, makeContext(coLocatedTarget(await colocated(resources, declared)), []));
     return legacyOutcomeName(result.outcome);
   } finally {
     await resources.close();
@@ -244,19 +274,19 @@ test("a measured co-located target leaves the separated-only handle records not 
   const resources = await startResourceStandIn();
   try {
     const unmeasured = await runFamilyAssertions(SEPARATED_HANDLE_CASE, {
-      families: { resources: colocated(resources, true, null) },
+      families: { resources: await colocated(resources, true, null) },
       applicability: APPLICABILITY,
     });
     assert.notEqual(unmeasured.find(({ caseId }) => caseId.endsWith("@8.3-17a"))?.outcome, "not-applicable");
     // D1a-6 has its own case since it is an authorization-server record (Core 2686: the restore is the AS's).
     const unmeasuredRestore = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
-      families: { resources: colocated(resources, true, null) },
+      families: { resources: await colocated(resources, true, null) },
       applicability: APPLICABILITY,
     });
     assert.equal(unmeasuredRestore.length, 1);
     assert.notEqual(unmeasuredRestore[0]?.outcome, "not-applicable");
     const rows = await runFamilyAssertions(SEPARATED_HANDLE_CASE, {
-      families: { resources: colocated(resources) },
+      families: { resources: await colocated(resources) },
       applicability: APPLICABILITY,
     });
     const byId = (id: string) => rows.find(({ caseId }) => caseId.endsWith(`@${id}`))?.outcome;
@@ -264,7 +294,7 @@ test("a measured co-located target leaves the separated-only handle records not 
     assert.equal(byId("RS-24a"), "not-applicable");
     assert.equal(byId("RS-24b"), "not-applicable");
     const restore = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
-      families: { resources: colocated(resources) },
+      families: { resources: await colocated(resources) },
       applicability: APPLICABILITY,
     });
     assert.deepEqual(

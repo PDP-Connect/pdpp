@@ -94,6 +94,9 @@ function recordKey(row: RecordResult): [string, string] {
   }
 }
 const clauses = [...requirements.must, ...requirements.should];
+// The suite's own digest is not pinned here. It covers every byte under src/ and test/fixtures, so a comment edit would move
+// it and fail this comparison with no outcome changed. The run is still tied to this checkout: the check above refuses a
+// report whose suite digest is not the one this checkout computes (SUITE_SHA256). The baseline pins what the suite decided.
 const actual = {
   identity: {
     target: header.targetId,
@@ -103,7 +106,6 @@ const actual = {
     roles: header.targetRoles.toSorted().join(","),
     specSha256: header.specSha256,
     suiteVersion: header.suiteVersion,
-    suiteSha256: header.suiteSha256,
     reportVersion: header.reportVersion,
     assessmentVersion: assessment.assessmentVersion,
   },

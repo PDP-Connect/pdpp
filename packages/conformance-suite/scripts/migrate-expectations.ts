@@ -151,11 +151,9 @@ interface Tally {
 
 const bump = (tally: Tally, label: string) => tally.transitions.set(label, (tally.transitions.get(label) ?? 0) + 1);
 
-/** The identity gains no new word: the report version moves from 2 to 3 and the suite's own hash moves with every change. */
+/** The identity gains no new word: the report version moves from 2 to 3, and the suite's own hash is no longer pinned. */
 function identityChangeOk(id: string, from: string, to: string): boolean {
-  return (
-    (id === "reportVersion" && from === "2" && to === "3") || (id === "suiteSha256" && from !== ABSENT && to !== ABSENT)
-  );
+  return (id === "reportVersion" && from === "2" && to === "3") || (id === "suiteSha256" && to === ABSENT);
 }
 
 function compareSections(newExpected: Expected, tally: Tally) {

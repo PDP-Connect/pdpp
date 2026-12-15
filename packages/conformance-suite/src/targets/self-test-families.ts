@@ -49,6 +49,9 @@ export class SelfTestFamilies {
   private readonly current: Partial<Supplied> = {};
   private readonly closers: Partial<Record<SuppliedKind, () => Promise<void>>> = {};
 
+  /** `positiveCacheSeconds` shortens how long the resource stand-in caches an introspection answer (default: its own 60). */
+  constructor(private readonly positiveCacheSeconds?: number) {}
+
   /** The families in use by the current case. A family no case has asked for yet is absent. */
   get families(): Partial<FamilyAdapters> {
     return this.current;
@@ -63,7 +66,11 @@ export class SelfTestFamilies {
     if (kind === "authorization") {
       this.current.authorization = withLimit<AuthorizationFamily>(createAuthorizationStandIn());
     } else if (kind === "resources") {
-      const standIn: ResourceStandIn = await startResourceStandIn();
+      const standIn: ResourceStandIn = await startResourceStandIn(
+        undefined,
+        undefined,
+        this.positiveCacheSeconds === undefined ? {} : { positiveCacheSeconds: this.positiveCacheSeconds }
+      );
       this.closers.resources = () => standIn.close();
       this.current.resources = withLimit<ResourcesFamily>(standIn);
     } else {
