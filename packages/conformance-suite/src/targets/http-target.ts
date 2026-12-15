@@ -292,7 +292,15 @@ export class HttpTargetAdapter implements TargetAdapter {
       this.journey ??= AuthorizationJourney.open(kit);
       const session = await (await this.journey).ownerSession();
       const cast = await seedResourceCast({ queryBase, run: kit, session });
-      const store = kitResourceControls({ queryBase, run: kit, session, originals: cast.originals, ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }) });
+      const { instances, records, streams } = cast.fixture.cast;
+      const store = kitResourceControls({
+        queryBase,
+        run: kit,
+        session,
+        originals: cast.originals,
+        removedByCases: [{ stream: streams.primary, id: records.deletable, instanceId: instances.first }],
+        ...(cast.fixture.storedInstances && { storedInstances: cast.fixture.storedInstances }),
+      });
       return { ...cast, controls: store?.controls, submitRecord: store?.submitRecord, restore: store?.restore, error: undefined };
     } catch (error) {
       return {

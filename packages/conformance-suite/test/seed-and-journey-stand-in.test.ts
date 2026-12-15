@@ -77,11 +77,15 @@ describe("seeding the suite's cast into a product", () => {
 });
 
 describe("changing the suite's records through the store control", () => {
-  async function controlsOf(product: StandIn, originals?: ReadonlyMap<string, Record<string, unknown>>) {
+  async function controlsOf(
+    product: StandIn,
+    originals?: ReadonlyMap<string, Record<string, unknown>>,
+    removedByCases?: readonly { stream: string; id: string; instanceId: string }[]
+  ) {
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
       const session = await journey.ownerSession();
-      return kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session, ...(originals && { originals }) });
+      return kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin), session, ...(originals && { originals }), ...(removedByCases && { removedByCases }) });
     } finally {
       await journey.close();
     }
@@ -132,6 +136,24 @@ describe("changing the suite's records through the store control", () => {
       const read = (id: string) => fetch(`${product.origin}/v1/streams/notes/records/${id}`, { headers: { authorization: "Bearer owner-token" } });
       assert.equal((await read("c1")).status, 200, "the removed cast record is back");
       assert.equal((await read("extra")).status, 404, "the record the cast never held is gone");
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("puts back a record a case removed through the product's own owner route, which the store control never saw", async () => {
+    const product = await standIn();
+    try {
+      const store = await controlsOf(product, new Map([["cin_1\u0000notes\u0000d1", { id: "d1", title: "as seeded" }]]), [{ ...target, id: "d1" }]);
+      assert.ok(store?.controls.write);
+      await store.controls.write({ kind: "upsert", ...target, id: "d1", data: { id: "d1", title: "as seeded" } });
+      await store.restore();
+      const read = () => fetch(`${product.origin}/v1/streams/notes/records/d1`, { headers: { authorization: "Bearer owner-token" } });
+      const removed = await fetch(`${product.origin}/v1/streams/notes/records/d1`, { method: "DELETE", headers: { authorization: "Bearer owner-token" } });
+      assert.ok(removed.status < 300, "the case's own delete took effect");
+      assert.equal((await read()).status, 404);
+      await store.restore();
+      assert.equal((await read()).status, 200, "the record is back before the next case");
     } finally {
       await product.close();
     }

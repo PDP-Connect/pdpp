@@ -64,8 +64,13 @@ export function kitResourceControls(options: {
   readonly originals?: ReadonlyMap<string, Record<string, unknown>>;
   /** The instances the product holds; a submission naming another has nowhere to go. */
   readonly storedInstances?: readonly string[];
+  /**
+   * Records a case removes through the product's own owner DELETE route, which the suite's write control never sees.
+   * Before each case the suite reads each one and puts it back if the product no longer holds it.
+   */
+  readonly removedByCases?: readonly { readonly stream: string; readonly id: string; readonly instanceId: string }[];
 }): KitResourceControls | undefined {
-  const { queryBase, run, session, originals = new Map(), storedInstances } = options;
+  const { queryBase, run, session, originals = new Map(), storedInstances, removedByCases = [] } = options;
   validateKit(run);
   const { routes = {}, sourceAliases = {} } = run.parameters;
   const { ingest, recordRemove } = routes;
@@ -191,6 +196,13 @@ export function kitResourceControls(options: {
 
   /** A case that changed a record leaves the store as it found it, so the next case starts from the seeded cast. */
   const restore = async (): Promise<void> => {
+    for (const entry of removedByCases) {
+      const key = recordKey(entry.instanceId, entry.stream, entry.id);
+      // biome-ignore lint/performance/noAwaitInLoops: a few records, read in order.
+      if (!touched.has(key) && originals.has(key) && (await ownerRead(entry.stream, entry.id, entry.instanceId)).status === 404) {
+        touched.set(key, entry);
+      }
+    }
     const pending = [...touched.values()];
     touched.clear();
     for (const { stream, id, instanceId } of pending) {
