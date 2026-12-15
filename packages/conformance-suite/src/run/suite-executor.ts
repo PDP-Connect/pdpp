@@ -14,6 +14,7 @@ import type { Executor, ExecContext, ExecResult } from "./executor.ts";
 import { readSuiteRevision } from "../suite-revision.ts";
 import { checkAssessment } from "./assessment-check.ts";
 import { launcherEnv } from "./launcher.ts";
+import { CASE_CHANNEL_VARIABLE, openCaseChannel } from "./case-channel.ts";
 import type { RecordRow } from "./result-folder.ts";
 
 const SUITE_DIR = new URL("../../", import.meta.url).pathname;
@@ -67,6 +68,8 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         "--quiet",
         ...(context.select.length > 0 ? ["--cases", context.select.join(",")] : []),
       ];
+      // How a case asks the run to crash, restart, copy state, move the clock or start a second instance (case-channel.ts).
+      const channel = await openCaseChannel(context, work);
       const stdout = openSync(join(work, "suite.stdout"), "w");
       const stderr = openSync(join(work, "suite.stderr"), "w");
       const child = spawn(process.execPath, args, {
@@ -78,6 +81,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
           PDPP_RUN_CONTEXT: context.instance().contextFile,
           PDPP_RUN_ID: context.runId,
           PDPP_RUN_TOKEN: context.token,
+          [CASE_CHANNEL_VARIABLE]: channel.address,
         },
         stdio: ["ignore", stdout, stderr],
       });
@@ -114,12 +118,20 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         child.on("exit", (exit, signal) => resolve(exit ?? (signal ? 128 : 70)));
       });
       clearTimeout(timer);
+      await channel.close();
       context.signal.removeEventListener("abort", onAbort);
       closeSync(stdout);
       closeSync(stderr);
       // What the child printed and wrote is published through the run's own writer, which hides secrets as it writes.
       const published = publishChildFiles(context, work, evidence);
       notes.push(...published.notes);
+      const refused = channel.refusal();
+      if (refused) {
+        // Section 4.8: a clock move the product did not make refuses the run, whichever side asked for it.
+        const reason = `a case asked the run to move the product's clock, and the run refused it: ${refused}`;
+        notes.push(reason);
+        return { exit: 70, rows: [], notes, failed: reason };
+      }
       let parsed: unknown;
       try {
         const text = readOwnFile(assessment, startedAt);
