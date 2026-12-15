@@ -34,6 +34,10 @@ export interface KitAuthorizationParts {
   /** Open, with the suite's client registered. */
   readonly journey: AuthorizationJourney;
   readonly metadataUrl: string;
+  /** The product's own authorization-server origin as the launcher reported it; the owner's session goes nowhere else. */
+  readonly origin: string;
+  /** The kit's `authorizationEntry.flow`: the entry the product's client requests take. */
+  readonly entryFlow?: "authorization-code" | "pushed-authorization-request" | "device";
 }
 
 /**
@@ -43,8 +47,20 @@ export interface KitAuthorizationParts {
 export function authorizationFamilyFromKit(parts: KitAuthorizationParts): AuthorizationFamily {
   const { journey } = parts;
   const target = journey.client();
-  const request = (outbound: Request): Promise<Response> => {
+  const authorizationEndpoint = new URL(journey.authorizationEndpoint());
+  const request = async (outbound: Request): Promise<Response> => {
     const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const url = new URL(outbound.url);
+    // The authorization endpoint is reached by the owner's browser, which carries the owner's session when the product's
+    // owner is signed in (the product's sign-in page set it). A back-channel request (a push, a token request) carries none.
+    if (outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname) {
+      const session = await journey.signedInOwner();
+      if (session !== undefined && session.origin === url.origin && url.origin === new URL(parts.origin).origin) {
+        const headers = new Headers(outbound.headers);
+        headers.set("cookie", session.cookie);
+        return fetch(new Request(outbound, { headers, redirect: "manual", signal }));
+      }
+    }
     return fetch(new Request(outbound, { redirect: "manual", signal }));
   };
   const review = async (location: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
@@ -98,6 +114,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       "The suite sent each request itself and played the owner in its own browser on the product's pages. The redirect to the client is the one the suite's listener received.",
     ],
     client: target,
+    // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
+    ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
     metadataUrl: parts.metadataUrl,
     request,
     review,

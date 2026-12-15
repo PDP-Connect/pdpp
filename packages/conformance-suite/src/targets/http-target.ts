@@ -251,7 +251,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       try {
         this.journey ??= AuthorizationJourney.open(this.config.kit);
         const journey = await this.journey;
-        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl() }) };
+        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: this.config.kit.bases.as ?? this.baseUrl, ...(this.config.kit.parameters.authorizationEntry && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }) }) };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;
@@ -309,6 +309,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             tokens: tokensFamilyFromKit({
               journey,
               metadataUrl: journey.metadataUrl(),
+              ...(kit.parameters.authorizationEntry && { entryFlow: kit.parameters.authorizationEntry.flow }),
               queryBase,
               fixture: { sourceId: seeded.fixture.sourceId, stream: primary.name, fields: primary.fields },
             }),

@@ -44,6 +44,7 @@ export class AuthorizationJourney {
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
   private readonly discoveryUrl: string;
+  private signedIn: Promise<{ readonly cookie: string; readonly origin: string } | undefined> | undefined;
 
   private constructor(init: {
     arrivalLog: URLSearchParams[];
@@ -164,6 +165,17 @@ export class AuthorizationJourney {
   /** Where the product's authorization server publishes its RFC 8414 metadata, as the product's parameters name it. */
   metadataUrl(): string {
     return this.discoveryUrl;
+  }
+
+  /** The address the owner's browser is sent to for an authorization request. */
+  authorizationEndpoint(): string {
+    return this.authorizeUrl;
+  }
+
+  /** The owner's signed-in session, from the product's own sign-in page, opened once and kept for the run. */
+  signedInOwner(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
+    this.signedIn ??= this.ownerSession();
+    return this.signedIn;
   }
 
   /** The client the suite registered, and the address on its own listener that the product sends the owner back to. */
