@@ -11,8 +11,8 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { scratchRoot } from "../scratch.ts";
 
 const CANDIDATES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"];
 const START_MS = 15_000;
@@ -211,7 +211,7 @@ export class HeadlessBrowser {
 
   static async launch(env: NodeJS.ProcessEnv = process.env): Promise<HeadlessBrowser> {
     const program = findBrowser(env);
-    const profile = mkdtempSync(join(env.PDPP_CONFORMANCE_SCRATCH ?? join(homedir() || tmpdir(), ".tmp"), "pdpp-browser-"));
+    const profile = mkdtempSync(join(scratchRoot(env), "pdpp-browser-"));
     const child = spawn(
       program,
       [

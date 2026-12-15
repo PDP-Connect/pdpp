@@ -14,9 +14,9 @@
 // new expected file over the old one. Deleted after step B2.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scratchRoot } from "../src/harness/scratch.ts";
 import type { Reason } from "../src/report/verdict.ts";
 import { keyOf, kindOf, ownerOf } from "../src/report/verdict.ts";
 import { requirementById } from "../src/requirements/catalog.ts";
@@ -262,7 +262,7 @@ function migrate(newExpected: Expected, oldRun: RunDir, newRun: RunDir) {
 }
 
 // The new pinned result comes from the same code that checks it.
-const scratch = mkdtempSync(join(homedir(), ".tmp", "migrate-expectations-"));
+const scratch = mkdtempSync(join(scratchRoot(), "migrate-expectations-"));
 const newPath = join(scratch, "expected.json");
 try {
   const run = spawnSync(
