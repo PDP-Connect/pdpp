@@ -169,7 +169,7 @@ export async function reviewBySession(input: ReviewBySessionInput): Promise<Auth
   // A representative's approval: the same decision route, sent as that actor. Its redirect, when it gives one, ends the review.
   const representatives = input.choice?.representativeSessions ?? [];
   const events: { phase: "approval"; session: string }[] = [];
-  let representativeRedirect: Response | undefined;
+  let representativeAnswer: Response | undefined;
   return {
     ...(representatives.length > 0 && {
       representative: {
@@ -179,8 +179,8 @@ export async function reviewBySession(input: ReviewBySessionInput): Promise<Auth
           if (!representatives.includes(session)) return false;
           const decided = await decide("approve", revision, session as Actor);
           events.push({ phase: "approval", session });
-          const answered = asResponse(decided);
-          if (answered.status === 302) representativeRedirect = answered;
+          // A redirect, once given, is the review's end; a later refusal does not replace it.
+          if (representativeAnswer?.status !== 302) representativeAnswer = asResponse(decided);
           return decided.reply.status >= 200 && decided.reply.status < 300;
         },
       },
@@ -195,7 +195,13 @@ export async function reviewBySession(input: ReviewBySessionInput): Promise<Auth
       const row = listed.returned.grants.map(plainObject).find((grant) => grant.grant_id === grantId);
       return row === undefined ? null : retainedTermsOf(row);
     },
-    finish: async (decision, revision) =>
-      decision === "approve" && representativeRedirect ? representativeRedirect : asResponse(await decide(decision === "approve" ? "approve" : "deny", revision)),
+    finish: async (decision, revision) => {
+      if (representatives.length === 0) return asResponse(await decide(decision === "approve" ? "approve" : "deny", revision));
+      // A representatives' review ends on their own decisions: the owner sends none, so no grant comes from anyone else.
+      if (representativeAnswer === undefined) {
+        throw stop.fixture("representative-review-events", "A representative decision before the review ends; none was sent");
+      }
+      return representativeAnswer;
+    },
   };
 }

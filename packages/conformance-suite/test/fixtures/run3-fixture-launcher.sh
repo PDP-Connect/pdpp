@@ -5,12 +5,16 @@
 #   --no-env-file  `up` starts the product but never writes the env file
 #   --short-secret `up` writes FIXTURE_SECRET as a 2-character string
 #   --ignore-term  the product ignores SIGTERM, so only SIGKILL ends it
+#   --clock-wrong  `clock` moves the product's clock 10 s further than asked
+# `clock --advance N` / `--set-back N` moves the clock the product reports in its Date header (section 4.8).
 set -u
-verb="" exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 config=""
+verb="" exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 config="" move="" seconds=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    prepare|up|down|release) verb="$1" ;;
+    prepare|up|down|release|clock) verb="$1" ;;
     --config) shift; config="$1" ;;
+    --advance|--set-back) move="$1"; shift; seconds="$1" ;;
+    --clock-wrong) clock_wrong=1 ;;
     --exit-early) exit_early=1 ;;
     --no-env-file) no_env_file=1 ;;
     --short-secret) short_secret=1 ;;
@@ -21,10 +25,18 @@ done
 here="$(cd "$(dirname "$0")" && pwd)"
 case "$verb" in
   prepare|release|down) exit 0 ;;
+  clock)
+    offset=0
+    if [ -f "$PDPP_STATE_DIR/clock-offset" ]; then offset="$(cat "$PDPP_STATE_DIR/clock-offset")"; fi
+    if [ "$clock_wrong" = 1 ]; then seconds=$((seconds + 10)); fi
+    if [ "$move" = "--advance" ]; then offset=$((offset + seconds)); else offset=$((offset - seconds)); fi
+    echo "$offset" > "$PDPP_STATE_DIR/clock-offset"
+    ;;
   up)
     if [ "$exit_early" = 1 ]; then echo "fixture: cannot start, the data folder is read-only" >&2; exit 1; fi
     cd "$PDPP_STATE_DIR" || exit 1
-    printf '%s' "$config" > "$PDPP_STATE_DIR/config-$PDPP_INSTANCE.json"
+    printf '%s' "$config" > "$PDPP_STATE_DIR/config.json"
+    printf '%s' "$PDPP_INSTANCE" > "$PDPP_STATE_DIR/instance-role"
     env | sed 's/=.*//' | sort > "$PDPP_STATE_DIR/launcher-env-names.txt"
     if [ "$ignore_term" = 1 ]; then trap '' TERM; fi
     PORT="$PDPP_PORT_APP" IGNORE_TERM="$ignore_term" "$(command -v node)" "$here/run3-fixture-server.mjs" >server.log 2>&1 < /dev/null &

@@ -51,6 +51,8 @@ export const EXIT = { usage: 64, refused: 70, cleanupUnconfirmed: 75 } as const;
 const REAPER = new URL("./reaper.ts", import.meta.url).pathname;
 const DEFAULT_START_S = 120;
 const DEFAULT_VERB_MS = 120_000;
+/** Section 4.8: how far the product's Date header may be from the move the suite asked for. */
+const CLOCK_TOLERANCE_MS = 2000;
 const DEFAULT_PREPARE_MS = 30 * 60_000;
 const ALL_VERBS = ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock"];
 const DEFAULT_WAIT_FLOOR_S = 30;
@@ -374,6 +376,28 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     await set?.close().catch(() => undefined);
   };
 
+  const views = new Map<number, InstanceView>();
+  /** A copy this run made with saveState, put in place of a state folder. Links the product planted are copied as links. */
+  const restoreInto = (from: string, stateDir: string) => {
+    const source = resolve(from);
+    if (!(source.startsWith(`${scratchRoot}${sep}`) && isPlainFolder(source) && isPlainFolder(stateDir))) {
+      throw new Error("a restore takes a copy this run made with saveState, and a state folder that is a real folder");
+    }
+    scratch.remove(stateDir);
+    cpSync(source, stateDir, { recursive: true, verbatimSymlinks: true });
+  };
+
+  /** The product's clock as its `Date` header says, with the local time the answer came back. */
+  const productClock = async (view: InstanceView): Promise<{ readonly product: number; readonly local: number }> => {
+    const answer = await guardedFetch(view.health, {}, Object.values(ledger.instances.find((entry) => entry.n === view.n)?.ports ?? {}).map((port) => `http://127.0.0.1:${port}`), 5000);
+    await answer.body?.cancel().catch(() => undefined);
+    const product = Date.parse(answer.headers.get("date") ?? "");
+    if (!Number.isFinite(product)) {
+      throw new Refusal("The product's answer carries no HTTP Date header, so a clock move cannot be checked (section 4.8)");
+    }
+    return { product, local: Date.now() };
+  };
+
   const ready = async (url: string, allowed: readonly string[], until: number): Promise<void> => {
     const asked = Number(parameters.timings?.healthIntervalMs);
     // A wait the kit can set to zero is a busy loop against the product; one it can set huge is a way to miss readiness.
@@ -406,6 +430,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   // ready. The suite stops, crashes, backs up and restores the instance itself; there is no env, reset or restart verb.
   const foreground = contract.contractVersion === 3;
   const running = new Map<number, { readonly up: ForegroundVerb; readonly window: { from: number; to?: number } }>();
+  /** Version 3: the instances started as the disposable second instance (PDPP_INSTANCE=2, section 4.1); every other is 1. */
+  const seconds = new Set<number>();
   const stopClean = new Map<number, boolean>();
   /** The env file `up` writes: read only once it is a whole JSON object, or refused when `up` ends or the deadline passes. */
   const awaitEnvFile = async (file: string, up: ForegroundVerb, until: number): Promise<Record<string, unknown>> => {
@@ -438,7 +464,11 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   };
 
   /** Start an instance. With `again`, the same state folder and ports: a restart, not a new instance. */
-  const bringUp = async (again?: LedgerInstance, configuration: Readonly<Record<string, unknown>> = {}): Promise<InstanceView> => {
+  const bringUp = async (
+    again?: LedgerInstance,
+    configuration: Readonly<Record<string, unknown>> = {},
+    second?: { readonly restoreFrom?: string }
+  ): Promise<InstanceView> => {
     let entry: LedgerInstance;
     if (again) {
       entry = again;
@@ -470,9 +500,17 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       entry = { n, stateDir, ports, env, downDone: false };
       // Written before `up`, so a kill at any later moment still names this instance.
       ledger.instances.push(entry);
+      if (second) {
+        seconds.add(n);
+        if (second.restoreFrom) {
+          restoreInto(second.restoreFrom, stateDir);
+        }
+      }
     }
     persist();
-    currentLedger = entry;
+    if (!seconds.has(entry.n)) {
+      currentLedger = entry;
+    }
     const { n, stateDir, ports, env } = entry;
 
     const startMs = timings.startSeconds * 1000;
@@ -509,7 +547,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       const up = startForeground({
         command: launcherCommand,
         cwd: contract.launcherCwd,
-        env: { ...launcherEnv(process.env, passEnv), ...env, PDPP_ENV_FILE: envFile, PDPP_OPERATOR_EVENTS: eventsFile, PDPP_INSTANCE: String(n), PDPP_RUN_ID: runId, [TOKEN_VARIABLE]: token },
+        env: { ...launcherEnv(process.env, passEnv), ...env, PDPP_ENV_FILE: envFile, PDPP_OPERATOR_EVENTS: eventsFile, PDPP_INSTANCE: seconds.has(n) ? "2" : "1", PDPP_RUN_ID: runId, [TOKEN_VARIABLE]: token },
         // Section 4.1: the cases sharing this instance say what it needs (lifetimes among them); the parameters carry none.
         flags: ["--config", JSON.stringify(configuration)],
         signal: abort.signal,
@@ -608,7 +646,10 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       ...(again ? { restart: true } : {}),
     });
     const view: InstanceView = { n, stateDir, values, env: output, contextFile, health, ...(entry.operatorEvents && { operatorEvents: entry.operatorEvents }) };
-    current = view;
+    if (!seconds.has(n)) {
+      current = view;
+    }
+    views.set(n, view);
     return view;
   };
 
@@ -721,16 +762,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       privateDir,
       passEnv,
       protect: protectPid,
-      restoreState: (from) => {
-        const { entry } = live();
-        const source = resolve(from);
-        if (!(source.startsWith(`${scratchRoot}${sep}`) && isPlainFolder(source) && isPlainFolder(entry.stateDir))) {
-          throw new Error("restoreState takes a copy this run made with saveState, and a state folder that is a real folder");
-        }
-        scratch.remove(entry.stateDir);
-        // Links the product planted are copied as links, never followed.
-        cpSync(source, entry.stateDir, { recursive: true, verbatimSymlinks: true });
-      },
+      restoreState: (from) => restoreInto(from, live().entry.stateDir),
       saveState: () => {
         const { entry } = live();
         if (!isPlainFolder(entry.stateDir)) {
@@ -741,6 +773,50 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         return copy;
       },
       startAgain: async (configuration) => await bringUp(live().entry, configuration),
+      clock: async (move, seconds) => {
+        if (!(foreground && verbs.includes("clock"))) {
+          return "not-offered";
+        }
+        if (!(Number.isInteger(seconds) && seconds > 0 && seconds <= 10 * 365 * 86_400)) {
+          throw new Error("a clock move is a whole number of seconds, at least 1");
+        }
+        const { view, entry } = live();
+        const before = await productClock(view);
+        const moved = await verb("clock", { ...entry.env, PDPP_INSTANCE: "1" }, DEFAULT_VERB_MS, [`--${move}`, String(seconds)], entry.n);
+        refuseUnless(moved, "clock", DEFAULT_VERB_MS);
+        if (moved?.status === "not-offered") {
+          return "not-offered";
+        }
+        // Section 4.8: the move is read back from the product, not taken from the launcher; 2 s of tolerance.
+        const after = await productClock(view);
+        const expected = before.product + (after.local - before.local) + (move === "advance" ? 1 : -1) * seconds * 1000;
+        if (Math.abs(after.product - expected) > CLOCK_TOLERANCE_MS) {
+          throw new Refusal(`The launcher's \`clock --${move} ${seconds}\` moved the product's Date header by ${Math.round((after.product - before.product - (after.local - before.local)) / 1000)} s, not ${move === "advance" ? "" : "-"}${seconds} s (section 4.8)`);
+        }
+        return "moved";
+      },
+      startSecond: async ({ configuration, restoreFrom } = {}) => {
+        if (!foreground) {
+          throw new Error("startSecond needs a version 3 kit (section 4.1: PDPP_INSTANCE=2)");
+        }
+        if ([...seconds].some((n) => running.has(n))) {
+          throw new Error("a second instance is already running; end it first");
+        }
+        return await bringUp(undefined, configuration, { ...(restoreFrom && { restoreFrom }) });
+      },
+      endSecond: async (view) => {
+        if (!seconds.has(view.n)) {
+          throw new Error("endSecond takes the view startSecond returned");
+        }
+        const entry = ledger.instances.find((one) => one.n === view.n);
+        const stopped = await stopForeground(view.n);
+        if (entry) {
+          entry.downDone = true;
+          persist();
+          await closePeers(entry.n);
+        }
+        return stopped;
+      },
       stopProduct: async () => {
         if (!foreground) {
           throw new Error("stopProduct needs a version 3 kit: a version 2 launcher stops its product with `down`, which reports nothing");
