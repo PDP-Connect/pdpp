@@ -37,5 +37,19 @@ test("the bundled target modules and inputs are the generic ones", () => {
     "self-test-server.ts",
     "self-test-waits.ts",
   ]);
-  assert.deepEqual(names("../targets/"), ["http-target.example.json", "self-test.expected.json", "site-sandbox.json"]);
+  assert.deepEqual(names("../targets/"), [
+    "http-target.example.json",
+    "publisher-reference.fault-coverage.tsv",
+    "publisher-reference.faults.tsv",
+    "publisher-reference.results.tsv",
+    "self-test-client-faulty.parameters.json",
+    "self-test-client-ungranted.parameters.json",
+    "self-test-client.declaration.json",
+    "self-test-client.fault-coverage.tsv",
+    "self-test-client.faults.tsv",
+    "self-test-client.parameters.json",
+    "self-test-client.results.tsv",
+    "self-test.expected.json",
+    "site-sandbox.json",
+  ]);
 });
