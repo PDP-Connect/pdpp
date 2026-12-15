@@ -148,14 +148,17 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
       deciding.status === status &&
       error.code === expectedCode &&
       (params === undefined || (params as readonly unknown[]).includes(error.param));
-    if (!(expected || isNonDecision(deciding.status)) && (deciding.status === 200 || typeof error.code === "string")) {
+    // The control must reach field comparison first: without it the deciding answer shows no order, only that the
+    // target refused before comparing fields, so it can neither pass nor fail the rule.
+    const reachesFields = baseline.status === 403 && errorOf(baseline).code === "field_not_granted";
+    if (reachesFields && !(expected || isNonDecision(deciding.status)) && (deciding.status === 200 || typeof error.code === "string")) {
       return {
         outcome: "fail",
         detail: "The explicit fields request reached the wrong validation or authorization decision.",
         evidence,
       };
     }
-    if (!expected || baseline.status !== 403 || errorOf(baseline).code !== "field_not_granted") {
+    if (!expected || !reachesFields) {
       return {
         outcome: "not-run",
         reason: reason.fixture(

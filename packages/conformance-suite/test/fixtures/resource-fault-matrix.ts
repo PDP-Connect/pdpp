@@ -231,7 +231,13 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   "8.L2380a": [
     ["8.L2368a/direct-blob-replies-name-known-byte-length", "A direct HTTP 200 HEAD response for the same blob"],
   ],
-  "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
+  "RS-14": [
+    ["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"],
+    // The stripped owner metadata publishes no views, so RS-10 has no valid view to name beside the unknown one.
+    ["RS-10/unknown-parameters-and-shapes-rejected", "The views the stream publishes in its owner metadata"],
+  ],
+  // The refused owner metadata of the related stream declares no expandable relation for RS-10's expand[] probe.
+  "8.L2107b": [["RS-10/unknown-parameters-and-shapes-rejected", "A stream whose current owner metadata declares an expandable relation"]],
   "RS-13": [
     ["8.16-8/invalid-cursor-refusals", "A first page of the owner's read with a continuation"],
     ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
