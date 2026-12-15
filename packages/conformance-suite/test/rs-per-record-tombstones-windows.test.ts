@@ -411,6 +411,19 @@ test("a reordered append-only delta still proves tombstone presence and omission
   assert.equal(legacyOutcomeName(result.byRecord?.["8.12-30"]?.outcome), "fail");
 });
 
+test("a delta that decides retention shows the horizon state it was compared with (4.4-6)", async (t) => {
+  for (const semantics of ["append_only", "mutable_state"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each semantics mocks the global fetch in turn.
+    const result = await producerDelta(t, semantics, "reverse-order");
+    const retention = result.byRecord?.["4.4-6"];
+    assert.equal(legacyOutcomeName(retention?.outcome), "pass", semantics);
+    const note = retention?.observation?.provenanceNote ?? "";
+    assert.match(note, /first horizon held z-original and no other record/u, note);
+    assert.match(note, /tombstone for z-original/u, note);
+    assert.match(note, /no tombstone for m-transient/u, note);
+  }
+});
+
 test("a mutable delta that omits the required tombstone cannot also fail the unrelated no-extra rule", async (t) => {
   const result = await producerDelta(t, "mutable_state", "omit-required");
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));

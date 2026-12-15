@@ -5234,12 +5234,19 @@ export const AUTHORIZATION_GRANT_CASES = [
     });
     const wrongEvidence = evidence.some(([, surface]) => surface !== null && states(surface) && !carriesFloor(surface));
     const absentEvidence = evidence.flatMap(([name, surface]) => (surface === null || !states(surface) ? [name] : []));
-    const retained = judgeRetainedFloor(await issued.review.retainedBinding?.(), {
+    const approved = {
       grantId: text(issued.grant.grant_id) ?? "",
       revision: issued.review.revision,
       stream: FIXTURE.stream,
       requiredFields: [FIXTURE.floor],
-    });
+    };
+    // Core 1194: the AS MUST retain the binding. A read straight after the approval can be served from what the AS still
+    // holds in memory, so it does not show a retained binding: it is read a second time after the AS restarted.
+    const first = await issued.review.retainedBinding?.();
+    const retained = judgeRetainedFloor(first, approved);
+    const afterRestart = retained === "pass" ? await issued.review.retainedBindingAfterRestart?.() : undefined;
+    const kept = retained !== "pass" ? "not-run" : judgeRetainedFloor(afterRestart, approved);
+    const sameBinding = isDeepStrictEqual(first?.floor, afterRestart?.floor) && first?.revision === afterRestart?.revision;
     return {
       byRecord: {
         "AS-51a": observed(
@@ -5251,12 +5258,16 @@ export const AUTHORIZATION_GRANT_CASES = [
         "AS-51b": floorOnEverySurface(grantsFrozen, wrongEvidence, absentEvidence),
         "6.11-12": retained === "not-run"
           ? { outcome: "not-run", reason: reason.control("review.retainedBinding", "Independent consent readback of the approved revision and exact required field binding.") }
-          : observed(
-              "Independent retained consent readback of the final approval",
-              retained === "pass",
-              "Consent evidence retained the exact required field binding and approval revision.",
-              "The same grant's consent evidence omitted or changed the required field binding or approval revision."
-            ),
+          : kept === "not-run"
+            ? { outcome: "not-run", reason: reason.control("review.retainedBindingAfterRestart", "Independent consent readback of the approved revision and exact required field binding, read again after the authorization server restarted.") }
+            : observed(
+                "Independent retained consent readback of the final approval, read before and after the authorization server restarted",
+                kept === "pass" && sameBinding,
+                "Consent evidence retained the exact required field binding and approval revision, and the same binding was read back after a restart.",
+                retained !== "pass"
+                  ? "The same grant's consent evidence omitted or changed the required field binding or approval revision."
+                  : "After the authorization server restarted, the same grant's consent evidence omitted or changed the required field binding or approval revision."
+              ),
       },
     };
   }),
