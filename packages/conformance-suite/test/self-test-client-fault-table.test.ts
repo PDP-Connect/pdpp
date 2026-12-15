@@ -1,82 +1,69 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The fault table of the client self-test: every seeded defect names the one duty it breaks, and the records it turns to a
-// failure are the records recorded in targets/self-test-client.faults.tsv. The table is checked in full against the
-// committed file. Three defects are run live in every test run; set PDPP_CLIENT_FAULT_TABLE=all to run every defect
-// (one assessment each, about ten seconds apiece), which is also how scripts/client-fault-table.ts writes the table.
+// The fault table of the client self-test, checked without the 25 minutes it takes to write. Every defect names the duty it
+// breaks (chosen by hand in FAULT_DUTIES); the coverage table is recomputed from the fault table; the digest of both tables and of
+// what they were computed from must match, so a change to the defects, the cases, the clean verdicts or the code that
+// gives a defect its behaviour fails here until test/long/self-test-client-tables.long.ts has run and its output is committed.
+// The live check that a defect fails the records its row names is in self-test-client-results.test.ts.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { AssessmentReport } from "../src/report/result.ts";
-import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
-import { SelfTestClientAdapter } from "../src/targets/self-test-client.ts";
 import {
-  type ClientVerdicts,
-  dutyOf,
+  ADMITTED_NO_OPS,
+  coverageTsv,
   FAULT_DEFECTS,
-  faultRow,
+  FAULT_DUTIES,
+  faultsTsv,
   parseFaultsTsv,
 } from "../src/targets/self-test-client-fault-table.ts";
+import { CLIENT_SINGLE_DEFECTS } from "../src/targets/self-test-client-faults.ts";
+import { clientVerdicts, measureCleanRun } from "../src/targets/self-test-client-measure.ts";
+import { tableDigest } from "../src/targets/self-test-client-verify.ts";
 
 const read = (name: string) => readFileSync(new URL(`../targets/${name}`, import.meta.url), "utf8");
 const rows = parseFaultsTsv(read("self-test-client.faults.tsv"));
-const results = read("self-test-client.results.tsv")
-  .trimEnd()
-  .split("\n")
-  .slice(1)
-  .map((line) => line.split("\t"));
-// Every record the reference client passes has a row; it is a tested pass only when some defect fails it.
-const testedPass = new Set(results.filter(([, , verdict]) => verdict === "pass").map(([id]) => id));
+const clean = await measureCleanRun();
+const verdicts = clientVerdicts(clean.assessment);
 
-function verdictsOf(assessment: AssessmentReport | undefined): ClientVerdicts {
-  assert.ok(assessment);
-  return new Map(
-    assessment.records.flatMap((row) =>
-      row.record.role === "client" && row.state === "selected" ? [[row.record.id, row.verdict] as const] : []
-    )
-  );
-}
-
-async function assess(defect?: string): Promise<ClientVerdicts> {
-  const createClientTarget = () => new SelfTestClientAdapter(defect === undefined ? [] : [defect], defect);
-  const { assessment } = await runAssessedSuite(createClientTarget(), ALL_CASES, { createClientTarget }, true);
-  return verdictsOf(assessment);
-}
-
-test("every seeded defect is in the table once, names one duty, and fails only records the reference client passes", () => {
+test("every counted defect is in the table once; the switches that do nothing are not counted", () => {
   assert.deepEqual(
     rows.map((row) => row.defect).toSorted(),
     [...FAULT_DEFECTS].toSorted()
   );
+  assert.deepEqual(
+    CLIENT_SINGLE_DEFECTS.filter((defect) => !FAULT_DEFECTS.includes(defect)).toSorted(),
+    [...ADMITTED_NO_OPS].toSorted()
+  );
+  assert.deepEqual(Object.keys(FAULT_DUTIES).toSorted(), [...FAULT_DEFECTS].toSorted());
+});
+
+test("an on-duty defect fails the duty it names; every record a defect fails is one the reference client passes", () => {
+  const recordIds = new Set(verdicts.keys());
   for (const row of rows) {
-    assert.equal(row.duty, dutyOf(row.fails), row.defect);
-    assert.ok(row.duty === "" || row.fails.includes(row.duty), row.defect);
-    for (const id of row.fails) {
-      assert.ok(testedPass.has(id), `${row.defect} fails ${id}, which the reference client does not pass`);
+    assert.ok(recordIds.has(row.duty), `${row.defect} names ${row.duty}, which is not a client record`);
+    if (row.kind === "on-duty") {
+      assert.ok(row.fails.includes(row.duty), `${row.defect} is on-duty for ${row.duty} and does not fail it`);
+      assert.equal(row.unrun.length, 0, row.defect);
+    }
+    if (row.kind === "breaks-upstream") {
+      assert.ok(row.unrun.length > 0, row.defect);
+    }
+    if (row.kind === "no-effect") {
+      assert.deepEqual([...row.fails, ...row.unrun], [], row.defect);
+    }
+    for (const id of [...row.fails, ...row.unrun]) {
+      assert.equal(verdicts.get(id), "pass", `${row.defect}: ${id} is not a pass on the reference client`);
     }
   }
 });
 
-test("the coverage table agrees with the fault table", () => {
-  const lines = read("self-test-client.fault-coverage.tsv").trimEnd().split("\n").slice(1);
-  assert.equal(lines.length, testedPass.size);
-  for (const line of lines) {
-    const [id = "", count = "", faults = ""] = line.split("\t");
-    const expected = rows.filter((row) => row.fails.includes(id)).map((row) => row.defect);
-    assert.equal(Number(count), expected.length, id);
-    assert.equal(faults, expected.join(" ") || "(no fault)", id);
-  }
+test("the coverage table is the on-duty rows of the fault table", () => {
+  assert.equal(faultsTsv(rows), read("self-test-client.faults.tsv"));
+  assert.equal(coverageTsv(rows, verdicts), read("self-test-client.fault-coverage.tsv"));
 });
 
-test("a defect run now fails what the table says it fails", async () => {
-  const clean = await assess();
-  const all = process.env.PDPP_CLIENT_FAULT_TABLE === "all";
-  const sampled = all ? rows : [rows.find((row) => row.fails.length === 1), rows.find((row) => row.fails.length > 3)];
-  const chosen = [...sampled, rows.find((row) => !row.fails.length)].filter((row) => row !== undefined);
-  assert.ok(chosen.length);
-  for (const row of chosen) {
-    assert.deepEqual(faultRow(row.defect, clean, await assess(row.defect)), row, row.defect);
-  }
+test("the tables are those of the current defects, cases, verdicts and defect code", () => {
+  assert.deepEqual(tableDigest(rows, verdicts, clean.assessment), JSON.parse(read("self-test-client.tables.json")));
 });

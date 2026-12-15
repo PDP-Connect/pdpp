@@ -2,73 +2,79 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The client self-test accounts for every client record of the catalog exactly once, and the committed result table is
-// what the conforming reference client produces now. One clean assessment, about ten seconds.
+// what the reference client produces now, with nothing taken from a file the same script wrote:
+//
+// - the verdicts are from one clean assessment, run here;
+// - the records a seeded defect fails are re-run here for every on-duty row, in group runs of only the cases that decide
+//   the record (src/targets/self-test-client-verify.ts), so a row that no longer fails its record stops the test;
+// - which cases read the client's own account is measured here, case by case.
+//
+// About three minutes. The long run that writes the tables is test/long/self-test-client-tables.long.ts.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
-import { SelfTestClientAdapter } from "../src/targets/self-test-client.ts";
+import { ALL_CASES } from "../src/suite.ts";
+import { parseFaultsTsv } from "../src/targets/self-test-client-fault-table.ts";
+import { measureCleanRun } from "../src/targets/self-test-client-measure.ts";
 import {
   CLIENT_DISPOSITIONS,
   classifyClientRecords,
   clientResultsTsv,
   countClientBuckets,
-  faultCoveredIds,
 } from "../src/targets/self-test-client-results.ts";
+import { STATEMENT_REASONS } from "../src/targets/self-test-client-statements.ts";
+import { measureEvidence } from "../src/targets/self-test-client-verify.ts";
 
-const createClientTarget = () => new SelfTestClientAdapter();
-const { assessment } = await runAssessedSuite(createClientTarget(), ALL_CASES, { createClientTarget }, true);
-assert.ok(assessment);
-const coverage = readFileSync(new URL("../targets/self-test-client.fault-coverage.tsv", import.meta.url), "utf8");
-const rows = classifyClientRecords(assessment, faultCoveredIds(coverage));
+const read = (name: string) => readFileSync(new URL(`../targets/${name}`, import.meta.url), "utf8");
+const clean = await measureCleanRun();
+const faultRows = parseFaultsTsv(read("self-test-client.faults.tsv"));
+const { evidence, stale } = await measureEvidence(clean, faultRows);
+const rows = classifyClientRecords(clean.assessment, evidence);
 
-test("every client record is in exactly one bucket", () => {
-  const clientRecords = assessment.records.filter((row) => row.record.role === "client");
-  assert.equal(rows.length, clientRecords.length);
-  assert.equal(new Set(rows.map((row) => row.id)).size, rows.length);
-  const counts = countClientBuckets(rows);
-  assert.equal(
-    Object.values(counts).reduce((sum, count) => sum + count, 0),
-    rows.length
+test("every row of the fault table that says a defect fails a record is true now", () => {
+  assert.deepEqual(stale, []);
+});
+
+test("every client record is in exactly one bucket, and the reference client fails none", () => {
+  const clientRecords = clean.assessment.records.filter((row) => row.record.role === "client");
+  assert.deepEqual(
+    rows.map((row) => row.id).toSorted(),
+    clientRecords.map((row) => row.record.id).toSorted()
   );
-  // The conforming reference client fails nothing.
-  assert.equal(counts["tested-fail"], 0);
+  assert.equal(countClientBuckets(rows)["tested-fail"], 0);
 });
 
-test("a record is tested only when a seeded fault turns it to a fail", () => {
-  const covered = faultCoveredIds(coverage);
-  for (const row of rows.filter((candidate) => candidate.bucket === "tested-pass")) {
+test("a pass is counted only for a record some on-duty defect fails, and as peer-observed only when no case reads the client's own account", () => {
+  const covered = new Set(evidence.faultCovered);
+  for (const row of rows.filter((candidate) => candidate.bucket === "peer-pass" || candidate.bucket === "oracle-pass")) {
     assert.ok(covered.has(row.id), row.id);
+    const reads = row.cases.flatMap((caseId) => evidence.caseBasis.get(caseId)?.reads ?? []);
+    assert.equal(row.bucket === "oracle-pass", reads.length > 0, row.id);
+  }
+  // A passing record with no covering defect is not a pass.
+  for (const row of rows.filter((candidate) => candidate.verdict === "pass" && !covered.has(candidate.id))) {
+    assert.equal(row.bucket, "not-yet-tested", row.id);
   }
 });
 
-test("a permission names the duty that governs it and a case that can fail that duty", () => {
+test("a permission is out of role only when its named case, run alone, is failed by a defect that breaks a governing duty", () => {
   const caseIds = new Set(ALL_CASES.map(({ caseId }) => caseId));
-  const recordIds = new Set(rows.map((row) => row.id));
-  for (const row of rows.filter((candidate) => candidate.governedBy.length)) {
-    for (const duty of row.governedBy) {
-      assert.ok(recordIds.has(duty), `${row.id} names ${duty}, which is not a client record`);
-    }
-    assert.ok(
-      [...caseIds].some((caseId) => caseId.startsWith(row.failableBy)),
-      `${row.id} names ${row.failableBy}, which is not a case`
-    );
-  }
-  for (const [id, disposition] of Object.entries(CLIENT_DISPOSITIONS)) {
-    assert.ok(disposition.basis.length > 20, `${id} has no basis`);
+  for (const row of rows.filter((candidate) => CLIENT_DISPOSITIONS[candidate.id]?.governedBy)) {
+    assert.ok(caseIds.has(row.failableBy) || row.cases.includes(row.failableBy), `${row.id} names ${row.failableBy}, which is not a case`);
+    assert.equal(row.bucket === "out-of-role", evidence.governingFailed.has(row.id), row.id);
   }
 });
 
-test("the governing duty of the processing-profile permission is accounted for", () => {
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  for (const id of ["7.13-1", "7.13-2", "CL-19a"]) {
-    assert.equal(byId.get(id)?.bucket, "statement-only", id);
+test("every statement-only record gives its own reason", () => {
+  const statements = rows.filter((row) => row.bucket === "statement-only");
+  assert.ok(statements.length > 0);
+  assert.equal(new Set(statements.map((row) => row.basis)).size, statements.length);
+  for (const row of statements) {
+    assert.equal(row.basis, STATEMENT_REASONS[row.id], row.id);
   }
-  assert.match(byId.get("7.13-1")?.basis ?? "", /7\.13-2/);
 });
 
 test("the committed result table is what the reference client produces", () => {
-  const committed = readFileSync(new URL("../targets/self-test-client.results.tsv", import.meta.url), "utf8");
-  assert.equal(clientResultsTsv(rows), committed);
+  assert.equal(clientResultsTsv(rows), read("self-test-client.results.tsv"));
 });

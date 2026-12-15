@@ -3,28 +3,48 @@
 //
 // What the client self-test says about every client record of the catalog: one row each, in exactly one bucket.
 //
-//   tested-pass    the reference client passes a case that decides the record
+//   peer-pass      a case that judges the client from what the suite's own peer saw or served passes it on the reference
+//                  client, and a seeded fault fails it. This is the only count that says what a product could earn today.
+//   oracle-pass    the same, but a case that decides the record reads the client's own account (its stored copy, its
+//                  held-data model, the ids it says it read). It checks the suite's oracle against the suite's own
+//                  stand-in. A product cannot earn it until the contract can observe that account at the peer.
 //   tested-fail    a case decides the record and the client fails it (never on the conforming reference client)
 //   statement-only the catalog's method for the record is a signed statement, so its verdict comes from the product's
 //                  signed answers and no suite case joins it; the basis says why a case cannot stand in for it
 //   out-of-role    the rule does not apply to the reference client or grants no duty to test; the reason says which, and
-//                  for a permission names the duty that governs it and the case that can fail that duty
-//   not-yet-tested the rule binds the reference client and no case decides it yet; the row names the observation missing
+//                  for a permission names the duty that governs it and a case that a seeded fault fails
+//   not-yet-tested the rule binds the reference client and no check shows it able to fail; the row names what is missing
 //
 // The dispositions below are the only hand-written part. `classifyClientRecords` reads the assessment and refuses to
 // let a record sit in no bucket, in two, or in the wrong one (a disposition on a record that has a verdict).
 
 import type { AssessmentReport } from "../report/result.ts";
+import { casesOfRecords, type CaseReads } from "./self-test-client-measure.ts";
+import { STATEMENT_REASONS } from "./self-test-client-statements.ts";
 
-export type ClientBucket = "tested-pass" | "tested-fail" | "statement-only" | "out-of-role" | "not-yet-tested";
+export type ClientBucket =
+  | "peer-pass"
+  | "oracle-pass"
+  | "tested-fail"
+  | "statement-only"
+  | "out-of-role"
+  | "not-yet-tested";
 
 export interface ClientDisposition {
-  readonly bucket: Exclude<ClientBucket, "tested-pass" | "tested-fail">;
+  readonly bucket: "not-yet-tested" | "out-of-role";
   readonly basis: string;
   /** For a permission: the duty record that governs it. */
   readonly governedBy?: readonly string[];
   /** For a permission: a case that fails when the governing duty is broken. */
   readonly failableBy?: string;
+}
+
+/** What the tables rest on, measured now: the records a seeded fault fails, and what each case read. */
+export interface ClientEvidence {
+  readonly caseBasis: ReadonlyMap<string, CaseReads>;
+  readonly faultCovered: ReadonlySet<string>;
+  /** Permissions whose named case was run alone under a seeded fault and failed a governing duty. */
+  readonly governingFailed: ReadonlySet<string>;
 }
 
 export interface ClientRecordRow {
@@ -36,9 +56,6 @@ export interface ClientRecordRow {
   readonly governedBy: readonly string[];
   readonly failableBy: string;
 }
-
-const STATEMENT_BASIS =
-  "The catalog decides this record from the product's signed statement; a case cannot observe it from the wire.";
 
 const noAssertionOrProof =
   "The reference client authenticates with a client secret and holds no key-bound token, so a JWT assertion or a proof of possession is never sent. The rule binds a client that does; a second reference client that does is the next package.";
@@ -139,27 +156,29 @@ export const CLIENT_DISPOSITIONS: Readonly<Record<string, ClientDisposition>> = 
     governedBy: ["C1-1"],
     failableBy: "CL-21/C1-reconciliation-while-holding",
   },
-  // A rule that applies only to a client that does something the reference client does not.
-  "7.21-7": {
-    bucket: "out-of-role",
-    basis: `The confidential-client authentication rule is judged by the client's own token-endpoint method. ${noAssertionOrProof}`,
-  },
+  // A rule that applies only to a client that does something the reference client does not. Each case that would decide
+  // one of these is not run, because the condition it reads never occurs.
   "7.21-8": { bucket: "out-of-role", basis: noAssertionOrProof },
   "7.21-12": { bucket: "out-of-role", basis: noAssertionOrProof },
   "7.21-13": { bucket: "out-of-role", basis: noAssertionOrProof },
   "7-1715-0": { bucket: "out-of-role", basis: noAssertionOrProof },
   "7-1715-0b": { bucket: "out-of-role", basis: noAssertionOrProof },
-  "6.6-4": {
-    bucket: "out-of-role",
-    basis:
-      "The rule binds a request that carries the AI training processing permission; the reference client requests none, so the condition is absent. A request that carries it is the next package.",
-  },
-  "O9a-2": {
-    bucket: "out-of-role",
-    basis:
-      "The exception is defined by a registered processing profile; none is published (Core 2660, 2682), so no client can be held to it yet.",
-  },
-  // Rules that bind the reference client and that no case decides yet.
+  // Rules that bind the reference client and that no check shows able to fail.
+  "7.21-7": missing(
+    "The reference client is confidential and authenticates with client_secret_basic, so the rule binds it, and the peer's log shows the method. The case that decides it also needs an assertion facet the reference client never produces, so it is not run and the rule has no verdict."
+  ),
+  "7.21-3": missing(
+    "A public client names the grant once. The reference client registers as one confidential client, so the case finds no public-client request and is not run; the contract has no way yet to register a second client of the other type."
+  ),
+  "7.21-4": missing(
+    "A public client names the grant once. The reference client registers as one confidential client, so the case finds no public-client request and is not run; the contract has no way yet to register a second client of the other type."
+  ),
+  "6.6-4": missing(
+    "The rule binds a request that carries the AI training processing permission. The reference client requests none, so the case that reads such a request has nothing to read; a reference client option that requests it makes the rule decidable."
+  ),
+  "O9a-2": missing(
+    "The case for it ends in an error: it needs a registered processing profile to define the exception, and none is published (Core 2660, 2682), so the exception cannot be exercised."
+  ),
   "4.7-35": missing(
     "Needs two reads of one record under a pinned profile, one verified and one with a changed covered value, with the client's decision on each."
   ),
@@ -191,42 +210,44 @@ export const CLIENT_DISPOSITIONS: Readonly<Record<string, ClientDisposition>> = 
   ),
 };
 
-/** Specific bases for statement-only records that stand in a family the review asked to be accounted for. */
-export const STATEMENT_BASES: Readonly<Record<string, string>> = {
-  "7.13-1":
-    "A permission. The duty that governs it is 7.13-2 (CL-19a): the processing profile defines it, and no profile is registered (Core 2660, 2682), so the duty is statement-only until one is.",
-  "7.13-2":
-    "The duty that governs 7.13-1. The processing profile defines it and no profile is registered (Core 2660, 2682); the verdict comes from the signed statement.",
-  "CL-19a":
-    "The duty that governs 7.13-1 (as 7.13-2). The processing profile defines it and none is registered (Core 2660, 2682).",
-};
-
 function clientRows(assessment: AssessmentReport) {
   return assessment.records.filter((row) => row.record.role === "client");
 }
 
 const UNFAULTED_BASIS =
-  "The reference client passes the case, but no seeded fault turns this record to a fail, so the check is not yet shown able to fail.";
+  "The reference client passes the case, but no seeded fault that breaks only this duty turns the record to a fail, so the check is not shown able to fail.";
 
-/** The records the fault coverage table says at least one seeded defect turns to a fail. */
-export function faultCoveredIds(coverageTsv: string): Set<string> {
-  const covered = new Set<string>();
-  for (const line of coverageTsv.trimEnd().split("\n").slice(1)) {
-    const [id = "", count = "0"] = line.split("\t");
-    if (Number(count) > 0) {
-      covered.add(id);
+const NO_GOVERNING_CHECK =
+  "Its governing duty has no case that a seeded fault fails, so nothing shows the duty it rests on is checked.";
+
+const ownAccountBasis = (reads: readonly string[]) =>
+  `A case that decides it reads the client's own account (${reads.join(", ")}). A check of the suite's oracle on its stand-in; a product cannot earn it until the contract can observe that account at the peer.`;
+
+function passBasis(cases: readonly string[], evidence: ClientEvidence): { bucket: "oracle-pass" | "peer-pass"; basis: string } {
+  const reads = new Set<string>();
+  for (const caseId of cases) {
+    const measured = evidence.caseBasis.get(caseId);
+    if (!measured) {
+      throw new Error(`No measured basis for case ${caseId}.`);
+    }
+    for (const read of measured.reads) {
+      reads.add(read);
     }
   }
-  return covered;
+  return reads.size > 0
+    ? { bucket: "oracle-pass", basis: ownAccountBasis([...reads].toSorted()) }
+    : { bucket: "peer-pass", basis: "" };
 }
 
 /**
- * One row per client record. A record is tested only when a case decides it, the reference client passes it, and a seeded
- * fault turns it to a fail (`faultCovered`). Throws on a record in no bucket, or on a disposition that contradicts a verdict.
+ * One row per client record. A record passes (peer-pass or oracle-pass) only when a case decides it, the reference client
+ * passes it, and a seeded fault that breaks only this duty fails it. Throws on a record in no bucket, or on a
+ * disposition that contradicts a verdict.
  */
-export function classifyClientRecords(assessment: AssessmentReport, faultCovered: ReadonlySet<string>): ClientRecordRow[] {
+export function classifyClientRecords(assessment: AssessmentReport, evidence: ClientEvidence): ClientRecordRow[] {
   const rows: ClientRecordRow[] = [];
   const named = new Set<string>();
+  const casesOf = casesOfRecords(assessment);
   for (const row of clientRows(assessment)) {
     const { id, evidenceMethod } = row.record;
     const disposition = CLIENT_DISPOSITIONS[id];
@@ -234,21 +255,27 @@ export function classifyClientRecords(assessment: AssessmentReport, faultCovered
       named.add(id);
     }
     const verdict = row.state === "selected" ? row.verdict : row.state;
-    const cases = row.state === "selected" ? [...new Set(row.caseIds.map((caseId) => caseId.split("@")[0] ?? caseId))] : [];
+    const cases = casesOf.get(id) ?? [];
     const base = { id, cases, governedBy: disposition?.governedBy ?? [], failableBy: disposition?.failableBy ?? "" };
     if (row.state === "selected" && (row.verdict === "pass" || row.verdict === "fail")) {
       if (disposition) {
         throw new Error(`${id} has a ${row.verdict} verdict and also a disposition; remove the disposition.`);
       }
-      if (row.verdict === "pass" && !faultCovered.has(id)) {
-        rows.push({ ...base, bucket: "not-yet-tested", verdict, basis: UNFAULTED_BASIS });
+      if (row.verdict === "fail") {
+        rows.push({ ...base, bucket: "tested-fail", verdict, basis: "" });
+      } else if (evidence.faultCovered.has(id)) {
+        rows.push({ ...base, ...passBasis(cases, evidence), verdict });
       } else {
-        rows.push({ ...base, bucket: row.verdict === "pass" ? "tested-pass" : "tested-fail", verdict, basis: "" });
+        rows.push({ ...base, bucket: "not-yet-tested", verdict, basis: UNFAULTED_BASIS });
       }
     } else if (disposition) {
       rows.push({ ...base, bucket: disposition.bucket, verdict, basis: disposition.basis });
     } else if (evidenceMethod === "signed-statement") {
-      rows.push({ ...base, bucket: "statement-only", verdict, basis: STATEMENT_BASES[id] ?? STATEMENT_BASIS });
+      const reason = STATEMENT_REASONS[id];
+      if (!reason) {
+        throw new Error(`${id} is statement-only and has no reason of its own in self-test-client-statements.ts.`);
+      }
+      rows.push({ ...base, bucket: "statement-only", verdict, basis: reason });
     } else {
       throw new Error(`${id} (${verdict}, ${evidenceMethod}) is in no bucket: give it a disposition.`);
     }
@@ -257,12 +284,27 @@ export function classifyClientRecords(assessment: AssessmentReport, faultCovered
   if (unknown.length) {
     throw new Error(`Dispositions name records that are not client records of this catalog: ${unknown.join(", ")}.`);
   }
-  return rows;
+  return withGoverningChecks(rows, evidence);
+}
+
+/**
+ * A permission is out of role only when the case named for it, run alone, is failed by a seeded fault that breaks a
+ * governing duty (`evidence.governingFailed`, measured by the test). Otherwise nothing shows the duty is checked, and the
+ * permission is not yet tested.
+ */
+function withGoverningChecks(rows: ClientRecordRow[], evidence: ClientEvidence): ClientRecordRow[] {
+  return rows.map((row) => {
+    if (row.bucket !== "out-of-role" || row.governedBy.length === 0 || evidence.governingFailed.has(row.id)) {
+      return row;
+    }
+    return { ...row, bucket: "not-yet-tested", basis: `${row.basis} ${NO_GOVERNING_CHECK}` };
+  });
 }
 
 export function countClientBuckets(rows: readonly ClientRecordRow[]): Record<ClientBucket, number> {
   const counts: Record<ClientBucket, number> = {
-    "tested-pass": 0,
+    "peer-pass": 0,
+    "oracle-pass": 0,
     "tested-fail": 0,
     "statement-only": 0,
     "out-of-role": 0,

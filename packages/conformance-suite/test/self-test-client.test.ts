@@ -73,8 +73,15 @@ const lifecycleCase = (suffix: string) => {
 test("lifecycle duties are judged from the requests the suite's own authorization server received", async () => {
   await withTarget(async (adapter) => {
     const context = { ...makeContext(adapter, []), client: adapter.clientUnderTest };
+    // The suite's issuer has one confidential session, so the case that judges a public client's request has no request to
+    // read and is not run. It is not a pass.
     const grants = await runCase(lifecycleCase("observed-client-names-grants-as-lifecycle-requires"), context);
-    assert.equal(legacyOutcomeName(grants.outcome), "pass", JSON.stringify(grants));
+    assert.equal(grants.outcome, "not-run", JSON.stringify(grants));
+    const authentication = await runCase(lifecycleCase("observed-client-authentication-and-assertions"), context);
+    assert.equal(authentication.outcome, "not-run", JSON.stringify(authentication));
+    // The session holds no recovery request, which the reference client never sends: nothing to read, so not run.
+    const recovery = await runCase(lifecycleCase("observed-client-recovery-request-carries-only-the-recovery-detail"), context);
+    assert.equal(recovery.outcome, "not-run", JSON.stringify(recovery));
     // The stand-in authenticates with HTTP Basic and sends no JWT assertion, so the assertion duties are not exercised.
     const audience = await runCase(lifecycleCase("observed-client-assertion-audience"), context);
     assert.equal(audience.outcome, "not-run");

@@ -6,8 +6,8 @@
 // sends the routes the file binds. It is the part of the suite that will own this work; here it proves a kit that is
 // a product (a launcher and an HTTP interface) can be driven with nothing else.
 
-import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,25 +92,23 @@ export async function withProduct<T>(
     PDPP_CASE_ID: "driver",
     PDPP_PEER_AUTHORIZATION_SERVER_URL: peers.authorizationServer,
     PDPP_PEER_RESOURCE_SERVER_URL: peers.resourceServer ?? peers.authorizationServer,
-    PDPP_PORT_APP: String(port),
+    PDPP_ENV_FILE: join(stateDir, "env.json"),
+    PDPP_LISTEN_APP: String(port),
     PDPP_RUN_ID: "driver",
     PDPP_STATE_DIR: stateDir,
   };
   const verb = async (name: string): Promise<number> => {
     const [command = "", ...args] = parameters.launcher.command;
     try {
-      const { stdout } = await run(command, [...args, name], { cwd: KIT_DIR, env: environment });
-      if (name === "env") {
-        Object.assign(values, JSON.parse(stdout) as Values);
-      }
+      await run(command, [...args, name], { cwd: KIT_DIR, env: environment });
       return 0;
     } catch (error) {
       return (error as { code?: number }).code ?? 1;
     }
   };
-  const values: Values = { PDPP_PORT_APP: port };
+  const values: Values = { "listener.APP": `http://127.0.0.1:${port}` };
   values.app = fill(parameters.addresses.app, values);
-  values["appUser.login"] = parameters.identities.appUser.login;
+  values["actor.login"] = parameters.identities.appUser.login;
   let cookie = "";
   const send = async (method: string, url: string, requestBody?: unknown) => {
     const response = await fetch(url, {
@@ -122,12 +120,30 @@ export async function withProduct<T>(
     const text = await response.text();
     return { status: response.status, body: text ? (JSON.parse(text) as unknown) : null };
   };
+  let stopUp = () => {};
   try {
     assertExit(await verb("prepare"), "prepare");
-    assertExit(await verb("up"), "up");
-    assertExit(await verb("env"), "env");
-    values["appUser.secret"] = fill(parameters.identities.appUser.secret, values);
+    // `up` runs in the foreground in its own process group; the suite stops it by sending SIGTERM to the group.
+    const [command = "", ...args] = parameters.launcher.command;
+    const up = spawn(command, [...args, "up"], { cwd: KIT_DIR, env: environment, detached: true, stdio: "ignore" });
+    stopUp = () => {
+      if (up.pid !== undefined) {
+        try {
+          process.kill(-up.pid, "SIGTERM");
+        } catch {
+          // Already gone.
+        }
+      }
+    };
     const deadline = Date.now() + 60_000;
+    while (!existsSync(environment.PDPP_ENV_FILE)) {
+      if (Date.now() > deadline) {
+        throw new Error("The product did not write its env file.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    Object.assign(values, JSON.parse(readFileSync(environment.PDPP_ENV_FILE, "utf8")) as Values);
+    values["actor.secret"] = fill(parameters.identities.appUser.secret, values);
     for (;;) {
       const health = await fetch(String(fill(parameters.addresses.health, values))).catch(() => undefined);
       if (health?.ok) {
@@ -160,6 +176,7 @@ export async function withProduct<T>(
       },
     });
   } finally {
+    stopUp();
     await verb("down");
     await verb("release");
     rmSync(stateDir, { recursive: true });

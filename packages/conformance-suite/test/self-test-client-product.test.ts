@@ -3,10 +3,10 @@
 //
 // The reference client as a product: a launcher and an HTTP interface, written to the adapter contract
 // (pdpp-conformance-controls/2) and driven only through targets/self-test-client.parameters.json. The suite's own peers
-// stand where the contract puts them (`PDPP_PEER_<ROLE>_URL`); every verdict below is read from what those peers received.
+// stand where the contract puts them (`PDPP_PEER_<KIND>_URL`); every verdict below is read from what those peers received.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import Ajv from "ajv/dist/2020.js";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
@@ -19,23 +19,27 @@ const target = (name: string) => new URL(`../targets/${name}`, import.meta.url).
 const CLEAN = target("self-test-client.parameters.json");
 const FAULTY = target("self-test-client-faulty.parameters.json");
 
-test("the kit's files validate against the contract schemas when the contract is present", () => {
+test("the kit's files validate against the contract schemas they were written to", () => {
   const schemas = [
     ["adapter-declaration-2", ["self-test-client.declaration.json"]],
     ["adapter-parameters-2", ["self-test-client.parameters.json", "self-test-client-faulty.parameters.json"]],
   ] as const;
   for (const [schema, files] of schemas) {
-    const schemaFile = new URL(`../schema/${schema}.schema.json`, import.meta.url);
-    const parsed = JSON.parse(readFileSync(target(files[0]), "utf8")) as { contract: string; kind: string };
-    assert.equal(parsed.contract, "pdpp-conformance-controls/2");
-    if (!existsSync(schemaFile)) {
-      continue;
-    }
+    const schemaFile = new URL(`./fixtures/contract-schemas/${schema}.schema.json`, import.meta.url);
+    // An absent schema fails the test: readFileSync throws.
     const validate = new Ajv({ strict: false, allErrors: true }).compile(JSON.parse(readFileSync(schemaFile, "utf8")));
     for (const file of files) {
-      assert.ok(validate(JSON.parse(readFileSync(target(file), "utf8"))), `${file}: ${JSON.stringify(validate.errors)}`);
+      const parsed = JSON.parse(readFileSync(target(file), "utf8")) as { contract: string };
+      assert.equal(parsed.contract, "pdpp-conformance-controls/2", file);
+      assert.ok(validate(parsed), `${file}: ${JSON.stringify(validate.errors)}`);
     }
   }
+});
+
+test("a file that breaks the schema is refused", () => {
+  const schemaFile = new URL("./fixtures/contract-schemas/adapter-parameters-2.schema.json", import.meta.url);
+  const validate = new Ajv({ strict: false, allErrors: true }).compile(JSON.parse(readFileSync(schemaFile, "utf8")));
+  assert.equal(validate({ contract: "pdpp-conformance-controls/2" }), false);
 });
 
 /** One confidential session through the contract's routes, against the suite's own issuer. */
@@ -50,11 +54,10 @@ async function lifecycleSession(parametersFile: string) {
       });
       assert.equal(authorized.status, 200);
       assert.ok(product.values.connectionId);
-      // The contract has no action name for the lifecycle duties, so the kit's own path is used.
-      const report = await product.callPath("POST", `/api/v1/connections/${product.values.connectionId}/lifecycle-report`);
+      const report = await product.call("appLifecycleReport");
       assert.equal(report.status, 200);
     });
-    return { issuer, trace: lifecycleTraceOf(issuer, { confidential: true, label: "product" }) };
+    return { issuer, trace: lifecycleTraceOf(issuer, "product") };
   } finally {
     await issuer.close();
   }
@@ -75,7 +78,7 @@ test("the conforming product reports one grant, authenticated, to the issuer tha
   const request = issuer.requestLog().find(({ method, path }) => method === "POST" && path === issuer.lifecyclePath);
   assert.match(request?.headers.authorization ?? "", /^Basic /u);
   // The case that judges a client's public registration needs a public session, which a product that registers as one
-  // confidential client cannot give; the contract's `clients` list (client, client2) is where a second registration goes.
+  // confidential client cannot give; the contract's `peers.registrations` (client, client2) is where a second one goes.
 });
 
 test("the broken twin of the same product sends the wrong report, and the suite's own record shows it", async () => {

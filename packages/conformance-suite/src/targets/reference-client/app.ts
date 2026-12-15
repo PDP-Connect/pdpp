@@ -3,20 +3,20 @@
 //
 // The suite's reference client, as a product: a small web application with an ordinary HTTP interface, started by a
 // launcher (launch.ts) and reached only through the routes in targets/self-test-client.parameters.json. It holds no
-// reference to the suite. It learns its peers from the environment the contract names (`PDPP_PEER_<ROLE>_URL`), keeps its
-// state in `PDPP_STATE_DIR`'s process (in memory), and takes seeded departures from `PDPP_FAULTS` (a comma list), which
+// reference to the suite. It learns its peers from the environment the contract names (`PDPP_PEER_<KIND>_URL`), keeps its
+// state in its own process (in memory; it listens on `PDPP_LISTEN_APP`), and takes seeded departures from `PDPP_FAULTS` (a comma list), which
 // only the launcher's `--faults` flag sets. Its behaviour is the held-data stand-in's reader and issuer-bound
 // application (src/harness/standins/client-readers.ts), the same code the in-process self-test runs.
 //
-// Routes (the first five fill the contract's `app-driver` and `identities.appUser` slots; the last two are the lifecycle
-// duties, which the contract has no action name for):
+// Routes (the first five fill the contract's `app-driver` and `identities.appUser` slots; the last two are its
+// `appLifecycleQuery` and `appLifecycleReport` routes):
 //   GET  /api/health
 //   POST /api/auth/test-sign-in                          { email, code }      -> a session cookie
 //   POST /api/v1/connect/sessions                        { source, streams }  -> { connection_id, authorize_url }
 //   GET  /api/v1/connections/{id}/records/{stream}                            -> the data the app shows its user
 //   POST /api/v1/connections/{id}/disconnect
-//   POST /api/v1/connections/{id}/lifecycle-query        (not in the contract)
-//   POST /api/v1/connections/{id}/lifecycle-report       (not in the contract)
+//   POST /api/v1/connections/{id}/lifecycle-query
+//   POST /api/v1/connections/{id}/lifecycle-report
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { IssuerBoundClient } from "../../harness/client-issuer.ts";
@@ -28,7 +28,7 @@ const defects = new Set(env("PDPP_FAULTS").split(",").filter(Boolean));
 const asUrl = env("PDPP_PEER_AUTHORIZATION_SERVER_URL");
 const rsUrl = env("PDPP_PEER_RESOURCE_SERVER_URL") || asUrl;
 const signInCode = env("APP_TEST_SIGNIN_CODE");
-const port = Number(env("PDPP_PORT_APP"));
+const port = Number(env("PDPP_LISTEN_APP"));
 
 const tokens = new Set<string>();
 interface Connection {

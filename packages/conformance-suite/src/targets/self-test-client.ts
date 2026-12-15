@@ -17,6 +17,7 @@ import type { FamilyAdapters } from "../harness/family.ts";
 import { openIssuerAppWith } from "../harness/standins/client-readers.ts";
 import { createHeldDataStandIn } from "../harness/standins/held-data-stand-in.ts";
 import { peerObservedLifecycleTrace } from "./self-test-client-observations.ts";
+import { observeReadback, observedClient, type ReadbackLog } from "./self-test-client-readback.ts";
 
 const CLIENT_SELF_TEST_LIMIT =
   "This is the suite's self-test for the client role: every client case runs against the suite's own fault-free reference client and its held-data stand-in. The verdicts show the suite's client cases and oracles working end to end; they make no claim about any deployed client.";
@@ -46,9 +47,14 @@ export class SelfTestClientAdapter implements TargetAdapter {
   /**
    * `defects` seeds the client with those departures from its conforming behavior, for every case. Empty (the
    * default) is the conforming client; a non-empty list is the seeded-fault twin (self-test-client-faults.ts),
-   * which every client case that passes on the conforming client is measured against.
+   * which every client case that passes on the conforming client is measured against. `readback`, when given, notes every
+   * read of the client's own account (its stored copy, its held-data model, the record ids it says it read ...).
    */
-  constructor(defects: readonly string[] = [], label?: string) {
+  constructor(
+    defects: readonly string[] = [],
+    label?: string,
+    private readonly readback?: ReadbackLog
+  ) {
     this.defects = defects;
     this.limits = [defects.length ? CLIENT_FAULTY_LIMIT : CLIENT_SELF_TEST_LIMIT];
     this.targetId = defects.length ? "pdpp-suite-self-test-client-faulty" : "pdpp-suite-self-test-client";
@@ -61,9 +67,12 @@ export class SelfTestClientAdapter implements TargetAdapter {
 
   async setup() {
     const base = await createHeldDataStandIn(this.defects).openClient({});
-    this.under = { ...base, lifecycleWireTrace: () =>
+    const under: ClientUnderTest = {
+      ...base,
+      lifecycleWireTrace: () =>
         peerObservedLifecycleTrace((confidential) => openIssuerAppWith(new Set(this.defects), confidential)),
     };
+    this.under = this.readback ? observedClient(under, this.readback) : under;
     return { streams: [] };
   }
 
@@ -83,7 +92,8 @@ export class SelfTestClientAdapter implements TargetAdapter {
   /** Each held-data case gets a fresh stand-in, as the calibration tests do. */
   beginFamilyCase(family: keyof FamilyAdapters): Promise<void> {
     if (family === "heldData") {
-      this.heldData = createHeldDataStandIn(this.defects);
+      const standIn = createHeldDataStandIn(this.defects);
+      this.heldData = this.readback ? observeReadback(standIn, this.readback) : standIn;
     }
     return Promise.resolve();
   }
