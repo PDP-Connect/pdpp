@@ -28,6 +28,10 @@ export interface StandIn {
   readonly flags: {
     /** Keep each instance of the source apart (the suite's `inst-a`, `inst-b` are stored as `cin_a`, `cin_b`). */
     multi: boolean;
+    /** The record list also answers a client's token (the one `/token` hands out). */
+    clientReads?: boolean;
+    /** Every listed record carries an `evidence` member. */
+    servesEvidence?: boolean;
     /** HTTP status the product answers the declaration with (default 201 when signed in). */
     declarationStatus?: number;
     ingestStatus?: number;
@@ -293,14 +297,15 @@ export async function standIn(): Promise<StandIn> {
           : json(response, 404, {});
       }
       if (path.startsWith("/v1/streams/") && path.endsWith("/records")) {
-        if (request.headers.authorization !== `Bearer ${OWNER_TOKEN}`) return json(response, 401, {});
+        const allowed = request.headers.authorization === `Bearer ${OWNER_TOKEN}` || (state.flags.clientReads && request.headers.authorization === "Bearer client-token");
+        if (!allowed) return json(response, 401, {});
         state.listQueries.push(url.searchParams);
         if (state.flags.listStatus) return json(response, state.flags.listStatus, { error: "broken" });
         const stream = decodeURIComponent(path.split("/")[3] ?? "");
         const named = url.searchParams.get("instance_id");
         const data = rowsOf(stream)
           .filter((row) => named === null || state.flags.listIgnoresInstance || row.handle === named)
-          .map((row) => ({ id: row.id.split("\u0000")[1], data: row.data, instance_id: row.handle }));
+          .map((row) => ({ id: row.id.split("\u0000")[1], data: row.data, instance_id: row.handle, ...(state.flags.servesEvidence && { evidence: { profile: "p" } }) }));
         return json(response, 200, { object: "list", data: state.flags.duplicateRows ? [...data, ...data] : data, has_more: false });
       }
       if (path === "/signin") {
