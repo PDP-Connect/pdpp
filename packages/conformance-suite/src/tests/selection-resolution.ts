@@ -831,7 +831,7 @@ export function issuanceBeforeRefusal(
 
 /**
  * `routed`: the owner's choice is one the page does not offer (it cannot decline a required stream, and it bounds a
- * required stream's window at the minimum). The refusal arm makes it on the server's owner route, the one Account's own
+ * required stream's window at the minimum). The refusal arm makes it on the server's owner route, the one a broker's own
  * consent transport sends owner choices to, so the server's own answer decides the case. The control arm stays on the page.
  */
 function requiredRefusal(

@@ -174,7 +174,7 @@ export const INPUT = {
   statementList: "statement-list",            // a line of the signed statement list (Rule 8)
   statementTrustRoot: "statement-trust-root", // the programme trust root that screens a reviewed statement
   implementationStatement: "implementation-statement",
-  deployedAccount: "deployed-account",        // run against the deployed Account, not the suite's model of it
+  deployedBroker: "deployed-broker",        // run against the deployed broker, not the suite's model of it
   httpTarget: "http-target",
   roleManifest: "role-manifest",
   capability: (item: string) => `capability:${item}`,   // a capability answer (Rule 3); step 4 turns it into a deselection
@@ -294,7 +294,7 @@ export type SelectedRecord = RecordResultBase &
       readonly detail: string;
       readonly evidence: EvidenceOfCondition;
     }[];
-    readonly accountModel?: AccountModel;
+    readonly brokerModel?: BrokerModel;
   };
 
 export interface CapabilityBasis {
@@ -450,7 +450,7 @@ The words the written report uses beside the verdicts, in one table:
 | A review-only clause, review missing   | `not-run` + `input:review:<clauseId>`                                                                          |
 | A statement-scoped partial pass        | `not-run` + `input:statement-list`                                                                             |
 | Any other partial or unsampled pass    | `error` + `suite-error` (the suite owes another case)                                                           |
-| `againstDeployedAccount`               | `not-run` + `input:deployed-account`                                                                           |
+| `againstDeployedBroker`               | `not-run` + `input:deployed-broker`                                                                           |
 | `RoleCoverage`                         | `{ applicable, notApplicable, role, total, uncovered, verdicts }` with one count for each verdict                |
 | `summary`                              | one list for each of fail, warning, inconclusive, not-run, error and uncovered requirements, plus the MUST gate |
 | Roll-up severity                       | not-applicable < pass < warning < uncovered < inconclusive < not-run < error < fail (`src/report/roll-up.ts`)  |
@@ -486,14 +486,14 @@ Notation: `NR` = not-run, `INC` = inconclusive, `ERR` = error, `N/A` = not-appli
 | `otherPartyRecord` (`:339`)                                                                                     | other-party                                                  | N/A `role:data-holder`                                                                                                                                                                                             |
 | `statementSlot` (`:347`)                                                                                        | NV target "Signed statement"; NV suite when reviewed         | NR `input:statement-list` / `input:statement-trust-root`, evidenceMode attested                                                                                                                                    |
 | `caseRecord` (`:367`) worst-of                                                                                  | worst outcome, missingInputs, cause                          | §3.1                                                                                                                                                                                                               |
-| `caseRecord` account-model branch (`:384`)                                                                      | NV target "Evidence from the deployed Account…"              | NR `input:deployed-account`; the model observation is kept under `accountModel`                                                                                                                                    |
+| `caseRecord` account-model branch (`:384`)                                                                      | NV target "Evidence from the deployed broker…"              | NR `input:deployed-broker`; the model observation is kept under `brokerModel`                                                                                                                                    |
 | `caseRecord` missing case results (`:407`)                                                                      | NV suite "Assessed result for X"                             | ERR `suite-error`                                                                                                                                                                                                  |
 | `declaredRecord` (`:421`)                                                                                       | per §3.3                                                     | per §3.3                                                                                                                                                                                                           |
 | `assessRecords` gap / scoped (`:479`, `:494`)                                                                   | NV suite/target                                              | per §3.3                                                                                                                                                                                                           |
 | `vetPlannedOutcome` problem (`:566`)                                                                            | NV suite + problem text                                      | ERR `suite-error` + problem text                                                                                                                                                                                   |
 | `vetPlannedOutcome`, pass/fail/N/A with no sourced evidence (`:604`)                                            | NV "Sourced evidence … for X"                                | ERR `suite-error`                                                                                                                                                                                                  |
 | `buildAssessmentReport`, omitted result (`:720`)                                                                | NV "Result for X"                                            | ERR `suite-error`                                                                                                                                                                                                  |
-| `againstDeployedAccount` (`:1367`, legacy)                                                                      | fail → NV target                                             | fail → NR `input:deployed-account`                                                                                                                                                                                 |
+| `againstDeployedBroker` (`:1367`, legacy)                                                                      | fail → NV target                                             | fail → NR `input:deployed-broker`                                                                                                                                                                                 |
 | `legacyOutcome`, `otherRole` (`plan.ts:349`)                                                                    | NV suite "filed under another role"                          | Removed at plan time. `legacyPlanItems` (`plan.ts:177-178`) stops falling back to another role's cases; such a record plans as UNC no-case, and its `text` names the other-role case                               |
 | `legacyOutcome`, partial `statement` scope on a pass (`plan.ts:356`)                                            | NV target gapNote                                            | NR `input:statement-list`, evidenceMode attested                                                                                                                                                                   |
 | `legacyOutcome`, partial `distinct` scope on a pass                                                             | NV suite gapNote                                             | ERR `suite-error` (inventory class `split-record`: release gate)                                                                                                                                                   |

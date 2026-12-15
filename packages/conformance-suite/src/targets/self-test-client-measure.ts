@@ -73,7 +73,7 @@ export function resultIdsOfRecords(assessment: AssessmentReport): Map<string, re
   return ids;
 }
 
-function citesOwnAccount(observations: SuiteObservations, caseId: string): boolean {
+function citesOwnDeployment(observations: SuiteObservations, caseId: string): boolean {
   const family = observations.family.find((unit) => unit.caseId === caseId);
   return (
     family?.results.some((result) => {
@@ -113,7 +113,7 @@ export async function measureCaseReads(
     const log = new ReadbackLog();
     // The citation is read from the run that is measured, under a defect too: a case can cite the deployment only there.
     const run = await groupRun(defects, [caseId], log);
-    return [caseId, citesOwnAccount(run.observations, caseId) ? [...log.used, "cited-deployment-readback"] : log.used] as const;
+    return [caseId, citesOwnDeployment(run.observations, caseId) ? [...log.used, "cited-deployment-readback"] : log.used] as const;
   });
   return new Map(measured);
 }

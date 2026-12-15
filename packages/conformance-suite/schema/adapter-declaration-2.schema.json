@@ -32,7 +32,7 @@
       "description": "Whether the authorization server and the resource server are one service or two.",
       "enum": ["separate", "co-located", null]
     },
-    "separateAccountService": { "type": ["boolean", "null"] },
+    "separateAuthorizationBroker": { "type": ["boolean", "null"] },
     "hostedAppService": { "type": ["boolean", "null"] },
     "items": {
       "description": "Answers to the suite's closed list of capability items. An item not listed is unanswered; an unknown item fails intake. A false answer narrows scheduling only (contract section 3.2).",

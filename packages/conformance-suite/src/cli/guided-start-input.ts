@@ -18,14 +18,14 @@ export const ROLE_NAMES: Readonly<Record<Role, string>> = {
 
 const TOPOLOGIES = ["separate", "co-located"] as const;
 const DEPLOYMENTS = ["test", "production"] as const;
-const ROOT_FIELDS = ["roles", "topology", "separateAccountService", "hostedAppService", "deployment", "capabilities"];
+const ROOT_FIELDS = ["roles", "topology", "separateAuthorizationBroker", "hostedAppService", "deployment", "capabilities"];
 
 export interface GuidedAnswers {
   readonly capabilities: ReadonlyMap<GuidedItem, boolean | null>;
   readonly deployment: (typeof DEPLOYMENTS)[number] | null;
   readonly hostedAppService: boolean | null;
   readonly roles: readonly Role[];
-  readonly separateAccountService: boolean | null;
+  readonly separateAuthorizationBroker: boolean | null;
   readonly topology: (typeof TOPOLOGIES)[number] | null;
 }
 
@@ -101,7 +101,7 @@ function answersOf(input: Record<string, unknown>): GuidedAnswers {
     topology,
     capabilities,
     deployment: nullableChoice("Deployment", input.deployment, DEPLOYMENTS),
-    separateAccountService: nullableBoolean("Separate account service", input.separateAccountService),
+    separateAuthorizationBroker: nullableBoolean("Separate authorization broker", input.separateAuthorizationBroker),
     hostedAppService: nullableBoolean("Hosted app service", input.hostedAppService),
   };
 }
@@ -159,8 +159,8 @@ export async function askGuidedAnswers(): Promise<GuidedAnswers> {
       "Are the authorization and resource servers separate or co-located? [separate/co-located/Return]",
       (value) => nullableChoice("Deployment topology", value || null, TOPOLOGIES)
     );
-    const separateAccountService = await ask(
-      "Does a separate account service show the consent page? [yes/no/Return]",
+    const separateAuthorizationBroker = await ask(
+      "Does a separate authorization broker show the consent page? [yes/no/Return]",
       yesOrNo
     );
     const hostedAppService = await ask("Is the app provided through a hosted service? [yes/no/Return]", yesOrNo);
@@ -181,7 +181,7 @@ export async function askGuidedAnswers(): Promise<GuidedAnswers> {
         });
       }
     }
-    return answersOf({ roles, topology, separateAccountService, hostedAppService, deployment, capabilities });
+    return answersOf({ roles, topology, separateAuthorizationBroker, hostedAppService, deployment, capabilities });
   } finally {
     reader.close();
   }

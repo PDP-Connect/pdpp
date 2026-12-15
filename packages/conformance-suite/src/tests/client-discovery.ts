@@ -110,12 +110,12 @@ function brokerForwardEvidence(submitted: ClientRequest | undefined): Evidence[]
 type AuthorizationBroker = NonNullable<ClientUnderTest["authorizationBroker"]>;
 
 /**
- * A verdict from a client whose authorization went through the suite's model of Account observed the model, not the
- * deployed Account. It carries the model, so no report counts it a plain pass (see `ACCOUNT_MODEL_LABELS`).
+ * A verdict from a client whose authorization went through the suite's model of the broker observed the model, not the
+ * deployed broker. It carries the model, so no report counts it a plain pass (see `BROKER_MODEL_LABELS`).
  */
 function rests(verdict: CaseVerdict, broker: AuthorizationBroker | undefined): CaseVerdict {
   return broker?.model
-    ? { ...verdict, observation: { kind: "adapter-observed", accountModel: broker.model } }
+    ? { ...verdict, observation: { kind: "adapter-observed", brokerModel: broker.model } }
     : verdict;
 }
 

@@ -26,7 +26,7 @@ for (const format of ["iso", "english"] as const) {
   });
 }
 
-test("accepts the Account's included wording and either English month-name ordering", () => {
+test("accepts a broker's included wording and either English month-name ordering", () => {
   assert.equal(
     sampleReviewBounds("At or after January 1, 2026 (included) and before 1 February 2026.", DAYS, "date"),
     "match"

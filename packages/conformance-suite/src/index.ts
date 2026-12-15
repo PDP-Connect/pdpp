@@ -387,7 +387,7 @@ export type {
 } from "./report/requirements.ts";
 export { buildRequirementsReport, readSpecText, rollUpClauseResult } from "./report/requirements.ts";
 export type {
-  AccountModel,
+  BrokerModel,
   AssertionEvidence,
   AssertionOutcome,
   AssertionPlanItem,

@@ -26,7 +26,7 @@ export type LegacyCause = "suite" | "target";
  */
 export type LegacyAssertionOutcome =
   | DecidedAssertionOutcome
-  | (Pick<DecidedAssertionOutcome, "accountModel" | "configurationDigest" | "provenanceNote" | "wireTraceSource"> & {
+  | (Pick<DecidedAssertionOutcome, "brokerModel" | "configurationDigest" | "provenanceNote" | "wireTraceSource"> & {
       readonly outcome: "not-verified";
       readonly missingInput: string;
       /** The assertion whose failure or absence prevents this one from being judged. */
@@ -72,9 +72,9 @@ export function legacyOutcome(result: AssertionResult): LegacyAssertionResult {
     case "inconclusive":
     case "not-run":
     case "error": {
-      const { accountModel, wireTraceSource } = result;
+      const { brokerModel, wireTraceSource } = result;
       return {
-        ...(accountModel && { accountModel }),
+        ...(brokerModel && { brokerModel }),
         ...(wireTraceSource && { wireTraceSource }),
         caseId: result.caseId,
         outcome: "not-verified",

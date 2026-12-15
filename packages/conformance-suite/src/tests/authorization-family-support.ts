@@ -900,7 +900,7 @@ export async function attributedReview<T>(
 const refusedReviewEntries = new WeakMap<ProductAnswer, string>();
 
 /**
- * Conclude a request whose owner review the product refused. The owner is then offered one action, to deny (Account's
+ * Conclude a request whose owner review the product refused. The owner is then offered one action, to deny (a broker's
  * "Return to the app"), and the deny ends the client's transaction with a callback. The step is the adapter's own
  * review-entry follow, and the deny exchange and the callback it lands on are the rows the verdict rests on. Returns the
  * client's terminal response, or undefined when the adapter offers no deny path or the deny itself did not reach the client.

@@ -438,7 +438,7 @@ function foldLevel(
 }
 
 interface SelectedExtras {
-  readonly accountModel?: AccountModel | undefined;
+  readonly brokerModel?: BrokerModel | undefined;
   readonly evidenceMode?: EvidenceMode;
   readonly examples?: readonly TestedExample[];
   readonly violations?: readonly RecordViolation[];
@@ -449,7 +449,7 @@ function selectedRecord(
   record: RequirementRecord,
   caseIds: readonly string[],
   contributions: readonly [Contribution, ...Contribution[]],
-  { accountModel, evidenceMode = "observed", examples = [], violations = [], absentPaths = [] }: SelectedExtras = {}
+  { brokerModel, evidenceMode = "observed", examples = [], violations = [], absentPaths = [] }: SelectedExtras = {}
 ): SelectedRecord {
   const decided = worstVerdict(contributions.map((contribution) => contribution.verdict) as [Verdict, ...Verdict[]]);
   const { verdict, reasons } = foldLevel(
@@ -467,7 +467,7 @@ function selectedRecord(
     ...(verdict === "pass" && sampledPass(examples)),
     ...(violations.length > 0 && { violations }),
     ...(absentPaths.length > 0 && { absentPaths }),
-    ...(accountModel && { accountModel }),
+    ...(brokerModel && { brokerModel }),
   };
 }
 
@@ -521,7 +521,7 @@ function capabilityRecord(
 
 /** The result of each planned case of one record, and the verdicts they contribute. */
 interface CaseReading {
-  readonly accountModel: AccountModel | undefined;
+  readonly brokerModel: BrokerModel | undefined;
   readonly caseIds: readonly string[];
   readonly contributions: readonly Contribution[];
   readonly results: readonly AssessedAssertion[];
@@ -542,7 +542,7 @@ function readCases(cases: readonly AssertionPlanItem[], assessed: ReadonlyMap<st
   return {
     caseIds: cases.map(({ caseId }) => caseId),
     results,
-    accountModel: results.find((result) => result.accountModel !== undefined)?.accountModel,
+    brokerModel: results.find((result) => result.brokerModel !== undefined)?.brokerModel,
     contributions: [
       ...results.flatMap((result) => contributionOf(result) ?? []),
       ...missing.map(({ caseId }) => suiteFault(`No result for ${caseId}`)),
@@ -570,18 +570,18 @@ function triggerMeasuredAbsent(record: RequirementRecord, results: readonly Asse
 /** Section 3.1: the worst verdict of the cases, folded by level. `needs` adds what the record still waits for. */
 function recordFromReading(
   record: RequirementRecord,
-  { accountModel, caseIds, contributions: read, results }: CaseReading,
+  { brokerModel, caseIds, contributions: read, results }: CaseReading,
   needs: readonly Contribution[] = []
 ): RecordResult {
   const contributions = [...read, ...needs];
-  if (accountModel && !results.some((result) => result.outcome === "fail" && !result.accountModel)) {
-    // A model of Account is not the deployed Account: whatever the model showed, the deployed duty stays open.
+  if (brokerModel && !results.some((result) => result.outcome === "fail" && !result.brokerModel)) {
+    // A model of the broker is not the deployed broker: whatever the model showed, the deployed duty stays open.
     const undecided = contributions.filter(({ verdict }) => verdict !== "pass" && verdict !== "fail");
     const needed = reason.input(
-      INPUT.deployedAccount,
-      `Evidence from the deployed Account, observed through an authorizationBroker with no model. This run used the suite's model of Account (${ACCOUNT_MODEL_LABELS[accountModel]}), and a model is not the deployed Account.`
+      INPUT.deployedBroker,
+      `Evidence from the deployed broker, observed through an authorizationBroker with no model. This run used the suite's model of the broker (${BROKER_MODEL_LABELS[brokerModel]}), and a model is not the deployed broker.`
     );
-    return selectedRecord(record, caseIds, [{ verdict: "not-run", reason: needed }, ...undecided], { accountModel });
+    return selectedRecord(record, caseIds, [{ verdict: "not-run", reason: needed }, ...undecided], { brokerModel });
   }
   const measuredAbsent = triggerMeasuredAbsent(record, results);
   if (measuredAbsent) {
@@ -640,10 +640,10 @@ const isDecidedAgainst = (row: RecordResult): boolean =>
 
 const isPass = (row: RecordResult): boolean => row.state === "selected" && row.verdict === "pass";
 
-const isAccountModelRow = (row: RecordResult): boolean =>
+const isBrokerModelRow = (row: RecordResult): boolean =>
   row.state === "selected" &&
-  row.accountModel !== undefined &&
-  row.reasons.some(({ code }) => code === `input:${INPUT.deployedAccount}`);
+  row.brokerModel !== undefined &&
+  row.reasons.some(({ code }) => code === `input:${INPUT.deployedBroker}`);
 
 function scopedRecord(entry: Extract<PlannedRecord, { readonly kind: "scoped" }>, ctx: AssessContext): RecordResult {
   const needs = entry.owes ?? (entry.cases.length === 0 ? "An assertion observing the service's part" : undefined);
@@ -669,7 +669,7 @@ function declaredRecord(
 ): RecordResult {
   const observed = assessEntry(entry.underlying, ctx);
   const { declaration, record, statementMismatch } = entry;
-  if (observed.state === "not-applicable" || isDecidedAgainst(observed) || isAccountModelRow(observed)) {
+  if (observed.state === "not-applicable" || isDecidedAgainst(observed) || isBrokerModelRow(observed)) {
     return observed;
   }
   if (isPass(observed) && declaration.kind !== "other-party") {
@@ -1049,7 +1049,7 @@ function hasStatementSlot(row: RecordResult, observedCases: ReadonlySet<string>)
     row.record.evidenceMethod === "signed-statement" &&
     row.evidenceMode === "attested" &&
     row.verdict === "not-run" &&
-    !row.accountModel &&
+    !row.brokerModel &&
     !row.scope &&
     !row.violations?.length &&
     !row.caseIds.some((id) => observedCases.has(id)) &&
@@ -1419,25 +1419,25 @@ export interface DeploymentObservation {
   readonly unverified?: readonly string[];
 }
 
-export type AccountModel = "current-account" | "account-data-access-check";
+export type BrokerModel = "broker-metadata-only" | "broker-data-access-check";
 
-/** What each suite model of Account does, as a report reader sees it. A model is never the deployed Account. */
-export const ACCOUNT_MODEL_LABELS: Readonly<Record<AccountModel, string>> = {
-  "current-account": "current Account behaviour (metadata HEAD only)",
-  "account-data-access-check": "Account with data-access check (an Account change not yet released)",
+/** What each suite model of the broker does, as a report reader sees it. A model is never the deployed broker. */
+export const BROKER_MODEL_LABELS: Readonly<Record<BrokerModel, string>> = {
+  "broker-metadata-only": "the broker's metadata check only (metadata HEAD)",
+  "broker-data-access-check": "broker with a data-access check (a broker change not yet released)",
 };
 
 interface ObservationProvenance {
-  readonly accountModel?: AccountModel;
+  readonly brokerModel?: BrokerModel;
   readonly configurationDigest?: string;
   readonly provenanceNote?: string;
   readonly wireTraceSource?: "live" | "seeded";
 }
 
 export function observationProvenance(observation: ObservationProvenance | undefined): ObservationProvenance {
-  const { accountModel, wireTraceSource, configurationDigest, provenanceNote } = observation ?? {};
+  const { brokerModel, wireTraceSource, configurationDigest, provenanceNote } = observation ?? {};
   return {
-    ...(accountModel && { accountModel }),
+    ...(brokerModel && { brokerModel }),
     ...(wireTraceSource && { wireTraceSource }),
     ...(configurationDigest && { configurationDigest }),
     ...(provenanceNote && { provenanceNote }),
@@ -1832,7 +1832,7 @@ export function buildReport(input: {
   const clauseCases: CaseResult[] = [];
   const registeredIds = input.registeredCases && new Set(input.registeredCases.map(registeredCaseId));
   for (const observed of input.cases) {
-    const c = againstDeployedAccount(observed);
+    const c = againstDeployedBroker(observed);
     const role = assertCaseScope(c);
     if (!scopedRoles.has(role)) {
       continue;
@@ -2089,12 +2089,12 @@ export function allApplicableMustsTestedAndPassed(parts: {
 }
 
 /**
- * A case that ran against the suite's model of Account observed the model, not the deployed Account. Its failure is
- * Not run for want of the deployed Account, as the assessment record for it is, so the diagnostic report and its exit
+ * A case that ran against the suite's model of the broker observed the model, not the deployed broker. Its failure is
+ * Not run for want of the deployed broker, as the assessment record for it is, so the diagnostic report and its exit
  * code agree with the record.
  */
-function againstDeployedAccount(result: CaseResult): CaseResult {
-  const model = result.observation?.accountModel;
+function againstDeployedBroker(result: CaseResult): CaseResult {
+  const model = result.observation?.brokerModel;
   if (!(model && result.outcome === "fail")) {
     return result;
   }
@@ -2102,8 +2102,8 @@ function againstDeployedAccount(result: CaseResult): CaseResult {
     ...result,
     outcome: "not-run",
     reason: reason.input(
-      INPUT.deployedAccount,
-      `Against the suite's model of Account (${ACCOUNT_MODEL_LABELS[model]}), not the deployed Account: ${result.assertion}`
+      INPUT.deployedBroker,
+      `Against the suite's model of the broker (${BROKER_MODEL_LABELS[model]}), not the deployed broker: ${result.assertion}`
     ),
   };
 }

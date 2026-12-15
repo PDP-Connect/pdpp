@@ -2783,7 +2783,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       });
       const shown = { name: "Synthetic Reader", policy_uri: "https://client.conformance.invalid/privacy" };
       // The verdict rests on these requests. Each variant's exchanges keep, in the private pack and labelled by variant, the
-      // authorization code, the code verifier sent at the token endpoint and the Account session id (the review route's
+      // authorization code, the code verifier sent at the token endpoint and the broker session id (the review route's
       // path and `session_id`); the code challenge sent at authorize is in the authorize or pushed request as sent.
       const { value: control, exchanges: controlRows } = await withExchangeLog(() =>
         keepingCredentialValues("AS-3a:with-proof", () =>

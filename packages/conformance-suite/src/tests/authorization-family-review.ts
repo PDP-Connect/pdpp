@@ -198,7 +198,7 @@ export async function capture(family: AuthorizationFamily, response: Response, n
     }
   }
   if (normalize === "interaction" && headers.location) {
-    // A Location may be relative (RFC 9110 section 10.2.2): Account's sign-in redirect is. It is read against the
+    // A Location may be relative (RFC 9110 section 10.2.2): a broker's sign-in redirect may be. It is read against the
     // answering URL and kept in the form the product sent it.
     const sent = headers.location;
     const location = URL.parse(sent, response.url || "http://interaction.invalid/");
@@ -3054,7 +3054,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       // The rule is equivalence across owner states (Core 1236: "equivalent pre-authentication status, response structure,
       // redirects, headers, and transaction-state behavior"), which `samePre` compares for every step, the reopen
       // included. What it needs besides is an entry that sends the owner on: any redirect status (RFC 9110 section 15.4;
-      // Account's sign-in page answers 307), and for PAR the 201 the pushed-request binding requires. Core states no
+      // a broker's sign-in page may answer 307), and for PAR the 201 the pushed-request binding requires. Core states no
       // single-use rule for a request URI, so a reopen answering 400 is not required: an owner who reloads the page
       // before deciding must still be sent on.
       matchedEntries &&=

@@ -18,7 +18,7 @@ import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { StatementAnswer, StatementAnswerStatus } from "../requirements/statements.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type {
-  AccountModel,
+  BrokerModel,
   AssertionEvidence,
   AssessedAssertion,
   AssessmentSubject,
@@ -55,7 +55,7 @@ export type SelectedRecord = RecordResultBase &
   Partial<SampledPass> & {
     /** Paths the record's cases measured absent. They decided nothing; the cases beside them did. */
     readonly absentPaths?: readonly AbsentPathEvidence[];
-    readonly accountModel?: AccountModel;
+    readonly brokerModel?: BrokerModel;
     readonly evidenceMode: EvidenceMode;
     /** Empty only for pass. Every other verdict has at least one, worst first. */
     readonly reasons: readonly Reason[];

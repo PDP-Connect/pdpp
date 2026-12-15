@@ -10,7 +10,7 @@ import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts
 // What a product's owner page shows when it disables Approve for a date-time window: its own text and the page it served.
 const REFUSAL = {
   reason: "Choose valid dates: the start must be before the end.",
-  url: "https://account.invalid/pdpp/authorize?client_id=synthetic-client",
+  url: "https://broker.invalid/pdpp/authorize?client_id=synthetic-client",
 };
 
 function run(caseId: string) {
@@ -72,7 +72,7 @@ function runWith(caseId: string, approved: Record<string, unknown>, chosen: unkn
   return scenario.run({ adapter: { selectionFixture: () => Promise.resolve(fixture) } } as CaseContext);
 }
 
-const PAGE_REQUEST = { method: "GET", url: "https://account.invalid/api/pdpp-consent/s1/review", headerNames: ["cookie"] };
+const PAGE_REQUEST = { method: "GET", url: "https://broker.invalid/consent/s1/review", headerNames: ["cookie"] };
 
 test("the page's refusal of the in-minimum time narrowing fails the time-minimum case, with the exchange recorded", async () => {
   const verdict = await runWith("AS-53/unmet-required-time-minimum-denies", {

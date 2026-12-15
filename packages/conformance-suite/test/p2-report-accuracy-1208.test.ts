@@ -187,12 +187,12 @@ test("RS-22c: a valid record the server withholds fails RS-22a, and leaves the e
   assert.equal(legacyOutcomeName(outcome(results["RS-22b"])), "not-verified", detail(results["RS-22b"]));
 });
 
-// ------------------------------------------------------------ S12-extensions-3 on the suite's model of Account ---
+// ------------------------------------------------------------ S12-extensions-3 on the suite's model of the broker ---
 
 const AS_UNKNOWN_CAPABILITY = "12.4-3/authorization-server-metadata-unknown-capability-is-ignored";
-const MODEL = "account-data-access-check" as const;
+const MODEL = "broker-data-access-check" as const;
 
-/** The held-data stand-in whose client reaches the source AS through a broker that is the suite's model of Account. */
+/** The held-data stand-in whose client reaches the source AS through a broker that is the suite's model of the broker. */
 function brokeredBy(model: typeof MODEL | undefined) {
   const standIn = createPassThroughStandIn();
   return {
@@ -201,24 +201,24 @@ function brokeredBy(model: typeof MODEL | undefined) {
       const client = await standIn.openClient(options);
       return {
         ...client,
-        authorizationBroker: { name: "Modelled Account", ...(model && { model }), exchanges: () => [] },
+        authorizationBroker: { name: "Modelled broker", ...(model && { model }), exchanges: () => [] },
       };
     },
   };
 }
 
-test("S12-extensions-3: a pass on the suite's model of Account is tagged with the model, as CL-12 is", async () => {
+test("S12-extensions-3: a pass on the suite's model of the broker is tagged with the model, as CL-12 is", async () => {
   const testCase = HELD_DATA_FAMILY_CASES.find(({ caseId }) => caseId === AS_UNKNOWN_CAPABILITY);
   assert.ok(testCase, AS_UNKNOWN_CAPABILITY);
   const [direct] = await runFamilyAssertions(testCase, { families: { heldData: brokeredBy(undefined) } });
   assert.equal(direct?.outcome, "pass", JSON.stringify(direct));
-  assert.equal(direct.accountModel, undefined);
+  assert.equal(direct.brokerModel, undefined);
   const [modelled] = await runFamilyAssertions(testCase, { families: { heldData: brokeredBy(MODEL) } });
   assert.equal(modelled?.outcome, "pass", JSON.stringify(modelled));
-  assert.equal(modelled.accountModel, MODEL);
+  assert.equal(modelled.brokerModel, MODEL);
 });
 
-test("S12-extensions-3: in that mode the record is conditional on the deployed Account, never a plain Pass", async () => {
+test("S12-extensions-3: in that mode the record is conditional on the deployed broker, never a plain Pass", async () => {
   const plan = buildAssessmentPlan({ roles: ["client"] });
   const cited = new Set(
     plan.cases.filter(({ requirement }) => requirement.id === "S12-extensions-3").map(({ caseId }) => caseId)
@@ -239,14 +239,14 @@ test("S12-extensions-3: in that mode the record is conditional on the deployed A
     );
   };
   // The stand-in's resource-metadata half needs an isolated application, so the record is never a pass here; what the
-  // model changes is its basis: the suite's model of Account stands in for the deployed one.
+  // model changes is its basis: the suite's model of the broker stands in for the deployed one.
   const direct = await recordUnder(undefined);
   assert.notEqual(legacyRecord(direct).outcome, "pass", JSON.stringify(direct));
   assert.equal(direct?.state, "selected", JSON.stringify(direct));
-  assert.equal(selectedRow(direct).accountModel, undefined, JSON.stringify(direct));
+  assert.equal(selectedRow(direct).brokerModel, undefined, JSON.stringify(direct));
   const modelled = await recordUnder(MODEL);
   assert.notEqual(legacyRecord(modelled).outcome, "pass", JSON.stringify(modelled));
-  assert.ok(selectedRow(modelled).accountModel, JSON.stringify(modelled));
+  assert.ok(selectedRow(modelled).brokerModel, JSON.stringify(modelled));
 });
 
 // -------------------------------------------------------------------------------------------------- 7.18-13b ---

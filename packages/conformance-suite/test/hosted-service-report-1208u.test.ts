@@ -70,11 +70,11 @@ test("the guard finds a pull request number and a repository address that is not
   );
 });
 
-// ------------------------------------------------------------------- 2 and 3: Account model records
+// ------------------------------------------------------------------- 2 and 3: broker model records
 
 const DATA_ACCESS_CASE = "CL-12/requests-detail-type-only-after-metadata-establishes-support";
 
-function accountModelReports(accountModel: "current-account" | undefined) {
+function brokerModelReports(brokerModel: "broker-metadata-only" | undefined) {
   const testCase = familyCase(DATA_ACCESS_CASE);
   const plan = familyPlanItems(testCase);
   const results: AssertionResult[] = plan.map(({ caseId }) => ({
@@ -82,7 +82,7 @@ function accountModelReports(accountModel: "current-account" | undefined) {
     outcome: "fail",
     detail: "The client forwarded the request without a support check.",
     evidence: [{ source: "Captured peer exchange", observation: "The peer fixture recorded HTTP 302." }],
-    ...(accountModel && { accountModel }),
+    ...(brokerModel && { brokerModel }),
   }));
   const assessment = buildAssessmentReport({ subject, plan, results });
   const legacyCase: CaseResult = {
@@ -91,7 +91,7 @@ function accountModelReports(accountModel: "current-account" | undefined) {
     assertion: "The client requests the data-access type only after metadata establishes support.",
     outcome: "fail",
     detail: "The client forwarded the request without a support check.",
-    observation: { kind: "adapter-observed", ...(accountModel && { accountModel }) },
+    observation: { kind: "adapter-observed", ...(brokerModel && { brokerModel }) },
   };
   const diagnostics = buildReport({
     suite: { name: "test", version: "1" },
@@ -102,25 +102,25 @@ function accountModelReports(accountModel: "current-account" | undefined) {
   return { assessment, legacy: exitCodeFor(diagnostics) };
 }
 
-test("a failure against the suite's model of Account gives the same exit code in both reports", () => {
-  const modelled = accountModelReports("current-account");
+test("a failure against the suite's model of the broker gives the same exit code in both reports", () => {
+  const modelled = brokerModelReports("broker-metadata-only");
   assert.ok(modelled.assessment.records.every((row) => selectedRow(row).verdict === "not-run"));
   assert.equal(modelled.assessment.exitCode, 2);
   assert.equal(modelled.legacy, modelled.assessment.exitCode);
   // An observed failure that no model produced still fails both.
-  const observed = accountModelReports(undefined);
+  const observed = brokerModelReports(undefined);
   assert.equal(observed.assessment.exitCode, 1);
   assert.equal(observed.legacy, 1);
 });
 
-test("an Account-model record names the deployed-Account evidence it lacks and the model that ran", () => {
-  const { assessment } = accountModelReports("current-account");
+test("a broker-model record names the deployed-broker evidence it lacks and the model that ran", () => {
+  const { assessment } = brokerModelReports("broker-metadata-only");
   for (const record of assessment.records) {
-    assert.equal(selectedRow(record).accountModel, "current-account");
+    assert.equal(selectedRow(record).brokerModel, "broker-metadata-only");
     assert.equal(legacyRecord(record).cause, "target");
     const [input = ""] = legacyRecord(record).missingInputs;
-    assert.ok(input.includes("deployed Account"), input);
-    assert.ok(input.includes("current Account behaviour (metadata HEAD only)"), input);
+    assert.ok(input.includes("deployed broker"), input);
+    assert.ok(input.includes("the broker's metadata check only (metadata HEAD)"), input);
     assert.ok(!RULING.test(legacyRecord(record).missingInputs.join(" ")), input);
   }
 });

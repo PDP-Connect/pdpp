@@ -245,8 +245,8 @@ export const INPUT = {
   /** The programme trust root that screens a reviewed statement. */
   statementTrustRoot: "statement-trust-root",
   implementationStatement: "implementation-statement",
-  /** Run against the deployed Account, not the suite's model of it. */
-  deployedAccount: "deployed-account",
+  /** Run against the deployed broker, not the suite's model of it. */
+  deployedBroker: "deployed-broker",
   httpTarget: "http-target",
   /** The deployment's statement of which duties a hosted client service holds and which belong to the app it serves. */
   hostedClientDuties: "hosted-client-duties",

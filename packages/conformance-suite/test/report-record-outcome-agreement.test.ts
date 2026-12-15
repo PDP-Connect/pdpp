@@ -38,7 +38,7 @@ const STATEMENT_LABELS = new Set([
   "Attested — reviewed",
 ]);
 const CASE_ROW = /^CASE (?<seen>[A-Z -]+) \(record: (?<record>[A-Z -]+)\)$/u;
-const QUALIFIER = / \((?:service part|conditional on Account change|Account model)\)$/u;
+const QUALIFIER = / \((?:service part|conditional on broker change|broker model)\)$/u;
 const TWO_CASES = [
   { caseId: "case-a", outcome: "pass", evidence },
   {

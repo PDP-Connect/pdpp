@@ -12,14 +12,14 @@ const outcomeWords = (outcome: string) => outcome.replaceAll("-", " ").toUpperCa
 
 function findingLabel(item: Finding): string {
   // A case result under a record that is settled otherwise is never printed as that record's verdict.
-  if (item.recordOutcome !== undefined && item.recordOutcome !== item.outcome && !item.accountModel) {
+  if (item.recordOutcome !== undefined && item.recordOutcome !== item.outcome && !item.brokerModel) {
     return `CASE ${outcomeWords(item.outcome)} (record: ${outcomeWords(item.recordOutcome)})`;
   }
-  if (item.outcome === "pass" && item.accountModel === "account-data-access-check") {
-    return "PASS (conditional on Account change)";
+  if (item.outcome === "pass" && item.brokerModel === "broker-data-access-check") {
+    return "PASS (conditional on broker change)";
   }
-  if (item.accountModel && (item.outcome === "pass" || item.outcome === "fail")) {
-    return `${outcomeWords(item.outcome)} (Account model)`;
+  if (item.brokerModel && (item.outcome === "pass" || item.outcome === "fail")) {
+    return `${outcomeWords(item.outcome)} (broker model)`;
   }
   if (item.outcome === "pass" && item.remainingDuty) {
     return "PASS (service part)";
@@ -29,7 +29,7 @@ function findingLabel(item: Finding): string {
 
 export function findingLines(item: Finding): string[] {
   const inline = [
-    item.modelMode && `Suite Account model: ${item.modelMode}`,
+    item.modelMode && `Suite broker model: ${item.modelMode}`,
     item.outcome === "pass" && item.remainingDuty,
     item.staleStatement,
   ].filter(Boolean);
@@ -84,7 +84,7 @@ export function findingLines(item: Finding): string[] {
       lines.push(`  Evidence: ${evidence.observation} (source: ${evidence.source})`);
     }
   }
-  if (item.outcome === "fail" && !item.accountModel) {
+  if (item.outcome === "fail" && !item.brokerModel) {
     lines.push("  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.");
   }
   return lines;
