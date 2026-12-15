@@ -368,10 +368,12 @@ export class HttpTargetAdapter implements TargetAdapter {
       // BEGIN owner scopes: credentials limited to one instance each, minted again before every case (they expire).
       const scopes = ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
       await scopes?.refresh();
+      let loggedReason = scopes?.reason();
+      if (loggedReason) process.stderr.write(`owner scopes not supplied: ${loggedReason}\n`);
       const fixture = scopes
         ? { ...cast.fixture, get ownerQuery() { return { ...cast.fixture.ownerQuery, ...scopes.current() }; } }
         : cast.fixture;
-      const restore = scopes && store ? async () => { await store.restore(); await scopes.refresh(); } : store?.restore;
+      const restore = scopes && store ? async () => { await store.restore(); await scopes.refresh(); const now = scopes.reason(); if (now && now !== loggedReason) process.stderr.write(`owner scopes not supplied: ${now}\n`); loggedReason = now; } : store?.restore;
       // END owner scopes
       return { ...cast, fixture, controls: store?.controls, submitRecord: store?.submitRecord, restore, error: undefined };
     } catch (error) {

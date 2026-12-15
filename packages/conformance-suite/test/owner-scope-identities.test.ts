@@ -105,4 +105,73 @@ describe("owner credentials limited to one instance", () => {
       await product.close();
     }
   });
+
+  it("leaves the credentials out, with the reason, when a credential the kit labelled narrow also reads the other instance", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    product.flags.scopedTokenIsFull = true;
+    try {
+      const { scopes } = await scopesOf(product, run(product));
+      assert.deepEqual(scopes?.current(), {});
+      assert.match(scopes?.reason() ?? "", /also reads the other instance/u);
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("does not mint again for a fault another mint would not change", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    product.flags.scopedTokenIsFull = true;
+    try {
+      const { scopes } = await scopesOf(product, run(product));
+      product.flags.scopedTokenIsFull = false;
+      await scopes?.refresh();
+      assert.deepEqual(scopes?.current(), {});
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("leaves the credentials out, with the reason, when the product refuses to mint", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    product.flags.mintStatus = 403;
+    try {
+      const { scopes } = await scopesOf(product, run(product));
+      assert.deepEqual(scopes?.current(), {});
+      assert.match(scopes?.reason() ?? "", /did not mint/u);
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("affects only the cases that need the credentials when the mint route fails the connection, and mints again later", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    try {
+      const { scopes } = await scopesOf(product, run(product));
+      product.flags.mintDrops = true;
+      await scopes?.refresh();
+      assert.deepEqual(scopes?.current(), {});
+      assert.match(scopes?.reason() ?? "", /failed/u);
+      product.flags.mintDrops = false;
+      await scopes?.refresh();
+      assert.ok(scopes?.current().scope, "a credential that failed to mint is supplied again when the product answers");
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("does not take a 200 for the credential's record: a reply for another record is not proof of scope", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    product.flags.detailAnswersOther = true;
+    try {
+      const { scopes } = await scopesOf(product, run(product)).catch(() => ({ scopes: undefined }));
+      assert.deepEqual(scopes?.current() ?? {}, {});
+    } finally {
+      await product.close();
+    }
+  });
 });

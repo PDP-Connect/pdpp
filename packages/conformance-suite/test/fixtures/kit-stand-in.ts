@@ -68,6 +68,12 @@ export interface StandIn {
     loginBroken?: boolean;
     /** The consent page redirects the owner back with an OAuth error. */
     decideError?: boolean;
+    /** The owner token route hands out the full owner credential for every instance. */
+    scopedTokenIsFull?: boolean;
+    /** The owner token route answers this status. */
+    mintStatus?: number;
+    /** The owner token route fails the connection. */
+    mintDrops?: boolean;
     /** The owner token route hands out a token the product then refuses to read with. */
     unusableScopedToken?: boolean;
     /** A second instance must be registered through `PUT /instances/{id}` before its records are taken. */
@@ -174,7 +180,10 @@ export async function standIn(): Promise<StandIn> {
         return json(response, 200, {});
       }
       if (path === "/owner-token" && request.method === "POST") {
+        if (state.flags.mintDrops) return void request.socket.destroy();
+        if (state.flags.mintStatus) return json(response, state.flags.mintStatus, { error: "nope" });
         const asked = JSON.parse(body || "{}") as { instance_id?: string };
+        if (state.flags.scopedTokenIsFull) return json(response, 200, { access_token: OWNER_TOKEN });
         return json(response, 200, { access_token: state.flags.unusableScopedToken ? "bad" : `scoped:${handleFor(Object.entries(handles).find(([, h]) => h === asked.instance_id)?.[0] ?? null)}` });
       }
       if (path === "/par") {
@@ -247,6 +256,7 @@ export async function standIn(): Promise<StandIn> {
         const bearer = String(request.headers.authorization ?? "");
         if (bearer === "Bearer bad") return json(response, 401, {});
         if (bearer.startsWith("Bearer scoped:")) {
+          if (state.flags.detailAnswersOther) return json(response, 200, { id: "someone-else", data: { id: "someone-else" }, object: "record" });
           const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && candidate.handle === bearer.slice("Bearer scoped:".length));
           return row ? json(response, 200, { id, data: row.data, object: "record", instance_id: row.handle }) : json(response, 404, {});
         }
