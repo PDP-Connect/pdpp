@@ -335,28 +335,10 @@ export class HttpTargetAdapter implements TargetAdapter {
       // Any HTTP status means something is listening and speaking HTTP. Whether
       // the document is correct is RS-16's job to judge, not setup's.
       reachable = probe.status > 0;
-      if (this.queryBase === undefined && probe.status === 200) {
-        const body = probe.json;
-        if (typeof body === "object" && body !== null && !Array.isArray(body)) {
-          const advertised = (body as Record<string, unknown>).pdpp_core_query_base;
-          if (typeof advertised === "string") {
-            this.queryBase = isQueryBasePath(advertised)
-              ? advertised
-              : buildResources
-                ? sameOriginQueryBasePath(advertised, this.baseUrl)
-                : undefined;
-            if (this.queryBase !== undefined && !isQueryBasePath(advertised) && URL.parse(advertised)?.origin !== new URL(this.baseUrl).origin) {
-              process.stderr.write(
-                `note: pdpp_core_query_base ${JSON.stringify(advertised)} names the resource server ${new URL(this.baseUrl).origin} by another loopback name; taken as the same server\n`
-              );
-            }
-            if (this.queryBase === undefined && buildResources) {
-              process.stderr.write(
-                `resources and tokens families not built: pdpp_core_query_base ${JSON.stringify(advertised)} is not a query base path on the resource server's origin ${new URL(this.baseUrl).origin} (no credentials, query or fragment)\n`
-              );
-            }
-          }
-        }
+      if (this.queryBase === undefined) {
+        const read = queryBaseFromDiscovery(probe.status, probe.json, this.baseUrl, buildResources);
+        this.queryBase = read.queryBase;
+        if (read.note) process.stderr.write(`${read.note}\n`);
       }
     } catch (error) {
       throw new Error(
@@ -807,6 +789,29 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 function sameServer(url: URL, base: URL): boolean {
   if (url.origin === base.origin) return true;
   return url.protocol === base.protocol && url.port === base.port && LOOPBACK_HOSTS.has(url.hostname) && LOOPBACK_HOSTS.has(base.hostname);
+}
+
+/**
+ * The query base from the resource server's discovery answer, and a note when the suite cannot use one (so the resource
+ * and token cases that end not run for want of it can be traced to what was advertised). Only a run that builds the
+ * resource family takes a full URL on the same origin, or says why it took none.
+ */
+export function queryBaseFromDiscovery(status: number, body: unknown, baseUrl: string, buildResources: boolean): { readonly note?: string; readonly queryBase?: string } {
+  const origin = new URL(baseUrl).origin;
+  const notBuilt = (why: string) => (buildResources ? { note: `resources and tokens families not built: ${why}` } : {});
+  if (status !== 200) return notBuilt(`the resource server's discovery answered ${status}, so it advertises no pdpp_core_query_base`);
+  const advertised = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>).pdpp_core_query_base : undefined;
+  if (advertised === undefined) return notBuilt(`the resource server's discovery advertises no pdpp_core_query_base`);
+  if (typeof advertised !== "string") return notBuilt(`pdpp_core_query_base ${JSON.stringify(advertised)} is not a string`);
+  if (isQueryBasePath(advertised)) return { queryBase: advertised };
+  if (!buildResources) return {};
+  const queryBase = sameOriginQueryBasePath(advertised, baseUrl);
+  if (queryBase === undefined) {
+    return notBuilt(`pdpp_core_query_base ${JSON.stringify(advertised)} is not a query base path on the resource server's origin ${origin} (no credentials, query or fragment)`);
+  }
+  return URL.parse(advertised)?.origin === origin
+    ? { queryBase }
+    : { queryBase, note: `note: pdpp_core_query_base ${JSON.stringify(advertised)} names the resource server ${origin} by another loopback name; taken as the same server` };
 }
 
 /**
