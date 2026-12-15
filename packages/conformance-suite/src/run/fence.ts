@@ -51,6 +51,9 @@ export interface LedgerInstance {
   readonly ports: Readonly<Record<string, number>>;
   readonly stateDir: string;
   downDone: boolean;
+  /** Version 3: the env file `up` writes once ready, and the operator events file (departure A22). The suite creates both. */
+  envFile?: string;
+  operatorEvents?: string;
 }
 
 export interface Ledger {

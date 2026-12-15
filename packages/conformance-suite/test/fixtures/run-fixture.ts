@@ -7,6 +7,7 @@ import type { Executor } from "../../src/run/executor.ts";
 import { run } from "../../src/run/lifecycle.ts";
 import { CORE_RECORDS } from "../../src/requirements/records/index.ts";
 import { Root } from "../../src/run/safe-remove.ts";
+import { readSuiteRevision } from "../../src/suite-revision.ts";
 import { LoopbackGrants } from "./loopback-grant.ts";
 
 const HERE = new URL(".", import.meta.url).pathname;
@@ -48,6 +49,34 @@ export function fixtureProduct(options: { flags?: string[]; startSeconds?: numbe
     listeners: ["APP"],
     addresses: { health: "{app}/health", app: "http://127.0.0.1:${PDPP_PORT_APP}" },
     timings: { startSeconds: options.startSeconds ?? 20, healthIntervalMs: 100 },
+  };
+  options.editParameters?.(parameters);
+  const parametersFile = join(root, "parameters.json");
+  writeFileSync(parametersFile, JSON.stringify(parameters, null, 2));
+  return { root, declarationFile, parametersFile, launcherCwd: HERE };
+}
+
+/**
+ * The same throwaway product under contract version 3: `up` stays in the foreground and writes $PDPP_ENV_FILE (section 4.1).
+ * The declaration is the version 3 server example; the parameters name only what a run needs.
+ */
+export function fixtureProduct3(options: { flags?: string[]; startSeconds?: number; editParameters?: (p: Record<string, any>) => void } = {}): FixtureProduct {
+  const sandbox = Root.make("pdpp-test-");
+  roots.push(sandbox);
+  const root = sandbox.path;
+  const declarationFile = join(root, "declaration.json");
+  writeFileSync(declarationFile, readFileSync(join(SUITE, "examples", "adapter-3", "server", "declaration.json")));
+  const parameters: Record<string, any> = {
+    contract: "pdpp-conformance-controls/3",
+    kind: "parameters",
+    schemaVersion: 3,
+    subject: { id: "run-fixture-product", pins: { suite: readSuiteRevision().revision, product: PIN } },
+    instance: { kind: "throwaway" },
+    launcher: { command: ["./run3-fixture-launcher.sh", ...(options.flags ?? [])], verbs: ["prepare", "up", "down", "release"], envNames: ["FIXTURE_SECRET"] },
+    listeners: ["APP"],
+    addresses: { authorizationServer: "{listener.APP}", resourceServer: "{listener.APP}", health: "{as}/health" },
+    configurations: { builds: ["lifetimes"] },
+    timings: { startSeconds: options.startSeconds ?? 20 },
   };
   options.editParameters?.(parameters);
   const parametersFile = join(root, "parameters.json");

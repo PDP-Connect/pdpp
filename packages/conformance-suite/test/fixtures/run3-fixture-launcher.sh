@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# A version 3 launcher for the run command's tests (contract section 4.1): `up` stays in the foreground, writes $PDPP_ENV_FILE
+# once the product answers, and is stopped by the suite through its process group. Flags before the verb choose how it misbehaves:
+#   --exit-early   `up` prints a reason and exits 1 before it writes the env file
+#   --no-env-file  `up` starts the product but never writes the env file
+#   --short-secret `up` writes FIXTURE_SECRET as a 2-character string
+#   --ignore-term  the product ignores SIGTERM, so only SIGKILL ends it
+set -u
+verb="" exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 config=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    prepare|up|down|release) verb="$1" ;;
+    --config) shift; config="$1" ;;
+    --exit-early) exit_early=1 ;;
+    --no-env-file) no_env_file=1 ;;
+    --short-secret) short_secret=1 ;;
+    --ignore-term) ignore_term=1 ;;
+  esac
+  shift
+done
+here="$(cd "$(dirname "$0")" && pwd)"
+case "$verb" in
+  prepare|release|down) exit 0 ;;
+  up)
+    if [ "$exit_early" = 1 ]; then echo "fixture: cannot start, the data folder is read-only" >&2; exit 1; fi
+    cd "$PDPP_STATE_DIR" || exit 1
+    printf '%s' "$config" > "$PDPP_STATE_DIR/config-$PDPP_INSTANCE.json"
+    env | sed 's/=.*//' | sort > "$PDPP_STATE_DIR/launcher-env-names.txt"
+    if [ "$ignore_term" = 1 ]; then trap '' TERM; fi
+    PORT="$PDPP_PORT_APP" IGNORE_TERM="$ignore_term" "$(command -v node)" "$here/run3-fixture-server.mjs" >server.log 2>&1 < /dev/null &
+    product=$!
+    if [ "$no_env_file" = 0 ]; then
+      for _ in $(seq 1 100); do
+        if grep -q listening server.log 2>/dev/null; then break; fi
+        sleep 0.05
+      done
+      secret="s3cret-value-not-for-logs"
+      if [ "$short_secret" = 1 ]; then secret="ab"; fi
+      printf '{"FIXTURE_SECRET":"%s"}' "$secret" > "$PDPP_ENV_FILE"
+    fi
+    wait "$product"
+    ;;
+  *) exit 3 ;;
+esac

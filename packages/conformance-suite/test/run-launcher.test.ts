@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fill, unresolved } from "../src/run/fill.ts";
 import { Root } from "../src/run/safe-remove.ts";
-import { launcherEnv, runVerb } from "../src/run/launcher.ts";
+import { launcherEnv, runVerb, startForeground } from "../src/run/launcher.ts";
 
 const sandbox = Root.make("pdpp-test-");
 const dir = sandbox.path;
@@ -70,4 +70,40 @@ test("a launcher gets a short fixed part of the runner's environment, plus the n
   const source = { PATH: "/bin", HOME: "/h", RUNNER_TOKEN: "runner-secret", API_KEY: "key-secret", LANG: "C" };
   assert.deepEqual(Object.keys(launcherEnv(source)).sort(), ["HOME", "LANG", "PATH"]);
   assert.deepEqual(Object.keys(launcherEnv(source, ["API_KEY"])).sort(), ["API_KEY", "HOME", "LANG", "PATH"]);
+});
+
+// Version 3: `up` stays in the foreground in its own group; the suite stops it with SIGTERM to the group and crashes it
+// with SIGKILL (contract section 4.1).
+test("a foreground verb keeps running until the suite stops its group; a clean stop is one that ends on SIGTERM", async () => {
+  const up = startForeground({
+    command: [script("fg.sh", "sleep 30 & child=$!; trap 'kill $child; exit 0' TERM; wait $child")],
+    cwd: dir,
+    env: process.env,
+    flags: [],
+    verb: "up",
+  });
+  const early = await Promise.race([up.exited.then(() => "exited"), new Promise((done) => setTimeout(() => done("running"), 300))]);
+  assert.equal(early, "running");
+  assert.deepEqual(await up.stop(), { clean: true });
+  assert.equal((await up.exited).status, "done");
+});
+
+test("a foreground group that ignores SIGTERM is not a clean stop, and is killed", async () => {
+  const up = startForeground({
+    command: [script("stubborn.sh", "trap '' TERM; sleep 30 & wait")],
+    cwd: dir,
+    env: process.env,
+    flags: [],
+    verb: "up",
+  });
+  await new Promise((done) => setTimeout(done, 200));
+  assert.deepEqual(await up.stop(300), { clean: false });
+  await up.exited;
+});
+
+test("a crash kills the whole foreground group at once", async () => {
+  const up = startForeground({ command: [script("crash.sh", "sleep 30 & sleep 30 & wait")], cwd: dir, env: process.env, flags: [], verb: "up" });
+  await new Promise((done) => setTimeout(done, 200));
+  assert.deepEqual(await up.kill(), { gone: true });
+  assert.equal((await up.exited).status, "error");
 });
