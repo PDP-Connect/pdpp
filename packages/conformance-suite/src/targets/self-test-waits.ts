@@ -1,0 +1,27 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The real-time waits of the bundled self-test, shortened. The self-test's subjects are the suite's own stand-ins, which
+// answer on loopback in microseconds and state their lifetimes themselves, so the lifetimes and margins a real product
+// needs buy nothing here. Each setting below is one the suite already exposes for a stand-in with short lifetimes (the
+// unit tests set the same values). No case changes: each still waits past the ending its subject answered, and a run
+// against a real product keeps the defaults.
+
+import { realExpiry } from "../tests/lifecycle-real-expiry.ts";
+import { cacheLapse } from "../tests/resource-family-separated.ts";
+
+/** Seconds the resource stand-in caches a positive introspection answer under the short waits (a real product may cache up to 60). */
+export const SHORT_CACHE_SECONDS = 1;
+/** Seconds the stand-in's short grants last for the cases that read `PDPP_CONFORMANCE_SHORT_GRANT_SECONDS`. */
+const SHORT_GRANT_SECONDS = "4";
+
+/**
+ * Set the suite's wait settings for the self-test: grants that end 3.2 s ahead with a 0.6 s margin, a cache wait that
+ * clears the stand-in's 1 s cache, and 4 s grants for the token-family expiry case. A value already set in the environment wins.
+ */
+export function useShortSelfTestWaits(): void {
+  realExpiry.lifetimeMs = 3200;
+  realExpiry.marginMs = 600;
+  cacheLapse.seconds = SHORT_CACHE_SECONDS + 0.5;
+  process.env.PDPP_CONFORMANCE_SHORT_GRANT_SECONDS ??= SHORT_GRANT_SECONDS;
+}

@@ -213,7 +213,8 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   // "reference" is the self-test's former name, still accepted so existing commands keep working.
   if (target === "self-test" || target === "reference") {
     // The bundled self-test also runs every family case, each against the suite's fault-free stand-in.
-    return new SelfTestAdapter(undefined, undefined, { families: true });
+    // Its stand-ins state their own short lifetimes, so the cases wait seconds, not the minute a real product needs.
+    return new SelfTestAdapter(undefined, undefined, { families: true, shortWaits: true });
   }
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.

@@ -37,7 +37,7 @@ const TARGET = `
 import { SelfTestAdapter } from ${JSON.stringify(adapterSource)};
 export default () => {
   const defects = process.env.PDPP_FIXTURE_DEFECT ? new Set(["ignore-unknown-params"]) : new Set();
-  const adapter = new SelfTestAdapter(undefined, defects, { families: true });
+  const adapter = new SelfTestAdapter(undefined, defects, { families: true, shortWaits: true });
   Object.defineProperty(adapter, "targetId", { value: "pdpp-self-test" });
   return adapter;
 };
@@ -49,8 +49,7 @@ function cliRun(cwd: string, args: readonly string[], env: Record<string, string
   return spawnSync(process.execPath, ["--import", tsx, cli, "--quiet", ...args], {
     cwd,
     encoding: "utf8",
-    // A full run waits in real time on the cases that read a short product lifetime (55 s for one of them), so two
-    // minutes was no longer enough to finish it even on an idle machine.
+    // The target below asks the self-test for its short waits, so a full run takes about two minutes, not ten.
     timeout: 600_000,
     env: { ...process.env, PDPP_FIXTURE_DEFECT: "", ...env },
   });
