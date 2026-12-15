@@ -653,7 +653,14 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     }
     const fault = options.active();
     const cacheSeconds = options.positiveCacheSeconds ?? POSITIVE_CACHE_SECONDS;
-    const lifetime = fault === "8.L1957b" ? 2 * cacheSeconds : cacheSeconds;
+    // The fault keeps an answer twice as long as the bound the case measures (60 s on the clock it moves), however short a test
+    // made the ordinary cache.
+    const lifetime =
+      fault === "8.L1957b"
+        ? Math.max(2 * cacheSeconds, 2 * POSITIVE_CACHE_SECONDS)
+        : fault === "8.L2018a"
+          ? Math.max(cacheSeconds, POSITIVE_CACHE_SECONDS)
+          : cacheSeconds;
     const exp = typeof answer.exp === "number" && fault !== "8.L2018a" ? answer.exp : Number.POSITIVE_INFINITY;
     cache.set(token, { answer, until: Math.min(at + lifetime, exp) });
   }
