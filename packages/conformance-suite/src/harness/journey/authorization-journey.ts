@@ -221,7 +221,7 @@ export class AuthorizationJourney {
   decideOpenReview(decision: OwnerDecision, arrivedBefore: number): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
     const next = this.queue.then(async () => {
       const outcome = await this.playOwnerOn(undefined, decision, arrivedBefore);
-      return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.arrivalLog[this.arrivalLog.length - 1] as URLSearchParams }) };
+      return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.arrivalLog.at(-1) as URLSearchParams }) };
     });
     this.queue = next.catch(() => undefined);
     return next;

@@ -282,7 +282,7 @@ test("a staged change outside the kit stays staged, and ignored writes stop befo
     const block = kit.block();
     const { commit } = applyBlock({ kitRepo: kit.repo, block });
     assert.doesNotMatch(git(kit.repo, "show", "--format=", "--name-only", commit), /unrelated/u);
-    assert.match(git(kit.repo, "status", "--porcelain"), /A  unrelated/u);
+    assert.match(git(kit.repo, "status", "--porcelain"), /A {2}unrelated/u);
   } finally {
     kit.cleanup();
   }
