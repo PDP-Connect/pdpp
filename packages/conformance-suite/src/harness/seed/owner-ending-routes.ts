@@ -11,10 +11,10 @@
 
 import { stop } from "../case-stop.ts";
 import type { PdppResponse } from "../http.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
-import type { OwnerEndingScope, OwnerEndingSurface } from "../owner-lifecycle.ts";
+import type { OwnerEndingScope, OwnerEndingSurface, OwnerHistoryView, OwnerLifecycleCapture } from "../owner-lifecycle.ts";
 import { routeRefusal } from "./record-writes.ts";
 
 export interface KitOwnerEndings {
@@ -22,17 +22,31 @@ export interface KitOwnerEndings {
   readonly grantIds?: () => Promise<readonly string[]>;
   /** An owner's ending of named grants, by route, as a programmatic surface. */
   readonly programmatic?: OwnerEndingSurface;
+  /** The decoders the kit declared for the owner's own views (data the suite applies to answers it captured itself). */
+  readonly ownerLifecycleView?: OwnerLifecycleCapture["ownerLifecycleView"];
+  /** The owner's views that the grant list route serves (`erasure`, `security`, `unrequested`): the exact reply of that route. */
+  readonly view?: (view: Exclude<OwnerHistoryView, "ending">, grantId?: string) => Promise<PdppResponse>;
   /** The operator's security ending of one grant, with the reason the case supplies. */
   readonly securityEnd?: (grantId: string, reason: string) => Promise<PdppResponse>;
 }
 
 /** Members that need the owner to be listed or reviewed on a page have no route form; they are not built here. */
 export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
-  const { ownerGrants, grantEnd, grantErase, securityEnd } = run.parameters.routes ?? {};
+  const { ownerGrants, grantEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) =>
     (await callRoute(route, { ...baseValues(run), ...values }, routeContext(run))).reply;
+  const views = ownerLifecycleViewsOf(run);
   return {
+    ...(views.length > 0 && { ownerLifecycleView: views }),
     ...(ownerGrants && {
+      view: async (view: Exclude<OwnerHistoryView, "ending">) => {
+        // The owner's grant list shows each grant's erasure stages, an ended grant, its ending and why. The other views
+        // (the offer of a disposition, the decommission review) have no route form: they are pages or the product's own.
+        if (view !== "erasure" && view !== "security" && view !== "unrequested") {
+          throw stop.control(`tokens.openOwnerLifecycle.ownerHistory.view.${view}`, `The owner's ${view} display, which the kit's routes do not serve`);
+        }
+        return await send(ownerGrants, {});
+      },
       grantIds: async () => {
         const sent = await callRoute(ownerGrants, baseValues(run), routeContext(run));
         if (sent.reply.status < 200 || sent.reply.status >= 300) {
@@ -42,15 +56,26 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
         return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
       },
     }),
-    ...(grantEnd && {
+    ...((grantEnd || ownerClientEnd) && {
       programmatic: {
         kind: "programmatic" as const,
         submit: async (scope: OwnerEndingScope, choices: Readonly<Record<string, LifecycleDisposition>>) => {
           if (!("grantId" in scope)) {
-            throw stop.control("clientEnd", "An owner's ending of every grant of one client: the route table gives that to the operator only, so the suite lists the owner's grants (route ownerGrants) and ends each");
+            if (!ownerClientEnd) {
+              throw stop.control("ownerClientEnd", "A route by which the owner ends every grant they gave one client (parameters.routes.ownerClientEnd)");
+            }
+            // The route carries no dispositions (no case value names them); what the product does with no choice is its answer.
+            return await send(ownerClientEnd, { client: { id: scope.clientId } });
           }
-          // The choice for the grant in scope is sent as given; a grant with no choice is sent as keep, the plain ending.
-          const choice = choices[scope.grantId] ?? "keep";
+          if (!grantEnd) {
+            throw stop.control("grantEnd", "A route by which the owner ends one grant (parameters.routes.grantEnd)");
+          }
+          // The choice for the grant in scope picks the route (an ending that keeps, or one that erases). A missing or invalid
+          // choice has no route to go by, so the suite does not make one up: the case that sends one stays not-run.
+          const choice = choices[scope.grantId];
+          if (choice !== "keep" && choice !== "delete") {
+            throw stop.control("grantEnd.disposition", "A way to send an ending with no keep or delete choice, which a route per choice cannot carry");
+          }
           if (choice === "delete" && !grantErase) {
             throw stop.control("grantErase", "A route that ends the grant and erases what the client holds (parameters.routes.grantErase)");
           }

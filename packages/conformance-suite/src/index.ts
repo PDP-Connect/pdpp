@@ -78,6 +78,7 @@ export type { PublicEntryParts } from "./harness/journey/public-entry.ts";
 export { publicEntryFromKit } from "./harness/journey/public-entry.ts";
 export type { KitOwnerEndings } from "./harness/seed/owner-ending-routes.ts";
 export { ownerEndingsFromKit } from "./harness/seed/owner-ending-routes.ts";
+export { approvalLinkFromKit } from "./harness/seed/approval-link.ts";
 export type { KitRun } from "./harness/kit/kit-config.ts";
 // ---- Reads a kit used to make itself, over Core routes (ADAPTER-MIGRATION.md B7, first slice) ------------------
 export type { OwnerRecordCountObservation, RecordReadMembers } from "./harness/core-route-reads.ts";

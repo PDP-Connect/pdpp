@@ -131,3 +131,74 @@ describe("owner and operator endings through the kit's routes", () => {
     }
   });
 });
+
+describe("what the routes cannot carry is not made up", () => {
+  it("stops an ending sent with no choice, instead of sending it as a keep", async () => {
+    const p = await product(200);
+    try {
+      await assert.rejects(
+        Promise.resolve(ownerEndingsFromKit(p.run).programmatic?.submit({ grantId: "grt_1" }, {})),
+        (error: unknown) => error instanceof CaseStop
+      );
+      assert.equal(p.seen.length, 0);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("ends every grant of one client through the owner's client route, with the client's id", async () => {
+    const p = await product(200);
+    try {
+      const routes = { ...p.run.parameters.routes, ownerClientEnd: { method: "POST", url: "{as}/clients/{client.id}/end", as: "owner" as const } };
+      const run: KitRun = { ...p.run, parameters: { ...p.run.parameters, routes } };
+      const reply = await ownerEndingsFromKit(run).programmatic?.submit({ clientId: "client one" }, {});
+      assert.equal(reply?.status, 200);
+      assert.deepEqual(p.seen.map(({ method, url, authorization }) => [method, url, authorization]), [["POST", "/clients/client%20one/end", `Bearer ${OWNER_TOKEN}`]]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops a client-wide ending the kit has no route for", async () => {
+    const p = await product(200);
+    try {
+      await assert.rejects(
+        Promise.resolve(ownerEndingsFromKit(p.run).programmatic?.submit({ clientId: "client-one" }, {})),
+        (error: unknown) => error instanceof CaseStop
+      );
+      assert.equal(p.seen.length, 0);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("serves the grant list as the owner's erasure, security and unrequested views, and no other view", async () => {
+    const p = await product(200);
+    try {
+      const { view } = ownerEndingsFromKit(p.run);
+      assert.ok(view);
+      for (const name of ["erasure", "security", "unrequested"] as const) {
+        const reply = await view(name);
+        assert.equal(reply.status, 200);
+      }
+      await assert.rejects(view("offer", "grt_1"), (error: unknown) => error instanceof CaseStop);
+      assert.equal(p.seen.length, 3);
+    } finally {
+      await p.close();
+    }
+  });
+});
+
+describe("the owner's view decoders a kit declares", () => {
+  it("are offered with their addresses on the product's own origin, and none when the kit declares none", async () => {
+    const p = await product(200);
+    try {
+      const decoder = { url: "{as}/grants", grants: { path: "grants", facts: { grantId: "grant_id" } } };
+      const run: KitRun = { ...p.run, parameters: { ...p.run.parameters, ownerLifecycleView: [decoder] } };
+      assert.deepEqual(ownerEndingsFromKit(run).ownerLifecycleView?.map(({ url }) => url), [`${p.run.bases.as}/grants`]);
+      assert.equal(ownerEndingsFromKit(p.run).ownerLifecycleView, undefined);
+    } finally {
+      await p.close();
+    }
+  });
+});
