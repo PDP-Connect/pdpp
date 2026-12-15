@@ -220,9 +220,11 @@ export interface RecoveryReview {
   }[];
   /**
    * The review as the owner reads it on a page, when the owner reached it through one (a recovery screen the product serves).
-   * `screen` is the page's text, one entry of `body.lines` per line the owner reads; `sources` is the server's own record
-   * of each source's name (GET /pdpp/v1/owner/sources, `body.sources[]` of `source_id` and `display_name`). A case that
-   * judges what the page shows reads both; neither is built by the adapter from the review's rows.
+   * `screen` is what the adapter read from the page's marked elements: `body.requester`, the text of the element that
+   * names the requesting app, and `body.rows`, one `{ text, date }` per grant listed (the row's visible text and the
+   * machine-readable date of its date element). `sources` is the server's own record of each source's name
+   * (GET /pdpp/v1/owner/sources, `body.sources[]` of `source_id` and `display_name`). A case that judges what the page
+   * shows reads both; neither is built by the adapter from the review's rows.
    */
   readonly page?: { readonly screen: CapturedExchange; readonly sources: CapturedExchange };
   /** Operations stated on the actual review surface, when it exposes structured terms. */
