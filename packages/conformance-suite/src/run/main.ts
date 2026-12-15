@@ -11,6 +11,9 @@ import { parseArgs } from "node:util";
 import { compareFolders, renderComparison } from "./compare.ts";
 import type { Executor } from "./executor.ts";
 import { cleanup, redactorFor } from "./fence.ts";
+import { readGroupFile, hintsFrom, NO_HINTS } from "./flip-runtool-group.ts";
+import { writeMeasure } from "./flip-runtool-measure.ts";
+import { runInstances } from "./flip-runtool-parallel.ts";
 import { EXIT, run } from "./lifecycle.ts";
 import { printErr, printOut } from "./output.ts";
 import { sessionExecutor } from "./session-executor.ts";
@@ -36,6 +39,12 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
   --run-timeout SECONDS    stop the whole run that takes longer
   --prepare-timeout SECONDS  how long \`prepare\` may take (default 1800)
   --wait-floor SECONDS     least wait taken from the kit's timings (default 30)
+  --group FILE             run the tests named in FILE (case ids as --cases names them, separated by commas or lines; # comments),
+                           as --select would; the result folder also gets measure.json
+  --before DIR             an earlier run's folder: measure.json shows each test's outcome there and here, and --instances keeps
+                           the tests of one record together and shares the time by what each took
+  --instances K            run the group (or every test) in K product instances at once, 2 to 8: each a run of its own with its own
+                           launcher, state folder and ports, in OUT/slot-<n>; OUT holds the joined result folder
   --accept-unoffered       exit 0 when the only records not run need an action the kit does not offer
   --keep-state             leave the throwaway state folders for inspection
 
@@ -72,6 +81,9 @@ async function runCommand(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       "accept-unoffered": { type: "boolean" },
+      before: { type: "string" },
+      group: { type: "string" },
+      instances: { type: "string" },
       "case-timeout": { type: "string" },
       declaration: { type: "string" },
       executor: { type: "string" },
@@ -121,6 +133,23 @@ async function runCommand(argv: string[]): Promise<number> {
     printErr(`--executor is suite or session, not "${values.executor}".\n`);
     return EXIT.usage;
   }
+  // flip:runtool: --group joins --select; --instances shares the selection between instances; --before and --group write measure.json.
+  const groupIds = values.group ? readGroupFile(values.group) : [];
+  if (values.instances !== undefined) {
+    const instances = Number(values.instances);
+    if (values.executor === "session") {
+      printErr("--instances shares the suite executor's tests; the session executor runs one product through its routes.\n");
+      return EXIT.usage;
+    }
+    return await runInstances({
+      argv,
+      instances,
+      out: resolve(values.out),
+      ids: [...list(values.select), ...groupIds],
+      before: values.before ? resolve(values.before) : undefined,
+      hints: values.before ? hintsFrom(resolve(values.before)) : NO_HINTS,
+    });
+  }
   const kind = values.executor ?? (values.target ? "suite" : "session");
   if (kind === "suite" && list(values.skip).length > 0) {
     printErr("--skip is refused with the suite executor: the suite's command line has --cases but no --skip, so the run would not leave those records out. Use --select.\n");
@@ -137,14 +166,14 @@ async function runCommand(argv: string[]): Promise<number> {
   const runTimeoutMs = toMs(values["run-timeout"]);
   const prepareTimeoutMs = toMs(values["prepare-timeout"]);
   const waitFloorSeconds = seconds(values["wait-floor"]);
-  return await run({
+  const exit = await run({
     declarationFile: resolve(declarationFile),
     parametersFile: resolve(parametersFile),
     ...(values["launcher-cwd"] ? { launcherCwd: resolve(values["launcher-cwd"]) } : product ? { launcherCwd: product } : {}),
     outDir: values.out,
     executor,
     ...(values.fixtures ? { fixtures: values.fixtures } : {}),
-    select: list(values.select),
+    select: [...list(values.select), ...groupIds],
     skip: list(values.skip),
     ...(caseTimeoutMs ? { caseTimeoutMs } : {}),
     ...(runTimeoutMs ? { runTimeoutMs } : {}),
@@ -154,6 +183,10 @@ async function runCommand(argv: string[]): Promise<number> {
     ...(values["keep-state"] ? { keepState: true } : {}),
     ...(values["pass-env"] ? { passEnv: values["pass-env"] } : {}),
   });
+  if ((values.group || values.before) && existsSync(join(values.out, "run.json"))) {
+    writeMeasure({ folders: [values.out], ids: [...list(values.select), ...groupIds], ...(values.before ? { before: resolve(values.before) } : {}), out: values.out, exit });
+  }
+  return exit;
 }
 
 function compareCommand(argv: string[]): number {
