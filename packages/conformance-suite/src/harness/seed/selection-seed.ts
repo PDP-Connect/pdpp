@@ -14,6 +14,7 @@ import { request } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import { declarationDocumentMember } from "./declaration-submit.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
 const DATE = "2026-01-15";
@@ -103,9 +104,10 @@ export async function seedSelectionSource(options: {
   const { queryBase, run, session } = options;
   const { routes = {}, sourceAliases = {}, ownerReadScope = {} } = run.parameters;
   const { declarationSubmit: declare, ingest } = routes;
+  const declareDocument = declarationDocumentMember({ run, session: async () => session });
   const context = routeContext(run, session);
   const ownerToken = context.credentials.owner;
-  if (!(declare && ingest)) {
+  if (!(ingest && (declareDocument || declare))) {
     throw stop.control("seed", "The declaration and ingest routes, to load the suite's authorization fixture source");
   }
   if (ownerToken === undefined) {
@@ -125,13 +127,27 @@ export async function seedSelectionSource(options: {
     presets,
     declaration: { source: { id: sourceId, name: "Conformance selection fixture", version: SELECTION_FIXTURE.revision }, streams },
   };
-  const declared = await callRoute(declare, values, context);
-  if (!accepted(declared.reply.status)) {
-    throw new ProductAnswer("authorization.declare", {
-      status: declared.reply.status,
-      body: declared.reply.json,
-      request: { method: declare.method, url: `${run.bases.as ?? ""}` },
-    });
+  if (declareDocument !== undefined) {
+    const declared = await declareDocument(document);
+    if (declared === null) {
+      throw stop.control("seed", "The declaration document route did not produce an admission answer");
+    }
+    if (!declared.accepted) {
+      throw new ProductAnswer("authorization.declare", {
+        status: declared.status ?? 0,
+        body: declared.body,
+        ...(declared.request === undefined ? {} : { request: declared.request }),
+      });
+    }
+  } else if (declare !== undefined) {
+    const declared = await callRoute(declare, values, context);
+    if (!accepted(declared.reply.status)) {
+      throw new ProductAnswer("authorization.declare", {
+        status: declared.reply.status,
+        body: declared.reply.json,
+        request: { method: declare.method, url: `${run.bases.as ?? ""}` },
+      });
+    }
   }
   for (const stream of streams) {
     const { id, data } = recordFor(stream);

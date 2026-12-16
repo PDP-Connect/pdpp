@@ -19,6 +19,7 @@ import { CaseStop } from "../src/harness/case-stop.ts";
 import { selectionMembers } from "../src/harness/journey/selection-members.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
+import { seedSelectionSource, selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 
 const OWNER_TOKEN = "owner-token";
@@ -146,6 +147,66 @@ function runFor(origin: string, routes: Readonly<Record<string, RouteTemplate | 
     secrets: { OWNER_TOKEN },
   };
 }
+
+it("seeds selection through the complete declaration document route", async () => {
+  const { document, streams } = selectionDescriptors();
+  const sourceId = (document.source as { id: string }).id;
+  const declarations: unknown[] = [];
+  let legacyCalls = 0;
+  let ingested = 0;
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    if (request.url === "/api/legacy") {
+      legacyCalls++;
+      response.writeHead(400).end('{"error":"document_required"}');
+    } else if (request.url === "/api/document") {
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const received = JSON.parse(body);
+        declarations.push(received);
+        const declaration = received.document;
+        const complete = Object.keys(received).length === 1 &&
+          Array.isArray(declaration?.selection_presets) &&
+          declaration.selection_presets.length > 0 &&
+          Array.isArray(declaration.streams) &&
+          declaration.streams.length === streams.length &&
+          declaration.streams.every((stream: { selection?: { fields?: boolean; resources?: boolean } }) =>
+            stream.selection?.fields === true && typeof stream.selection.resources === "boolean");
+        response.writeHead(complete ? 201 : 400).end("{}");
+      });
+    } else if (request.url === "/api/ingest" && declarations.length === 1) {
+      ingested++;
+      request.resume();
+      response.writeHead(201).end("{}");
+    } else if (request.method === "GET" && request.url?.startsWith("/v1/streams/") && ingested === streams.length) {
+      response.end('{"data":[{"instance_id":"fixture-instance"}]}');
+    } else {
+      response.writeHead(404).end("{}");
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const run = runFor(origin, {
+      declarationSubmit: { method: "POST", url: "{as}/api/legacy", as: "none", body: {} },
+      declarationDocumentSubmit: { method: "POST", url: "{as}/api/document", as: "none", body: { document: "{document}" } },
+      ingest: { method: "POST", url: "{rs}/api/ingest", as: "none", body: { records: "{records}" } },
+    });
+    const seeded = await seedSelectionSource({
+      queryBase: `${origin}/v1`,
+      run: { ...run, parameters: { ...run.parameters, sourceAliases: { [sourceId]: "fixture" } } },
+    });
+    assert.deepEqual(declarations, [{ document }]);
+    assert.equal(legacyCalls, 0);
+    assert.equal(ingested, streams.length);
+    assert.equal(seeded.instanceId, "fixture-instance");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
 
 function membersOf(run: KitRun, seeded: { instanceId: string } | null = { instanceId: "inst-1" }) {
   return selectionMembers({
