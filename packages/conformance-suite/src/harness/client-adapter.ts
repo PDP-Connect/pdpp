@@ -1493,7 +1493,7 @@ async function startFixture(
       ownerLifecycleFault = probe;
     },
     approve: (authorizationUrl, choice) =>
-      authorizationFor(new URL(authorizationUrl)).decideAs(choice ?? {}, async () => {
+      (sessionPool ?? authorizationFor(new URL(authorizationUrl))).decideAs(choice ?? {}, async () => {
         const response = await fetch(authorizationUrl, { redirect: "manual" });
         return response.status === 302 ? response.headers.get("location") : null;
       }),
@@ -1559,9 +1559,9 @@ async function startFixture(
     },
     registerSessionClient: (client) => registerSessionClients([client]),
     registerSessionClients,
-    configureAuthorizationServer: (metadata) => authorize.configureMetadata(metadata),
-    configureSourceKind: (kind) => authorize.configureSourceKind(kind),
-    configureOwner: (choice) => authorize.configureOwner(choice),
+    configureAuthorizationServer: (metadata) => (sessionPool ?? authorize).configureMetadata(metadata),
+    configureSourceKind: (kind) => (sessionPool ?? authorize).configureSourceKind(kind),
+    configureOwner: (choice) => (sessionPool ?? authorize).configureOwner(choice),
     configureFault: (next) => {
       fault = next;
     },
@@ -1571,11 +1571,11 @@ async function startFixture(
     reopenOwnerInstructions: authorize.grants.owner.reopenInstructions,
     replaceRecords: resources.replaceRecords,
     replaceSource(source) {
-      authorize.replaceSource(source);
+      (sessionPool ?? authorize).replaceSource(source);
       resources.replaceSource(source);
     },
     accessToken,
-    issuedAuthorizations: authorize.issuedAuthorizations,
+    issuedAuthorizations: () => (sessionPool ?? authorize).issuedAuthorizations(),
     ...(refreshResponse ? { issuedRefresh: () => refreshIssued } : {}),
     requestLog: () => requests.slice(),
     url,

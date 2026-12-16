@@ -156,7 +156,7 @@ export async function startIssuerFixture(
       expireAccess: () => {
         offsetMs += (LIVE_ACCESS_SECONDS + 1) * 1000;
       },
-      issuedGrantIds: () => authorization.issuedAuthorizations().map(({ grant }) => grant.grant_id),
+      issuedGrantIds: () => (registeredPool ?? authorization).issuedAuthorizations().map(({ grant }) => grant.grant_id),
     };
   }
 

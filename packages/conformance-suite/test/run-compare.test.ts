@@ -192,3 +192,20 @@ test("the allowances the caller used are recorded in the result", () => {
   assert.deepEqual(result.allowed, ["--allow-suite-change"]);
   assert.match(renderComparison(a, b, result), /allowed: --allow-suite-change/u);
 });
+
+test("a control that stops passing is its own regression class, never \"same\" and never a normative row", () => {
+  const rows: Row[] = [["7.3-7", "pass"]];
+  const a = folder(rows, {}, { controls: [{ id: "granted", outcome: "pass" }] });
+  const b = folder(rows, {}, { controls: [{ id: "granted", outcome: "fail" }] });
+  const result = compareFolders(a, b);
+  assert.equal(result.exit, COMPARE_EXIT.differs);
+  assert.equal(result.changes.length, 0, "controls stay out of normative rows");
+  assert.deepEqual(result.controlChanges, [{ id: "granted", before: "pass", after: "fail", regression: true }]);
+  assert.equal(compareFolders(a, b, { regressionsOnly: true }).exit, COMPARE_EXIT.differs);
+  assert.match(renderComparison(a, b, result), /Controls that changed \(1\):[\s\S]*REGRESSION control granted: pass -> fail/u);
+  // The reverse is a change, not a regression; a vanished or newly failing control is a regression.
+  assert.equal(compareFolders(b, a, { regressionsOnly: true }).exit, COMPARE_EXIT.same);
+  assert.equal(compareFolders(a, folder(rows), { regressionsOnly: true }).exit, COMPARE_EXIT.differs, "control vanished");
+  assert.equal(compareFolders(folder(rows), b, { regressionsOnly: true }).exit, COMPARE_EXIT.differs, "new failing control");
+  assert.equal(compareFolders(a, folder(rows, {}, { controls: [{ id: "granted", outcome: "pass" }] })).exit, COMPARE_EXIT.same);
+});

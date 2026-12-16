@@ -54,6 +54,24 @@ type NamedSessionRegistration = {
   readonly redirectUris: readonly string[];
 };
 
+const SECRET_PLACEHOLDER = /secret|token|password|passwd|credential|private[-_.]?key|api[-_.]?key/iu;
+
+/**
+ * A registration field that is echoed (redirect callbacks in error
+ * descriptions, name/clientId in invalid_client and session-peers.json) must
+ * never be filled from a secret: refuse `${...}` placeholders and
+ * secret-named `{...}` placeholders outside the `secret` field itself. The
+ * refusal names the field only, never a placeholder value.
+ */
+function refuseSecretPlaceholder(field: string, template: string): void {
+  for (const marker of unresolved(template)) {
+    const name = marker.slice(marker.startsWith("${") ? 2 : 1, -1);
+    if (marker.startsWith("${") || SECRET_PLACEHOLDER.test(name)) {
+      throw new Error(`peers.registrations ${field} must not contain a secret placeholder; secrets belong only in the secret field`);
+    }
+  }
+}
+
 export function sessionRegistrations(
   peers: unknown,
   values: Values,
@@ -73,8 +91,10 @@ export function sessionRegistrations(
     const entry = raw as { name?: unknown; clientId?: unknown; secret?: unknown; redirectUris?: unknown; tokenEndpointAuthMethod?: unknown } | null;
     const clientId = entry?.clientId;
     if (typeof clientId !== "string" || !clientId.trim()) throw new Error("peers.registrations clientId must be a nonempty string");
+    refuseSecretPlaceholder("clientId", clientId);
     const name = entry?.name ?? clientId;
     if (typeof name !== "string" || !name.trim()) throw new Error("peers.registrations name must be a nonempty string");
+    refuseSecretPlaceholder("name", name);
     if (names.has(name) || ids.has(clientId)) throw new Error("peers.registrations contains a duplicate client name or ID");
     names.add(name);
     ids.add(clientId);
@@ -86,6 +106,7 @@ export function sessionRegistrations(
       throw new Error("peers.registrations redirectUris must be a nonempty list of exact application callbacks");
     }
     const redirectUris = entry.redirectUris.map((value: string) => {
+      refuseSecretPlaceholder("redirectUris", value);
       const uri = String(fillSessionRoute("peers.registrations redirectUris", value, values));
       let callback: URL;
       try {

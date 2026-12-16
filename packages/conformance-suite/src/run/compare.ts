@@ -11,14 +11,23 @@
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { type Coverage, countVerdicts, RECORDS_FORMAT, RUN_FORMAT, type RecordRow, readJson, type RunManifest, rowsProblem } from "./result-folder.ts";
+import { type ControlOutcome, type Coverage, countVerdicts, RECORDS_FORMAT, RUN_FORMAT, type RecordRow, readJson, type RunManifest, rowsProblem } from "./result-folder.ts";
 
 export const COMPARE_EXIT = { same: 0, differs: 1, notComparable: 2 } as const;
 
 interface Folder {
+  readonly controls: Map<string, ControlOutcome>;
   readonly manifest: RunManifest & Record<string, any>;
   readonly path: string;
   readonly rows: Map<string, RecordRow>;
+}
+
+/** A control outcome change: its own class, never a normative row or count. `absent` means that folder has no such control. */
+export interface ControlChange {
+  readonly after: string;
+  readonly before: string;
+  readonly id: string;
+  readonly regression: boolean;
 }
 
 export interface Change {
@@ -44,6 +53,7 @@ export interface Comparison {
   /** The differences the caller allowed (--allow-*-change). A comparison that needed one says so. */
   readonly allowed: readonly string[];
   readonly changes: Change[];
+  readonly controlChanges: ControlChange[];
   readonly coverage: { a: Coverage | undefined; b: Coverage | undefined };
   /** B ran fewer records, or left more of them unexplained, than A. It is a difference even when no row changed. */
   readonly coverageRegression: string[];
@@ -89,7 +99,7 @@ function load(path: string, reasons: string[], label: string): Folder | undefine
     return undefined;
   }
   let manifest: RunManifest & Record<string, any>;
-  let records: { counts?: Record<string, number>; format?: string; rows?: RecordRow[] };
+  let records: { controls?: ControlOutcome[]; counts?: Record<string, number>; format?: string; rows?: RecordRow[] };
   try {
     manifest = readJson(manifestFile);
     records = readJson(recordsFile);
@@ -140,7 +150,23 @@ function load(path: string, reasons: string[], label: string): Folder | undefine
   if (!(manifest.digests?.declaration && manifest.digests?.parameters && manifest.subject?.id && manifest.executor)) {
     bad("run.json does not say which declaration, parameters, product and executor it measured");
   }
-  return { path: dir, manifest, rows: new Map(records.rows.map((row) => [keyOf(row), row])) };
+  const controls = new Map<string, ControlOutcome>();
+  if (records.controls !== undefined) {
+    if (!Array.isArray(records.controls)) {
+      bad("records.json controls is not a list");
+    } else {
+      for (const control of records.controls) {
+        if (!(typeof control?.id === "string" && control.id && ["pass", "fail", "error"].includes(control.outcome))) {
+          bad("a control in records.json has no id or an outcome that is not pass, fail or error");
+        } else if (controls.has(control.id)) {
+          bad(`control ${control.id} appears twice`);
+        } else {
+          controls.set(control.id, control);
+        }
+      }
+    }
+  }
+  return { path: dir, manifest, rows: new Map(records.rows.map((row) => [keyOf(row), row])), controls };
 }
 
 /** The first way the stated coverage disagrees with the rows it describes, or undefined. */
@@ -186,6 +212,7 @@ const PRODUCT_FIELDS: [string, (m: Folder["manifest"]) => unknown][] = [
 const refuse = (reasons: string[]): Comparison => ({
   allowed: [],
   changes: [],
+  controlChanges: [],
   onlyInA: [],
   onlyInB: [],
   provenance: [],
@@ -260,6 +287,23 @@ export function compareFolders(pathA: string, pathB: string, options: CompareOpt
   }
   const onlyInB = [...b.rows].filter(([key]) => !a.rows.has(key)).map(([, row]) => row);
 
+  // Controls stay out of normative rows and counts, but a control that stops
+  // passing (or vanishes, or appears failing) is a difference of its own class:
+  // identical rows with a failed control must never compare as "same".
+  const controlChanges: ControlChange[] = [];
+  for (const id of [...new Set([...a.controls.keys(), ...b.controls.keys()])].sort()) {
+    const before = a.controls.get(id);
+    const after = b.controls.get(id);
+    if (before?.outcome === after?.outcome && before?.detail === after?.detail) {
+      continue;
+    }
+    const regression =
+      (before?.outcome === "pass" && after?.outcome !== "pass") ||
+      (before !== undefined && after === undefined) ||
+      (before === undefined && after !== undefined && after.outcome !== "pass");
+    controlChanges.push({ id, before: before?.outcome ?? "absent", after: after?.outcome ?? "absent", regression });
+  }
+
   const left = a.manifest.coverage as Coverage;
   const right = b.manifest.coverage as Coverage;
   const coverageRegression: string[] = [];
@@ -280,11 +324,12 @@ export function compareFolders(pathA: string, pathB: string, options: CompareOpt
   // A record with evidence that vanished, and a new record that fails, are as bad as a change.
   const vanished = onlyInA.filter((row) => EVIDENCE.has(row.verdict));
   const newFailures = onlyInB.filter((row) => row.verdict === "fail" || row.verdict === "error");
-  const worse = regressions.length + vanished.length + newFailures.length + coverageRegression.length > 0;
-  const differs = options.regressionsOnly ? worse : worse || changes.length + onlyInA.length + onlyInB.length > 0;
+  const worse = regressions.length + vanished.length + newFailures.length + coverageRegression.length + controlChanges.filter((c) => c.regression).length > 0;
+  const differs = options.regressionsOnly ? worse : worse || changes.length + onlyInA.length + onlyInB.length + controlChanges.length > 0;
   return {
     allowed,
     changes,
+    controlChanges,
     onlyInA,
     onlyInB,
     provenance,
@@ -319,8 +364,12 @@ export function renderComparison(pathA: string, pathB: string, result: Compariso
   );
   show(`Only in A (${result.onlyInA.length}):`, result.onlyInA.map((row) => `  ${row.role} ${row.id}: ${row.verdict}`));
   show(`Only in B (${result.onlyInB.length}):`, result.onlyInB.map((row) => `  ${row.role} ${row.id}: ${row.verdict}`));
+  show(
+    `Controls that changed (${result.controlChanges.length}):`,
+    result.controlChanges.map((c) => `  ${c.regression ? "REGRESSION " : ""}control ${c.id}: ${c.before} -> ${c.after}`)
+  );
   show("Coverage got worse:", result.coverageRegression.map((item) => `  REGRESSION ${item}`));
-  if (result.changes.length + result.onlyInA.length + result.onlyInB.length + result.coverageRegression.length === 0) {
+  if (result.changes.length + result.onlyInA.length + result.onlyInB.length + result.coverageRegression.length + result.controlChanges.length === 0) {
     lines.push("", "No record differs.");
   }
   // Two facts, stated side by side. What either one lets a product claim is not decided here.

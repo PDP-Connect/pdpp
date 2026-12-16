@@ -53,3 +53,23 @@ test("one fixture accepts both registered client authentication methods", async 
     assert.equal(response.status, 201, await response.text());
   }
 });
+
+test("owner configuration reaches secondary pool clients, not only the primary", async (t) => {
+  const fixture = await startClientFixture();
+  t.after(() => fixture.close());
+  fixture.registerSessionClients([
+    { clientId: "basic-fixture", clientSecret: "synthetic-basic-value", redirectUris: ["http://127.0.0.1:44901/basic"] },
+    { clientId: "public-fixture", redirectUris: ["http://127.0.0.1:44901/public"] },
+  ]);
+  fixture.configureOwner({ deny: true });
+  const challenge = createHash("sha256").update("plain-fixture-verifier-only-for-this-acceptance-test").digest("base64url");
+  const params = new URLSearchParams({
+    client_id: "public-fixture", redirect_uri: "http://127.0.0.1:44901/public", response_type: "code",
+    code_challenge: challenge, code_challenge_method: "S256",
+    authorization_details: JSON.stringify([FIXTURE_SELECTION]),
+  });
+  const response = await fetch(`${fixture.url}${FIXTURE_AS_PATHS.authorization}?${params}`, { redirect: "manual" });
+  const location = new URL(response.headers.get("location") ?? "");
+  assert.equal(location.searchParams.get("error"), "access_denied");
+  assert.equal(location.searchParams.has("code"), false);
+});

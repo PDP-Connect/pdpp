@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fillSessionRoute, sessionCaseValues } from "../src/run/session-values.ts";
+import { fillSessionRoute, sessionCaseValues, sessionRegistrations } from "../src/run/session-values.ts";
 
 test("the resource read uses its own issuer and source, not the other peer", () => {
   const values = sessionCaseValues(
@@ -37,3 +37,21 @@ test("case values never go to the product as unresolved placeholders", () => {
   assert.equal(fillSessionRoute("signIn", "{actor.secret}", { "actor.secret": "literal{notAPlaceholder}" }),
     "literal{notAPlaceholder}");
 });
+
+// biome-ignore-start lint/suspicious/noTemplateCurlyInString: the literal ${...} placeholders are the kit syntax under test.
+test("secret placeholders are refused in echoed registration fields, allowed only in secret", () => {
+  const values = { app: "http://127.0.0.1:43102", APP_CLIENT_SECRET: "s3cr3t-value", "actor.secret": "s3cr3t-value" };
+  const peers = (registration: Record<string, unknown>) => ({ registrations: [{ name: "app", clientId: "app-1", redirectUris: ["{app}/callback"], ...registration }] });
+  for (const bad of [
+    { redirectUris: ["{app}/${APP_CLIENT_SECRET}"] },
+    { redirectUris: ["{app}/{actor.secret}"] },
+    { name: "${APP_CLIENT_SECRET}" },
+    { clientId: "{actor.secret}" },
+  ]) {
+    assert.throws(() => sessionRegistrations(peers(bad), values), /must not contain a secret placeholder/u, JSON.stringify(Object.keys(bad)));
+  }
+  const ok = sessionRegistrations(peers({ tokenEndpointAuthMethod: "client_secret_basic", secret: "${APP_CLIENT_SECRET}" }), values);
+  assert.equal(ok.selected?.clientSecret, "s3cr3t-value");
+  assert.deepEqual(ok.selected?.redirectUris, ["http://127.0.0.1:43102/callback"]);
+});
+// biome-ignore-end lint/suspicious/noTemplateCurlyInString: end of the placeholder test.

@@ -253,12 +253,12 @@ export function createFixtureAuthorization(
       return;
     }
     if (!redirectUris.includes(params.get("redirect_uri") ?? "")) {
-      oauthJson(response, 400, { error: "invalid_request", error_description: `redirect_uri must match a registered callback: ${redirectUris.join(", ")}` });
+      oauthJson(response, 400, { error: "invalid_request", error_description: "redirect_uri must match a registered callback" });
       return;
     }
     if (!client.authenticate(params, header)) {
       if (registration?.redirectUris) {
-        oauthJson(response, 400, { error: "invalid_client", error_description: `client_id must match the registered client: ${clientId}` });
+        oauthJson(response, 400, { error: "invalid_client" });
         return;
       }
       invalidClient(response, header);
@@ -289,7 +289,6 @@ export function createFixtureAuthorization(
     if (incoming.get("client_id") !== clientId) {
       oauthJson(response, 400, {
         error: "invalid_client",
-        ...(registration?.redirectUris && { error_description: `client_id must match the registered client: ${clientId}` }),
       });
       return;
     }
@@ -301,7 +300,7 @@ export function createFixtureAuthorization(
     }
     const redirectUri = params.get("redirect_uri");
     if (redirectUri === null || !redirectUris.includes(redirectUri)) {
-      oauthJson(response, 400, { error: "invalid_request", error_description: `redirect_uri must match a registered callback: ${redirectUris.join(", ")}` });
+      oauthJson(response, 400, { error: "invalid_request", error_description: "redirect_uri must match a registered callback" });
       return;
     }
     const result = prepareAuthorization(params);
@@ -572,8 +571,24 @@ export function createFixtureAuthorizationPool(
       sharedGrants: primary.grants,
     }));
   }
+  const members = [...registered.values()];
+  // Pool members share only the grant store, so every fixture-wide
+  // configuration must reach each member: configuring the primary alone
+  // would judge a secondary client against unconfigured owner/source state.
   return {
     primary,
+    members,
+    configureOwner: (approval: ClientFixtureApproval) => { for (const m of members) m.configureOwner(approval); },
+    configureSourceKind: (kind: string | undefined) => { for (const m of members) m.configureSourceKind(kind); },
+    configureMetadata: (override: ClientFixtureAuthorizationMetadata) => { for (const m of members) m.configureMetadata(override); },
+    replaceSource: (replacement: ClientFixtureSource) => { for (const m of members) m.replaceSource(replacement); },
+    async decideAs<T>(approval: ClientFixtureApproval, decide: () => Promise<T>): Promise<T> {
+      // Nest each member's decideAs so every member sees the choice and restores.
+      const run = (index: number): Promise<T> =>
+        index >= members.length ? decide() : members[index]!.decideAs(approval, () => run(index + 1));
+      return run(0);
+    },
+    issuedAuthorizations: () => members.flatMap((m) => m.issuedAuthorizations()),
     select: (target: URL, body: unknown, authentication?: string) =>
       registered.get(fixtureRequestClientId(target, body, authentication) ?? "") ?? primary,
   };
