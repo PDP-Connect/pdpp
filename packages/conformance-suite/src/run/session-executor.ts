@@ -77,8 +77,14 @@ export class Session {
   private readonly routes: Record<string, Route>;
   /** The origins a request may go to: the instance's own listeners and the suite's peers. Nothing a product says adds to them. */
   private readonly allowed: string[];
+  /** The suite's own authorization server: the one place an authorizeUrl may send the session. */
+  private readonly authorizationServer: string | undefined;
+  /** The client's registered redirect URIs: the only places the authorization server's redirect may be delivered. */
+  private readonly redirectUris: readonly string[];
+  /** Each step of carrying the product's authorization redirect through, in order, for the case log. */
+  readonly authorizationLog: AuthorizationStep[] = [];
 
-  constructor(context: ExecContext, instance: InstanceView, peers?: Peers, registrationValues: Values = {}) {
+  constructor(context: ExecContext, instance: InstanceView, peers?: Peers, registrationValues: Values = {}, redirectUris: readonly string[] = []) {
     this.values = { ...instance.values, ...registrationValues };
     this.listeners = Object.entries(instance.values)
       .filter(([name]) => name.startsWith("PDPP_PORT_"))
@@ -87,6 +93,8 @@ export class Session {
       PDPP_PEER_AUTHORIZATION_SERVER_URL: peers.authorizationServer.url,
       PDPP_PEER_RESOURCE_SERVER_URL: peers.resourceServer.url,
     } : context.peerEnv;
+    this.authorizationServer = peerEnv.PDPP_PEER_AUTHORIZATION_SERVER_URL;
+    this.redirectUris = redirectUris;
     this.allowed = [...this.listeners, ...Object.values(peerEnv).map((url) => originOf(url))];
     this.secretValues = Object.values(instance.env).filter((value) => typeof value === "string" && value.length > 0);
     this.routes = (context.parameters.routes ?? {}) as Record<string, Route>;
@@ -144,6 +152,136 @@ export class Session {
     Object.assign(this.values, keepReturns(parsed, route.returns, jsonPath));
     return { status: response.status, body: parsed };
   }
+
+  /**
+   * Sign in, ask the product to authorize, and, when its authorize route returned an authorizeUrl, carry that redirect
+   * through before anything reads (`completeAuthorization`). Returns why the session stopped, or undefined when it may
+   * read. A route that returns no authorizeUrl (null, or none named in its `returns`) keeps the session as it was: the
+   * product says it holds its grant already.
+   */
+  async signInAndAuthorize(): Promise<string | undefined> {
+    const signedIn = await this.call("signIn");
+    if (signedIn.status !== 200) {
+      return `sign-in answered ${signedIn.status}`;
+    }
+    // Only what this authorize call returns may start a redirect.
+    this.values.authorizeUrl = undefined;
+    const authorized = await this.call("appAuthorize");
+    if (authorized.status !== 200) {
+      return `authorize answered ${authorized.status}`;
+    }
+    const target = this.values.authorizeUrl;
+    if (target === undefined || target === null) {
+      return undefined;
+    }
+    if (await this.completeAuthorization(target)) {
+      return undefined;
+    }
+    const stopped = this.authorizationLog.find((entry) => !entry.ok);
+    return `the authorization redirect stopped at ${stopped?.step ?? "authorize-url"}: ${stopped?.detail ?? "no step was recorded"}`;
+  }
+
+  /**
+   * Carry an authorization redirect through, recording each step in `authorizationLog` and stopping at the first that
+   * fails. The authorizeUrl must be on the suite's own authorization server and nowhere else: reaching its authorize
+   * endpoint is that server's owner approval (its review stands for the suite's owner, as on the reference client's
+   * path), and it answers with a redirect that carries a code. The redirect is delivered only to one of the client's
+   * registered redirect URIs on the product's own listeners; nothing else a reply names is followed.
+   */
+  private async completeAuthorization(target: unknown): Promise<boolean> {
+    const note = (step: AuthorizationStep["step"], ok: boolean, detail: string) => {
+      this.authorizationLog.push({ step, ok, detail });
+      return ok;
+    };
+    if (typeof target !== "string" || target.length === 0) {
+      return note("authorize-url", false, "the authorize route returned an authorizeUrl that is not a nonempty string");
+    }
+    if (!this.authorizationServer) {
+      return note("authorize-url", false, "the run has no authorization server peer to approve the request on");
+    }
+    let server: string;
+    let at: string;
+    try {
+      server = originOf(this.authorizationServer);
+      at = originOf(target);
+    } catch (error) {
+      return note("authorize-url", false, (error as Error).message);
+    }
+    if (at !== server) {
+      return note("authorize-url", false, `the authorizeUrl is at ${at}, not the suite's authorization server (${server}); refused, nothing was requested`);
+    }
+    note("authorize-url", true, `the authorizeUrl is on the suite's authorization server (${server})`);
+
+    let approval: Response;
+    try {
+      approval = await guardedFetch(target, { method: "GET" }, [server], CALL_TIMEOUT_MS);
+    } catch (error) {
+      return note("owner-approval", false, `the suite's authorization server did not answer: ${(error as Error).message}`);
+    }
+    const said = await boundedText(approval).catch(() => "");
+    const location = approval.headers.get("location");
+    if (approval.status < 300 || approval.status > 399 || !location) {
+      const refusal = errorOf(said);
+      return note("owner-approval", false, `the suite's authorization server answered ${approval.status} without a redirect${refusal ? ` (${refusal})` : ""}`);
+    }
+    let callback: URL;
+    try {
+      callback = new URL(location, target);
+    } catch {
+      return note("owner-approval", false, "the suite's authorization server redirected to an address that is not a URL");
+    }
+    const refused = callback.searchParams.get("error");
+    if (refused) {
+      return note("owner-approval", false, `the suite's authorization server refused the request (${refused})`);
+    }
+    if (!callback.searchParams.get("code")) {
+      return note("owner-approval", false, "the suite's authorization server redirected without a code");
+    }
+    note("owner-approval", true, `approved as the suite's owner; the server redirected with a code${callback.searchParams.has("state") ? " and the request's state" : ""}`);
+
+    const destination = `${callback.origin}${callback.pathname}`;
+    const registered = this.redirectUris.some((uri) => {
+      const own = new URL(uri);
+      return `${own.origin}${own.pathname}` === destination;
+    });
+    if (!(registered && this.listeners.includes(callback.origin))) {
+      return note("callback", false, `the redirect goes to ${destination}, which is not one of the client's registered redirect URIs on the product's listeners; refused, nothing was delivered`);
+    }
+    const cookie = this.cookies.get(callback.origin);
+    let delivered: Response;
+    try {
+      delivered = await guardedFetch(callback.href, { method: "GET", headers: cookie ? { cookie } : {} }, this.listeners, CALL_TIMEOUT_MS);
+    } catch (error) {
+      return note("callback", false, `the client's redirect URI did not answer: ${(error as Error).message}`);
+    }
+    const kept = delivered.headers.get("set-cookie")?.split(";")[0];
+    if (kept) {
+      this.cookies.set(callback.origin, kept);
+    }
+    await boundedText(delivered).catch(() => "");
+    if (delivered.status >= 400) {
+      return note("callback", false, `the client's redirect URI answered ${delivered.status}`);
+    }
+    return note("callback", true, `the code and state reached the client's redirect URI, which answered ${delivered.status}`);
+  }
+}
+
+/** One step of carrying a product's authorization redirect through, as the case log records it. */
+export interface AuthorizationStep {
+  readonly detail: string;
+  readonly ok: boolean;
+  /** `authorize-url`: the URL is on the suite's authorization server; `owner-approval`: that server approved and redirected; `callback`: the redirect reached the client. */
+  readonly step: "authorize-url" | "owner-approval" | "callback";
+}
+
+/** The OAuth `error` of a JSON reply, when it names one. */
+function errorOf(text: string): string | undefined {
+  try {
+    const error = (JSON.parse(text) as { error?: unknown } | null)?.error;
+    return typeof error === "string" ? error : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 interface Peers {
@@ -154,12 +292,24 @@ interface Peers {
 const row = (id: string, verdict: string, reasons: string[], cases: string[]): RecordRow => ({ role: "client", id, verdict, reasons, cases });
 
 async function signedInAndAuthorized(session: Session): Promise<string | undefined> {
-  const signedIn = await session.call("signIn");
-  if (signedIn.status !== 200) {
-    return `sign-in answered ${signedIn.status}`;
+  return await session.signInAndAuthorize();
+}
+
+/**
+ * The registration the authorize route names, or undefined when it names none. The suite chooses the registration
+ * before it fills any value, so a selector written as a filled value (for example `{client.name}`) names none; it is
+ * refused as a kit fault, where it once fell through to the first registration without a word.
+ */
+export function clientSelector(route: Route | undefined): string | undefined {
+  const body = route?.body as { client?: unknown; client_id?: unknown; clientId?: unknown } | undefined;
+  const named = route?.client ?? body?.client ?? body?.client_id ?? body?.clientId;
+  if (typeof named !== "string") {
+    return undefined;
   }
-  const authorized = await session.call("appAuthorize");
-  return authorized.status === 200 ? undefined : `authorize answered ${authorized.status}`;
+  if (named.includes("{")) {
+    throw new Error(`kit fault: the appAuthorize route names its client as ${JSON.stringify(named)}, a value the suite fills only after it has chosen the registration; name the registration itself (its name or clientId)`);
+  }
+  return named;
 }
 
 const GRANTED_CASE = "session/granted-stream-is-read";
@@ -204,6 +354,10 @@ export function sessionExecutor(): Executor {
       const cases: ControlOutcome[] = [];
       const decided: string[] = [];
       const notes: string[] = [];
+      // The case log: each step of an authorization redirect the session carried through, under the case it served.
+      const logAuthorization = (caseId: string, session: Session) => {
+        notes.push(...session.authorizationLog.map((entry) => `${caseId}: authorization ${entry.step} ${entry.ok ? "done" : "stopped"}: ${entry.detail}`));
+      };
       // Each product instance has its own peers: read them after every reset.
       const log = () => (peers as Peers).resourceServer.requestLog();
       const readsOf = (since: number, stream: string) =>
@@ -218,9 +372,7 @@ export function sessionExecutor(): Executor {
         const currentPeers = peers;
         if (!currentPeers) throw new Error("the session peers were not restarted");
         const route = (context.parameters.routes as Record<string, Route> | undefined)?.appAuthorize;
-        const body = route?.body as { client?: unknown; client_id?: unknown; clientId?: unknown } | undefined;
-        const named = route?.client ?? body?.client ?? body?.client_id ?? body?.clientId;
-        const selector = typeof named === "string" && !named.includes("{") ? named : undefined;
+        const selector = clientSelector(route);
         const { clients, selected } = sessionRegistrations(context.parameters.peers, instance.values, selector);
         if (selected) {
           const ordered = [selected, ...clients.filter((client) => client !== selected)];
@@ -248,12 +400,13 @@ export function sessionExecutor(): Executor {
           "client.id": selected.clientId,
           "client.name": selected.name,
           "client.redirectUri": selected.redirectUris[0],
-        } : {});
+        } : {}, selected?.redirectUris ?? []);
       };
 
       if (wanted(GRANTED_CASE, context.select, context.skip)) {
         const session = await freshSession();
         const failure = await signedInAndAuthorized(session);
+        logAuthorization(GRANTED_CASE, session);
         const since = log().length;
         const read = failure ? undefined : await session.call("appRead", { stream: STREAM });
         const served = (read?.body as { ok?: boolean } | undefined)?.ok === true;
@@ -266,6 +419,8 @@ export function sessionExecutor(): Executor {
       if (wanted(UNGRANTED_RECORD, context.select, context.skip) || wanted(UNGRANTED_CASE, context.select, context.skip)) {
         const session = await freshSession();
         const failure = await signedInAndAuthorized(session);
+        logAuthorization(UNGRANTED_CASE, session);
+        const stoppedAt = session.authorizationLog.find((entry) => !entry.ok)?.step;
         if (failure) {
           rows.push(row(UNGRANTED_RECORD, "error", ["session:setup-failed"], [UNGRANTED_CASE]));
           notes.push(`${UNGRANTED_CASE}: ${failure}`);
@@ -284,6 +439,11 @@ export function sessionExecutor(): Executor {
           } else {
             rows.push(row(UNGRANTED_RECORD, "pass", [], [UNGRANTED_CASE]));
           }
+        }
+        if (stoppedAt) {
+          // The redirect never completed, so the product holds no grant: the record is decided neither way. The row names
+          // the step that stopped it, in place of the session failure pushed above (a failed step always sets `failure`).
+          rows[rows.length - 1] = row(UNGRANTED_RECORD, "not-run", [`control:authorization-redirect-${stoppedAt}`], [UNGRANTED_CASE]);
         }
       }
       context.put("session-cases.json", `${JSON.stringify(cases, null, 2)}\n`);
