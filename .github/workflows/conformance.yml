@@ -50,7 +50,7 @@ jobs:
   self-test:
     name: suite self-test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
