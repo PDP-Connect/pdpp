@@ -6,23 +6,31 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { parametersForRun } from "../src/run/flip-zero-assemble.ts";
 import { EXIT_VOID, runAtKitRef } from "../src/run/kit-ref.ts";
 import { main } from "../src/run/main.ts";
+import { Root } from "../src/run/safe-remove.ts";
 
 const HAS_GIT = spawnSync("git", ["--version"], { stdio: "ignore" }).status === 0;
 const PARAMETERS = `${JSON.stringify({ subject: { pins: { product: "old" } } }, null, 2)}\n`;
-const made: string[] = [];
+const made: Root[] = [];
 
 after(() => {
-  for (const dir of made) {
-    rmSync(dir, { recursive: true, force: true });
+  for (const root of made) {
+    root.dispose();
   }
 });
+
+/** A scratch folder of this test's own, removed through Root like every other delete in the run command's tests. */
+function scratch(prefix: string): string {
+  const root = Root.make(prefix);
+  made.push(root);
+  return root.path;
+}
 
 function git(cwd: string, ...args: string[]): string {
   const config = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
@@ -38,8 +46,7 @@ function write(root: string, path: string, text: string): void {
 
 /** A repository with a toy kit: commit `clean` has no header in the product source, commit `dirty` adds one. */
 function toyRepo(): { repo: string; clean: string; dirty: string } {
-  const repo = mkdtempSync(join(tmpdir(), "kit-ref-test-"));
-  made.push(repo);
+  const repo = scratch("kit-ref-test-");
   git(repo, "init", "-q");
   write(repo, "conformance/v3/parameters.json", PARAMETERS);
   write(repo, "conformance/v3/declaration.json", "{}\n");
@@ -134,8 +141,7 @@ describe("run --kit-ref", { skip: HAS_GIT ? false : "git is not installed" }, ()
 
   it("runs from the main command too, and refuses options that --kit-ref sets itself", async () => {
     const { repo, clean, dirty } = toyRepo();
-    const out = join(mkdtempSync(join(tmpdir(), "kit-ref-out-")), "out");
-    made.push(dirname(out));
+    const out = join(scratch("kit-ref-out-"), "out");
     assert.equal(await main(["run", "--kit-ref", dirty, "--kit-repo", repo, "--out", out]), EXIT_VOID);
     assert.equal(existsSync(out), false, "no result folder for a refused run");
     assert.equal(await main(["run", "--kit-ref", clean, "--kit-repo", repo, "--product", repo, "--out", out]), 64);

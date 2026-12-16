@@ -6,29 +6,30 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { kitTest } from "../src/run/kit-test.ts";
 import { main } from "../src/run/main.ts";
+import { Root } from "../src/run/safe-remove.ts";
 
 const SUITE = fileURLToPath(new URL("..", import.meta.url));
 /** The test runner's count line, in the TAP and the spec reporter alike. */
 const PASS_COUNT = /\bpass 1\b/u;
-const made: string[] = [];
+const made: Root[] = [];
 
 after(() => {
-  for (const dir of made) {
-    rmSync(dir, { recursive: true, force: true });
+  for (const root of made) {
+    root.dispose();
   }
 });
 
 /** A toy kit folder with these files. */
 function toyKit(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "kit-test-"));
-  made.push(dir);
+  const root = Root.make("kit-test-");
+  made.push(root);
+  const dir = root.path;
   for (const [name, text] of Object.entries(files)) {
     writeFileSync(join(dir, name), text);
   }

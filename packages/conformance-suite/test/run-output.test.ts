@@ -343,7 +343,7 @@ test("Redactor: each form of a secret is hidden, each line of a multi-line one, 
 const WRITES = /\b(writeFileSync|appendFileSync|mkdirSync|renameSync|copyFileSync|cpSync|rmSync|unlinkSync|openSync|symlinkSync|chmodSync|writeSync|createWriteStream|mkdtempSync|rmdirSync|truncateSync|linkSync|utimesSync|writeFile|appendFile|mkdir|rename|copyFile|cp|rm|unlink)\s*\(/u;
 const WRITE_ALLOWED: Record<string, { calls: string[]; why: string }> = {
   "output.ts": { calls: ["writeFileSync", "renameSync", "mkdirSync"], why: "ResultFolder and writePrivate: the only writers, one hides secrets and one writes the private folder" },
-  "safe-remove.ts": { calls: ["mkdtempSync", "writeFileSync", "rmSync", "unlinkSync"], why: "Root: makes a folder with a marker, deletes only inside one; unlinkEntry removes one non-folder entry inside a named folder" },
+  "safe-remove.ts": { calls: ["mkdtempSync", "writeFileSync", "rmSync", "unlinkSync", "rmdirSync"], why: "Root: makes a folder with a marker, deletes only inside one; unlinkEntry removes one non-folder entry inside a named folder; removeEmptyFolder removes one empty folder inside a named folder" },
   "lifecycle.ts": { calls: ["mkdirSync", "cpSync", "openSync"], why: "the result folder itself, the scratch state folders and copies of them (outside the result folder), and the watchdog's private log" },
   "launcher.ts": { calls: ["openSync"], why: "a verb's own stdout file, named by the caller in its private folder, for a verb whose output is its result (collect)" },
   "fence.ts": { calls: ["openSync"], why: "reads a file with O_NOFOLLOW; it is a read" },
@@ -352,6 +352,7 @@ const WRITE_ALLOWED: Record<string, { calls: string[]; why: string }> = {
   "flip-collect-executor.ts": { calls: ["mkdirSync", "chmodSync"], why: "each collect call's state folder, and the read-only mode of the declaration copy, both in the private folder outside the result folder; published files go through put" },
   "flip-zero-assemble.ts": { calls: ["writeFileSync"], why: "a folder's assembled parameters: into the run's own Root folder (0600) for a run, or to the file the operator named with `assemble --out`" },
   "flip-runtool-measure.ts": { calls: ["writeFileSync"], why: "the joined records.json and run.json of a parallel run, folded from slot folders that were each written through ResultFolder, and the timing file measure.json" },
+  "kit-test.ts": { calls: ["mkdirSync", "symlinkSync"], why: "the node_modules/@pdpp folders and the suite link it makes in the operator's kit folder; the link and the empty folders are removed through safe-remove.ts" },
   "flip-runtool-parallel.ts": { calls: ["mkdirSync", "writeFileSync", "openSync"], why: "a parallel run's own folder: the slot groups it hands each child run and each child's log; every slot's result folder is the child run's own ResultFolder" },
 };
 const PRINTS = /\b(process\.(stdout|stderr)\.write|console\.(log|error|warn|info))\b/u;

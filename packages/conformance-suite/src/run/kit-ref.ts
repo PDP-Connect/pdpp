@@ -9,10 +9,11 @@
 // failure or a stop signal.
 
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { lstatSync, readFileSync } from "node:fs";
+import { constants } from "node:os";
 import { isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { printErr } from "./output.ts";
+import { Root } from "./safe-remove.ts";
 
 /** The header the suite's controls travel in. Product source that names it could answer the suite's controls itself. */
 export const CONTROL_HEADER = "x-pdpp-conformance-control";
@@ -124,8 +125,9 @@ export function checkoutAt(repo: string, ref: string): KitCheckout {
   } catch (error) {
     throw new KitRefError(`--kit-ref ${ref}: no commit of that name in ${repo}`, { cause: error });
   }
-  const scratch = mkdtempSync(join(tmpdir(), "pdpp-kit-ref-"));
-  const root = join(scratch, "checkout");
+  // The scratch folder is a Root, so its removal is Root's own delete (safe-remove.ts), as in the other run commands.
+  const scratch = Root.make("pdpp-kit-ref-");
+  const root = join(scratch.path, "checkout");
   let disposed = false;
   const dispose = () => {
     if (disposed) {
@@ -134,7 +136,7 @@ export function checkoutAt(repo: string, ref: string): KitCheckout {
     disposed = true;
     // Remove the worktree's entry in the repository first, then whatever is left of the folder.
     spawnSync("git", ["-C", repo, "worktree", "remove", "--force", root], { stdio: "ignore" });
-    rmSync(scratch, { recursive: true, force: true });
+    scratch.dispose();
     spawnSync("git", ["-C", repo, "worktree", "prune"], { stdio: "ignore" });
   };
   try {

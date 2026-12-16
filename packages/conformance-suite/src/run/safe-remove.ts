@@ -7,7 +7,7 @@
 // the root's parent, outside the root, or reached through a link out of the root is refused, and nothing is deleted.
 
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -122,4 +122,30 @@ export function unlinkEntry(folder: string, entry: string): void {
     throw new RemovalRefused(`${basename(entry)} is a folder; unlinkEntry removes no folder`);
   }
   unlinkSync(join(parent, basename(entry)));
+}
+
+/**
+ * Delete one empty folder inside `folder`: a real folder (never a link), strictly inside `folder`, holding nothing.
+ * This is the empty-folder counterpart of `unlinkEntry`, for a command that made folders in a place it does not own
+ * (kit-test's `node_modules/@pdpp` in the operator's kit) and must take only its own, only once they are empty.
+ */
+export function removeEmptyFolder(folder: string, entry: string): void {
+  const root = realpathSync(resolve(folder));
+  const target = resolve(entry);
+  const inside = relative(root, target);
+  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) {
+    throw new RemovalRefused(`${basename(entry)} is not inside the folder`);
+  }
+  const parent = realpathSync(dirname(target));
+  if (!(parent === root || parent.startsWith(`${root}${sep}`))) {
+    throw new RemovalRefused(`${basename(entry)} is reached through a link that leaves the folder`);
+  }
+  const info = lstatSync(join(parent, basename(target)));
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new RemovalRefused(`${basename(entry)} is not a real folder; removeEmptyFolder removes only an empty folder`);
+  }
+  if (readdirSync(join(parent, basename(target))).length !== 0) {
+    throw new RemovalRefused(`${basename(entry)} is not empty`);
+  }
+  rmdirSync(join(parent, basename(target)));
 }

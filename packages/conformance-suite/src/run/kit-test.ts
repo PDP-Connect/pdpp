@@ -8,12 +8,13 @@
 // afterwards. The exit is the test command's own.
 
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, symlinkSync } from "node:fs";
 import { constants } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { childEnv, tscPath } from "./check-kit.ts";
 import { printErr } from "./output.ts";
+import { removeEmptyFolder, unlinkEntry } from "./safe-remove.ts";
 
 /** The suite package's own folder, which the link points to. */
 const SUITE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -58,10 +59,12 @@ export function linkSuite(dir: string): () => void {
       return;
     }
     removed = true;
-    unlinkSync(link);
+    // Deletes go through safe-remove.ts, as everywhere in the run command: the link as one entry inside the kit,
+    // and each folder this call made only while it is still empty.
+    unlinkEntry(dir, link);
     for (const folder of made.reverse()) {
       if (readdirSync(folder).length === 0) {
-        rmdirSync(folder);
+        removeEmptyFolder(dir, folder);
       }
     }
   };
@@ -82,9 +85,9 @@ export async function kitTest(kitDir: string, options: KitTestOptions): Promise<
     printErr(`kit-test: ${kitDir} is not a folder\n`);
     return EXIT_USAGE;
   }
-  const unlink = linkSuite(dir);
+  const removeLink = linkSuite(dir);
   // The link also comes off when the process ends before the finally below runs.
-  process.once("exit", unlink);
+  process.once("exit", removeLink);
   const stops: Array<[NodeJS.Signals, () => void]> = [];
   try {
     return await new Promise<number>((done) => {
@@ -102,7 +105,7 @@ export async function kitTest(kitDir: string, options: KitTestOptions): Promise<
     for (const [signal, forward] of stops) {
       process.off(signal, forward);
     }
-    process.off("exit", unlink);
-    unlink();
+    process.off("exit", removeLink);
+    removeLink();
   }
 }
