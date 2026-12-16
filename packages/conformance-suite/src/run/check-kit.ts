@@ -41,7 +41,7 @@ function testFiles(dir: string, root = dir): string[] {
 }
 
 /** The environment a kit check runs in: this process's, without the test runner's own channel to its children. */
-function childEnv(): NodeJS.ProcessEnv {
+export function childEnv(): NodeJS.ProcessEnv {
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
   return env;
 }
@@ -54,7 +54,7 @@ function step(name: string, argv: readonly string[], cwd: string): KitCheckStep 
 }
 
 /** The suite's own `tsc`, from its TypeScript package's `bin` (the package exports no `bin/` path). */
-function tscPath(): string {
+export function tscPath(): string {
   const manifest = require.resolve("typescript/package.json");
   const bin = (JSON.parse(readFileSync(manifest, "utf8")) as { bin?: { tsc?: string } }).bin?.tsc ?? "./bin/tsc";
   return join(dirname(manifest), bin);

@@ -18,6 +18,8 @@ import { runInstances } from "./flip-runtool-parallel.ts";
 import { assembleParameters, parametersForRun, writeAssembled } from "./flip-zero-assemble.ts";
 import { EXIT, run } from "./lifecycle.ts";
 import { checkKit } from "./check-kit.ts";
+import { runAtKitRef, wantsKitRef } from "./kit-ref.ts";
+import { kitTest } from "./kit-test.ts";
 import { printErr, printOut } from "./output.ts";
 import { sessionExecutor } from "./session-executor.ts";
 import { suiteExecutor } from "./suite-executor.ts";
@@ -25,6 +27,13 @@ import { suiteExecutor } from "./suite-executor.ts";
 const RUN_USAGE = `pdpp-conformance run — start a product from its contract files, run the suite against it, stop it, write one result folder.
 
   --product DIR            a folder holding declaration.json, parameters.json and the launcher (the launcher runs from DIR)
+  --kit-ref SHA            run the kit as it stands at commit SHA of its repository, in a scratch worktree removed at exit:
+                           refused (exit 66, VOID) when a tracked file outside the kit folder names the suite's control
+                           header (x-pdpp-conformance-control, in any case); SHA becomes the product pin of the parameters
+                           the run reads, not of the kit's files. Not with --product, --declaration, --parameters,
+                           --launcher-cwd or --pin product=...
+  --kit-repo DIR           with --kit-ref: the kit's repository (default: the git top level of the current folder)
+  --kit-dir PATH           with --kit-ref: the kit folder inside the repository (default conformance/v3)
   --declaration FILE       declaration file (when not under --product)
   --parameters FILE        parameters file (when not under --product)
   --launcher-cwd DIR       folder the launcher command is run from (default: the folder of the parameters file)
@@ -54,7 +63,8 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
   --keep-state             leave the throwaway state folders for inspection
 
 Exit status: 0 complete pass, 1 a record or control failed, 2 evidence incomplete, 64 contract or usage refused,
-70 the launcher or the product did not start, 75 cleanup could not be confirmed, 128+n signal n.
+66 --kit-ref found the control header in the product source (VOID, nothing ran), 70 the launcher or the product did not
+start, 75 cleanup could not be confirmed, 128+n signal n.
 `;
 
 const COMPARE_USAGE = `pdpp-conformance compare A B — compare two result folders per record; print only the differences.
@@ -81,6 +91,10 @@ const seconds = (value: string | undefined) => {
 };
 
 async function runCommand(argv: string[]): Promise<number> {
+  // --kit-ref: the same run, at one commit of the kit's repository, in a scratch worktree (src/run/kit-ref.ts).
+  if (wantsKitRef(argv)) {
+    return await runAtKitRef(argv, runCommand);
+  }
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -248,6 +262,31 @@ function checkKitCommand(argv: string[]): number {
   return result.exit;
 }
 
+const KIT_TEST_USAGE = `pdpp-conformance kit-test DIR [--tsc | FILE...] — a kit's typecheck or tests with the suite linked in.
+
+  --tsc     check DIR/tsconfig.json with the suite's TypeScript
+  FILE...   run these test files (relative to DIR) under node --test with the suite's TypeScript loader
+
+The suite is linked into DIR as node_modules/@pdpp/conformance-suite unless DIR already has that name; a link kit-test made
+is removed afterwards. Exit status: the typecheck's or the test run's own; 64 usage.
+`;
+
+// `kit-test DIR [--tsc | FILE...]`: what a kit's own test script did, run by the suite (src/run/kit-test.ts).
+async function kitTestCommand(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { help: { type: "boolean", short: "h" }, tsc: { type: "boolean" } },
+  });
+  const [dir, ...files] = positionals;
+  const tsc = values.tsc === true;
+  if (values.help || dir === undefined || tsc === (files.length > 0)) {
+    printOut(KIT_TEST_USAGE);
+    return values.help ? 0 : EXIT.usage;
+  }
+  return await kitTest(dir, { tsc, files });
+}
+
 export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   try {
@@ -263,6 +302,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (command === "check-kit") {
       return checkKitCommand(rest);
+    }
+    if (command === "kit-test") {
+      return await kitTestCommand(rest);
     }
   } catch (error) {
     printErr(`${(error as Error).message}\n`);

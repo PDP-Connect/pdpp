@@ -102,6 +102,37 @@ To run your own product, write its kit to the [adapter contract](docs/adapter-co
 `node --import tsx src/cli.ts run --product DIR --out OUT`, where `DIR` holds `declaration.json`, `parameters.json`
 and the launcher. `run --help` lists every option and exit status.
 
+### Run a kit at one commit, and test a kit
+
+A kit holds declarations, parameters and a launcher. The two scripts kits used to carry for running and testing are
+suite commands now.
+
+`run --kit-ref SHA` runs the kit as it stands at commit `SHA` of the product's repository:
+
+```sh
+node --import tsx src/cli.ts run --kit-ref <sha> --kit-repo <product checkout> --out "$OUT/at-sha"
+```
+
+The suite checks the commit out into a detached scratch worktree. It refuses the run when a tracked file outside the
+kit folder names the control header `x-pdpp-conformance-control`, in any letter case: the exit is 66 (VOID) and nothing
+runs. Otherwise it sets the commit as `subject.pins.product` in the run's own copy of the parameters (the kit's files
+and your checkout are not changed), runs as `run --product <scratch>/conformance/v3` would, and removes the scratch
+worktree at exit, also when the run fails or is stopped with SIGINT or SIGTERM. `--kit-repo` defaults to the git top
+level of the current folder, and `--kit-dir PATH` names a kit folder other than `conformance/v3`. Every other `run`
+option passes through; `--product`, `--declaration`, `--parameters`, `--launcher-cwd` and `--pin product=...` are
+refused with `--kit-ref`, because it sets them itself.
+
+`kit-test DIR` runs a kit's own checks with the suite linked in as `@pdpp/conformance-suite`:
+
+```sh
+node --import tsx src/cli.ts kit-test <kit dir> --tsc               # tsc --noEmit -p <kit dir>/tsconfig.json
+node --import tsx src/cli.ts kit-test <kit dir> test/a.test.ts ...  # node --test; files relative to the kit dir
+```
+
+It links the suite as `<kit dir>/node_modules/@pdpp/conformance-suite` unless the kit has that name already, runs the
+suite's TypeScript checker or `node --test` with the suite's TypeScript loader from the kit folder, and removes the
+link it made (and any folder it made for it) afterwards. The exit is the test command's own, or 64 for a usage error.
+
 ### Boot the authorization selection fixture
 
 If your authorization kit needs this source at startup, write the suite's declaration to the kit's boot input:
