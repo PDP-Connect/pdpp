@@ -4047,13 +4047,22 @@ export const AUTHORIZATION_GRANT_CASES = [
         "The rendered consent text omits the declared meaning of the time field."
       );
     }
-    return {
-      outcome: "not-run",
-      reason: reason.fixture(
-        "rendered-consent-time-meaning",
-        "A human reading of whether the captured review conveys the declared meaning of the time field, in its own context, in other words"
-      ),
-    };
+    const rendered = decodeEntities(renderedConsentText(html));
+    const around = sentencesOf(rendered)
+      .map((sentence) => sentence.text)
+      .filter(
+        (sentence) =>
+          sentence.includes(SEEDS.period.field) ||
+          sentence.includes(DATE_RANGE.since) ||
+          sentence.includes(DATE_RANGE.until)
+      );
+    return readingPending({
+      kind: "owner review, consent-time meaning",
+      text: maskedText((around.length > 0 ? around.join("\n") : rendered).trim()),
+      asks:
+        `In the sentences shown, does the review convey, for the time field "${SEEDS.period.field}", its declared meaning "${SEEDS.period.meaning}"? ` +
+        "The suite found no sentence stating that meaning with the field or its bounds, and other words can convey it.",
+    });
   }),
 
   {
