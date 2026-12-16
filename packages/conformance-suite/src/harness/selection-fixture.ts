@@ -50,6 +50,12 @@ export const DECLARATION_SELECTION_FIXTURE = {
   },
 } as const;
 
+/** Stable kit stream names for the controls with no ordinary fixture stream. */
+export const KIT_SELECTION_FIXTURE = {
+  fieldsOnly: { stream: "fixture_fields_only", field: "title" },
+  nullableTime: { stream: "fixture_nullable_time", field: "reported_day" },
+} as const;
+
 /**
  * Whose state the acceptance of the fixture's source declaration is. Core 1214 makes private source-declaration
  * acceptance protected owner state, so a server that holds it per owner must defer every check that needs the declaration

@@ -85,6 +85,7 @@ import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
 import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 
 const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
+pdpp-conformance print-selection-fixture
 
 Options:
   --import-legacy <report.json> --subject <subject.json>
@@ -649,6 +650,14 @@ function writeStatementList(args: readonly string[]): number {
 }
 
 async function main(): Promise<number> {
+  if (process.argv[2] === "print-selection-fixture") {
+    if (process.argv.length !== 3) {
+      throw new CliError("Usage: pdpp-conformance print-selection-fixture");
+    }
+    const { selectionDescriptors } = await import("./harness/seed/selection-seed.ts");
+    process.stdout.write(`${JSON.stringify(selectionDescriptors().document, null, 2)}\n`);
+    return 0;
+  }
   if (process.argv[2] === "statement-list") {
     return writeStatementList(process.argv.slice(3));
   }

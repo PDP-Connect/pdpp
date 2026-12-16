@@ -83,6 +83,24 @@ To run your own product, write its kit to the [adapter contract](docs/adapter-co
 `node --import tsx src/cli.ts run --product DIR --out OUT`, where `DIR` holds `declaration.json`, `parameters.json`
 and the launcher. `run --help` lists every option and exit status.
 
+### Boot the authorization selection fixture
+
+If your authorization kit needs this source at startup, write the suite's declaration to the kit's boot input:
+
+```sh
+node --import tsx src/cli.ts print-selection-fixture > "$OUT/selection-fixture.json"
+```
+
+Run this from `packages/conformance-suite` at the same revision as the suite you will run. Boot that document as-is rather
+than keeping a separate copy or adding fields to it. The suite uses the same document for its declaration submission; a
+second submission of the same source and version is accepted only when the content agrees. Use a fresh fixture store if an
+older kit already registered a different document under that source and version. The command prints only the declaration
+and does not start a product or seed records.
+
+The shared declaration does not include the empty-required-floor control (AS-51c). The locked Core requires each primary-key
+field to be a required string. Adding a stream with a primary key and an empty `required` list makes the entire source
+invalid. The case and its separate control are unchanged; a kit booting this document does not gain evidence for AS-51c.
+
 ### /3 client kit quickstart
 
 1. Start with contract sections 4.9 (client routes), 6.2–6.4 (route bindings, case values and launcher) and 10.2

@@ -8,7 +8,11 @@
 // declaration or record is the product's answer, handed to the case unchanged. The kit only says where to send them.
 
 import { stop } from "../case-stop.ts";
-import { SELECTION_FIXTURE } from "../selection-fixture.ts";
+import {
+  DECLARATION_SELECTION_FIXTURE,
+  KIT_SELECTION_FIXTURE,
+  SELECTION_FIXTURE,
+} from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import { request } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
@@ -39,7 +43,34 @@ interface Stream {
   readonly primaryKey: readonly string[];
   readonly properties: Readonly<Record<string, unknown>>;
   readonly required: readonly string[];
+  readonly completeSchema?: true;
+  readonly resourceSelection?: false;
   readonly views: readonly { readonly fields: readonly string[]; readonly id: string; readonly label: string }[];
+}
+
+/** Stream descriptors shared by the kit bootstrap and the authorization seed. */
+function kitSelectionStreams(): Stream[] {
+  const { cursorOnly, fieldFloor } = DECLARATION_SELECTION_FIXTURE;
+  const { fieldsOnly, nullableTime } = KIT_SELECTION_FIXTURE;
+  const strings = (fields: readonly string[]) => Object.fromEntries(fields.map((field) => [field, { type: "string" }]));
+  const extra = (
+    name: string,
+    primaryKey: readonly string[],
+    required: readonly string[],
+    properties: Record<string, unknown>
+  ): Stream => ({ name, primaryKey, required, properties, views: [], completeSchema: true });
+  return [
+    extra(fieldFloor.stream, fieldFloor.primaryKey, fieldFloor.required, strings([...fieldFloor.required, fieldFloor.removable])),
+    { ...extra(fieldsOnly.stream, ["id"], ["id"], strings(["id", fieldsOnly.field])), resourceSelection: false },
+    {
+      ...extra(nullableTime.stream, ["id"], ["id"], {
+        ...strings(["id"]),
+        [nullableTime.field]: { type: ["string", "null"], format: "date" },
+      }),
+      consentTimeField: nullableTime.field,
+    },
+    { ...extra(cursorOnly.stream, ["id"], ["id"], strings(["id", cursorOnly.cursor])), cursorField: cursorOnly.cursor },
+  ];
 }
 
 /** The suite's fixture source as descriptors a route template can use, and as the Core document the cases read. */
@@ -60,23 +91,35 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
       views: Object.entries(stream.views ?? {}).map(([id, fields]) => ({ id, label: `Fixture view ${id}`, fields: [...fields] })),
     };
   });
+  streams.push(...kitSelectionStreams());
   const presets = Object.entries(SELECTION_SOURCE.presets ?? {}).map(([id, members]) => ({ id, streams: members }));
   const document = {
     protocol_version: "0.1.0",
     source: { kind: SELECTION_SOURCE.kind, id: SELECTION_SOURCE.id },
     declaration_version: SELECTION_FIXTURE.revision,
+    publisher: { id: "https://pdpp-conformance.invalid/publisher/selection" },
     display: { name: "Conformance selection fixture" },
     streams: streams.map((stream) => ({
       name: stream.name,
       semantics: "mutable_state",
-      selection: { fields: true, resources: SELECTION_SOURCE.streams.find(({ name }) => name === stream.name)?.resourceSelection !== false },
+      ...(stream.completeSchema && { description: stream.name, display: { label: stream.name } }),
+      selection: {
+        fields: true,
+        resources: stream.resourceSelection !== false &&
+          SELECTION_SOURCE.streams.find(({ name }) => name === stream.name)?.resourceSelection !== false,
+      },
       primary_key: stream.primaryKey,
-      schema: { type: "object", properties: stream.properties, required: stream.required },
+      schema: {
+        ...(stream.completeSchema && { $schema: "https://json-schema.org/draft/2020-12/schema", additionalProperties: false }),
+        type: "object",
+        properties: stream.properties,
+        required: stream.required,
+      },
       ...(stream.cursorField && { cursor_field: stream.cursorField }),
       ...(stream.consentTimeField && { consent_time_field: stream.consentTimeField }),
       ...(stream.views.length > 0 && { views: stream.views }),
     })),
-    ...(presets.length > 0 && { selection_presets: presets }),
+    ...(presets.length > 0 && { selection_presets: presets.map((preset) => ({ ...preset, label: "Basic selection" })) }),
   };
   return { document, presets, streams };
 }
@@ -92,7 +135,7 @@ function recordFor(stream: Stream): { readonly data: Record<string, unknown>; re
       return [field, format === "date" ? DATE : format === "date-time" ? DATE_TIME : `synthetic ${field}`];
     })
   );
-  const id = stream.primaryKey.length > 1 ? stream.primaryKey.map((field) => String(data[field])).join("/") : String(data.id ?? "fixture-1");
+  const id = stream.primaryKey.length > 1 ? stream.primaryKey.map((field) => String(data[field])).join("/") : String(data[stream.primaryKey[0] ?? "id"] ?? "fixture-1");
   return { id, data };
 }
 
