@@ -258,6 +258,16 @@ export async function runCommands(
   }
 }
 
+/** The names (never the values) of the cookies the browser sends to `url`, so a stop shows whether a page session was held. */
+async function heldCookies(page: BrowserPage, url: string): Promise<string> {
+  const header = await page.cookieHeader(url).catch(() => "");
+  const names = header
+    .split(";")
+    .map((pair) => pair.split("=")[0]?.trim() ?? "")
+    .filter((name) => name !== "");
+  return names.length === 0 ? " The browser sends no cookie to that address." : ` The browser sends cookies named ${names.join(", ")} to that address.`;
+}
+
 /** The first words the page shows, so a stop can say what the product put in front of the owner. */
 async function said(page: BrowserPage): Promise<string> {
   const text = await page.evaluate<string>("document.body ? document.body.innerText : ''").catch(() => "");
@@ -310,7 +320,7 @@ export async function playOwner(options: {
     }
     const here = script.filter(({ match }) => addressMatches(fill(match, undefined, values), url));
     if (here.length === 0) {
-      return stuck(url, `No page of the browser script matches the page the owner is on, ${addressOf(url)}.${await said(page)}`);
+      return stuck(url, `No page of the browser script matches the page the owner is on, ${addressOf(url)}.${await said(page)}${await heldCookies(page, url)}`);
     }
     const task = (decision === "none" ? ["sign-in", "show"] : ["sign-in", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))
