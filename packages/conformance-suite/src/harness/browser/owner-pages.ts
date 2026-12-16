@@ -310,7 +310,7 @@ export async function playOwner(options: {
     }
     const here = script.filter(({ match }) => addressMatches(fill(match, undefined, values), url));
     if (here.length === 0) {
-      return stuck(url, `No page of the browser script matches the page the owner is on.${await said(page)}`);
+      return stuck(url, `No page of the browser script matches the page the owner is on, ${addressOf(url)}.${await said(page)}`);
     }
     const task = (decision === "none" ? ["sign-in", "show"] : ["sign-in", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))

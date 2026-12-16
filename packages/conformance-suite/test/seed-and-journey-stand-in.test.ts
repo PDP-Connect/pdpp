@@ -203,7 +203,7 @@ describe("the owner's approval, on the product's own pages", () => {
     try {
       await assert.rejects(
         journey.grant([{ name: "notes", fields: ["id"], instanceIds: [] }], { sourceId: SOURCE }),
-        (error: unknown) => error instanceof CaseStop
+        (error: unknown) => error instanceof CaseStop && error.message.includes(`the page the owner is on, ${product.origin}/`)
       );
       assert.equal(product.redirects.length, 0);
     } finally {
