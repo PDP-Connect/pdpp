@@ -27,6 +27,7 @@ test("session registration does not accept another listener, nonpublic auth, or 
 test("session registers both client methods and selects named registration", () => {
   const common = { app, APP_CLIENT_SECRET: "synthetic-fixture-value" };
   const peers = { registrations: [
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the kit's ${NAME} secret reference is the input under test, not a JS template.
     { name: "basic", clientId: "example-basic", tokenEndpointAuthMethod: "client_secret_basic", secret: "${APP_CLIENT_SECRET}", redirectUris: ["{app}/basic"] },
     { name: "public", clientId: "example-public", tokenEndpointAuthMethod: "none", redirectUris: ["{app}/public", "{app}/alternate"] },
   ] };

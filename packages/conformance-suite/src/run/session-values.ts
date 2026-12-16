@@ -90,8 +90,8 @@ export function sessionRegistrations(
       let callback: URL;
       try {
         callback = new URL(uri);
-      } catch {
-        throw new Error("peers.registrations redirectUris must be absolute application callbacks");
+      } catch (cause) {
+        throw new Error("peers.registrations redirectUris must be absolute application callbacks", { cause });
       }
       if (callback.origin !== new URL(app).origin || callback.protocol !== "http:" ||
           callback.username || callback.password || uri.includes("#")) {
