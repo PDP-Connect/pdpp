@@ -165,18 +165,28 @@ invalid. The case and its separate control are unchanged; a kit booting this doc
    with exact callback URLs on the checked application listener. Name a registered client in the authorize
    route's client selector when needed, or omit it to use the first registration. Use `{source}` for the peer's
    source ID, not `{sourceAlias}`. The last case's peer setup is in `executor/session-peers.json`.
-   Worked example, using `examples/adapter-3/client`: the declaration requests source
-   `example-notes` and stream `notes`; `sourceAliases` in the parameters maps that kit-facing name
-   to the canonical fixture source `notes`, so `{source}` expands to `notes` (the canonical ID the
-   peers use) while `{sourceAlias}` is only the name the kit declares. The smoke grant is the
-   `notes` stream of that source, carried in `authorization_details`; reading any other stream is
-   the ungranted-read control. To find the authorization server, fetch the resource server's
-   protected-resource metadata (`/.well-known/oauth-protected-resource`), take its
-   `authorization_servers` entry as the issuer, then read that issuer's discovery document for the
-   authorization, token and registration endpoints; do not hard-code an AS origin. The example
-   folder holds only `declaration.json` and `parameters.json`; its parameters name a launcher
-   `./launch.mjs` that you write to start your application. The reference client's launcher
-   (`src/targets/reference-client/launch` and `launch.ts`) is a working one to copy and adapt.
+   Worked example, using `examples/adapter-3/client` (its `launch.mjs` is a small copyable
+   launcher and client app; adapt it, or copy the reference client's
+   `src/targets/reference-client/launch` and `launch.ts`). The exact values the session smoke
+   cases use are: `{source}` expands to the resource server's canonical source id
+   `https://fixture.invalid/source`, `{stream}` and `{streams}` to `fixture_stream`, and
+   `{instance}` to `instance-a`. The declaration's requested source `example-notes` and stream
+   `notes`, and `{sourceAlias}` (which expands to `notes`, the first `sourceAliases` value), are
+   kit-facing names only; do not send them to a peer. The authorization server peer's own source
+   id, the one to name as `source.id` in the `authorization_details` you request, is
+   `https://fixture.invalid/shared-source`. Request one data-access detail:
+   `{"type":"https://pdpp.dev/data-access","source":{"id":"https://fixture.invalid/shared-source"},"purpose_code":"https://pdpp.dev/purpose/export","access_mode":"continuous","streams":[{"name":"fixture_stream","fields":["id","title"]}]}`.
+   The grant issued for it carries that source (kind `connector`), purpose and access mode, and
+   one stream entry `{"name":"fixture_stream","instance_ids":["a"],"fields":["id","title"],"required_fields":["id"]}`;
+   reading any other stream is the ungranted-read control. The resource server's fixture grant
+   for the same stream names source `https://fixture.invalid/source` and instance `instance-a`.
+   To find the authorization server, fetch the resource server's protected-resource metadata
+   (`GET {peer.resource-server}/.well-known/oauth-protected-resource`), take its
+   `authorization_servers[0]` as the issuer, then read that issuer's discovery document
+   (`/.well-known/oauth-authorization-server`) for the authorization, token and
+   pushed-authorization endpoints; do not hard-code an AS origin. Return the authorize URL from
+   `appAuthorize`; the session drives it through owner approval to your registered callback,
+   and only then calls `appRead`, so exchange the code at the callback before reading.
 3. Run the route smoke cases before trying the wider suite:
 
    ```sh

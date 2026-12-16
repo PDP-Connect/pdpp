@@ -76,7 +76,7 @@
       "as": "appUser",
       "body": {
         "issuer": "{issuer}",
-        "source": "{sourceAlias}",
+        "source": "{source}",
         "streams": "{streams}"
       },
       "returns": {

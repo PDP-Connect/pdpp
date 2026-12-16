@@ -10,7 +10,7 @@
 // kit is refused by a check the contract does not state.
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -71,6 +71,17 @@ describe("version 3 intake", () => {
       assert.equal(review.readiness, "ready-for-review");
     });
   }
+
+  it("ships the launcher the client example names, passing intake", () => {
+    const declaration = read("../examples/adapter-3/client/declaration.json");
+    const parameters = read("../examples/adapter-3/client/parameters.json");
+    const review = reviewContract3(declaration, parameters, worldOf({}));
+    assert.deepEqual(review.refusals, []);
+    assert.equal(review.readiness, "ready-for-review");
+    const launcher = (parameters.launcher as Json).command as string[];
+    assert.deepEqual(launcher, ["./launch.mjs"]);
+    assert.ok(existsSync(new URL("../examples/adapter-3/client/launch.mjs", import.meta.url)), "launch.mjs exists");
+  });
 
   const negatives = readdirSync(new URL("../examples/adapter-3/negative/", import.meta.url))
     .filter((name) => name.endsWith(".json"))
