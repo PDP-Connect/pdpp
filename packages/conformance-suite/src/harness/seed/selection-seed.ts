@@ -19,6 +19,7 @@ import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { declarationDocumentMember } from "./declaration-submit.ts";
+import { DEFAULT_NAMES } from "../standins/resources-data.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
 const DATE = "2026-01-15";
@@ -195,7 +196,10 @@ export async function seedSelectionSource(options: {
   for (const stream of streams) {
     const { id, data } = recordFor(stream);
     const row = { id, key: id, emittedAt: DATE_TIME, data };
-    const sent = await callRoute(ingest, { ...values, stream: stream.name, records: [row] }, context);
+    // The fixture source has one instance, named as the resource cast names its first: a kit whose ingest route
+    // carries the instance ({instance} or {instanceId}) gets that name, and one that leaves it out is unaffected.
+    const instance = DEFAULT_NAMES.instances.first;
+    const sent = await callRoute(ingest, { ...values, stream: stream.name, instance, instanceId: instance, records: [row] }, context);
     if (!accepted(sent.reply.status)) {
       throw new ProductAnswer("authorization.seed", {
         status: sent.reply.status,
