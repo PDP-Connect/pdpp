@@ -19,9 +19,10 @@ import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { declarationDocumentMember } from "./declaration-submit.ts";
-import { DEFAULT_NAMES } from "../standins/resources-data.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
+/** The suite's name for the fixture source's one connection, for kits whose routes name it. */
+const SELECTION_CONNECTION = "suite-selection-connection";
 const DATE = "2026-01-15";
 const DATE_TIME = "2026-01-15T12:00:00Z";
 
@@ -147,7 +148,7 @@ export async function seedSelectionSource(options: {
 }): Promise<SeededSelection> {
   const { queryBase, run, session } = options;
   const { routes = {}, sourceAliases = {}, ownerReadScope = {} } = run.parameters;
-  const { declarationSubmit: declare, ingest } = routes;
+  const { declarationSubmit: declare, ingest, instanceRegister, ownerTokenMint } = routes;
   const declareDocument = declarationDocumentMember({ run, session: async () => session });
   const context = routeContext(run, session);
   const ownerToken = context.credentials.owner;
@@ -193,13 +194,30 @@ export async function seedSelectionSource(options: {
       });
     }
   }
+  // The fixture source has one connection under the suite's own name: a kit whose routes carry the instance
+  // ({instance} or {instanceId}) gets that name, and one that leaves it out is unaffected.
+  const connection = { instance: SELECTION_CONNECTION, instanceId: SELECTION_CONNECTION };
+  // A product whose owner credentials are limited to one source and connection: the kit's routes register the
+  // fixture's connection and mint an owner credential for it, which then writes and reads the fixture's records.
+  let owner = ownerToken;
+  if (instanceRegister && ownerTokenMint) {
+    const registered = await callRoute(instanceRegister, { ...values, ...connection }, context);
+    // 409: the connection is there already (an earlier seed against the same product).
+    if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
+      throw new ProductAnswer("authorization.seed", { status: registered.reply.status, body: registered.reply.json, request: { method: instanceRegister.method, url: `${run.bases.rs ?? ""}` } });
+    }
+    const minted = await callRoute(ownerTokenMint, { ...values, ...connection }, context);
+    const token = minted.returned.token;
+    if (!(accepted(minted.reply.status) && typeof token === "string" && token !== "")) {
+      throw new ProductAnswer("authorization.seed", { status: minted.reply.status, body: minted.reply.json, request: { method: ownerTokenMint.method, url: `${run.bases.as ?? ""}` } });
+    }
+    owner = token;
+  }
+  const writer: RouteContext = { ...context, credentials: { ...context.credentials, owner } };
   for (const stream of streams) {
     const { id, data } = recordFor(stream);
     const row = { id, key: id, emittedAt: DATE_TIME, data };
-    // The fixture source has one instance, named as the resource cast names its first: a kit whose ingest route
-    // carries the instance ({instance} or {instanceId}) gets that name, and one that leaves it out is unaffected.
-    const instance = DEFAULT_NAMES.instances.first;
-    const sent = await callRoute(ingest, { ...values, stream: stream.name, instance, instanceId: instance, records: [row] }, context);
+    const sent = await callRoute(ingest, { ...values, ...connection, stream: stream.name, records: [row] }, writer);
     if (!accepted(sent.reply.status)) {
       throw new ProductAnswer("authorization.seed", {
         status: sent.reply.status,
@@ -209,11 +227,11 @@ export async function seedSelectionSource(options: {
     }
   }
   const scope = Object.fromEntries(
-    Object.entries(ownerReadScope).map(([name, value]) => [name, String(expandTemplate(value, values, run.secrets))])
+    Object.entries(ownerReadScope).map(([name, value]) => [name, String(expandTemplate(value, { ...values, ...connection }, run.secrets))])
   );
   const main = SELECTION_FIXTURE.stream;
   const read = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(main)}/records`, {
-    token: ownerToken,
+    token: owner,
     query: { ...scope, limit: "10" },
   });
   const rows = Array.isArray(object(read.json).data) ? (object(read.json).data as unknown[]).map(object) : [];

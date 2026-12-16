@@ -208,8 +208,60 @@ it("seeds selection through the complete declaration document route", async () =
     assert.equal(legacyCalls, 0);
     assert.equal(ingested, streams.length);
     // A kit whose ingest route carries the instance gets one name for every stream of the source.
-    assert.deepEqual(instances, streams.map(() => "inst-a"));
+    assert.deepEqual(instances, streams.map(() => "suite-selection-connection"));
     assert.equal(seeded.instanceId, "fixture-instance");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("seeds selection under a credential minted for its own connection when the kit names those routes", async () => {
+  const { document, streams } = selectionDescriptors();
+  const sourceId = (document.source as { id: string }).id;
+  const seen: string[] = [];
+  let ingested = 0;
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    const auth = request.headers.authorization ?? "";
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      if (request.url === "/api/document") {
+        response.writeHead(201).end("{}");
+      } else if (request.url === "/api/connections/suite-selection-connection" && request.method === "PUT") {
+        seen.push(`register ${JSON.parse(body).source}`);
+        response.writeHead(201).end("{}");
+      } else if (request.url === "/api/owner-token") {
+        seen.push(`mint ${JSON.parse(body).instance}`);
+        response.writeHead(200).end('{"access_token":"minted"}');
+      } else if (request.url === "/api/ingest" && auth === "Bearer minted") {
+        ingested++;
+        response.writeHead(201).end("{}");
+      } else if (request.method === "GET" && request.url?.startsWith("/v1/streams/") && auth === "Bearer minted" && ingested === streams.length) {
+        response.end('{"data":[{"instance_id":"product-connection"}]}');
+      } else {
+        response.writeHead(401).end("{}");
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const run = runFor(origin, {
+      declarationDocumentSubmit: { method: "POST", url: "{as}/api/document", as: "none", body: { document: "{document}" } },
+      instanceRegister: { method: "PUT", url: "{rs}/api/connections/{instanceId}", as: "owner", body: { source: "{sourceAlias}" } },
+      ownerTokenMint: { method: "POST", url: "{as}/api/owner-token", as: "owner", body: { instance: "{instanceId}" }, returns: { token: "$.access_token" } },
+      ingest: { method: "POST", url: "{rs}/api/ingest", as: "owner", body: { records: "{records}", instance: "{instanceId}" } },
+    });
+    const seeded = await seedSelectionSource({
+      queryBase: `${origin}/v1`,
+      run: { ...run, parameters: { ...run.parameters, sourceAliases: { [sourceId]: "fixture" } } },
+    });
+    assert.deepEqual(seen, ["register fixture", "mint suite-selection-connection"]);
+    assert.equal(ingested, streams.length);
+    assert.equal(seeded.instanceId, "product-connection");
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
