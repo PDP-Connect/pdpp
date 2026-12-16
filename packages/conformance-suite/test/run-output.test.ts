@@ -352,7 +352,7 @@ const WRITE_ALLOWED: Record<string, { calls: string[]; why: string }> = {
   "flip-collect-executor.ts": { calls: ["mkdirSync", "chmodSync"], why: "each collect call's state folder, and the read-only mode of the declaration copy, both in the private folder outside the result folder; published files go through put" },
   "flip-zero-assemble.ts": { calls: ["writeFileSync"], why: "a folder's assembled parameters: into the run's own Root folder (0600) for a run, or to the file the operator named with `assemble --out`" },
   "flip-runtool-measure.ts": { calls: ["writeFileSync"], why: "the joined records.json and run.json of a parallel run, folded from slot folders that were each written through ResultFolder, and the timing file measure.json" },
-  "kit-test.ts": { calls: ["mkdirSync", "symlinkSync"], why: "the node_modules/@pdpp folders and the suite link it makes in the operator's kit folder; the link and the empty folders are removed through safe-remove.ts" },
+  "kit-test.ts": { calls: ["mkdirSync", "symlinkSync"], why: "the node_modules folders, the suite link and (for --tsc) the @types/node link it makes in the operator's kit folder; the links and the empty folders are removed through safe-remove.ts" },
   "flip-runtool-parallel.ts": { calls: ["mkdirSync", "writeFileSync", "openSync"], why: "a parallel run's own folder: the slot groups it hands each child run and each child's log; every slot's result folder is the child run's own ResultFolder" },
 };
 const PRINTS = /\b(process\.(stdout|stderr)\.write|console\.(log|error|warn|info))\b/u;

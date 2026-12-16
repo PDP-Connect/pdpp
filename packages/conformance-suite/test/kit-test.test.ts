@@ -103,6 +103,14 @@ describe("kit-test", () => {
     assert.equal(existsSync(join(bad, "node_modules")), false, "no link is left behind");
   });
 
+  it("gives --tsc the suite's Node types, so a kit tsconfig naming types node checks, and removes that link too", () => {
+    const tsconfig = JSON.stringify({ compilerOptions: { noEmit: true, strict: true, target: "es2022", typeRoots: ["./node_modules/@types"], types: ["node"] } });
+    const kit = toyKit({ "tsconfig.json": tsconfig, "kit.ts": 'import { join } from "node:path";\nexport const p: string = join("a", "b");\n' });
+    const run = cli(kit, "--tsc");
+    assert.equal(run.status, 0, run.output);
+    assert.equal(existsSync(join(kit, "node_modules")), false, "no link or node_modules folder is left behind");
+  });
+
   it("refuses a usage error with 64", async () => {
     assert.equal(await main(["kit-test"]), 64, "no kit folder");
     const kit = toyKit({ "pass.test.mjs": PASSING });

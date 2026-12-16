@@ -4,13 +4,15 @@
 // `pdpp-conformance kit-test DIR [--tsc | FILE...]`: a kit's typecheck or tests with the suite linked in, so a kit
 // needs no test script of its own. The suite is linked into the kit as `node_modules/@pdpp/conformance-suite` (unless
 // the kit already has that name), then either the kit's `tsconfig.json` is checked with the suite's TypeScript or the
-// named test files run under `node --test` with the suite's TypeScript loader. A link this command made is removed
-// afterwards. The exit is the test command's own.
+// named test files run under `node --test` with the suite's TypeScript loader. For `--tsc` the suite's Node types are
+// linked as `node_modules/@types/node` the same way, so a kit's `types: ["node"]` resolves without an install of its
+// own. A link this command made is removed afterwards. The exit is the test command's own.
 
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, symlinkSync } from "node:fs";
 import { constants } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { childEnv, tscPath } from "./check-kit.ts";
 import { printErr } from "./output.ts";
@@ -19,6 +21,7 @@ import { removeEmptyFolder, unlinkEntry } from "./safe-remove.ts";
 /** The suite package's own folder, which the link points to. */
 const SUITE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const LINK = ["node_modules", "@pdpp", "conformance-suite"] as const;
+const NODE_TYPES_LINK = ["node_modules", "@types", "node"] as const;
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const EXIT_USAGE = 64;
 
@@ -37,22 +40,32 @@ function exitOf(code: number | null, signal: NodeJS.Signals | null): number {
   return signal ? 128 + (constants.signals[signal] ?? 0) : 1;
 }
 
+/** The suite's own `@types/node` folder, which a `--tsc` check links into the kit. */
+function suiteNodeTypes(): string {
+  return dirname(createRequire(join(SUITE_ROOT, "package.json")).resolve("@types/node/package.json"));
+}
+
 /** Link the suite into the kit unless the kit has that name already; the returned function takes the link away. */
 export function linkSuite(dir: string): () => void {
-  const link = join(dir, ...LINK);
+  return linkInto(dir, LINK, SUITE_ROOT);
+}
+
+/** Link `target` into the kit at `path` unless the kit has that name already; the returned function takes the link away. */
+function linkInto(dir: string, path: readonly string[], target: string): () => void {
+  const link = join(dir, ...path);
   if (lstatSync(link, { throwIfNoEntry: false })) {
     return () => undefined;
   }
   // The folders this call makes, outermost first, so they can go again when they are empty.
   const made: string[] = [];
-  for (let depth = 1; depth < LINK.length; depth += 1) {
-    const folder = join(dir, ...LINK.slice(0, depth));
+  for (let depth = 1; depth < path.length; depth += 1) {
+    const folder = join(dir, ...path.slice(0, depth));
     if (!existsSync(folder)) {
       mkdirSync(folder);
       made.push(folder);
     }
   }
-  symlinkSync(SUITE_ROOT, link, "dir");
+  symlinkSync(target, link, "dir");
   let removed = false;
   return () => {
     if (removed) {
@@ -85,7 +98,13 @@ export async function kitTest(kitDir: string, options: KitTestOptions): Promise<
     printErr(`kit-test: ${kitDir} is not a folder\n`);
     return EXIT_USAGE;
   }
-  const removeLink = linkSuite(dir);
+  const removeSuite = linkSuite(dir);
+  const removeTypes = options.tsc ? linkInto(dir, NODE_TYPES_LINK, suiteNodeTypes()) : () => undefined;
+  // The types link first: both may share node_modules, which goes only once it is empty.
+  const removeLink = () => {
+    removeTypes();
+    removeSuite();
+  };
   // The link also comes off when the process ends before the finally below runs.
   process.once("exit", removeLink);
   const stops: Array<[NodeJS.Signals, () => void]> = [];
