@@ -16,7 +16,7 @@ import { type OwnerDecision, type OwnerOutcome, type PageCapture, playOwner } fr
 import { signOwnerIn } from "../browser/owner-sign-in.ts";
 import { installOwnerSigner } from "../browser/owner-signer.ts";
 // flip:pages — the owner's page session, presented before the owner is taken to a request.
-import { presentOwnerSession } from "../browser/flip-pages-owner-browser.ts";
+import { ownerPageInputs, presentOwnerSession } from "../browser/flip-pages-owner-browser.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
@@ -166,8 +166,8 @@ export class AuthorizationJourney {
   }
 
   /**
-   * The owner's signed-in session, from the product's own sign-in page, when the run names one (`addresses.signIn`).
-   * Undefined when the product's owner routes take the bearer alone.
+   * The owner's signed-in session, from the product's own sign-in page, when the run names one (`addresses.signIn`), or
+   * the kit's page session (`identities.owner.pageSession`). Undefined when the product's owner routes take the bearer alone.
    */
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
     // Once per run: a second sign-in finds the browser already signed in and its sign-in page with nothing left to ask.
@@ -181,7 +181,7 @@ export class AuthorizationJourney {
     const cookie = owner?.presentation?.kind === "cookie";
     const entry = run.parameters.addresses?.signIn;
     if (entry === undefined && !cookie) {
-      return;
+      return this.pageSession();
     }
     const origins = declaredOrigins(run);
     const fill = (address: string) => address.replace(/^\{(as|rs|app)\}/u, (whole, base: string) => run.bases[base] ?? whole);
@@ -338,21 +338,36 @@ export class AuthorizationJourney {
     return this.browser.page;
   }
 
-  #ownerPresented = false;
+  #ownerPresented: Promise<void> | undefined;
   /**
    * The browser the owner acts in: the kit's page session put on it once, before the owner is taken to a request
    * (flip:pages). A session the product does not take refuses the kit's pages, as a refused page sign-in does.
+   * Every caller waits for that one presentation, so none acts on the page while it is still being signed in.
    */
   private async ownerPage(): Promise<BrowserPage> {
     const page = await this.page();
-    if (!this.#ownerPresented) {
-      this.#ownerPresented = true;
-      const presented = await presentOwnerSession(page, this.run);
+    this.#ownerPresented ??= presentOwnerSession(page, this.run).then((presented) => {
       if (presented && !presented.signedIn) {
         throw kitFault("pages", presented.reason);
       }
-    }
+    });
+    await this.#ownerPresented;
     return page;
+  }
+
+  /**
+   * The kit's page session (`identities.owner.pageSession`) as the owner's browser holds it once the product took it: the
+   * Cookie header that browser sends to the session's origin. Undefined when the run gives no page session.
+   */
+  private async pageSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
+    const inputs = ownerPageInputs(this.run);
+    if (inputs.kind !== "inputs" || inputs.session === undefined) {
+      return;
+    }
+    const { address, name } = inputs.session;
+    const page = await this.ownerPage();
+    const cookie = await page.cookieHeader(address);
+    return cookie.includes(`${name}=`) ? { cookie, origin: new URL(address).origin } : undefined;
   }
 
   /** The owner's pages played with the run's signer shown to them, when the run has one, and taken away after. */

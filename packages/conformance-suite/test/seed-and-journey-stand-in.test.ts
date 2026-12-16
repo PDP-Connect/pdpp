@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { AuthorizationJourney, grantedHandles } from "../src/harness/journey/authorization-journey.ts";
+import type { KitParameters } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
 import { kitResourceControls } from "../src/harness/seed/record-writes.ts";
@@ -190,6 +191,27 @@ describe("the owner's approval, on the product's own pages", () => {
       assert.equal(grant.grantId, "grt_1");
       assert.equal(grant.token, "client-token");
       assert.equal(product.redirects.length, 1, "the owner's decision went through the product's consent page");
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
+  it("takes the kit's page session as the owner's session, so the client's requests to the authorization page carry it", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    const { addresses, identities, ...rest } = parametersFor();
+    const { signIn: _signIn, ...unsigned } = addresses ?? {};
+    const parameters = {
+      ...rest,
+      addresses: unsigned,
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      identities: { ...identities, owner: { ...identities?.owner, pageSession: { name: "session", credential: "${OWNER_SESSION}", at: "{as}/" } } },
+    } as KitParameters;
+    const journey = await AuthorizationJourney.open({ ...runFor(product.origin), parameters, secrets: { ...runFor(product.origin).secrets, OWNER_SESSION: "ok" } });
+    try {
+      const session = await journey.signedInOwner();
+      assert.equal(session?.origin, product.origin);
+      assert.ok(session?.cookie.includes("session=ok"), "the Cookie header the owner's browser sends to the page session's origin");
     } finally {
       await journey.close();
       await product.close();
