@@ -118,6 +118,19 @@ function registeredCallbackAt(location: string, redirectUri: string, responseUrl
   return candidate;
 }
 
+/**
+ * A Location header as an absolute address. A relative reference is resolved against the URL that was requested (RFC 9110
+ * section 10.2.2), as a browser following the redirect would; an address that does not resolve is returned as sent.
+ */
+function absoluteLocation(response: Response, requested?: string): string | null {
+  const location = response.headers.get("location");
+  const base = response.url || authorizationUrls.get(response) || requested;
+  if (location === null || !base) {
+    return location;
+  }
+  return URL.parse(location, base)?.href ?? location;
+}
+
 function redirectFacts(response: Response, client: AuthorizationFamily["client"]): string[] {
   return callbackFacts(response.headers.get("location"), client, response.url || authorizationUrls.get(response), "Location");
 }
@@ -955,7 +968,7 @@ export async function reviewFrom(
       );
     }
   }
-  const location = response.headers.get("location");
+  const location = absoluteLocation(response);
   if (!location) {
     throw stop.rerun(
       `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`
@@ -2032,7 +2045,7 @@ async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: r
   const hop = await hopOf(response, family.client, sent.state);
   switch (hop) {
     case "redirect":
-      return followToOwner(family, sent, responses, response.headers.get("location"), "the redirect");
+      return followToOwner(family, sent, responses, absoluteLocation(response, sent.url), "the redirect");
     case "ambiguous-code":
       return unanswered(responses, "a callback code without correlation to this request");
     case "accepted":
