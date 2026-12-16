@@ -15,7 +15,9 @@ import { delimiter, join } from "node:path";
 import { scratchRoot } from "../scratch.ts";
 
 const CANDIDATES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"];
-const START_MS = 15_000;
+// A cold start on a loaded machine (a CI runner running many test files at once) has taken over 15 seconds; the wait
+// ends as soon as the browser writes its port file, so a longer limit costs nothing when the browser starts quickly.
+const START_MS = 60_000;
 const COMMAND_MS = 30_000;
 
 export class BrowserUnavailable extends Error {}
