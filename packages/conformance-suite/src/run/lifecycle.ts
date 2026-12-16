@@ -974,7 +974,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     };
     // An action counts as not offered only when this run can show it.
     const seen = coverage(rows, new Set([...unofferedActions.absent, ...unofferedActions.exit3, ...unofferedActions.declared]), unmatched, CATALOGUE_SIZE);
-    manifest.coverage = { ...seen, unofferedActions };
+    // Preserve the manifest's historical count of assessed rows. The human summary still counts only verdicts.
+    manifest.coverage = { ...seen, decidedRecords: rows.length, unofferedActions };
     if (seen.decidedRecords < CATALOGUE_SIZE) {
       notes.push(`this run decided ${seen.decidedRecords} of the ${CATALOGUE_SIZE} records of the suite's catalogue: it is a slice, and says nothing about the rest`);
     }

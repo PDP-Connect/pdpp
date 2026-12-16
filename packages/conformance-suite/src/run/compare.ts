@@ -150,7 +150,10 @@ function coverageProblem(stated: Coverage, rows: readonly RecordRow[]): string |
   if (!numbers.every((value) => Number.isInteger(value) && value >= 0)) {
     return "a count is missing or not a whole number";
   }
-  if (stated.notRun !== count("not-run") || stated.uncovered !== count("uncovered") || stated.decidedRecords !== rows.length) {
+  // Earlier folders used the number of assessed rows, while the newcomer run used pass + fail.
+  // Either must be independently derivable from the normative rows; controls are stored separately.
+  const assessedOrDecided = stated.decidedRecords === rows.length || stated.decidedRecords === count("pass") + count("fail");
+  if (stated.notRun !== count("not-run") || stated.uncovered !== count("uncovered") || !assessedOrDecided) {
     return "its counts of not-run, uncovered and decided records are not the rows' own";
   }
   if (stated.notRunOther + stated.notRunForUnofferedAction !== stated.notRun) {

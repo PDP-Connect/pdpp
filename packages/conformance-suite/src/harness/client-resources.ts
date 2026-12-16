@@ -106,9 +106,9 @@ export function selectResourceVersion(
 }
 
 export function rejectBearer(token: string | undefined, origin: string, response: ServerResponse, error?: string) {
-  const challenge = token === undefined ? "" : 'error="invalid_token", ';
-  const issuer = JSON.stringify(fixtureIssuerDescription(origin));
-  response.setHeader("WWW-Authenticate", `Bearer ${challenge}error_description=${issuer}, resource_metadata="${origin}${RESOURCE_METADATA_PATH}"`);
+  const metadata = `resource_metadata="${origin}${RESOURCE_METADATA_PATH}"`;
+  const challenge = token === undefined ? metadata : `error="invalid_token", error_description=${JSON.stringify(fixtureIssuerDescription(origin))}, ${metadata}`;
+  response.setHeader("WWW-Authenticate", `Bearer ${challenge}`);
   resourceError(response, 401, error ?? "authentication_error");
 }
 
