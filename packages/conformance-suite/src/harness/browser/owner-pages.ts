@@ -259,13 +259,23 @@ export async function runCommands(
 }
 
 /** The names (never the values) of the cookies the browser sends to `url`, so a stop shows whether a page session was held. */
-async function heldCookies(page: BrowserPage, url: string): Promise<string> {
+async function heldCookies(page: BrowserPage, url: string, secrets: Readonly<Record<string, string>>): Promise<string> {
   const header = await page.cookieHeader(url).catch(() => "");
-  const names = header
+  const pairs = header
     .split(";")
-    .map((pair) => pair.split("=")[0]?.trim() ?? "")
-    .filter((name) => name !== "");
-  return names.length === 0 ? " The browser sends no cookie to that address." : ` The browser sends cookies named ${names.join(", ")} to that address.`;
+    .map((pair) => {
+      const at = pair.indexOf("=");
+      return at === -1 ? { name: pair.trim(), value: "" } : { name: pair.slice(0, at).trim(), value: pair.slice(at + 1).trim() };
+    })
+    .filter(({ name }) => name !== "");
+  if (pairs.length === 0) return " The browser sends no cookie to that address.";
+  // Which run value each cookie holds, by the value's name only: a session the kit gave that the product then refused
+  // reads differently from a cookie the product set itself.
+  const named = pairs.map(({ name, value }) => {
+    const from = Object.entries(secrets).find(([, secret]) => secret !== "" && secret === value)?.[0];
+    return from === undefined ? `${name} (not a value of the run)` : `${name} (the run's ${from})`;
+  });
+  return ` The browser sends cookies ${named.join(", ")} to that address.`;
 }
 
 /** The first words the page shows, so a stop can say what the product put in front of the owner. */
@@ -320,7 +330,7 @@ export async function playOwner(options: {
     }
     const here = script.filter(({ match }) => addressMatches(fill(match, undefined, values), url));
     if (here.length === 0) {
-      return stuck(url, `No page of the browser script matches the page the owner is on, ${addressOf(url)}.${await said(page)}${await heldCookies(page, url)}`);
+      return stuck(url, `No page of the browser script matches the page the owner is on, ${addressOf(url)}.${await said(page)}${await heldCookies(page, url, secrets)}`);
     }
     const task = (decision === "none" ? ["sign-in", "show"] : ["sign-in", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))
