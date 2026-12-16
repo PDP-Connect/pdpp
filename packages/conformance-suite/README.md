@@ -26,6 +26,25 @@ version named in the root `package.json` (`corepack enable` installs it). No acc
    cd packages/conformance-suite
    ```
 
+   A kit that pins the suite instead of carrying a fetch script uses the same sequence at a pinned
+   commit, shallowly, installing only the suite workspace package and its dependencies:
+
+   ```sh
+   SUITE_COMMIT=<pinned-suite-commit>
+   SUITE_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pdpp-conformance-suite/$SUITE_COMMIT"
+   if [ ! -d "$SUITE_CACHE/.git" ]; then
+     git init -q "$SUITE_CACHE"
+     git -C "$SUITE_CACHE" remote add origin https://github.com/PDP-Connect/pdpp.git
+     git -C "$SUITE_CACHE" fetch -q --depth 1 origin "$SUITE_COMMIT"
+     git -C "$SUITE_CACHE" checkout -q FETCH_HEAD
+   fi
+   (cd "$SUITE_CACHE" && pnpm install --frozen-lockfile --filter @pdpp/conformance-suite...)
+   printf '%s\n' "$SUITE_CACHE/packages/conformance-suite"
+   ```
+
+   The printed folder is the suite package folder; run the CLI from there. A kit needs no fetch
+   script of its own: declarations, parameters and a launcher are the whole kit.
+
 2. Make a folder for the two results outside the checkout (a result folder inside it would make the checkout look
    changed, and a result names the suite revision it ran from):
 
@@ -115,6 +134,18 @@ invalid. The case and its separate control are unchanged; a kit booting this doc
    with exact callback URLs on the checked application listener. Name a registered client in the authorize
    route's client selector when needed, or omit it to use the first registration. Use `{source}` for the peer's
    source ID, not `{sourceAlias}`. The last case's peer setup is in `executor/session-peers.json`.
+   Worked example, using `examples/adapter-3/client`: the declaration requests source
+   `example-notes` and stream `notes`; `sourceAliases` in the parameters maps that kit-facing name
+   to the canonical fixture source `notes`, so `{source}` expands to `notes` (the canonical ID the
+   peers use) while `{sourceAlias}` is only the name the kit declares. The smoke grant is the
+   `notes` stream of that source, carried in `authorization_details`; reading any other stream is
+   the ungranted-read control. To find the authorization server, fetch the resource server's
+   protected-resource metadata (`/.well-known/oauth-protected-resource`), take its
+   `authorization_servers` entry as the issuer, then read that issuer's discovery document for the
+   authorization, token and registration endpoints; do not hard-code an AS origin. The example
+   folder holds only `declaration.json` and `parameters.json`; its parameters name a launcher
+   `./launch.mjs` that you write to start your application. The reference client's launcher
+   (`src/targets/reference-client/launch` and `launch.ts`) is a working one to copy and adapt.
 3. Run the route smoke cases before trying the wider suite:
 
    ```sh
