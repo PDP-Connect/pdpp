@@ -359,7 +359,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         this.journey ??= AuthorizationJourney.open(this.config.kit);
         const journey = await this.journey;
         const selection = await this.selectionSeed(journey);
-        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: this.config.kit.bases.as ?? this.baseUrl, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit }) };
+        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit }) };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;

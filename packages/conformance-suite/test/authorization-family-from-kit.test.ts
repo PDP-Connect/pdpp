@@ -63,7 +63,7 @@ describe("the authorization family built from a product's parameters", () => {
     const elsewhere = await listener();
     try {
       const { journey } = journeyAt(product.origin);
-      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${product.origin}/m`, origin: product.origin });
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${product.origin}/m` });
       await family.request(new Request(`${product.origin}/authorize?client_id=c`));
       await family.request(new Request(`${product.origin}/par`, { method: "POST", body: "a=b" }));
       await family.request(new Request(`${product.origin}/other`));
@@ -80,7 +80,7 @@ describe("the authorization family built from a product's parameters", () => {
 
   it("stops at the owner choice the page tasks cannot play, before it sends or opens anything", async () => {
     const { journey } = journeyAt("http://127.0.0.1:1");
-    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", origin: "http://127.0.0.1:1" });
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
     await assert.rejects(
       () => family.review?.("http://127.0.0.1:1/consent", { streams: { s: null } }) ?? Promise.resolve(),
       (error: unknown) => error instanceof CaseStop
@@ -89,7 +89,7 @@ describe("the authorization family built from a product's parameters", () => {
 
   it("hands the product's refusal on its page to the case as the product's answer", async () => {
     const { journey } = journeyAt("http://127.0.0.1:1", { openReview: { outcome: { kind: "stuck", captures: [], url: "u", reason: "r" }, arrivedBefore: 0 } });
-    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", origin: "http://127.0.0.1:1" });
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
     await assert.rejects(
       () => family.review?.("http://127.0.0.1:1/consent") ?? Promise.resolve(),
       (error: unknown) => error instanceof ProductAnswer && error.status === 400 && error.errorCode === "invalid_request"
@@ -98,7 +98,7 @@ describe("the authorization family built from a product's parameters", () => {
 
   it("plays a decline as a decline and returns the redirect the product sent, error included", async () => {
     const { journey, asked } = journeyAt("http://127.0.0.1:1");
-    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", origin: "http://127.0.0.1:1" });
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
     const review = await family.review?.("http://127.0.0.1:1/consent");
     const reply = await review?.finish("decline", "");
     assert.equal(asked.decision, "deny");
@@ -108,13 +108,40 @@ describe("the authorization family built from a product's parameters", () => {
     assert.equal(callback.searchParams.get("code"), null);
   });
 
+  it("sends the session to an authorization endpoint on another declared origin than the issuer's, where it was opened", async () => {
+    const account = await listener();
+    const issuer = await listener();
+    try {
+      // The issuer publishes metadata on its own origin; the owner signs in, and is asked, on the account origin.
+      const { journey } = journeyAt(account.origin);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${issuer.origin}/.well-known/oauth-authorization-server` });
+      await family.request(new Request(`${account.origin}/authorize?client_id=c`));
+      assert.equal(account.seen[0]?.cookie, "session=owner");
+    } finally {
+      await account.close();
+      await issuer.close();
+    }
+  });
+
+  it("keeps the session from an authorization endpoint on an origin other than the one it was opened on", async () => {
+    const product = await listener();
+    try {
+      const { journey } = journeyAt(product.origin);
+      const opened = { ...journey, signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin: "http://127.0.0.1:1" }) } as AuthorizationJourney;
+      const family = authorizationFamilyFromKit({ journey: opened, metadataUrl: `${product.origin}/m` });
+      await family.request(new Request(`${product.origin}/authorize?client_id=c`));
+      assert.equal(product.seen[0]?.cookie, undefined, "a session goes back only to the origin it was opened on");
+    } finally {
+      await product.close();
+    }
+  });
+
   it("raises the product's own answer to seeding at every request instead of judging a source it never held", async () => {
     const { journey } = journeyAt("http://127.0.0.1:1");
     const refusal = new ProductAnswer("authorization.declare", { status: 400 });
     const family = authorizationFamilyFromKit({
       journey,
       metadataUrl: "http://127.0.0.1:1/m",
-      origin: "http://127.0.0.1:1",
       selection: { failure: refusal },
     });
     await assert.rejects(() => family.request(new Request("http://127.0.0.1:1/authorize")), (error: unknown) => error === refusal);

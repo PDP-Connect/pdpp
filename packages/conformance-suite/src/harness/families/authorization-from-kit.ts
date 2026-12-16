@@ -38,8 +38,6 @@ export interface KitAuthorizationParts {
   /** Open, with the suite's client registered. */
   readonly journey: AuthorizationJourney;
   readonly metadataUrl: string;
-  /** The product's own authorization-server origin as the launcher reported it; the owner's session goes nowhere else. */
-  readonly origin: string;
   /** What seeding the suite's fixture source did: the source in the product, or the product's own answer that kept it out. */
   readonly selection?: { readonly failure: Error } | { readonly seeded: SeededSelection };
   /** The kit's `authorizationEntry.flow`: the entry the product's client requests take. */
@@ -84,9 +82,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const url = new URL(outbound.url);
     // The authorization endpoint is reached by the owner's browser, which carries the owner's session when the product's
     // owner is signed in (the product's sign-in page set it). A back-channel request (a push, a token request) carries none.
+    // The session goes back only to the origin it was opened on, as a browser sends it. That origin and the endpoint are
+    // both ones the kit declared, and need not be the issuer's: a product may serve its authorization page elsewhere.
     if (outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname) {
       const session = await journey.signedInOwner();
-      if (session !== undefined && session.origin === url.origin && url.origin === new URL(parts.origin).origin) {
+      if (session !== undefined && session.origin === url.origin) {
         const headers = new Headers(outbound.headers);
         headers.set("cookie", session.cookie);
         return fetch(new Request(outbound, { headers, redirect: "manual", signal }));

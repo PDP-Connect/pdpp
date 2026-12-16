@@ -194,7 +194,7 @@ async function withFamily<T>(faults: Faults, edit: Parameters<typeof runFor>[1],
   try {
     const run = runFor(live.origin, edit);
     journey = await AuthorizationJourney.open(run);
-    const family = authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: live.origin, run });
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), run });
     return await body(family, live, journey, run);
   } finally {
     await journey?.close();
@@ -312,7 +312,7 @@ describe("a representative's approval on the decision route", () => {
   it("offers the grantor as the authorized session and the second owner as the unauthorized one, only when the kit names both", () =>
     withFamily({}, { grantor: true, second: true }, async (family, live, journey, run) => {
       assert.deepEqual(family.representativeSessions, { authorized: ["grantor"], unauthorized: "secondOwner" });
-      assert.equal(authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), origin: live.origin, run: runFor(live.origin, { grantor: true }) }).representativeSessions, undefined);
+      assert.equal(authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), run: runFor(live.origin, { grantor: true }) }).representativeSessions, undefined);
       assert.equal(run.parameters.identities?.secondOwner !== undefined, true);
     }));
 
