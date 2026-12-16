@@ -987,7 +987,10 @@ export async function reviewFrom(
       );
     }
   }
-  const location = absoluteLocation(response);
+  // A 200 that shows sign-in or review inline (Core 1218) has no Location: the owner's session opens the same page again.
+  const location =
+    absoluteLocation(response) ??
+    (response.status === 200 && !(await decodedPublicBody(response)).errorPresent ? authorizationUrls.get(response) : undefined);
   if (!location) {
     throw stop.rerun(
       `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`
