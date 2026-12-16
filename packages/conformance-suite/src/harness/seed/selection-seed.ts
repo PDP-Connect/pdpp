@@ -206,14 +206,16 @@ export async function seedSelectionSource(options: {
   // credential for the fixture's connection and register it, and that credential writes and reads the records.
   let owner = ownerToken;
   if (instanceRegister && ownerTokenMint) {
-    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...values, ...connection }, context);
+    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...values, ...connection }, context, run.parameters.connectionSetup);
     if ("refused" in credential) {
-      const { step, status, body, method } = credential.refused;
-      throw new ProductAnswer("authorization.seed", { status, body, request: { method, url: `${(step === "mint" ? run.bases.as : run.bases.rs) ?? ""}` } });
+      const { status, body, method, url } = credential.refused;
+      throw new ProductAnswer("authorization.seed", { status, body, request: { method, url } });
     }
     owner = credential.token;
   }
-  const writer: RouteContext = { ...context, credentials: { ...context.credentials, owner } };
+  // A minted credential gets no renew: a 401 on it must not re-sign the owner and retry with the same minted token.
+  const { renew: _renew, ...unrenewed } = context;
+  const writer: RouteContext = { ...(owner === ownerToken ? context : unrenewed), credentials: { ...context.credentials, owner } };
   for (const stream of streams) {
     const { id, data } = recordFor(stream);
     const row = { id, key: id, emittedAt: DATE_TIME, data };

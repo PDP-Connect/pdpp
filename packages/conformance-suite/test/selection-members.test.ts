@@ -19,6 +19,7 @@ import { CaseStop } from "../src/harness/case-stop.ts";
 import { selectionMembers } from "../src/harness/journey/selection-members.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedSelectionSource, selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 
@@ -262,6 +263,8 @@ it("seeds selection under a credential minted for the kit's connection, minting 
       sourceAliases: { [sourceId]: "fixture" },
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a launcher value as ${NAME}.
       connectionAliases: { [sourceId]: "selection:${OWNER_ADDRESS}" },
+      // The order this stand-in needs: mint with the owner's credential, then register with the minted one.
+      connectionSetup: "mint-first" as const,
     };
     const seeded = await seedSelectionSource({
       queryBase: `${origin}/v1`,
@@ -277,6 +280,121 @@ it("seeds selection under a credential minted for the kit's connection, minting 
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+// A stand-in for a product that mints an owner credential for one connection and takes registrations, with the two rules
+// a product may hold on their order: a mint only for a connection already registered, or a registration only under the
+// credential minted for it.
+interface ConnectionRules {
+  readonly mintNeedsRegistration?: boolean;
+  readonly registerNeedsMinted?: boolean;
+}
+
+async function connectionProduct(rules: ConnectionRules, streams: number) {
+  const seen: string[] = [];
+  let registered = false;
+  let ingested = 0;
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    const presented = request.headers.authorization;
+    const owner = presented === `Bearer ${OWNER_TOKEN}`;
+    const minted = presented === "Bearer minted";
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      if (request.url === "/api/document") {
+        response.writeHead(201).end("{}");
+      } else if (decodeURIComponent(request.url ?? "") === "/api/connections/selection:0xowner" && request.method === "PUT" && (owner || minted)) {
+        seen.push(`register ${JSON.parse(body).source} as ${owner ? "owner" : "minted"}`);
+        if (rules.registerNeedsMinted && !minted) {
+          response.writeHead(403).end('{"error":"wrong_source"}');
+          return;
+        }
+        registered = true;
+        response.writeHead(201).end("{}");
+      } else if (request.url === "/api/owner-token" && owner) {
+        seen.push(`mint ${JSON.parse(body).instance}`);
+        if (rules.mintNeedsRegistration && !registered) {
+          response.writeHead(404).end('{"error":"unknown_connection"}');
+          return;
+        }
+        response.writeHead(200).end(JSON.stringify({ access_token: "minted" }));
+      } else if (request.url === "/api/ingest" && minted && JSON.parse(body).instance === "selection:0xowner") {
+        ingested++;
+        response.writeHead(201).end("{}");
+      } else if (request.method === "GET" && request.url?.startsWith("/v1/streams/") && minted && ingested === streams) {
+        response.end('{"data":[{"instance_id":"selection:0xowner"}]}');
+      } else {
+        response.writeHead(401).end("{}");
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    seen,
+    close: () => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe("the selection seed's connection setup order", () => {
+  const orders = {
+    "register-first": ["register fixture as owner", "mint selection:0xowner"],
+    "mint-first": ["mint selection:0xowner", "register fixture as minted"],
+  } as const;
+  const products = [
+    // The refused step is named by the product's own answer: the mint is the POST, the registration the PUT.
+    { name: "mints only for a registered connection", rules: { mintNeedsRegistration: true }, needs: "register-first", method: "POST", code: "unknown_connection" },
+    { name: "registers only under the minted credential", rules: { registerNeedsMinted: true }, needs: "mint-first", method: "PUT", code: "wrong_source" },
+  ] as const;
+  for (const { name, rules, needs, method, code } of products) {
+    for (const setup of ["register-first", "mint-first"] as const) {
+      const matching = setup === needs;
+      it(`${matching ? "seeds" : "names the refused product step"} with ${setup} against a product that ${name}`, async () => {
+        const { document, streams } = selectionDescriptors();
+        const sourceId = (document.source as { id: string }).id;
+        const fake = await connectionProduct(rules, streams.length);
+        try {
+          const run = runFor(fake.origin, {
+            declarationDocumentSubmit: { method: "POST", url: "{as}/api/document", as: "none", body: { document: "{document}" } },
+            instanceRegister: { method: "PUT", url: "{rs}/api/connections/{instanceId}", as: "owner", body: { source: "{sourceAlias}" } },
+            ownerTokenMint: { method: "POST", url: "{as}/api/owner-token", as: "owner", body: { instance: "{instanceId}" }, returns: { token: "$.access_token" } },
+            ingest: { method: "POST", url: "{rs}/api/ingest", as: "owner", body: { records: "{records}", instance: "{instanceId}" } },
+          });
+          const parameters = {
+            ...run.parameters,
+            sourceAliases: { [sourceId]: "fixture" },
+            // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a launcher value as ${NAME}.
+            connectionAliases: { [sourceId]: "selection:${OWNER_ADDRESS}" },
+            connectionSetup: setup,
+          };
+          const seeding = seedSelectionSource({ queryBase: `${fake.origin}/v1`, run: { ...run, parameters, secrets: { ...run.secrets, OWNER_ADDRESS: "0xowner" } } });
+          if (matching) {
+            const seeded = await seeding;
+            assert.deepEqual(fake.seen, orders[setup]);
+            assert.equal(seeded.instanceId, "selection:0xowner");
+          } else {
+            await assert.rejects(seeding, (error: unknown) => {
+              assert.ok(error instanceof ProductAnswer, String(error));
+              assert.equal(error.member, "authorization.seed");
+              assert.equal(error.errorCode, code);
+              assert.equal((error.exchange as unknown as { request?: { method?: string } }).request?.method, method);
+              return true;
+            });
+            assert.deepEqual(fake.seen, orders[setup].slice(0, 1));
+          }
+        } finally {
+          await fake.close();
+        }
+      });
+    }
   }
 });
 

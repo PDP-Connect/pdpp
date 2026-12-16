@@ -40,12 +40,18 @@ interface Faults {
   readonly registerStatus?: number;
   /** The minted credential also reads the cast's own source. */
   readonly readsCast?: boolean;
+  /** Refuse a registration not sent with the minted credential (the default), as a product whose owner credential names the cast's source. */
+  readonly registerNeedsMinted?: boolean;
+  /** Refuse a mint for a connection that is not registered yet, as a product that mints only for a connection it holds. */
+  readonly mintNeedsRegistration?: boolean;
 }
 
 // Like a product whose owner credentials are limited to one source: the owner's own credential names the cast's source,
-// so it may mint a credential for the other source, but registering a connection there needs the minted credential.
+// so it may mint a credential for the other source, but registering a connection there needs the minted credential
+// (`registerNeedsMinted`, the default). With `mintNeedsRegistration` it mints only for a connection registered first.
 async function product(faults: Faults = {}) {
   const seen: string[] = [];
+  const registered = new Set<string>();
   const server = createServer((request, response) => {
     const auth = request.headers.authorization ?? "";
     const chunks: Buffer[] = [];
@@ -60,6 +66,7 @@ async function product(faults: Faults = {}) {
       const minted = auth === `Bearer ${MINTED}`;
       if (path === "/api/owner-token" && request.method === "POST") {
         seen.push(`mint ${String(body.instance)} as ${auth}`);
+        if (faults.mintNeedsRegistration && !registered.has(String(body.instance))) return send(404, { error: "unknown_connection" });
         if (faults.mintStatus !== undefined) return send(faults.mintStatus, { error: "refused" });
         return auth === `Bearer ${OWNER_TOKEN}` ? send(200, { access_token: MINTED }) : send(401);
       }
@@ -67,12 +74,18 @@ async function product(faults: Faults = {}) {
       if (connection && request.method === "PUT") {
         seen.push(`register ${connection[1]} for ${String(body.source)} as ${auth}`);
         if (faults.registerStatus !== undefined) return send(faults.registerStatus, { error: "refused" });
-        return minted ? send(201) : send(403, { error: "wrong_source" });
+        if ((faults.registerNeedsMinted ?? true) && !minted) return send(403, { error: "wrong_source" });
+        registered.add(connection[1] as string);
+        return send(201);
       }
       if (path === "/api/ingest" && request.method === "POST") {
         const ids = (body.records as { id: string }[]).map((record) => record.id).join(",");
         seen.push(`ingest ${ids} to ${String(body.stream)} on ${String(body.instance)} as ${auth}`);
         return minted ? send(201) : send(403, { error: "wrong_source" });
+      }
+      // The read-back lists the stream with no instance_id and takes the instance from the row.
+      if (path === `/v1/streams/${RECORD.stream}/records` && request.method === "GET" && minted) {
+        return send(200, { data: [{ id: RECORD.id, instance_id: HANDLE }] });
       }
       const reading = /^\/v1\/streams\/([^/]+)\/records\/([^/]+)$/u.exec(path);
       if (reading && request.method === "GET" && minted) {
@@ -113,6 +126,8 @@ function runFor(origin: string, secrets: Readonly<Record<string, string>> = { OW
       sourceAliases: { [FOREIGN_SOURCE]: ALIAS },
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a launcher value as ${NAME}.
       connectionAliases: { [FOREIGN_SOURCE]: "foreign:${OWNER_ADDRESS}" },
+      // The order this stand-in needs by default: mint with the owner's credential, then register with the minted one.
+      connectionSetup: "mint-first",
     },
     secrets,
   };
@@ -133,6 +148,8 @@ async function foreignFor(origin: string, run: KitRun = runFor(origin)): Promise
 
 const minting = `mint ${HANDLE} as Bearer ${OWNER_TOKEN}`;
 const registering = `register ${HANDLE} for ${ALIAS} as Bearer ${MINTED}`;
+const registeringAsOwner = `register ${HANDLE} for ${ALIAS} as Bearer ${OWNER_TOKEN}`;
+const registerFirst = (run: KitRun): KitRun => ({ ...run, parameters: { ...run.parameters, connectionSetup: "register-first" } });
 
 it("builds the other-source restriction and reference under a credential minted for the kit's connection", async () => {
   const fake = await product();
@@ -217,6 +234,42 @@ it("does not use a minted credential that also reads the suite's own source", as
   try {
     const scopes = await foreignFor(fake.origin);
     assert.match(scopes.reason() ?? "", /not the scope the case needs/u);
+    assert.equal(scopes.current().crossSourceReference, undefined);
+  } finally {
+    await fake.close();
+  }
+});
+
+it("registers under the owner's credential first, then mints, when the kit declares register-first", async () => {
+  const fake = await product({ registerNeedsMinted: false, mintNeedsRegistration: true });
+  try {
+    const scopes = await foreignFor(fake.origin, registerFirst(runFor(fake.origin)));
+    assert.equal(scopes.reason(), undefined);
+    assert.deepEqual(fake.seen, [registeringAsOwner, minting, `ingest ${RECORD.id} to ${RECORD.stream} on ${HANDLE} as Bearer ${MINTED}`]);
+    assert.equal(scopes.current().crossSourceReference?.instanceId, HANDLE);
+  } finally {
+    await fake.close();
+  }
+});
+
+it("names the instance registration route when register-first meets a product that needs the minted credential, and mints nothing", async () => {
+  const fake = await product();
+  try {
+    const scopes = await foreignFor(fake.origin, registerFirst(runFor(fake.origin)));
+    assert.match(scopes.reason() ?? "", /instance registration route/u);
+    assert.deepEqual(fake.seen, [registeringAsOwner]);
+    assert.equal(scopes.current().crossSourceReference, undefined);
+  } finally {
+    await fake.close();
+  }
+});
+
+it("names the owner token route when mint-first meets a product that mints only for a registered connection", async () => {
+  const fake = await product({ registerNeedsMinted: false, mintNeedsRegistration: true });
+  try {
+    const scopes = await foreignFor(fake.origin);
+    assert.match(scopes.reason() ?? "", /owner token route/u);
+    assert.deepEqual(fake.seen, [minting]);
     assert.equal(scopes.current().crossSourceReference, undefined);
   } finally {
     await fake.close();

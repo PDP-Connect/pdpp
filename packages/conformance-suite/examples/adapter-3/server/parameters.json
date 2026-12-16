@@ -74,6 +74,9 @@
   "sourceAliases": {
     "example-notes": "notes"
   },
+  "connectionAliases": {
+    "https://fixture.invalid/owner-alternate-source": "example-alternate-connection"
+  },
   "authorizationEntry": {
     "flow": "authorization-code",
     "pkce": true

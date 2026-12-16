@@ -213,11 +213,15 @@ Six kit-trust rules state what the suite enforces on routes it drives (`src/harn
   the suite cannot read is not approved (`not-run`); a deny counts only as the product's answer to `reviewDecision`;
   the `state` echo is checked; no code or grant exists before the decision; records about what the owner sees on a
   page are `not-run` in an API flow.
-- **K-e. A credential the kit mints is probed before use.** Before a case uses an owner credential from
+- **K-e. A credential the kit mints is probed before use.** The order of `instanceRegister` and
+  `ownerTokenMint` for a seeded connection is the kit's declared `connectionSetup` (section 6.3):
+  `register-first` (the default) registers under the owner credential, then mints; `mint-first` mints,
+  then registers under the minted credential. There is no fallback between orders. Before a case uses an owner credential from
   `ownerTokenMint`, the suite reads with it: it must be served its own instance's record and not the other instance's,
   judged from the reply's id and instance. Otherwise the owner-scope cases are `not-run`, reason "the minted credential
   is not scoped to its instance".
-- **K-f. Arranging steps are safe to repeat.** For `instanceRegister` a 409 means present and the Core read-back
+- **K-f. Arranging steps are safe to repeat.** For `instanceRegister` (in whichever order `connectionSetup`
+  declares, section 6.3) a 409 means present and the Core read-back
   decides; `clientRegister` and `declarationSubmit` read back an existing object instead of re-creating it.
 
 The launcher and driver are kit code the operator chooses to run (section 6.7). The suite cannot see inside them; that
@@ -309,7 +313,7 @@ package generates this table from the selection expressions.
 | `ownerReadScope` | values exactly `{source}` or `{sourceAlias}`; no name Core's query interface defines | refusal |
 | `ingestConflict` | status 400, 409, 412 or 422, a non-empty code, a key path; at run time the conjunction and the distinctness probe in section 4.5 | refusal (schema); at run time `fail` or `error` |
 | `sourceAliases` | each target is a source in the product's discovery; no two suite sources share a target | refusal |
-| `connectionAliases` | keyed by a suite source; each `${NAME}` a value the launcher gives | the seed for that source stops before anything is sent |
+| `connectionAliases` | keyed by a suite source (an unknown key is refused at intake); each `${NAME}` a launcher value that is not an identity credential, password or client secret | refusal for an unknown key; otherwise the seed for that source stops before anything is sent |
 | `collect.runs` | one run for each `source-declaration` subject; `inputs` inside the kit; every declared stream collected at least once | refusal; empty coverage at run time leaves the claim `incomplete` |
 | `procedures` | the subject's digest equals `pins.product` or `pins.components.<subject name>`; answers compared with the suite's own (section 4.11) | refusal; wrong answers `fail` |
 | `subjects`, `https` sources | `about` names this product; `served` only on a throwaway instance from a declared listener; fetched under the rules in section 7.2 with a digest check | refusal for `about` and `served`; a document that does not fetch or match its digest is named by its reader, and its records are `not-run` |
@@ -760,11 +764,19 @@ Loops and optional values:
 
 `sourceAliases` maps a suite source name to the product's own name for it. Intake refuses an alias whose target is not
 a source in the product's discovery. `connectionAliases` gives, per suite source, the product's handle for the one connection the suite
-writes for that source (the authorization fixture source, the owner's other source); `${NAME}` in a value is a launcher
-value. Without an entry the suite uses its own handle. For such a source the suite first mints an owner credential for
-the connection (`ownerTokenMint`, under the owner's credential), then registers the connection under the minted
-credential (`instanceRegister`), then writes and reads under it: a product whose owner credentials are limited to one
-source refuses to register another source's connection under the owner's own credential. `ownerReadScope` adds query parameters to an owner read; each value is exactly
+writes for that source (the authorization fixture source, the owner's other source); intake refuses a key that is not
+one of those suite sources. `${NAME}` in a value is a launcher value, and may name only a value the launcher gives
+for naming a connection: it must not name any value used as an identity credential, password or client secret, so a
+credential is never sent as a connection id. A name starts with a letter (`[A-Z][A-Z0-9_]*`); an alias that still
+contains `${` after filling, or is empty, is refused. Without an entry the suite uses its own handle.
+`connectionSetup` declares the order in which such a source's connection is set up, as a fixed variant the kit
+chooses, never by trial: `register-first` (the default) registers the connection under the owner's credential
+(`instanceRegister`), then mints an owner credential for it (`ownerTokenMint`); `mint-first` first mints an owner
+credential for the connection (under the owner's credential), then registers the connection under the minted
+credential. A product whose mint refuses an unknown connection declares `register-first`; a product whose owner
+credentials are limited to one source, and so refuses to register another source's connection under the owner's
+own credential, declares `mint-first`. The suite does not fall back from one order to the other, and then writes
+and reads under the minted credential. `ownerReadScope` adds query parameters to an owner read; each value is exactly
 `{source}` or `{sourceAlias}`, and intake refuses a name Core's query interface or the suite's own reads use:
 `changes_since`, `cursor`, `expand`, `expand_limit`, `fields`, `filter`, `instance_id`, `limit`, `order`, `since`,
 `sort`, `source`, `stream`, `streams`, `until`, `view` (`CORE_QUERY_MEMBERS` in `src/harness/kit/kit-config.ts`). `authorizationEntry.parameters`
@@ -794,8 +806,10 @@ its notes and accepts no signed item (section 8.1): a pin is the kit's word, the
 only a run where the two agree.
 
 `up` writes one JSON object to `$PDPP_ENV_FILE` (`envFile` in `adapter-io-3`). Every name in it must be in
-`launcher.envNames`, and no name may start with `PDPP_`. Its values fill `${NAME}` credential references and nothing
-else: `${NAME}` may appear only in an identity `credential` or `secret` and a client or registration `secret` (D4).
+`launcher.envNames`, and no name may start with `PDPP_`. Its values fill `${NAME}` references and nothing
+else: `${NAME}` may appear only in an identity `credential` or `secret`, a client or registration `secret` (D4),
+and a `connectionAliases` value naming a connection (section 6.3) — and a connection alias must not name a value
+used as an identity credential, password or client secret.
 Intake refuses a reference to a name that is not in `launcher.envNames`. The suite reads the file once; nothing in it
 can change an address, a peer, a route or a page pattern.
 

@@ -122,6 +122,8 @@ export interface KitParameters {
   readonly sourceAliases?: Readonly<Record<string, string>>;
   /** The product's handle for the one connection the suite writes for a suite source; `${NAME}` names a launcher value. */
   readonly connectionAliases?: Readonly<Record<string, string>>;
+  /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
+  readonly connectionSetup?: "register-first" | "mint-first";
 }
 
 /** The parameters, the product's own base addresses, and the private values (`${NAME}` by name) of one run. */
@@ -136,7 +138,9 @@ export interface KitRun {
   readonly signer?: OwnerSigner;
 }
 
-const REFERENCE = /^\$\{([A-Z][A-Z0-9_]*)\}$/u;
+/** The one `${NAME}` reference pattern, shared with intake: a name starts with a letter. */
+export const REFERENCE_NAME = "[A-Z][A-Z0-9_]*";
+const REFERENCE = new RegExp(`^\\$\\{(${REFERENCE_NAME})\\}$`, "u");
 
 /** Resolve a credential reference against the run's private values. */
 export function secretOf(reference: string | undefined, secrets: Readonly<Record<string, string>>): string | undefined {
@@ -241,7 +245,8 @@ const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}"])
  * Every refusal is a stop that names the kit; the product is not judged.
  */
 export function validateKit(run: KitRun): void {
-  const { addresses = {}, authorizationEntry, identities = {}, pages = [], ownerReadScope = {}, routes = {} } = run.parameters;
+  const { addresses = {}, authorizationEntry, clients = [], connectionAliases = {}, identities = {}, pages = [], ownerReadScope = {}, routes = {} } =
+    run.parameters;
   // The contract's lists are closed: a name outside them is never read, so a kit that writes one meant something the suite
   // would silently not do.
   for (const [where, names, list] of [
@@ -277,6 +282,32 @@ export function validateKit(run: KitRun): void {
     }
     if (!routes.ownerTokenMint) {
       throw kitFault("identities", `identity "${actor}" is minted, but the parameters declare no "ownerTokenMint" route.`);
+    }
+  }
+  // A connection alias is a handle, never a credential: it may name launcher values, but not a value used as an
+  // identity credential, password/secret, or client secret, and it may not be empty (section 6.4).
+  const credentialNames = new Set<string>();
+  for (const identity of Object.values(identities)) {
+    for (const reference of [identity?.credential, identity?.secret]) {
+      const name = reference === undefined ? undefined : REFERENCE.exec(reference)?.[1];
+      if (name !== undefined) credentialNames.add(name);
+    }
+  }
+  for (const client of clients) {
+    const name = client.secret === undefined ? undefined : REFERENCE.exec(client.secret)?.[1];
+    if (name !== undefined) credentialNames.add(name);
+  }
+  for (const [source, alias] of Object.entries(connectionAliases)) {
+    if (alias === "") {
+      throw kitFault("connectionAliases", `connection alias for "${source.slice(0, 40)}" is empty; give the product's handle or omit it.`);
+    }
+    for (const match of alias.matchAll(new RegExp(`\\$\\{(${REFERENCE_NAME})\\}`, "gu"))) {
+      if (credentialNames.has(match[1] as string)) {
+        throw kitFault(
+          "connectionAliases",
+          `connection alias for "${source.slice(0, 40)}" names \${${match[1]}}, a credential value; an alias may name only non-credential launcher values.`
+        );
+      }
     }
   }
   // Adapter contract D4: a `${NAME}` credential reference is allowed only in an identity's credential or secret and a
@@ -351,12 +382,12 @@ export function connectionOf(run: KitRun, source: string, suiteHandle: string): 
   const alias = run.parameters.connectionAliases?.[source];
   if (alias === undefined) return suiteHandle;
   let missing = false;
-  const handle = alias.replace(/\$\{([A-Z][A-Z0-9_]*)\}/gu, (_whole, name: string) => {
+  const handle = alias.replace(new RegExp(`\\$\\{(${REFERENCE_NAME})\\}`, "gu"), (_whole, name: string) => {
     const value = run.secrets[name];
     if (value === undefined || value === "") missing = true;
     return value ?? "";
   });
-  return missing ? undefined : handle;
+  return missing || handle.includes("${") ? undefined : handle;
 }
 
 /** The kit's owner lifecycle view decoders with their addresses on the product's bases. Run `validateKit` first. */
