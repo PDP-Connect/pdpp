@@ -44,3 +44,16 @@ describe("the names an owner read scope may not use", () => {
     assert.equal(kitRefuses("tenant"), false);
   });
 });
+
+describe("the sources a kit may name a connection alias for", () => {
+  const refusesAlias = (source: string) =>
+    reviewContract3(declaration, { ...parameters, connectionAliases: { [source]: "alias" } }, world).refusals.some((refusal) => refusal.includes(`connectionAliases key ${source}`));
+  it("include every source the suite writes a connection for, the selection fixture's among them", () => {
+    for (const source of ["https://fixture.invalid/source", "https://fixture.invalid/owner-alternate-source", "https://pdpp-conformance.invalid/source/selection"]) {
+      assert.equal(refusesAlias(source), false, source);
+    }
+  });
+  it("exclude a source the suite never writes", () => {
+    assert.equal(refusesAlias("https://example.invalid/not-a-suite-source"), true);
+  });
+});

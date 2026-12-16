@@ -10,6 +10,8 @@
 // one for one. test/intake-3.test.ts runs the whole set through them.
 
 import { CORE_QUERY_MEMBERS, REFERENCE_NAME } from "../harness/kit/kit-config.ts";
+import { FOREIGN_SOURCE } from "../harness/seed/flip-res-foreign-source.ts";
+import { SELECTION_FIXTURE } from "../harness/selection-fixture.ts";
 import { notRunReason } from "./absence-3.ts";
 
 type Json = Record<string, unknown>;
@@ -151,7 +153,8 @@ export const PROBE_ITEMS: readonly string[] = [
 const CASE_NAME = /(?<![{$])\{([A-Za-z][A-Za-z0-9_.]*\??)\}(?!\})/gu;
 const REFERENCE = new RegExp(`\\$\\{(${REFERENCE_NAME})\\}`, "gu");
 /** The suite sources a kit may key `connectionAliases` by: the authorization fixture source and the owner's other source. */
-const CONNECTION_SOURCES = new Set(["https://fixture.invalid/source", "https://fixture.invalid/owner-alternate-source"]);
+/** The sources the suite writes a connection for: the fixture source, the owner's other source and the selection fixture's. */
+const CONNECTION_SOURCES = new Set(["https://fixture.invalid/source", FOREIGN_SOURCE, SELECTION_FIXTURE.source]);
 
 const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
