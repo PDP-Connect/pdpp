@@ -1869,11 +1869,16 @@ export function requiredFieldsAreSchemaFloor(
 }
 
 /** Core 5.R879-1: the declared meaning counts only in the time field's own context (its name or a bound in the same
- * rendered sentence), not as a fixture phrase anywhere on the page. */
+ * rendered sentence), not as a fixture phrase anywhere on the page. A product may show the field's name as words
+ * ("Statement day" for `statement_day`), so the name is compared without case and with `_` or `-` read as a space. */
 export function consentTimeMeaningInContext(text: string, meaning: string, context: readonly string[]): boolean {
+  const words = (value: string) => value.toLowerCase().replace(/[_-]+/gu, " ").replace(/\s+/gu, " ").trim();
   return text
     .split(/(?<=[.!?])\s+|\n+/u)
-    .some((sentence) => sentence.includes(meaning) && context.some((term) => term !== "" && sentence.includes(term)));
+    .some((sentence) =>
+      sentence.includes(meaning) &&
+      context.some((term) => term !== "" && (sentence.includes(term) || words(sentence).includes(words(term))))
+    );
 }
 
 /** Explain a failed AS-30b sub-check using only the field names already observed. */

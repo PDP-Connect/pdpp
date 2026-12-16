@@ -46,6 +46,19 @@ test("5.R879-1 passes when the rendered review states the declared meaning with 
   assert.equal(result.outcome, "pass");
 });
 
+test("5.R879-1 passes when the review names the time field in words beside its declared meaning", async () => {
+  // The wording Vana's Account shows on its final review (run next-12161928): the field's name as words, the meaning after it.
+  const result = await resultFor(
+    "<section><p>Time range From April 1, 2026 (included) Up to May 1, 2026 (not included) Based on Statement day ( The statement's posted day. )</p></section>"
+  );
+  assert.equal(result.outcome, "pass");
+});
+
+test("5.R879-1 still does not credit the declared meaning away from the time field", async () => {
+  const result = await resultFor("<section><p>Statement day is listed. Notes: The statement's posted day.</p></section>");
+  assert.notEqual(result.outcome, "pass");
+});
+
 test("5.R879-1 leaves a reading slot for a paraphrase of the declared meaning", async () => {
   const result = await resultFor(
     "<section><p>The statement_day is when each statement was posted.</p><p>Unrelated wording.</p></section>"
