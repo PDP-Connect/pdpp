@@ -52,7 +52,7 @@ import {
 import { requirementRecord } from "../requirements/records/index.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
 import { judgeDeclarationDisplayBinding } from "../harness/declaration-display-binding.ts";
-import type { DeclarationDisplayFrame, DeclarationDisplayPair, DeclarationDisplayValueChange } from "../harness/declaration-display-binding.ts";
+import type { DeclarationDisplayFrame, DeclarationDisplayPair, DeclarationDisplayValueChange, VisibleDeclarationValue } from "../harness/declaration-display-binding.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { observeConsentUiLocale, observeEnglishOnlyConsent, screenLanguage } from "./consent-ui-locale.ts";
@@ -2788,13 +2788,78 @@ export const AUTHORIZATION_REVIEW_CASES = [
             : missingDisplayFrame();
         }).catch(() => missingDisplayFrame());
       };
-      const changes: readonly (readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange])[] = [
+      const changes: (readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange])[] = [
         [{ kind: "stream-label", text: "Fixture records" }, { kind: "stream-label", text: "Fixture entries" }],
         [{ kind: "field-label", field: FIXTURE.minimum, text: "Fixture title" },
           { kind: "field-label", field: FIXTURE.minimum, text: "Fixture heading" }],
         // The stream description the final review shows is a declaration display value too, so it needs its own one-value pair.
         [{ kind: "stream-description", text: "Fixture notes" }, { kind: "stream-description", text: "Fixture memo" }],
       ];
+      // Every other declaration-authored value a localized final page showed needs its own one-value
+      // pair too, or it can never be measured: a preset or view label, a field meaning, a stream
+      // detail, or another stream's or field's label or description. Pairs are added only for values
+      // actually shown, so a kit is never asked to publish a kind its page does not show; a shown
+      // value whose kind a kit cannot publish leaves its pair unobserved and the record not run.
+      // A value of kind "other" gets no pair and stays unmeasured.
+      const shownValues = new Map<string, VisibleDeclarationValue>();
+      for (const frame of localized)
+        for (const value of frame.binding?.finalPage?.values ?? [])
+          if (!shownValues.has(value.member)) shownValues.set(value.member, value);
+      const coveredByFirstPairs = (value: VisibleDeclarationValue): boolean =>
+        value.member === "display.name" ||
+        (value.stream === FIXTURE.stream &&
+          (value.kind === "stream-label" || value.kind === "stream-description" ||
+            (value.kind === "field-label" && value.field === FIXTURE.minimum)));
+      const pairFor = (
+        value: VisibleDeclarationValue
+      ): readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange] | undefined => {
+        switch (value.kind) {
+          case "stream-label":
+            return value.stream === undefined ? undefined : [
+              { kind: "stream-label", stream: value.stream, text: "Fixture other records" },
+              { kind: "stream-label", stream: value.stream, text: "Fixture other entries" }];
+          case "field-label":
+            return value.stream === undefined || value.field === undefined ? undefined : [
+              { kind: "field-label", stream: value.stream, field: value.field, text: "Fixture other title" },
+              { kind: "field-label", stream: value.stream, field: value.field, text: "Fixture other heading" }];
+          case "stream-description":
+            return value.stream === undefined ? undefined : [
+              { kind: "stream-description", stream: value.stream, text: "Fixture other notes" },
+              { kind: "stream-description", stream: value.stream, text: "Fixture other memo" }];
+          case "stream-detail":
+            return value.stream === undefined ? undefined : [
+              { kind: "stream-detail", stream: value.stream, text: "Fixture detail" },
+              { kind: "stream-detail", stream: value.stream, text: "Fixture summary" }];
+          case "preset-label":
+            return [
+              { kind: "preset-label", ...(value.preset === undefined ? {} : { preset: value.preset }), text: "Fixture preset" },
+              { kind: "preset-label", ...(value.preset === undefined ? {} : { preset: value.preset }), text: "Fixture bundle" }];
+          case "view-label":
+            return [
+              { kind: "view-label", ...(value.stream === undefined ? {} : { stream: value.stream }),
+                ...(value.view === undefined ? {} : { view: value.view }), text: "Fixture view" },
+              { kind: "view-label", ...(value.stream === undefined ? {} : { stream: value.stream }),
+                ...(value.view === undefined ? {} : { view: value.view }), text: "Fixture lens" }];
+          case "meaning":
+            return [
+              { kind: "meaning", ...(value.stream === undefined ? {} : { stream: value.stream }),
+                ...(value.field === undefined ? {} : { field: value.field }), text: "Fixture meaning one." },
+              { kind: "meaning", ...(value.stream === undefined ? {} : { stream: value.stream }),
+                ...(value.field === undefined ? {} : { field: value.field }), text: "Fixture meaning two." }];
+          default:
+            return undefined;
+        }
+      };
+      const paired = new Set<string>();
+      for (const value of shownValues.values()) {
+        if (coveredByFirstPairs(value)) continue;
+        const pair = pairFor(value);
+        if (!pair) continue;
+        const key = JSON.stringify({ ...pair[0], text: undefined });
+        if (paired.has(key)) continue;
+        paired.add(key);
+        changes.push(pair);
+      }
       const pairs: DeclarationDisplayPair[] = [];
       // One suite source is revised between approvals. Do not parallelize A and B, or two pairs.
       for (const [baseline, varied] of changes) {
