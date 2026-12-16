@@ -47,7 +47,7 @@ test("5.R879-1 passes when the rendered review states the declared meaning with 
 });
 
 test("5.R879-1 passes when the review names the time field in words beside its declared meaning", async () => {
-  // The wording Vana's Account shows on its final review (run next-12161928): the field's name as words, the meaning after it.
+  // Wording seen on a product's final review: the field's name as words, the meaning after it.
   const result = await resultFor(
     "<section><p>Time range From April 1, 2026 (included) Up to May 1, 2026 (not included) Based on Statement day ( The statement's posted day. )</p></section>"
   );
