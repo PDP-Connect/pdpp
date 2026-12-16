@@ -2011,7 +2011,8 @@ async function followToOwner(
       }
       return { hop: result, responses: all, followedEntry: true, said: `HTTP ${terminal.status} after sign-in` };
     }
-    if (next?.revision && typeof next.finish === "function") {
+    // A review played on the product's own pages has no revision to send back (""), only its finish: it is a review.
+    if (next && typeof next.revision === "string" && typeof next.finish === "function") {
       return { hop: "review", responses, review: next, said: "authenticated owner review" };
     }
   } catch (error) {

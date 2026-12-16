@@ -59,3 +59,14 @@ test("a refusal at the owner's review of a direct request's inline page stays th
   assert.ok(!lacks.includes("reload"), "a direct request is not reloaded");
   assert.ok(lacks.includes("the owner review's refusal"), "the refusal is kept as the review's, to be attributed");
 });
+
+test("a review the owner's pages opened counts as reached, though it carries no revision to send back", async () => {
+  const family = {
+    client: { id: "c", redirectUri: "https://client.fixture.invalid/callback" },
+    observeReviewEntry: () =>
+      Promise.resolve({ artifact: null, revision: "", shown: null, retained: () => Promise.resolve(null), finish: () => Promise.resolve(new Response(null, { status: 302, headers: { location: "https://client.fixture.invalid/callback?error=access_denied&state=inert-fixture" } })) }),
+  } as unknown as AuthorizationFamily;
+  const { deferral } = await observeDeferral(family, [sentOn(true)], [], "fixture");
+  const lacks = deferral.outcome === "undecided" ? deferral.undecided.map((item) => item.lacks).join() : "";
+  assert.ok(!lacks.includes("no observed owner review"), lacks);
+});
