@@ -31,7 +31,7 @@ export function fill(template: unknown, values: Values): unknown {
     return template.map((item) => fill(item, values));
   }
   if (template && typeof template === "object") {
-    return Object.fromEntries(Object.entries(template).map(([key, item]) => [key, fill(item, values)]));
+    return Object.fromEntries(Object.entries(template).map(([key, item]) => [String(fill(key, values)), fill(item, values)]));
   }
   return template;
 }
@@ -39,6 +39,6 @@ export function fill(template: unknown, values: Values): unknown {
 /** The placeholders still standing in a filled string, so a refusal can name them. */
 export function unresolved(filled: string): string[] {
   const dollars = [...filled.matchAll(DOLLAR)].map((match) => `\${${match[1]}}`);
-  const braces = [...filled.replaceAll(DOLLAR, "").matchAll(BRACE)].map((match) => `{${match[1]}}`);
+  const braces = [...filled.replaceAll(DOLLAR, "").matchAll(/\{([\w.-]+\??)\}/gu)].map((match) => `{${match[1]}}`);
   return [...new Set([...dollars, ...braces])];
 }

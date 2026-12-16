@@ -107,9 +107,11 @@ export function selectResourceVersion(
 
 export function rejectBearer(token: string | undefined, origin: string, response: ServerResponse, error?: string) {
   const metadata = `resource_metadata="${origin}${RESOURCE_METADATA_PATH}"`;
-  const challenge = token === undefined ? metadata : `error="invalid_token", error_description=${JSON.stringify(fixtureIssuerDescription(origin))}, ${metadata}`;
+  const scope = error === "insufficient_scope";
+  const challengeError = scope ? "insufficient_scope" : "invalid_token";
+  const challenge = token === undefined && !scope ? metadata : `error="${challengeError}", error_description=${JSON.stringify(fixtureIssuerDescription(origin))}, ${metadata}`;
   response.setHeader("WWW-Authenticate", `Bearer ${challenge}`);
-  resourceError(response, 401, error ?? "authentication_error");
+  resourceError(response, scope ? 403 : 401, error ?? "authentication_error");
 }
 
 type ResourcePath =

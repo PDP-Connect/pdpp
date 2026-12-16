@@ -61,6 +61,11 @@ export function clientCredentials(registration?: ClientFixtureRegistration) {
   };
 }
 
+/** Select by stated id: no id routes to primary, an unknown stated id selects nothing (refuse, never primary). */
+export function selectRegisteredClient<T>(registered: ReadonlyMap<string, T>, primary: T, statedId: string | null): T | undefined {
+  return statedId === null ? primary : registered.get(statedId);
+}
+
 /** Route a request to a registered fixture client; its own auth still checks every request. */
 export function fixtureRequestClientId(target: URL, body: unknown, authentication?: string): string | null {
   const stated = typeof body === "string" && body.length > 0

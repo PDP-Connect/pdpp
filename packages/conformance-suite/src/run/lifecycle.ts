@@ -51,6 +51,12 @@ import {
 import { Root } from "./safe-remove.ts";
 
 export const EXIT = { usage: 64, refused: 70, cleanupUnconfirmed: 75 } as const;
+
+/** Exit for a decided run: at least the rows' verdict, 1 for a failed control, 2 when incomplete. */
+export function decidedExit(executorExit: number, derived: number, failedControl: boolean, incomplete: boolean): number {
+  const base = failedControl && executorExit <= 2 ? 1 : executorExit;
+  return Math.max(base, derived, incomplete ? 2 : 0);
+}
 const REAPER = new URL("./reaper.ts", import.meta.url).pathname;
 const DEFAULT_START_S = 120;
 const DEFAULT_VERB_MS = 120_000;
@@ -920,7 +926,9 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       unmatched = options.select.filter((id) => !(decided.has(id) || decided.has(id.replace(/^(legacy|family):/u, ""))));
       const derived = rows.some((row) => row.verdict === "fail") ? 1 : rows.some((row) => row.verdict !== "pass") ? 2 : 0;
       const failedControl = result.controls?.some((control) => control.outcome === "fail");
-      exit = failedControl && result.exit <= 2 ? 1 : Math.max(result.exit, derived, unmatched.length > 0 || rows.length === 0 ? 2 : 0);
+      // A failed control is a failure (1), but it must not mask incompleteness: an unmatched --select
+      // or no decided rows still makes the run incomplete (2), and a worse executor exit still stands.
+      exit = decidedExit(result.exit, derived, failedControl ?? false, unmatched.length > 0 || rows.length === 0);
       if (unmatched.length > 0) {
         notes.push(`--select named ${unmatched.join(", ")}, which no record or case matched: the run is incomplete`);
       }

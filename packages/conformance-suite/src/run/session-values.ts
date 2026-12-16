@@ -30,14 +30,19 @@ export function sessionCaseValues(peers: Readonly<Record<string, string>>, selec
 function markers(template: unknown): string[] {
   if (typeof template === "string") return unresolved(template);
   if (Array.isArray(template)) return template.flatMap(markers);
-  if (template !== null && typeof template === "object") return Object.values(template).flatMap(markers);
+  if (template !== null && typeof template === "object") return Object.entries(template).flatMap(([k, v]) => [...markers(k), ...markers(v)]);
   return [];
 }
 
 export function fillSessionRoute(route: string, template: unknown, values: Values): unknown {
   // Check the input, never the filled output: a genuine value may itself
   // contain braces. Error messages name missing bindings, not their values.
-  const missing = [...new Set(markers(template))].filter((marker) => {
+  const all = [...new Set(markers(template))];
+  // Session routes have no member-dropping semantics, so an optional
+  // placeholder cannot be honoured here; refuse it rather than send it literally.
+  const optional = all.filter((marker) => marker.endsWith("?}"));
+  if (optional.length) throw new Error(`session route ${route} must not use optional placeholder ${optional.join(", ")}`);
+  const missing = all.filter((marker) => {
     const name = marker.slice(marker.startsWith("${") ? 2 : 1, -1);
     return !Object.hasOwn(values, name) || values[name] === undefined;
   });

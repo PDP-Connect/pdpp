@@ -6,7 +6,7 @@ import type { ServerResponse } from "node:http";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import type { ClientFixtureAuthorizationMetadata } from "./client-adapter.ts";
 import type { ClientFixtureRegistration } from "./client-authentication.ts";
-import { clientCredentials, fixtureRequestClientId } from "./client-authentication.ts";
+import { clientCredentials, fixtureRequestClientId, selectRegisteredClient } from "./client-authentication.ts";
 import { createFixtureGrants, expiryOf, invalidClient, oauthJson } from "./client-grants.ts";
 import type { ClientFixtureApproval, ClientFixtureSource, Detail, FixtureGrant } from "./client-selection.ts";
 import {
@@ -248,20 +248,22 @@ export function createFixtureAuthorization(
   }
 
   function push(params: URLSearchParams, redirectUris: readonly string[], response: ServerResponse, header?: string) {
-    if (repeats(params) || params.has("request_uri") || params.has("request")) {
-      oauthJson(response, 400, { error: "invalid_request", error_description: "PAR requires single-valued fields and must not include request or request_uri" });
-      return;
-    }
-    if (!redirectUris.includes(params.get("redirect_uri") ?? "")) {
-      oauthJson(response, 400, { error: "invalid_request", error_description: "redirect_uri must match a registered callback" });
-      return;
-    }
+    // Authenticate first: an unauthenticated PAR request must not learn
+    // which other fields were wrong (redirect_uri, repeats, request_uri).
     if (!client.authenticate(params, header)) {
       if (registration?.redirectUris) {
         oauthJson(response, 400, { error: "invalid_client" });
         return;
       }
       invalidClient(response, header);
+      return;
+    }
+    if (repeats(params) || params.has("request_uri") || params.has("request")) {
+      oauthJson(response, 400, { error: "invalid_request", error_description: "PAR requires single-valued fields and must not include request or request_uri" });
+      return;
+    }
+    if (!redirectUris.includes(params.get("redirect_uri") ?? "")) {
+      oauthJson(response, 400, { error: "invalid_request", error_description: "redirect_uri must match a registered callback" });
       return;
     }
     const result = prepareAuthorization(params);
@@ -590,6 +592,6 @@ export function createFixtureAuthorizationPool(
     },
     issuedAuthorizations: () => members.flatMap((m) => m.issuedAuthorizations()),
     select: (target: URL, body: unknown, authentication?: string) =>
-      registered.get(fixtureRequestClientId(target, body, authentication) ?? "") ?? primary,
+      selectRegisteredClient(registered, primary, fixtureRequestClientId(target, body, authentication)),
   };
 }

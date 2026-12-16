@@ -963,6 +963,8 @@ test("a confidential client can convey a disposition with a retired refresh cred
     fetch(endpoint, { method: "POST", body, headers: { Authorization: `Basic ${encoded}` } });
   const params = selectionParams(as, [{ ...BASIC, streams: [{ name: STREAM, view: "basic" }] }]);
   await error(await form(as.pushed_authorization_request_endpoint, params), 401, "invalid_client");
+  // PAR authenticates first: a bad redirect_uri must not mask invalid_client.
+  await error(await form(as.pushed_authorization_request_endpoint, { ...params, redirect_uri: "https://example.invalid/cb" }), 401, "invalid_client");
   async function issueConfidential(selection: Record<string, string>) {
     const pushed = await post(as.pushed_authorization_request_endpoint, new URLSearchParams(selection));
     assert.equal(pushed.status, 201);

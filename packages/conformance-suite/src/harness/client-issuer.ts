@@ -266,7 +266,11 @@ export async function startIssuerFixture(
       oauthJson(response, 200, seedGrant());
       return;
     }
-    const forRequest = registeredPool?.select(url, body, request.headers.authorization) ?? authorization;
+    const forRequest = registeredPool ? registeredPool.select(url, body, request.headers.authorization) : authorization;
+    if (!forRequest) {
+      oauthJson(response, 401, { error: "invalid_client" });
+      return;
+    }
     const handled = forRequest.handle(
       method,
       url,

@@ -55,3 +55,13 @@ test("secret placeholders are refused in echoed registration fields, allowed onl
   assert.deepEqual(ok.selected?.redirectUris, ["http://127.0.0.1:43102/callback"]);
 });
 // biome-ignore-end lint/suspicious/noTemplateCurlyInString: end of the placeholder test.
+
+test("placeholders in object keys are filled, and missing key placeholders are refused", () => {
+  assert.deepEqual(fillSessionRoute("r", { "{stream}": "{instance}", "x-{sourceAlias}": 1 }, { stream: "notes", instance: "i1", sourceAlias: "a" }), { notes: "i1", "x-a": 1 });
+  assert.throws(() => fillSessionRoute("r", { "{nope}": 1 }, {}), /no case value for \{nope\}/u);
+});
+
+test("optional placeholders are refused in session routes, in keys and values", () => {
+  assert.throws(() => fillSessionRoute("r", { digest: "{reviewDigest?}" }, { reviewDigest: "d" }), /must not use optional placeholder/u);
+  assert.throws(() => fillSessionRoute("r", { "{reviewDigest?}": 1 }, {}), /must not use optional placeholder/u);
+});

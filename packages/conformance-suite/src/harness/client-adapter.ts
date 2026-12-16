@@ -12,6 +12,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer, request as httpRequest } from "node:http";
 import type { BrokerModel } from "../report/result.ts";
 import type { ClientFixtureRegistration } from "./client-authentication.ts";
+import { fixtureRequestClientId, selectRegisteredClient } from "./client-authentication.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
 import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
@@ -1086,9 +1087,14 @@ async function startFixture(
     if (!secondAuthorization) {
       return authorize;
     }
-    const clientId =
-      typeof body === "string" ? new URLSearchParams(body).get("client_id") : target.searchParams.get("client_id");
-    return clientId === secondLifecycleClient?.clientId ? secondAuthorization : authorize;
+    return selectRegisteredClient(
+      new Map([
+        [registration?.clientId ?? "fixture-client", authorize],
+        [secondLifecycleClient!.clientId, secondAuthorization],
+      ]),
+      authorize,
+      fixtureRequestClientId(target, body, authentication)
+    );
   };
   const handleOwnerHistory =
     ownerHistory && options.ownerHistoryToken
@@ -1235,7 +1241,12 @@ async function startFixture(
     if (handleOwnerHistory?.(captured.method, url, body, response, request.headers.authorization)) {
       return;
     }
-    const handled = authorizationFor(url, body, request.headers.authorization).handle(
+    const targetAuthorization = authorizationFor(url, body, request.headers.authorization);
+    if (!targetAuthorization) {
+      writeJson(response, 401, { error: "invalid_client" });
+      return;
+    }
+    const handled = targetAuthorization.handle(
       captured.method,
       url,
       body,
@@ -1493,7 +1504,7 @@ async function startFixture(
       ownerLifecycleFault = probe;
     },
     approve: (authorizationUrl, choice) =>
-      (sessionPool ?? authorizationFor(new URL(authorizationUrl))).decideAs(choice ?? {}, async () => {
+      (sessionPool ?? authorizationFor(new URL(authorizationUrl)) ?? authorize).decideAs(choice ?? {}, async () => {
         const response = await fetch(authorizationUrl, { redirect: "manual" });
         return response.status === 302 ? response.headers.get("location") : null;
       }),
