@@ -71,7 +71,7 @@ export function withForeignSource(
       return;
     }
     // A connection already there from an earlier refresh is answered 409 and accepted.
-    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, values, context);
+    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, values, context, run.parameters.connectionSetup);
     if ("refused" in credential) {
       why =
         credential.refused.step === "mint"
@@ -81,7 +81,7 @@ export function withForeignSource(
     }
     const { token } = credential;
     // The record goes in under the credential limited to that source: the owner's own credential names the cast's source.
-    const writer: RouteContext = { ...context, credentials: { ...context.credentials, owner: token } };
+    const writer: RouteContext = { ...context, credentials: { ...context.credentials, owner: token }, renew: undefined };
     const sent = await callRoute(
       ingest,
       { ...values, stream: record.stream, records: [{ id: record.id, key: record.id, emittedAt: EMITTED, data: record.data }] },
@@ -98,7 +98,15 @@ export function withForeignSource(
       });
       return reply.status === 200 && object(reply.json).id === id;
     };
-    if (!(await read(record.stream, record.id, handle))) {
+    // Read back the way selection-seed does: no instance_id in the query, the instance id comes from the rows.
+    const listed = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(record.stream)}/records`, {
+      token,
+      query: { ...scope, limit: "10" },
+    });
+    const listedRows = Array.isArray(object(listed.json).data) ? (object(listed.json).data as unknown[]).map(object) : [];
+    const listedRow = listedRows.find((row) => row.id === record.id);
+    const listedInstance = typeof listedRow?.instance_id === "string" ? listedRow.instance_id : undefined;
+    if (listed.status !== 200 || listedInstance === undefined) {
       why = "the credential limited to the other source cannot read the record written there";
       return;
     }

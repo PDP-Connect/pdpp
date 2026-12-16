@@ -529,6 +529,10 @@
         "minLength": 1
       }
     },
+    "connectionSetup": {
+      "description": "Declared order for seeding a connection credential (contract section 6.3): register-first registers the connection under the owner credential, then mints; mint-first mints, then registers under the minted token. Default register-first. No fallback between orders.",
+      "enum": ["register-first", "mint-first"]
+    },
     "authorizationEntry": {
       "description": "Server products: how a client starts an authorization request.",
       "type": "object",

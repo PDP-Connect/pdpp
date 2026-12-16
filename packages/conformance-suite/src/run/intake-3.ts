@@ -9,7 +9,7 @@
 // The checks are the reference intake the contract's refusal set (examples/adapter-3/negative) was judged with, ported
 // one for one. test/intake-3.test.ts runs the whole set through them.
 
-import { CORE_QUERY_MEMBERS } from "../harness/kit/kit-config.ts";
+import { CORE_QUERY_MEMBERS, REFERENCE_NAME } from "../harness/kit/kit-config.ts";
 import { notRunReason } from "./absence-3.ts";
 
 type Json = Record<string, unknown>;
@@ -149,7 +149,9 @@ export const PROBE_ITEMS: readonly string[] = [
 
 // The names route templates fill (route-template.ts TOKEN), "_" included: a name intake cannot see would go unchecked.
 const CASE_NAME = /(?<![{$])\{([A-Za-z][A-Za-z0-9_.]*\??)\}(?!\})/gu;
-const REFERENCE = /\$\{([A-Z0-9_]+)\}/gu;
+const REFERENCE = new RegExp(`\\$\\{(${REFERENCE_NAME})\\}`, "gu");
+/** The suite sources a kit may key `connectionAliases` by: the authorization fixture source and the owner's other source. */
+const CONNECTION_SOURCES = new Set(["https://fixture.invalid/source", "https://fixture.invalid/owner-alternate-source"]);
 
 const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -320,6 +322,9 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   const listeners = new Set(list(parameters.listeners).map(str));
   for (const value of caseNames({ addresses: parameters.addresses, subjects: parameters.subjects })) {
     if (value.startsWith("listener.") && !listeners.has(value.slice("listener.".length))) bad.push(`{${value}} is not a declared listener`);
+  }
+  for (const key of Object.keys(obj(parameters.connectionAliases))) {
+    if (!CONNECTION_SOURCES.has(key)) bad.push(`connectionAliases key ${key} is not a suite source (section 6.3)`);
   }
   for (const name of Object.keys(obj(parameters.ownerReadScope))) {
     if (CORE_QUERY_MEMBERS.has(name)) bad.push(`ownerReadScope name ${name} is a Core query name (section 6.3)`);

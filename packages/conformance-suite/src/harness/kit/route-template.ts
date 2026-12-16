@@ -223,6 +223,8 @@ export interface RouteReply {
   readonly dropped: readonly string[];
   readonly reply: PdppResponse;
   readonly returned: Readonly<Record<string, unknown>>;
+  /** The expanded route URL the request was sent to. */
+  readonly url: string;
 }
 
 /**
@@ -353,5 +355,5 @@ export async function callRoute(
   const returned = Object.fromEntries(
     Object.entries(route.returns ?? {}).map(([name, where]) => [name, jsonPath(reply.json, where)])
   );
-  return { dropped, reply, returned };
+  return { dropped, reply, returned, url };
 }
