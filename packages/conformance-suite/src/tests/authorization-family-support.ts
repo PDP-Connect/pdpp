@@ -455,6 +455,25 @@ function translationOf(family: Pick<AuthorizationFamily, "playedEntry">, respons
   return compareSentParameters("authorization.submit", built.asked, played.sentParameters?.(response));
 }
 
+/**
+ * A 200 page the owner's session followed to the owner's review or a terminal answer is a step on the way, as a
+ * non-callback redirect is: it decides nothing itself, so it does not keep the answer it led to from being decisive.
+ */
+function markFollowedPage(response: Response): void {
+  const kept = exchanges.get(response);
+  if (kept === undefined) {
+    return;
+  }
+  exchanges.set(
+    response,
+    Promise.resolve(kept).then((exchange) => ({
+      ...exchange,
+      observation: `${exchange.observation}; the owner's session followed this page`,
+      decisive: true,
+    }))
+  );
+}
+
 export function exchangeEvidence(
   ...responses: readonly (Response | undefined)[]
 ): Promise<CapturedAuthorizationExchange[]> {
@@ -2063,16 +2082,21 @@ async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: r
       // A 200 to an authorization request renders sign-in or review inline (Core 1218). The owner's session re-requests the
       // same URL; for a pushed request that is a reload of the page its request URI opened (RFC 9126 §4).
       const page = sent.url ?? (sent.entry.viaPar ? authorizationUrls.get(response) : undefined);
-      return response.status === 200 && page && !(await decodedPublicBody(response)).errorPresent
-        ? followToOwner(
-            family,
-            sent,
-            responses,
-            page,
-            sent.entry.viaPar ? "the page the pushed request was answered with" : "the page the request was answered with",
-            sent.entry.viaPar
-          )
-        : { hop, responses, said: `HTTP ${response.status}` };
+      if (!(response.status === 200 && page && !(await decodedPublicBody(response)).errorPresent)) {
+        return { hop, responses, said: `HTTP ${response.status}` };
+      }
+      const followed = await followToOwner(
+        family,
+        sent,
+        responses,
+        page,
+        sent.entry.viaPar ? "the page the pushed request was answered with" : "the page the request was answered with",
+        sent.entry.viaPar
+      );
+      if (followed.hop !== "unanswered") {
+        markFollowedPage(response);
+      }
+      return followed;
     }
     default:
       return { hop, responses, said: `HTTP ${response.status}${temporaryErrorNote(response, family)}` };
