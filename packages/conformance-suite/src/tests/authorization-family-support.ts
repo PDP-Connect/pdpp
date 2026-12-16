@@ -1962,9 +1962,14 @@ async function followToOwner(
   sent: Sent,
   responses: readonly Response[],
   location: string | null,
-  shown: string
+  shown: string,
+  reloaded = false
 ): Promise<Early> {
   const unfollowed = `no observed owner review or terminal authorization refusal after ${shown}`;
+  // RFC 9126 §4 lets a server treat a request URI as one-time use, so a refusal of the owner's reload of a pushed request's
+  // page may answer the reload, not the request: it is no observation, never the product's decision on the request.
+  const reloadRefused = (all: readonly Response[]) =>
+    unanswered(all, `${unfollowed}: the product refused the owner's reload of the page, which RFC 9126 §4 allows for a request URI`);
   try {
     const next = location
       ? await decidingRun(async () =>
@@ -1993,6 +1998,9 @@ async function followToOwner(
         registeredCallback(callbackLocation, family.client.redirectUri, terminal) &&
         callbackUrl?.searchParams.getAll("error").join() === "access_denied"
       ) {
+        if (reloaded) {
+          return reloadRefused(all);
+        }
         return {
           hop: "review-refused",
           responses: all,
@@ -2025,7 +2033,7 @@ async function followToOwner(
       error.status >= 400 &&
       error.status < 500
     ) {
-      return { hop: "review-refused", responses, said: `HTTP ${error.status} at the owner's review` };
+      return reloaded ? reloadRefused(responses) : { hop: "review-refused", responses, said: `HTTP ${error.status} at the owner's review` };
     }
     const missing = stopOutcomeOf(error);
     return unanswered(
@@ -2050,14 +2058,21 @@ async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: r
       return unanswered(responses, "a callback code without correlation to this request");
     case "accepted":
       return { hop: "other", responses, said: `HTTP ${response.status} without observed owner review` };
-    case "other":
-      // A 200 to a direct request renders sign-in or review inline (Core 1218). The owner's session re-requests the same URL.
-      return response.status === 200 &&
-        !sent.entry.viaPar &&
-        sent.url &&
-        !(await decodedPublicBody(response)).errorPresent
-        ? followToOwner(family, sent, responses, sent.url, "the page the request was answered with")
+    case "other": {
+      // A 200 to an authorization request renders sign-in or review inline (Core 1218). The owner's session re-requests the
+      // same URL; for a pushed request that is a reload of the page its request URI opened (RFC 9126 §4).
+      const page = sent.url ?? (sent.entry.viaPar ? authorizationUrls.get(response) : undefined);
+      return response.status === 200 && page && !(await decodedPublicBody(response)).errorPresent
+        ? followToOwner(
+            family,
+            sent,
+            responses,
+            page,
+            sent.entry.viaPar ? "the page the pushed request was answered with" : "the page the request was answered with",
+            sent.entry.viaPar
+          )
         : { hop, responses, said: `HTTP ${response.status}` };
+    }
     default:
       return { hop, responses, said: `HTTP ${response.status}${temporaryErrorNote(response, family)}` };
   }
