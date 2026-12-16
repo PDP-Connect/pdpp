@@ -15,13 +15,14 @@ import {
 } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import { request } from "../http.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { declarationDocumentMember } from "./declaration-submit.ts";
+import { sourceCredential } from "./source-connection.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
-/** The suite's name for the fixture source's one connection, for kits whose routes name it. */
+/** The suite's handle for the fixture source's one connection, for kits whose routes name it and give no alias. */
 const SELECTION_CONNECTION = "suite-selection-connection";
 const DATE = "2026-01-15";
 const DATE_TIME = "2026-01-15T12:00:00Z";
@@ -194,24 +195,23 @@ export async function seedSelectionSource(options: {
       });
     }
   }
-  // The fixture source has one connection under the suite's own name: a kit whose routes carry the instance
-  // ({instance} or {instanceId}) gets that name, and one that leaves it out is unaffected.
-  const connection = { instance: SELECTION_CONNECTION, instanceId: SELECTION_CONNECTION };
-  // A product whose owner credentials are limited to one source and connection: the kit's routes register the
-  // fixture's connection and mint an owner credential for it, which then writes and reads the fixture's records.
+  // The fixture source has one connection: the kit's handle for it (`connectionAliases`), else the suite's own. A kit
+  // whose routes carry the instance ({instance} or {instanceId}) gets that handle; one that leaves it out is unaffected.
+  const handle = connectionOf(run, sourceId, SELECTION_CONNECTION);
+  if (handle === undefined) {
+    throw stop.control("seed", "The launcher values the kit's connection handle for the authorization fixture source names (parameters.connectionAliases)");
+  }
+  const connection = { instance: handle, instanceId: handle };
+  // A product whose owner credentials are limited to one source and connection: the kit's routes mint an owner
+  // credential for the fixture's connection and register it, and that credential writes and reads the records.
   let owner = ownerToken;
   if (instanceRegister && ownerTokenMint) {
-    const registered = await callRoute(instanceRegister, { ...values, ...connection }, context);
-    // 409: the connection is there already (an earlier seed against the same product).
-    if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
-      throw new ProductAnswer("authorization.seed", { status: registered.reply.status, body: registered.reply.json, request: { method: instanceRegister.method, url: `${run.bases.rs ?? ""}` } });
+    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...values, ...connection }, context);
+    if ("refused" in credential) {
+      const { step, status, body, method } = credential.refused;
+      throw new ProductAnswer("authorization.seed", { status, body, request: { method, url: `${(step === "mint" ? run.bases.as : run.bases.rs) ?? ""}` } });
     }
-    const minted = await callRoute(ownerTokenMint, { ...values, ...connection }, context);
-    const token = minted.returned.token;
-    if (!(accepted(minted.reply.status) && typeof token === "string" && token !== "")) {
-      throw new ProductAnswer("authorization.seed", { status: minted.reply.status, body: minted.reply.json, request: { method: ownerTokenMint.method, url: `${run.bases.as ?? ""}` } });
-    }
-    owner = token;
+    owner = credential.token;
   }
   const writer: RouteContext = { ...context, credentials: { ...context.credentials, owner } };
   for (const stream of streams) {

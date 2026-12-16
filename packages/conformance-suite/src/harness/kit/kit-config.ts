@@ -120,6 +120,8 @@ export interface KitParameters {
   /** `foreign`: one record of another source the owner holds, written with that source's own credential (flip:res). */
   readonly seed?: { readonly extra?: SeedExtra; readonly foreign?: { readonly stream: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> } };
   readonly sourceAliases?: Readonly<Record<string, string>>;
+  /** The product's handle for the one connection the suite writes for a suite source; `${NAME}` names a launcher value. */
+  readonly connectionAliases?: Readonly<Record<string, string>>;
 }
 
 /** The parameters, the product's own base addresses, and the private values (`${NAME}` by name) of one run. */
@@ -339,6 +341,22 @@ export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: strin
   return Object.fromEntries(
     Object.entries(run.parameters.ownerReadScope ?? {}).map(([name, value]) => [name, value === "{source}" ? source : sourceAlias])
   );
+}
+
+/**
+ * The handle of the one connection the suite writes for `source`: the kit's `connectionAliases` entry with its `${NAME}`
+ * values filled in, else the suite's own handle. Undefined when the entry names a value the launcher did not give.
+ */
+export function connectionOf(run: KitRun, source: string, suiteHandle: string): string | undefined {
+  const alias = run.parameters.connectionAliases?.[source];
+  if (alias === undefined) return suiteHandle;
+  let missing = false;
+  const handle = alias.replace(/\$\{([A-Z][A-Z0-9_]*)\}/gu, (_whole, name: string) => {
+    const value = run.secrets[name];
+    if (value === undefined || value === "") missing = true;
+    return value ?? "";
+  });
+  return missing ? undefined : handle;
 }
 
 /** The kit's owner lifecycle view decoders with their addresses on the product's bases. Run `validateKit` first. */

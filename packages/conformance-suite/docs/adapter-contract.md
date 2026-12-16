@@ -309,6 +309,7 @@ package generates this table from the selection expressions.
 | `ownerReadScope` | values exactly `{source}` or `{sourceAlias}`; no name Core's query interface defines | refusal |
 | `ingestConflict` | status 400, 409, 412 or 422, a non-empty code, a key path; at run time the conjunction and the distinctness probe in section 4.5 | refusal (schema); at run time `fail` or `error` |
 | `sourceAliases` | each target is a source in the product's discovery; no two suite sources share a target | refusal |
+| `connectionAliases` | keyed by a suite source; each `${NAME}` a value the launcher gives | the seed for that source stops before anything is sent |
 | `collect.runs` | one run for each `source-declaration` subject; `inputs` inside the kit; every declared stream collected at least once | refusal; empty coverage at run time leaves the claim `incomplete` |
 | `procedures` | the subject's digest equals `pins.product` or `pins.components.<subject name>`; answers compared with the suite's own (section 4.11) | refusal; wrong answers `fail` |
 | `subjects`, `https` sources | `about` names this product; `served` only on a throwaway instance from a declared listener; fetched under the rules in section 7.2 with a digest check | refusal for `about` and `served`; a document that does not fetch or match its digest is named by its reader, and its records are `not-run` |
@@ -758,7 +759,12 @@ Loops and optional values:
 - Loop names are only `record`, `stream` and `blob`; they cannot shadow another case value.
 
 `sourceAliases` maps a suite source name to the product's own name for it. Intake refuses an alias whose target is not
-a source in the product's discovery. `ownerReadScope` adds query parameters to an owner read; each value is exactly
+a source in the product's discovery. `connectionAliases` gives, per suite source, the product's handle for the one connection the suite
+writes for that source (the authorization fixture source, the owner's other source); `${NAME}` in a value is a launcher
+value. Without an entry the suite uses its own handle. For such a source the suite first mints an owner credential for
+the connection (`ownerTokenMint`, under the owner's credential), then registers the connection under the minted
+credential (`instanceRegister`), then writes and reads under it: a product whose owner credentials are limited to one
+source refuses to register another source's connection under the owner's own credential. `ownerReadScope` adds query parameters to an owner read; each value is exactly
 `{source}` or `{sourceAlias}`, and intake refuses a name Core's query interface or the suite's own reads use:
 `changes_since`, `cursor`, `expand`, `expand_limit`, `fields`, `filter`, `instance_id`, `limit`, `order`, `since`,
 `sort`, `source`, `stream`, `streams`, `until`, `view` (`CORE_QUERY_MEMBERS` in `src/harness/kit/kit-config.ts`). `authorizationEntry.parameters`

@@ -520,6 +520,15 @@
         "minLength": 1
       }
     },
+    "connectionAliases": {
+      "description": "The product's own handle for the one connection the suite writes for a suite source (the authorization fixture source, the owner's other source), keyed by the suite source id. A value may name launcher values as ${NAME}. Without an entry the suite uses its own handle.",
+      "type": "object",
+      "maxProperties": 8,
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "authorizationEntry": {
       "description": "Server products: how a client starts an authorization request.",
       "type": "object",

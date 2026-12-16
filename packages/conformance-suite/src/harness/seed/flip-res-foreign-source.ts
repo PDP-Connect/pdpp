@@ -5,8 +5,9 @@
 // cross-source reference case points at (package res, plan row 10). The product serves a second source of its own; the
 // kit names one stream of it and one record (`seed.foreign`) and maps the suite's name for that source to the product's
 // (`sourceAliases`). The suite then, through the kit's routes only:
-//   1. registers one connection of that source (`instanceRegister`),
-//   2. mints an owner credential limited to that source and connection (`ownerTokenMint`),
+//   1. mints an owner credential limited to that source and one connection of it (`ownerTokenMint`), with the owner's
+//      own credential, which names the cast's source and so cannot register a connection of another,
+//   2. registers that connection with the minted credential (`instanceRegister`; the kit's handle, `connectionAliases`),
 //   3. writes the record with that credential (`ingest`) and reads it back with it,
 //   4. proves the credential does not read the seeded cast, so it is the scope its label says.
 // A step the product refuses leaves the credential out with the reason recorded; only the cases that need it stay
@@ -14,13 +15,14 @@
 
 import type { OwnerQueryFixture, ResourceCast } from "../families/resources.ts";
 import { request } from "../http.ts";
-import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import type { OwnerScopes } from "./owner-scopes.ts";
+import { sourceCredential } from "./source-connection.ts";
 
 /** The suite's name for the second source; `sourceAliases` maps it to the product's own. */
 export const FOREIGN_SOURCE = "https://fixture.invalid/owner-alternate-source";
-/** The connection the suite registers for it. */
+/** The suite's handle for the connection it registers for it, when the kit gives no alias. */
 const FOREIGN_INSTANCE = "suite-alternate-source-connection";
 const EMITTED = "2026-03-01T00:00:00Z";
 
@@ -58,23 +60,26 @@ export function withForeignSource(
   if (!(inner && record && alias && ingest && instanceRegister && ownerTokenMint)) return inner;
   const context = routeContext(run, session);
   const scope = ownerReadScopeOf(run, FOREIGN_SOURCE, alias);
-  const values = { ...baseValues(run), source: FOREIGN_SOURCE, sourceAlias: alias, instance: FOREIGN_INSTANCE, instanceId: FOREIGN_INSTANCE };
+  const handle = connectionOf(run, FOREIGN_SOURCE, FOREIGN_INSTANCE);
+  const values = { ...baseValues(run), source: FOREIGN_SOURCE, sourceAlias: alias, instance: handle, instanceId: handle };
   let foreign: { readonly restriction: NonNullable<NonNullable<Current["blobScope"]>["restrictions"]>[number]; readonly reference: NonNullable<Current["crossSourceReference"]> } | undefined;
   let why: string | undefined;
 
   const attempt = async (): Promise<void> => {
-    const registered = await callRoute(instanceRegister, values, context);
-    // The connection may already be there from an earlier refresh: the product says so with 409.
-    if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
-      why = "the product's instance registration route did not take the connection of the other source";
+    if (handle === undefined) {
+      why = "the kit's connection handle for the other source names a launcher value the launcher did not give";
       return;
     }
-    const minted = await callRoute(ownerTokenMint, values, context);
-    const token = minted.returned.token;
-    if (!(accepted(minted.reply.status) && typeof token === "string" && token !== "")) {
-      why = "the product's owner token route did not mint a credential limited to the other source";
+    // A connection already there from an earlier refresh is answered 409 and accepted.
+    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, values, context);
+    if ("refused" in credential) {
+      why =
+        credential.refused.step === "mint"
+          ? "the product's owner token route did not mint a credential limited to the other source"
+          : "the product's instance registration route did not take the connection of the other source";
       return;
     }
+    const { token } = credential;
     // The record goes in under the credential limited to that source: the owner's own credential names the cast's source.
     const writer: RouteContext = { ...context, credentials: { ...context.credentials, owner: token } };
     const sent = await callRoute(
@@ -93,7 +98,7 @@ export function withForeignSource(
       });
       return reply.status === 200 && object(reply.json).id === id;
     };
-    if (!(await read(record.stream, record.id, FOREIGN_INSTANCE))) {
+    if (!(await read(record.stream, record.id, handle))) {
       why = "the credential limited to the other source cannot read the record written there";
       return;
     }
@@ -102,21 +107,21 @@ export function withForeignSource(
       why = "a credential the kit minted for the other source also reads the suite's own source, so it is not the scope the case needs; the product's scope handling is not judged with it";
       return;
     }
-    const identity = { subject: "owner", source: FOREIGN_SOURCE, connection: FOREIGN_INSTANCE };
+    const identity = { subject: "owner", source: FOREIGN_SOURCE, connection: handle };
     foreign = {
       restriction: {
         dimension: "source",
         token,
         identity,
         operations: ["record", "blob"],
-        control: { stream: record.stream, id: record.id, instanceId: FOREIGN_INSTANCE },
+        control: { stream: record.stream, id: record.id, instanceId: handle },
       },
       reference: {
         ownerToken: token,
         source: FOREIGN_SOURCE,
         stream: record.stream,
         id: record.id,
-        instanceId: FOREIGN_INSTANCE,
+        instanceId: handle,
         // The suite's own record the reference is compared with: a related-stream record of the first instance.
         localTarget: { stream: cast.streams.related, id: "f1" },
       },

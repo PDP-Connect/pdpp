@@ -216,11 +216,13 @@ it("seeds selection through the complete declaration document route", async () =
   }
 });
 
-it("seeds selection under a credential minted for its own connection when the kit names those routes", async () => {
+it("seeds selection under a credential minted for the kit's connection, minting before registering", async () => {
   const { document, streams } = selectionDescriptors();
   const sourceId = (document.source as { id: string }).id;
   const seen: string[] = [];
   let ingested = 0;
+  // Like a product whose owner credentials are limited to one source: the owner's own credential names another source,
+  // so it may mint a credential for this one but registering a connection here needs the minted credential.
   const server = createServer((request, response) => {
     response.setHeader("content-type", "application/json");
     const auth = request.headers.authorization ?? "";
@@ -230,17 +232,17 @@ it("seeds selection under a credential minted for its own connection when the ki
     request.on("end", () => {
       if (request.url === "/api/document") {
         response.writeHead(201).end("{}");
-      } else if (request.url === "/api/connections/suite-selection-connection" && request.method === "PUT") {
-        seen.push(`register ${JSON.parse(body).source}`);
-        response.writeHead(201).end("{}");
-      } else if (request.url === "/api/owner-token") {
+      } else if (decodeURIComponent(request.url ?? "") === "/api/connections/selection:0xowner" && request.method === "PUT") {
+        seen.push(`register ${JSON.parse(body).source} as ${auth}`);
+        response.writeHead(auth === "Bearer minted" ? 200 : 403).end("{}");
+      } else if (request.url === "/api/owner-token" && auth === `Bearer ${OWNER_TOKEN}`) {
         seen.push(`mint ${JSON.parse(body).instance}`);
         response.writeHead(200).end('{"access_token":"minted"}');
-      } else if (request.url === "/api/ingest" && auth === "Bearer minted") {
+      } else if (request.url === "/api/ingest" && auth === "Bearer minted" && JSON.parse(body).instance === "selection:0xowner") {
         ingested++;
         response.writeHead(201).end("{}");
       } else if (request.method === "GET" && request.url?.startsWith("/v1/streams/") && auth === "Bearer minted" && ingested === streams.length) {
-        response.end('{"data":[{"instance_id":"product-connection"}]}');
+        response.end('{"data":[{"instance_id":"selection:0xowner"}]}');
       } else {
         response.writeHead(401).end("{}");
       }
@@ -255,13 +257,23 @@ it("seeds selection under a credential minted for its own connection when the ki
       ownerTokenMint: { method: "POST", url: "{as}/api/owner-token", as: "owner", body: { instance: "{instanceId}" }, returns: { token: "$.access_token" } },
       ingest: { method: "POST", url: "{rs}/api/ingest", as: "owner", body: { records: "{records}", instance: "{instanceId}" } },
     });
+    const parameters = {
+      ...run.parameters,
+      sourceAliases: { [sourceId]: "fixture" },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a launcher value as ${NAME}.
+      connectionAliases: { [sourceId]: "selection:${OWNER_ADDRESS}" },
+    };
     const seeded = await seedSelectionSource({
       queryBase: `${origin}/v1`,
-      run: { ...run, parameters: { ...run.parameters, sourceAliases: { [sourceId]: "fixture" } } },
+      run: { ...run, parameters, secrets: { ...run.secrets, OWNER_ADDRESS: "0xowner" } },
     });
-    assert.deepEqual(seen, ["register fixture", "mint suite-selection-connection"]);
+    assert.deepEqual(seen, ["mint selection:0xowner", "register fixture as Bearer minted"]);
     assert.equal(ingested, streams.length);
-    assert.equal(seeded.instanceId, "product-connection");
+    assert.equal(seeded.instanceId, "selection:0xowner");
+    // A connection handle naming a launcher value the launcher did not give stops the seed before anything is sent.
+    seen.length = 0;
+    await assert.rejects(seedSelectionSource({ queryBase: `${origin}/v1`, run: { ...run, parameters } }), /connectionAliases/u);
+    assert.deepEqual(seen, []);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
