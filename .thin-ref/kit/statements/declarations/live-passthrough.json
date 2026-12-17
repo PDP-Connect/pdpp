@@ -1,0 +1,12 @@
+{
+  "feature": "live-passthrough",
+  "whatItIs": "The data server answers a read by fetching the records from the original platform at that moment, instead of from a copy it holds.",
+  "answer": "Vana's Personal Server does not offer live-passthrough on this deployment: every record read is answered from the store the server holds",
+  "evidence": "`packages/server/src/pdpp/records-bootstrap.ts:648-652` binds every reader to the canonical local store (or the replica receiver's store when one is configured), and `packages/core/src/api/pdpp-records-list.ts` `localRecordPage` answers a list read from the authorized stored instances only (\"Only authorized connection ids enter the query\"); neither the record routes nor `packages/core/src/pdpp-http/pdpp-blobs.ts` make an outbound request to a platform to fulfil a downstream read (no fetch call in those files). `refreshHeldSources` (`packages/core/src/pdpp-http/pdpp-records.ts:1123`) re-reads the owner's local stream-sync database (`packages/server/src/pdpp/stream-sync-held-sources.ts:23-62`), not a platform. A held copy that was filled earlier by a sync is not a live read. The declaration is false for a deployment that wires a live platform read into the record routes.",
+  "core": "231: the upstream-grant bound applies only when the personal server does not hold a copy and reads from the platform to fulfil a downstream request.",
+  "tests": [
+    "legacy:3.0-1/live-passthrough-stays-within-upstream-grant"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "AS-55a",
+    "status": "ready",
+    "reason": "No reviewed or second-read draft is worded for record AS-55a; drafts exist only for suite cases under other ids.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 2571,
+    "coreText": "Records the entry points, protected-state variants, timing method, and observation limits exercised by its authorization-privacy tests.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "second read conf-stmt-second-read-1210a (muse): AGREE; Record lists entry points, variants, timing method and limits, separating owner review and broker. packages/server/src/routes/pdpp-auth-privacy.md:8-39,41-55,71-86",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-55a"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "We maintain a test record listing the Personal Server entry points, the protected owner-state variants, the in-process timing method, and the observation limits. The record separates the owner-only review and the consent broker from the paths whose client-facing effects we observed.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

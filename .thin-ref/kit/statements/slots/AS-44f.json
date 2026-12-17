@@ -1,0 +1,42 @@
+{
+  "_slot": {
+    "recordId": "AS-44f",
+    "status": "ready",
+    "reason": "Unsigned source-grounded description of the default durability disclosure.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 2560,
+    "coreText": "Describes the durability it actually provides, including the disk and host losses it does not survive, the restore and rollback paths its mechanism does not detect, and what such a path can revive.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "packages/core/src/pdpp/held-data-statements.ts:160-166; packages/core/src/pdpp/wp6-held-data-lifecycle.test.ts:2544-2570 (disclosure and delete-review return).",
+    "candidateDrafts": [
+      {
+        "source": "lead/statements-v2.md",
+        "case": "family:D4-2/token-family-durability-statement-matches-exercise",
+        "reviewState": "draft; its stmtev4 blind reads did not both confirm (tim-signing-batch-1.md header)",
+        "relation": "same duty topic (the durability statement); a case-level claim, not worded for this record"
+      }
+    ],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-44f"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The default Personal Server durability disclosure explains the external anchor, the one-disk/host loss limit, and that a joint rollback is not detected and can leave authorization history missing previously acknowledged events (packages/core/src/pdpp/held-data-statements.ts:160-166). The named product test checks the disclosure text and its inclusion in delete review (packages/core/src/pdpp/wp6-held-data-lifecycle.test.ts:2544-2570). It does not establish the results of a real disk loss, restore or rollback or any extra flush guarantees.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

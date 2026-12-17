@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The launcher of the Personal Server's version 3 conformance kit (adapter contract, section 6.4): the Personal Server
+# as authorization and resource server, with Account in front of it as the owner's consent page.
+#
+#   launch up [--config <json>]   build and boot both, write $PDPP_ENV_FILE once ready, stay in the foreground
+#   launch down                   stop both
+#   launch release                nothing left to remove after down; exits 0
+#
+# The suite sets PDPP_STATE_DIR, PDPP_ENV_FILE and one port per listener (PDPP_LISTEN_<NAME>). The suite seeds its own records through the ingest route, so `up` seeds none
+# (PDPP_VANA_SEED=none); it only sets the owner's storage mode, without which every record route answers 503.
+# Exit 3 means "not offered" (contract section 3.2): a configuration this launcher cannot apply yet.
+#
+# The run command passes the launcher only a short list of the runner's environment, and never a PDPP_ name, so
+# the caller hands over two values by --pass-env (README):
+#   VANA_ACCOUNT_CHECKOUT  an installed unity-surfaces checkout at ACCOUNT_COMMIT (default: where
+#                          scripts/vana-account.sh fetch puts it, ~/.cache/pdpp-conformance/unity-surfaces-<ACCOUNT_COMMIT>)
+#   VANA_PS_COMMIT         the Personal Server commit to build, when not suite.env's PERSONAL_SERVER_COMMIT
+#
+# Until the bring-up moves into this folder (GREEDY-PLAN-1215 row 44), `up` runs the existing launchers one folder up.
+set -euo pipefail
+
+HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
+KIT="$(dirname -- "$HERE")"
+REPO="$(dirname -- "$KIT")"
+
+die() {
+  printf '[launch] %s\n' "$*" >&2
+  exit 1
+}
+not_offered() {
+  printf '[launch] not offered: %s\n' "$*" >&2
+  exit 3
+}
+port() {
+  local name="PDPP_LISTEN_$1"
+  if [ -n "${!name:-}" ]; then printf '%s' "${!name}"; else die "no port for listener $1"; fi
+}
+
+verb="${1:-}"
+[ $# -gt 0 ] && shift
+config='{}'
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --config) config="${2:?--config needs a value}"; shift 2 ;;
+  *) die "unknown option $1" ;;
+  esac
+done
+
+: "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+# shellcheck disable=SC1091
+. "$KIT/suite.env"
+export PDPP_VANA_PS="$REPO" PDPP_VANA_REF="${VANA_PS_COMMIT:-$PERSONAL_SERVER_COMMIT}"
+export PDPP_VANA_STATE_DIR="$PDPP_STATE_DIR/server" PDPP_VANA_ACCOUNT_STATE_DIR="$PDPP_STATE_DIR/account"
+export PDPP_VANA_SEED=none
+# Account entry: the kit's authorization routes (pushedRequest, consentEntry, review) are Account's, so the server must
+# name Account's authorize page and pushed-request endpoint in its metadata (vana-target.sh, "Account entry"). Without
+# this the server falls back to conformance/vana-entry.json ("personal-server") and advertises its own authorize route.
+export PDPP_VANA_ENTRY=account
+# The suite reaches Account at {app}, http://127.0.0.1:<port>; Next started with -H 127.0.0.1 names itself that way too,
+# so the server's metadata names the same origin.
+export PDPP_VANA_ACCOUNT_HOST=127.0.0.1
+
+stop_all() {
+  "$KIT/scripts/vana-account.sh" stop || true
+  "$KIT/scripts/vana-target.sh" stop || true
+}
+
+case "$verb" in
+up)
+  : "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"
+  # The configuration the case needs (contract section 4.1), as typed values. The default is {}.
+  # Builds: durable needs nothing, because every boot keeps its state under $PDPP_STATE_DIR/server and a stopped server
+  # boots again on it (the stored-state builds below rely on that). lifetimes is not declared and exits 3 below. Any
+  # other name is refused with exit 3 as unknown.
+  confidential_secret=""
+  applied="$(CONFIG="$config" python3 -I -c '
+import json, os, sys
+c = json.loads(os.environ["CONFIG"] or "{}")
+unknown = sorted(set(c) - {"durable", "confidentialClient", "lifetimes", "historyLoss", "storeFault"})
+if unknown: print("unknown:" + ",".join(unknown)); sys.exit()
+if c.get("lifetimes"): print("lifetimes"); sys.exit()
+print("confidential" if c.get("confidentialClient") else "default")')"
+  # A stored-state build (historyLoss, storeFault): boot once, stop, make the fault on the stopped server's files with
+  # hooks/life/state-fault.mjs, boot again on them. The fault name, or empty.
+  fault="$(CONFIG="$config" python3 -I -c '
+import json, os
+c = json.loads(os.environ["CONFIG"] or "{}")
+f = c.get("storeFault")
+print("history-loss" if c.get("historyLoss") else f if isinstance(f, str) else "")')"
+  state_fault="$HERE/hooks/life/state-fault.mjs"
+  [ -z "$fault" ] || [ -f "$state_fault" ] || not_offered "configuration with stored-state fault $fault (no hooks/life/state-fault.mjs)"
+  case "$applied" in
+  unknown:*) not_offered "configuration ${applied#unknown:}" ;;
+  # The boot sets token and grant lifetimes only on its clock-process path; the main boot does not read them yet.
+  lifetimes) not_offered "lifetimes on the main boot" ;;
+  confidential)
+    confidential_secret="$(openssl rand -hex 32)"
+    export PDPP_VANA_CONFIDENTIAL_CLIENT_SECRET="$confidential_secret"
+    ;;
+  esac
+  PDPP_VANA_ACCOUNT_CHECKOUT="${PDPP_VANA_ACCOUNT_CHECKOUT:-${VANA_ACCOUNT_CHECKOUT:-$HOME/.cache/pdpp-conformance/unity-surfaces-$ACCOUNT_COMMIT}}"
+  [ -f "$PDPP_VANA_ACCOUNT_CHECKOUT/apps/account/package.json" ] ||
+    die "no installed Account checkout at $PDPP_VANA_ACCOUNT_CHECKOUT (conformance/scripts/vana-account.sh fetch installs one at ACCOUNT_COMMIT)"
+  export PDPP_VANA_ACCOUNT_CHECKOUT
+  PDPP_VANA_PORT="$(port HTTP)"
+  PDPP_VANA_ACCOUNT_PORT="$(port APP)"
+  PDPP_VANA_ACCOUNT_DB_PORT="$(port ACCOUNT_DB)"
+  PDPP_VANA_ACCOUNT_GATEWAY_PORT="$(port GATEWAY)"
+  export PDPP_VANA_PORT PDPP_VANA_ACCOUNT_PORT PDPP_VANA_ACCOUNT_DB_PORT PDPP_VANA_ACCOUNT_GATEWAY_PORT
+  # Each instance runs Account from its own copy of the app (vana-account.sh slot): several `next dev` servers in one app
+  # directory share one .next, and none of them serves. The Account port is unique to this instance on this machine.
+  export PDPP_VANA_ACCOUNT_SLOT="p$PDPP_VANA_ACCOUNT_PORT"
+  mkdir -p -- "$PDPP_VANA_STATE_DIR" "$PDPP_VANA_ACCOUNT_STATE_DIR"
+
+  trap 'stop_all; exit 0' TERM INT
+  "$KIT/scripts/vana-target.sh" up >&2
+  if [ -n "$fault" ]; then
+    "$KIT/scripts/vana-target.sh" halt >&2
+    fault_rc=0
+    node "$state_fault" "$fault" "$PDPP_VANA_STATE_DIR" >&2 || fault_rc=$?
+    case "$fault_rc" in
+    0) ;;
+    3) stop_all; not_offered "stored-state fault $fault" ;;
+    *) stop_all; die "the stored-state fault $fault failed (exit $fault_rc)" ;;
+    esac
+    "$KIT/scripts/vana-target.sh" reboot >&2
+  fi
+  target_env="$("$KIT/scripts/vana-target.sh" env)"
+  (eval "$target_env" && "$KIT/scripts/vana-account.sh" up) >&2
+  account_env="$("$KIT/scripts/vana-account.sh" env)"
+
+  # The env file holds only the names in launcher.envNames of the assembled parameters (parameters.base.json and
+  # parts/pages.json; contract section 6.4).
+  (
+    eval "$target_env"
+    eval "$account_env"
+    # OWNER_ADDRESS: the server owner's address in lower case, the form the server's own connection handles use
+    # (<source>:<owner>); connectionAliases in parts/res.json names it. ACCOUNT_SESSION: the owner's Account session
+    # cookie value (vana_account_session) from vana-account.sh env; parts/pages.json signs the page tasks in with it.
+    OWNER_TOKEN="$PDPP_VANA_OWNER_TOKEN" OPERATOR_TOKEN="$PDPP_VANA_OPERATOR_TOKEN" \
+      CONFIDENTIAL_CLIENT_SECRET="$confidential_secret" OWNER_SIGNER_KEY="${PDPP_VANA_OWNER_KEY:-}" \
+      ACCOUNT_SESSION="${PDPP_VANA_ACCOUNT_SESSION:-}" \
+      OWNER_ADDRESS="$(printf '%s' "${PDPP_VANA_OWNER_ADDRESS:-}" | tr '[:upper:]' '[:lower:]')" python3 -I -c '
+import json, os
+names = ["OWNER_TOKEN", "OPERATOR_TOKEN", "CONFIDENTIAL_CLIENT_SECRET", "OWNER_SIGNER_KEY", "OWNER_ADDRESS", "ACCOUNT_SESSION"]
+print(json.dumps({n: os.environ[n] for n in names if os.environ.get(n)}))'
+  ) > "$PDPP_ENV_FILE.tmp"
+  chmod 600 -- "$PDPP_ENV_FILE.tmp"
+  mv -- "$PDPP_ENV_FILE.tmp" "$PDPP_ENV_FILE"
+
+  # Foreground until the suite stops the group. The server runs in its own session (vana-target.sh spawn_detached),
+  # so `down` on SIGTERM is what stops it; a SIGKILL of this group leaves it running (PENDING.md, item 1).
+  pid="$(cat -- "$PDPP_VANA_STATE_DIR/server.pid")"
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 2 &
+    wait $! || true
+  done
+  die "the Personal Server (PID $pid) stopped"
+  ;;
+down) stop_all ;;
+release) exit 0 ;;
+*) not_offered "verb ${verb:-<none>}" ;;
+esac

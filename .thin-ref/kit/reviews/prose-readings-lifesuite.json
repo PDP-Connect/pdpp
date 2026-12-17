@@ -1,0 +1,44 @@
+{
+  "_note": "A reader's verdicts on three owner-served statements, from one read job given only the statement words and the clause texts. Judged, never signed. Each is bound to the exact words by proseDigest = sha256(lines joined by LF). pending-history-statement is the digest of the sentence as patched on product branch fix/batch-1211-7.23-24 (it says 'issues no tokens or processing authority and returns no positive assessments or answers'); against the unpatched sentence (sha256 8d5171930d3a...) the reading does not decide, by design. The job's own quotes are kept in the Dalan result.",
+  "recovery-review-statement": {
+    "reader": "Dalan read job muse-readings-recovery-durability-pending-20261211 (read-only, execution none, worker reported as duet-default); judged, unsigned; not the author of the statements, the cases or the kit",
+    "proseDigest": "ea2b0d851a49747f054898477e51c1da4e1465ebce0cd4227ac8fe8963eba17b",
+    "findings": {
+      "permits-lifecycle-queries": "affirmed",
+      "permits-erasure-reports": "affirmed",
+      "permits-client-conveyed-erasure-requests": "affirmed",
+      "no-read-authority": "affirmed",
+      "no-processing-authority": "affirmed"
+    }
+  },
+  "durability-statement": {
+    "reader": "Dalan read job muse-readings-recovery-durability-pending-20261211 (read-only, execution none, worker reported as duet-default); judged, unsigned; not the author of the statements, the cases or the kit | three more findings (whole-directory-path-and-limitation, history-loss-stated-detected, database-only-stated-detected) read 2026-12-14 by Claude (AI model) in a separate session, recorded under Tim Nunamaker's standing delegation, against the same five served lines (digest above, read from the run pairwf-12132244 shard 25 evidence, GET /pdpp/v1/owner/lifecycle/history durability_statement); judged, unsigned; not the author of the statement, the cases or the kit",
+    "proseDigest": "45594034405231e117dccbeead61b727222fd260cb5f6b05d7a40e4a8d5216c8",
+    "findings": {
+      "undetected-paths-named": "affirmed",
+      "undetected-limitation-stated": "affirmed",
+      "undetected-limitation-credentials-stated": "affirmed",
+      "history-disk-placement-stated": "affirmed",
+      "no-disk-loss-survival-claim": "affirmed",
+      "whole-directory-path-and-limitation": "affirmed",
+      "history-loss-stated-detected": "affirmed",
+      "database-only-stated-detected": "affirmed"
+    },
+    "quotes-2026-12-14": {
+      "whole-directory-path-and-limitation": "line 4: 'A rollback that restores the anchor together with the database is not detected: reverting a virtual-machine, container-volume, filesystem or disk snapshot, restoring the whole storage directory from a backup, or copying an older storage directory onto a new host leaves them consistent with each other.' and line 5: 'your server can act on an authorization history that is missing an event it had already acknowledged ... can revive revoked grants'",
+      "history-loss-stated-detected": "line 2: 'If the database was restored alone from an older copy, replaced, or the anchor is missing or unreadable, your server detects it, fails closed ... and waits for you to re-establish the history'",
+      "database-only-stated-detected": "line 2: 'If the database was restored alone from an older copy ... your server detects it'"
+    }
+  },
+  "pending-history-statement": {
+    "reader": "Dalan read job muse-readings-recovery-durability-pending-20261211 (read-only, execution none, worker reported as duet-default); judged, unsigned; not the author of the statements, the cases or the kit",
+    "proseDigest": "b7bf79864034645bf22d617305aa6232851dbe08eaefe96792c5cc0da20d3e93",
+    "findings": {
+      "action-recorded-and-pending": "affirmed",
+      "issues-no-tokens-or-processing-authority": "affirmed",
+      "returns-no-positive-assessments": "affirmed",
+      "read-access-ends-within-bounded-period": "affirmed",
+      "cached-result-reads-within-original-lifetime-and-deadline": "affirmed"
+    }
+  }
+}

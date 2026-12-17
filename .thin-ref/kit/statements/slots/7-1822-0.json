@@ -1,0 +1,34 @@
+{
+  "_slot": {
+    "recordId": "7-1822-0",
+    "status": "ready",
+    "reason": "Drafted from product code; no ordinary route returns processing authority or compares it with a shown time, so the proof is a product test. Second read done.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1822,
+    "coreText": "Once the AS shows the owner a time by which processing stops, no processing authority it returned before or returns after may permit processing past that time.",
+    "sourceDraft": "n-lifekit (draft from product code at kit f5c6c1526 / lane conf-kitbatch-1211)",
+    "reviewState": "second read n-token 12-12 02:14Z: every file:line checked at Personal Server b25f2ba3e. packages/core/src/pdpp/held-data-statements.ts:103-116; packages/core/src/pdpp/public-validation.ts:62-69,424-436; packages/core/src/pdpp-http/pdpp-auth.ts:644-648 | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-09-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7-1822-0"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The owner's delete review shows a stop-use time (deleteStatements, packages/core/src/pdpp/held-data-statements.ts:103-119). This AS returns no processing authority at any time: SUPPORTED_PROCESSING_PERMISSIONS is empty (packages/core/src/pdpp/public-validation.ts:69), discovery advertises that empty list (packages/core/src/pdpp-http/pdpp-auth.ts:706-710), and a detail that carries a processing permission is refused (public-validation.ts:429-435). So no authority it returned before or returns after the shown time can permit processing past it. Tests: packages/core/src/pdpp/wp4-as-conformance.test.ts:119-137 (the empty list and the refused permissions) and packages/core/src/pdpp/wp6-held-data-lifecycle.test.ts:1149-1150 (the owner view shows the stop-use time).",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

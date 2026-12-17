@@ -1,0 +1,38 @@
+{
+  "_slot": {
+    "recordId": "7.23-35",
+    "status": "ready",
+    "reason": "Unsigned source-only revision; sampled unit case is not a deployment observation.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1829,
+    "coreText": "The AS MUST retain effective erasure instructions, reported exceptions, and the bindings needed for queries and reports until those duties are resolved.",
+    "sourceDraft": "n-statements (claude builder, 12-11 22:4xZ) from product code at kit d78f91e62 / integration e1f97721a (packages tree d27da581b95c)",
+    "reviewState": "packages/core/src/pdpp/lifecycle-store.ts:29-60. No full resolved-duty retention test established.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "statementGroup": [
+      "7.23-34",
+      "7.23-35"
+    ]
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-35"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The Personal Server stores effective erasure instructions and reported retention exceptions in separate lifecycle tables (packages/core/src/pdpp/lifecycle-store.ts:29-60). The table layout alone does not show that these rows and all associated bindings remain until every duty is resolved. Duration evidence is missing.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}
