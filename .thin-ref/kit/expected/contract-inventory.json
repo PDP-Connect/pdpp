@@ -1,0 +1,93 @@
+{
+  "status": "approved",
+  "approvalId": "served-contracts-2026-12-14",
+  "note": "Every contract this Personal Server serves, as the exact public descriptors its discovery documents carry, grouped by Core line (the version's major.minor). {issuer} stands for the server's own issuer URL ending in /pdpp/v1 and {account} for the Account origin. The kit uses this packet only while status is approved. A change to any descriptor, or any added or removed contract, makes the served digests differ from the approved ones. A server with no Account origin configured serves its own authorize endpoint and no pushed-request members; `withoutAccount` states that form (the configuration a conformance run measures), so the packet states what the code serves in both configurations. Any other change is reported as different, not approved.",
+  "lines": [
+    {
+      "line": "0.1",
+      "compatibleWithCore01": true,
+      "descriptors": [
+        {
+          "contract": "https://pdpp.dev/data-access",
+          "version": "0.1.0",
+          "compatibleWithCore01": true,
+          "purpose": "data_access",
+          "authorization_endpoint": "{account}/pdpp/authorize",
+          "pushed_authorization_request_endpoint": "{account}/api/pdpp/par",
+          "require_pushed_authorization_requests": true,
+          "role": "authorization_server",
+          "selector": "authorization_details.type",
+          "token_endpoint": "{issuer}/token",
+          "unknown_contract_error": "invalid_authorization_details",
+          "automatically_selects_alternative": false
+        },
+        {
+          "contract": "https://pdpp.dev/grant-lifecycle",
+          "version": "0.1.0",
+          "compatibleWithCore01": true,
+          "purpose": "lifecycle_recovery",
+          "authorization_endpoint": "{account}/pdpp/authorize",
+          "pushed_authorization_request_endpoint": "{account}/api/pdpp/par",
+          "require_pushed_authorization_requests": true,
+          "role": "authorization_server",
+          "selector": "authorization_details.type",
+          "token_endpoint": "{issuer}/token",
+          "unknown_contract_error": "invalid_authorization_details",
+          "automatically_selects_alternative": false
+        },
+        {
+          "contract": "0.1",
+          "version": "0.1",
+          "compatibleWithCore01": true,
+          "role": "resource_server",
+          "selector": "PDPP-Version",
+          "pdpp_core_query_base": "/v1",
+          "default_contract": "0.1",
+          "malformed_selector_error": "invalid_request",
+          "unknown_contract_error": "unsupported_version",
+          "automatically_selects_alternative": false
+        }
+      ]
+    },
+    {
+      "line": "0.2",
+      "compatibleWithCore01": false,
+      "descriptors": [
+        {
+          "contract": "https://pdpp.dev/data-access/0.2",
+          "version": "0.2.0",
+          "compatibleWithCore01": false,
+          "purpose": "data_access",
+          "authorization_endpoint": "{account}/pdpp/authorize",
+          "pushed_authorization_request_endpoint": "{account}/api/pdpp/par",
+          "require_pushed_authorization_requests": true,
+          "role": "authorization_server",
+          "selector": "authorization_details.type",
+          "token_endpoint": "{issuer}/token",
+          "unknown_contract_error": "invalid_authorization_details",
+          "automatically_selects_alternative": false
+        }
+      ]
+    }
+  ],
+  "approval": {
+    "approvedOn": "2026-12-14",
+    "basis": "An independent read-only inventory of this code at be46cb868 (Dalan job conf18-muse-contract-inventory-1214, with file and line for each claim) lists the same four descriptors in the default build: three authorization-server types (data access 0.1.0, grant lifecycle 0.1.0, data access 0.2.0) and one resource-server contract (0.1). It names the two conditions that change the list: the Core-0.1-only gate removes data access 0.2.0, and the candidate profile adds a fifth. A server in either condition differs from this packet and is reported as different, not as approved. 2026-12-14, owner's standing approval relayed by the lead: the packet also states the no-Account form (`withoutAccount`: authorization_endpoint {issuer}/authorize, no pushed-request members), which the AS metadata handler serves when no Account origin is set (packages/core/src/pdpp-http/pdpp-auth.ts, the `authorization` constant) and which a real measured server's discovery document carried; packages/core/src/pdpp-contract-inventory-packet.test.ts compares both forms with what the code serves."
+  },
+  "routes": [
+    {
+      "requestAlias": "rs-0.1",
+      "requestedVersion": "0.1",
+      "line": "0.1"
+    }
+  ],
+  "withoutAccount": {
+    "remove": [
+      "pushed_authorization_request_endpoint",
+      "require_pushed_authorization_requests"
+    ],
+    "members": {
+      "authorization_endpoint": "{issuer}/authorize"
+    }
+  }
+}

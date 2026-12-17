@@ -1,0 +1,14 @@
+{
+  "feature": "packages",
+  "whatItIs": "One app credential covers several grants (a grant package), or one request is expanded into several grants.",
+  "answer": "Vana's Personal Server does not offer packages on this deployment",
+  "evidence": "A data authorization must carry exactly one `authorization_details` entry: `packages/core/src/pdpp-http/pdpp-auth.ts:1181-1191` answers any other count with `invalid_authorization_details` (the requester observed that refusal, pairwf-12112127, AS-24: 7.0-1 and 7.0-2). The refusal alone would not show that no credential covers several grants, so the storage is the evidence: every client credential names one grant. An access token row has one `grant_id` column (`packages/core/src/pdpp/auth-state.ts:189-201`) and is written only by `issueAccessToken`, which takes one `grantId` (`auth-state.ts:2227-2240`, insert at 2261). A refresh family has one `grant_id TEXT NOT NULL` (`auth-state.ts:173-178`) and is created only by `createRefreshFamily(grantId)` (`auth-state.ts:2321-2329`); a refresh token belongs to one family (`auth-state.ts:180-187`). Those are the only two statements that insert into either table under `packages/`. So a token result cannot hold several grants, a refresh cannot rotate several, and revoking one family ends one grant. The one credential that names several grants is the lifecycle-recovery token (`packages/core/src/pdpp/lifecycle.ts:2552-2569`, `grant_ids`). Core item 47 defines it (a Core lifecycle credential, not a companion binding's credential, Core 1421), the redeem path hands out a lifecycle-only token (`pdpp-auth.ts:2040-2046`), and it is kept in its own table `pdpp_recovery_approvals` apart from `pdpp_access_tokens` so no read path can resolve it (`packages/core/src/pdpp/lifecycle-store.ts:90-92`). It carries no data read, so it is not a package credential. The listed tests cite only records the suite makes conditional on a companion credential binding (Core 1421, 2777); the AS-32 package tests do not cite the unconditional 7.3-4.",
+  "core": "1987: the optional extended access profile defines grant packages. 1423: for a credential that a companion binding defines to cover several grants.",
+  "tests": [
+    "legacy:AS-32/package-token-result-contains-distinct-immutable-grants",
+    "legacy:AS-32/package-refresh-preserves-distinct-immutable-grants",
+    "family:AS-26/token-family-shared-credential-ending"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

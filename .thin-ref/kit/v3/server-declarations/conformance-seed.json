@@ -1,0 +1,201 @@
+{
+  "protocol_version": "0.1.0",
+  "source": {
+    "kind": "connector",
+    "id": "https://pdpp-conformance.invalid/source/seed"
+  },
+  "declaration_version": "seed-v1",
+  "publisher": {
+    "id": "https://pdpp.dev/conformance-suite"
+  },
+  "display": {
+    "name": "Conformance seed fixture"
+  },
+  "streams": [
+    {
+      "name": "seed_records",
+      "description": "Records the record fixtures seed into fresh connections.",
+      "display": {
+        "label": "seed_records"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "event_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extra": {
+            "type": "string"
+          },
+          "private": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "object",
+            "properties": {
+              "source_id": {
+                "type": "string"
+              },
+              "stream": {
+                "type": "string"
+              },
+              "record_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source_id",
+              "stream",
+              "record_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "cursor_field": "event_at",
+      "consent_time_field": "event_at",
+      "selection": {
+        "fields": true,
+        "resources": false
+      }
+    },
+    {
+      "name": "seed_priced",
+      "description": "Priced records: an amount that has meaning only together with its unit.",
+      "display": {
+        "label": "seed_priced",
+        "fields": {
+          "amount": {
+            "label": "Amount",
+            "meaning": "A monetary amount. It has meaning only together with its unit field."
+          },
+          "unit": {
+            "label": "Unit",
+            "meaning": "The currency the amount is expressed in."
+          }
+        }
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "selection": {
+        "fields": true,
+        "resources": false
+      }
+    },
+    {
+      "name": "expansion_children",
+      "description": "Children in another source: the resources source's expansion of the same parent key must not join them.",
+      "display": {
+        "label": "expansion_children"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "single_parent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "selection": {
+        "fields": true,
+        "resources": false
+      }
+    },
+    {
+      "name": "seed_ref_targets",
+      "description": "Records the seed stream's `ref` field points at, in another stream of the same source.",
+      "display": {
+        "label": "seed_ref_targets"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "event_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "cursor_field": "event_at",
+      "consent_time_field": "event_at",
+      "selection": {
+        "fields": true,
+        "resources": false
+      }
+    }
+  ],
+  "extensions": {}
+}

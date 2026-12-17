@@ -1,0 +1,34 @@
+{
+  "_slot": {
+    "recordId": "5.6-8",
+    "status": "pending",
+    "reason": "Drafted from product code for record 5.6-8; every claim carries a file:line; second read pending. A case observes the part an exchange can show and keeps its pass as an observed pass; this statement covers only the remainder.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "may",
+    "coreLine": 881,
+    "coreText": "The AS MAY show a relative label, such as \"last 90 days\", only if the AS has verified that the label is true for that stream's exact bounds.",
+    "sourceDraft": "n-reads2 (claude builder, 12-11 23:3xZ) from product code at kit 6574b0673 / integration e1f97721a (packages tree d27da581b95c)",
+    "reviewState": "draft; second read pending. apps/account/src/lib/pdpp-consent/review-model.ts:462-507 (unity-surfaces 9487c75b5403); search of apps/account/src/lib/pdpp-consent, apps/account/src/app, apps/account/src/components at 9487c75b5403 for relative-label phrases. Observed part: AS-28/instant-review-and-artifact-preserve-exact-boundaries (a set of relative labels refused for one exact window). | pin corrected from 9487c75b5403 to 683e4de5; lines shifted; the search result 'only layout class names' was false and now lists what the search finds. Account citations re-read natively at unity-surfaces 683e4de5 (the run pin, conformance/suite.env:20) and written as 'unity-surfaces <path>:<lines>'; needs one more read with the unity-surfaces repo at 683e4de5 available | 12-12 n-stmtcheck: corrected after native Account re-read (display-value sinks, search description, generated vs declared text); pending second read | 12-12 n-stmtcheck: second native re-read: 5.6-8 scoped to window labels (retention duration named, not covered), search matches recited; 5.10-7 notice range 1422-1436; pending second read | 12-12 n-stmtcheck: third native read: data-access-request and connect address matches added; pending second read | 12-12 n-stmtcheck: fourth native read: longAgo test variable added to the in-scope match list; pending second read | 12-12 n-stmtcheck: suite.env ACCOUNT_COMMIT is now 10a5a69250 (683e4de5 is the earlier pin); pin wording corrected, cited lines unchanged between them; pending second read",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.6-8"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "In the assessed Account build, the owner's consent screen of the Vana Account never generates a relative label for a stream's time window, so there is no generated window label to verify. Text that the declaration author supplies (a stream label, a description or a time-field meaning) is shown as written. The sentence the screen shows for a stream's time window is built by describeConsentWindow from the stream label, the time field name, the declared meaning quoted as written when the server sends one (Account apps/account/src/lib/pdpp-consent/review-model.ts:596-601), and the stream's exact bounds: \"at or after <since> (included)\" and \"before <until> (not included)\", or \"with no date limit\", plus \"This includes new records as they arrive.\" for a continuous grant with only a since bound (Account apps/account/src/lib/pdpp-consent/review-model.ts:483-512, 500-506); the screen renders it at Account apps/account/src/app/data-access-requests/[id]/pdpp-consent-review.tsx:1413-1420. The screen's other time text that concerns the grant's window or access is absolute dates: a time minimum as two dates (pdpp-consent-review.tsx:1830-1837), \"Access ends <date>\" or \"Until you revoke it\" (pdpp-consent-review.tsx:953-961), and the issue and expiry dates of existing grants (pdpp-consent-review.tsx:2100-2123). The one duration the screen generates is the declared retention period, \"Deleted after <N days>\" or \"Anonymized after <N days>\" (pdpp-consent-review.tsx:1926-1932, 2182-2210); it states how long the recipient keeps data, not a time window of the records shared, and this statement does not cover it. The function's own comment records that no relative window label is ever produced because the renderer does not verify one (Account apps/account/src/lib/pdpp-consent/review-model.ts:479-481). A search of apps/account/src at that commit for \"last N\", \"past N\", \"within the last\", \"rolling\", \"days ago\", \"ago\" and \"relative\" finds, in the consent screen, the consent and data-access-request libraries, the pushed-request routes and the connect launch code, only that comment, a comment at review-model.ts:501 (\"never a rolling window\"), tests that assert no such label is shown (Account apps/account/src/app/data-access-requests/[id]/pdpp-consent-v010.test.tsx:224-226, 292-297), an unrelated comment in the pushed-request store (Account apps/account/src/lib/pdpp-consent/par-store.ts:321), a test variable named longAgo (Account apps/account/src/lib/data-access-requests/runtime.test.ts:383, 387), and the words \"relative path\" or \"relative URL\" about addresses (Account apps/account/src/lib/pdpp-consent/resolve-gateway-url.ts:2 and its test; apps/account/src/app/api/pdpp/par/par-routes.test.ts:168, 170; apps/account/src/lib/data-access-requests/binding.test.ts:20; apps/account/src/app/connect/_lib/launch-url.ts:13, 68). Every other match is in files outside the consent screen, the consent and data-access-request libraries, the pushed-request routes and the connect launch code, for example the test-credits API's 7-day and rolling 24-hour limits (Account apps/account/src/app/api/v1/moksha-test-credits/route.ts:29; apps/account/src/lib/moksha-test-credits/policy.ts:6-9, 24-30). The case rejects a set of relative labels for one fixed one-nanosecond window; this statement covers the window wording the screen cannot produce.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

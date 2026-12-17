@@ -1,0 +1,12 @@
+{
+  "feature": "declaration-retrieval",
+  "whatItIs": "The server fetches a source's declaration over the network from a web address (a declaration pointer) it is given, instead of being handed the document.",
+  "answer": "Vana's Personal Server does not offer declaration-retrieval on this deployment: it learns a declaration only from a local file at start-up or from the operator's request body, and never fetches one from an address",
+  "evidence": "`packages/server/src/pdpp/bootstrap.ts:477-524` (`readDeclarations`) reads the declarations named in `config.pdpp.declarationPaths` from local files and opens no network connection. The only runtime route, `POST /pdpp/declarations` (`packages/server/src/routes/pdpp-declarations.ts:64`), takes the declaration document itself in the operator-authenticated request body (`c.req.text()`); it takes no pointer and fetches nothing. `retrieveDeclaration` (`packages/core/src/pdpp/declaration.ts:1424`), its Node wrapper (`packages/core/src/pdpp/declaration-node.ts:13`) and `createPinnedDeclarationFetcher` (`packages/core/src/pdpp/declaration-pinned-fetch.ts:205`) are library code: no other file under `packages/` calls them, and no product code reads a `declaration_url` or similar pointer parameter (`git grep` of `retrieveDeclaration|createPinnedDeclarationFetcher` under `packages/` finds only those library files, their index re-exports and their tests; `declaration_url|declarationUrl|declaration_uri|declaration_pointer` finds nothing). Each run also measures it: the same run names a declaration address, on a listener the run opens on 127.0.0.1, in the operator route's body (as the whole body and as a JSON member) and in an app's authorization request, and records the product's answers and whether the listener heard a connection from the product (`conformance/src/vana-ps-declaration-pointer-probe.ts`; the run's own control connection shows the listener can hear). The declaration claims what the code says; the measurement is the run's check that no request makes the product fetch.",
+  "core": "934 lists the ways a server accepts a declaration (owner or operator onboarding, an installed catalog, an accepted registry entry, local provisioning); 942 and 944 begin \"When retrieving a declaration\", so the retrieval duties arise only for a server that retrieves one.",
+  "tests": [
+    "family:AS-48a/authorization-family-retrieval-policy-audit"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

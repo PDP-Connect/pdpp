@@ -1,0 +1,42 @@
+{
+  "_slot": {
+    "recordId": "7.23-37",
+    "status": "ready",
+    "reason": "Statement part only. The suite's AS-44 case (terminal-record-omits-deleted-source-value) scans one parsed terminal record after the erasure and keeps that as an observed pass; its own note says other terminal record types, storage paths and encodings stay unverified. Before bd4beda495 the history-compaction declaration settled this record; since then a declaration settles only what no case observed, so this statement covers the remainder: every store and encoding that holds a terminal record.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1829,
+    "coreText": "These records MUST NOT contain deleted source data.",
+    "sourceDraft": "conf-sign-run agent 12-14, from the kit worktree at ef703c2fb (packages tree 06230dda98cc)",
+    "reviewState": "12-14 draft from product code: every history.append call site in packages/core/src/pdpp (lifecycle-store.ts, auth-state.ts) was read for its payload; the anchor document fields were read at history.ts:63-111. Independent second read 12-14 (Dalan read job conf-sign-reread-7-23-37-1214, Muse, read-only, at kit 0a0441062f): 24 claims, 8 corrected (row columns, grant_revoked detail sources, erasure_first_returned payload, erasure_retained_reported key names, erasure_instruction_restored payload, anchor fields, recovery and other tables, and the two free-text fields); this text carries each correction. The history-compaction declaration is no longer cited because the reader could not find its text in scope; only the absence of compaction code is claimed. | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-02-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [
+      {
+        "source": "lead/statements-v2.md",
+        "case": "family:D4-2/token-family-durability-statement-matches-exercise",
+        "reviewState": "draft; its stmtev4 blind reads did not both confirm (tim-signing-batch-1.md header)",
+        "relation": "same duty topic (the durability statement); a case-level claim, not worded for this record"
+      }
+    ],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-37"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>",
+  "statement": "The Personal Server keeps what an ended or erased grant leaves behind in three places. None of them is filled from the source's records: no write puts a record key, a field value or a stream's contents into them. Two payload fields hold free text that a person or a client supplied, not text the server derived from source data: the retention basis and retention scope a client reports with a retained-copy report, and the reason text of a security revocation. The server stores that text as given and does not check what it says. (1) pdpp_history_log, created at packages/core/src/pdpp/history.ts:51, is append-only: its only write is the INSERT at history.ts:296 and its only reads are the head and hash lookups at history.ts:373 and 430; no statement in packages/core/src or packages/server/src updates, deletes or summarizes its rows. Each row is a sequence number, the previous hash and its own hash, a kind, a grant id, a JSON payload and a time (history.ts:51-59). The payloads written are identifiers, times and dispositions: grant_issued {client_id} (auth-state.ts:1397-1402); grant_revoked {reason, detail}, where detail is the owner action name, the reason text of a security revocation (lifecycle.ts:1513-1517) or a fixed history-restore sentence (lifecycle.ts:2189-2192) (auth-state.ts:2046-2051; lifecycle.ts:1333); code_redeemed, single_use_consumed and refresh_superseded {} (auth-state.ts:2199, 2256, 2424); refresh_family_revoked {family_id, reason} (auth-state.ts:2409-2414); access_token_revoked {token_hash} (auth-state.ts:2442-2447, 2567-2572); client_disposition {disposition, reported_at} (auth-state.ts:2553-2558); pairwise_subject_assigned {client_id} and pairwise_instance_assigned {client_id, count} (auth-state.ts:1078-1083, 1130-1135); erasure_instruction {instruction_id, origin, advance, accepted_at, effective_at} (lifecycle-store.ts:422-431); erasure_effective, erasure_receipt_reported and erasure_completed_reported {instruction_id and a time} (lifecycle-store.ts:486-491, 523-528, 541-546); erasure_first_returned {instruction_id} (lifecycle-store.ts:504-509); erasure_retained_reported {instruction_id, reportedAt, retainedUntil, retentionBasis, retentionScope}, where the last two are the text the client reported (lifecycle-store.ts:550-575); owner_disposition {disposition, path, action_id} (lifecycle-store.ts:621-630); owner_action_unapplied {action_id, outcome} (lifecycle-store.ts:357-362); lifecycle_token_disabled and recovery_token_revoked {token_hash} (lifecycle-store.ts:716-721, 994-999); recovery_approved {approval_id, client_id, grant_ids} and recovery_code_redeemed {approval_id} (lifecycle-store.ts:866-875, 922-927); orphan_erasure_restored, which writes the anchored erasure record of (2) (lifecycle-store.ts:282-288), and erasure_instruction_restored, which writes the whole anchored record passed to restoreInstruction (lifecycle-store.ts:473): for an effective erasure {grant_id, client_id, instruction_id, accepted_at, effective_at, stop_use_by, read_state, ended_at, and the optional subject_id and token_digests}, and for an advance election {grant_id, client_id, instruction_id, accepted_at, advance, effective_at: null, and the optional subject_id}; orphan_erasure_first_returned and decommission_confirmed {} (lifecycle-store.ts:308, 1012). (2) The anchor file holds the format, the update time, the history epoch, the head sequence and hash, each effective erasure instruction (grant_id, client_id, instruction_id, accepted_at, effective_at, stop_use_by, read_state, ended_at, and the optional subject_id and token digests), the elections and the disabled token digests (history.ts:63-111). (3) The lifecycle tables the same writes fill hold the same kinds of values: identifiers, times, dispositions, token digests and client-reported text (pdpp_erasure_instructions, pdpp_retained_reports, pdpp_owner_dispositions, pdpp_grant_endings, pdpp_lifecycle_disabled_tokens, pdpp_orphan_erasures, pdpp_unapplied_owner_actions and pdpp_decommission, lifecycle-store.ts:29-152). The recovery tables also hold the subject id, the review digest and statement, the redirect URI and PKCE challenge, and the grant ids (pdpp_recovery_approvals, pdpp_recovery_codes and pdpp_recovery_tokens, lifecycle-store.ts:93-123). No code in packages/core/src or packages/server/src compacts, updates or deletes resolved history rows, so no minimal terminal record is derived from the log: the terminal records are the rows above as written (history.ts:283-315, 379-421; lifecycle-store.ts:604-675). This statement covers the stores and encodings named, in the assessed Personal Server build. Line numbers may have moved in later builds; the file and function names identify the code. It makes no claim about operator logs, backups outside the storage root, or other products. The suite case measured one parsed terminal record for an observed synthetic source value; this statement covers the remainder."
+}

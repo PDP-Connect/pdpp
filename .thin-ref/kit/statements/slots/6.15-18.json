@@ -1,0 +1,36 @@
+{
+  "_slot": {
+    "recordId": "6.15-18",
+    "status": "ready",
+    "reason": "Drafted from product code for record 6.15-18; every claim carries a file:line; second read done (Muse), edits applied.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1270,
+    "coreText": "The AS MUST NOT test record presence, collection status, or data completeness to decide whether the minimum is satisfied.",
+    "sourceDraft": "n-consent2 draft 12-11 from product code at the packages tree of kit lane head (integration/pdpp-conformance-fixes)",
+    "reviewState": "draft; second read done, edits applied. packages/core/src/pdpp/resolve.ts:1-11,29-41,163-191,267-306,420-429,469-476,495-524,737-754; packages/core/src/pdpp/selection.ts:1-8,24-34,133-154,220-329; packages/core/src/pdpp/time.ts:126-147; packages/core/src/pdpp/types.ts:1-2; packages/core/src/pdpp/approval.ts:549-554; packages/core/src/pdpp/issuance.ts:223-228; packages/server/src/pdpp/records-bootstrap.ts:568-576. Second read: Dalan job second-read-6-15-18-minimum-check-20261211a (Muse, read-only; receipt report_42f8bc02-cae1-4737-867a-e2e45acfea4c): AFFIRMED-WITH-EDITS, edits 1-5 applied; resource-key.ts checked host-side at fd2b0a0a0: no imports. Cited files unchanged fd2b0a0a0..ff62d4414. Collection completeness itself is now also measured: AS-53/minimum-ignores-collection-completeness pass on pco9 (kit 107ca6e67, suite 668b107baa, ps ff62d4414) with the store-completeness isolated control. | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-04-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "filledAt": "23:17Z",
+    "verdict": "DRAFT",
+    "scope": "Collection status and data completeness only. Record presence is measured by AS-53/empty-stream-permission-minimum (owner read of zero records, then the exact minimum issues); this statement does not cover it."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.15-18"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "This statement covers collection status and data completeness; record presence is measured separately. In the Personal Server, the function that decides whether a minimum is satisfied takes no record, collection status or completeness input. The decision is minimumSatisfied(minimum, fields, window, type) (packages/core/src/pdpp/resolve.ts:267-306). It is called from resolveOneStream at packages/core/src/pdpp/resolve.ts:500-509. Its arguments are the request's minimum, the resolved field list, the resolved time window and, for the candidate revision only, the declared time type (undefined otherwise). The field list is built from the request's fields or view, the snapshot's declared fields, the declared required_fields (except in v0.2; the candidate revision adds them back) and the owner's field choices (packages/core/src/pdpp/resolve.ts:163-191, 420-429; packages/core/src/pdpp/selection.ts:133-154). The window is the request's time_range narrowed by the owner's time range, and, for the candidate revision, the time type is read from the declared stream's schema (packages/core/src/pdpp/resolve.ts:469-476; packages/core/src/pdpp/time.ts:126-147). The function only compares those lists and bounds: every minimum field must be in the resolved fields, and the resolved window must contain the minimum window (packages/core/src/pdpp/resolve.ts:275-303). resolveSelection takes the request, the declaration snapshot, the instance inventory and the owner's choices, and the review calls it with the session snapshot, and the approval passes the session snapshot into issuance, which calls it (packages/core/src/pdpp/resolve.ts:737-742; packages/core/src/pdpp/approval.ts:555-560,773-776; packages/core/src/pdpp/issuance.ts:223-228). Inside resolveOneStream the minimum is decided before instance resolution runs for that stream (packages/core/src/pdpp/resolve.ts:495-511). The modules involved import no store, database or records code: resolve.ts imports selection.ts, time.ts and types.ts, selection.ts imports resource-key.ts, time.ts and types.ts, resource-key.ts and time.ts have no imports, and types.ts has type-only imports (packages/core/src/pdpp/resolve.ts:1-11, 29-41; packages/core/src/pdpp/selection.ts:1-9, 25-35; packages/core/src/pdpp/resource-key.ts; packages/core/src/pdpp/types.ts:1-2). The separate check of a minimum's syntax and declared capability, validateMinimum, reads only the request stream, the declared stream and the snapshot: besides syntax checks, it checks that minimum fields are inside the field ceiling and, on the untyped path, that a time minimum needs a declared consent_time_field (the typed path needs one to resolve a type at all, packages/core/src/pdpp/time.ts:126-147) (packages/core/src/pdpp/selection.ts:211-329). This statement covers the minimum check only. Whether a stream has an eligible instance is a separate check that follows it and reads the owner's connection list (packages/core/src/pdpp/resolve.ts:511-524; packages/server/src/pdpp/records-bootstrap.ts:568-576). I did not check whether that list reflects collection status, so this statement makes no claim about that check. It does not cover the Vana Account consent broker.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

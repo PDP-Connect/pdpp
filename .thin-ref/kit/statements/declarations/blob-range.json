@@ -1,0 +1,13 @@
+{
+  "feature": "blob-range",
+  "whatItIs": "Apps can download part of a large file instead of the whole file.",
+  "answer": "Vana's Personal Server does not offer blob-range on this deployment",
+  "evidence": "`packages/core/src/pdpp-http/pdpp-blobs.ts:401-474` is the one blob read handler (`app.get(\"/:blobId\")`; HEAD goes through the same handler, 401-402). It builds its headers at 410-416 (Request-Id, PDPP-Version, Content-Type, Content-Length, Cache-Control), never reads a Range header, emits no `Accept-Ranges`, and answers 200 with the whole body at 474. No other source under packages/core/src or packages/server/src mentions a `Range`, `Accept-Ranges` or `Content-Range` response header for this route.",
+  "core": "2364-2368 and 2378: emit the range header when supported; range is recommended for large files.",
+  "tests": [
+    "family:8.L2370a/captured-blob-range-advertisement"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready",
+  "note": "12-14: the suite at lane/conf-suitebatch2-1211 (2b4b539b14) renamed the blob-range test: legacy:RS-1/blob-range-support-is-advertised is no longer linked to Core 2370; the test tied to the 'if range requests are supported' condition is family:8.L2370a/captured-blob-range-advertisement."
+}
