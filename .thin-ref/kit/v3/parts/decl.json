@@ -1,0 +1,13 @@
+{
+  "statements": {
+    "dir": "statements"
+  },
+  "routes": {
+    "declarationDocumentSubmit": {
+      "method": "POST",
+      "url": "{rs}/pdpp/declarations",
+      "as": "operator",
+      "body": "{document}"
+    }
+  }
+}

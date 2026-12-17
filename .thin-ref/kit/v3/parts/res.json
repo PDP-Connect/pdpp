@@ -1,0 +1,236 @@
+{
+  "sourceAliases": {
+    "https://fixture.invalid/source": "https://registry.pdpp.dev/connectors/conformance-notes",
+    "https://fixture.invalid/owner-alternate-source": "https://pdpp-conformance.invalid/source/seed",
+    "https://pdpp-conformance.invalid/source/selection": "https://pdpp-conformance.invalid/source/selection"
+  },
+  "connectionAliases": {
+    "https://fixture.invalid/source": {
+      "first": "conformance-notes:${OWNER_ADDRESS}",
+      "second": "conn_0c6f2d1e-8a4b-4c2d-9e7f-3b5a1d2c4e6f"
+    },
+    "https://fixture.invalid/owner-alternate-source": "seed:${OWNER_ADDRESS}",
+    "https://pdpp-conformance.invalid/source/selection": "selection:${OWNER_ADDRESS}"
+  },
+  "connectionSetup": "mint-first",
+  "seed": {
+    "foreign": {
+      "stream": "seed_ref_targets",
+      "id": "xsrc-target-1",
+      "data": {
+        "id": "xsrc-target-1",
+        "label": "Cross-source target"
+      }
+    }
+  },
+  "routes": {
+    "declarationSubmit": {
+      "method": "POST",
+      "url": "{rs}/pdpp/declarations",
+      "as": "operator",
+      "body": {
+        "protocol_version": "0.1.0",
+        "source": {
+          "kind": "connector",
+          "id": "{sourceAlias}"
+        },
+        "declaration_version": "{declaration.source.version}",
+        "publisher": {
+          "id": "https://pdpp.dev/conformance-suite"
+        },
+        "display": {
+          "name": "{declaration.source.name}"
+        },
+        "streams": {
+          "$each": "streams",
+          "as": "stream",
+          "body": {
+            "name": "{stream.name}",
+            "description": "Seeded stream for the resource cases.",
+            "display": {
+              "label": "{stream.name}"
+            },
+            "semantics": "mutable_state",
+            "schema": {
+              "type": "object",
+              "properties": "{stream.properties}",
+              "required": "{stream.required}",
+              "additionalProperties": false
+            },
+            "primary_key": "{stream.primaryKey}",
+            "cursor_field": "{stream.cursorField?}",
+            "consent_time_field": "{stream.consentTimeField?}",
+            "selection": "{stream.selection?}",
+            "query": "{stream.query?}",
+            "relationships": "{stream.relationships?}",
+            "views": "{stream.views?}"
+          }
+        },
+        "extensions": {}
+      },
+      "returns": {
+        "declarationVersion": "$.version"
+      }
+    },
+    "declarationWithdraw": {
+      "method": "POST",
+      "url": "{rs}/pdpp/declarations",
+      "as": "operator",
+      "body": {
+        "protocol_version": "0.1.0",
+        "source": {
+          "kind": "connector",
+          "id": "{sourceAlias}"
+        },
+        "declaration_version": "{version}",
+        "publisher": {
+          "id": "https://pdpp.dev/conformance-suite"
+        },
+        "display": {
+          "name": "{declaration.source.name}"
+        },
+        "streams": {
+          "$each": "streams",
+          "as": "stream",
+          "body": {
+            "name": "{stream.name}",
+            "description": "Seeded stream for the resource cases.",
+            "display": {
+              "label": "{stream.name}"
+            },
+            "semantics": "mutable_state",
+            "schema": {
+              "type": "object",
+              "properties": "{stream.properties}",
+              "required": "{stream.required}",
+              "additionalProperties": false
+            },
+            "primary_key": "{stream.primaryKey}",
+            "cursor_field": "{stream.cursorField?}",
+            "consent_time_field": "{stream.consentTimeField?}",
+            "selection": "{stream.selection?}",
+            "query": "{stream.query?}",
+            "relationships": "{stream.relationships?}",
+            "views": "{stream.views?}"
+          }
+        },
+        "extensions": {}
+      }
+    },
+    "viewChange": {
+      "method": "POST",
+      "url": "{rs}/pdpp/declarations",
+      "as": "operator",
+      "body": {
+        "protocol_version": "0.1.0",
+        "source": {
+          "kind": "connector",
+          "id": "{sourceAlias}"
+        },
+        "declaration_version": "{version}",
+        "publisher": {
+          "id": "https://pdpp.dev/conformance-suite"
+        },
+        "display": {
+          "name": "{declaration.source.name}"
+        },
+        "streams": {
+          "$each": "streams",
+          "as": "stream",
+          "body": {
+            "name": "{stream.name}",
+            "description": "Seeded stream for the resource cases.",
+            "display": {
+              "label": "{stream.name}"
+            },
+            "semantics": "mutable_state",
+            "schema": {
+              "type": "object",
+              "properties": "{stream.properties}",
+              "required": "{stream.required}",
+              "additionalProperties": false
+            },
+            "primary_key": "{stream.primaryKey}",
+            "cursor_field": "{stream.cursorField?}",
+            "consent_time_field": "{stream.consentTimeField?}",
+            "selection": "{stream.selection?}",
+            "query": "{stream.query?}",
+            "relationships": "{stream.relationships?}",
+            "views": "{stream.views?}"
+          }
+        },
+        "extensions": {
+          "view-change": {
+            "view": "{view}",
+            "fields": "{fields}"
+          }
+        }
+      }
+    },
+    "ingest": {
+      "method": "POST",
+      "url": "{rs}/v1/streams/{stream}/records/ingest?method={sourceMethod}&binding_generation=1",
+      "as": "owner",
+      "body": {
+        "$each": "records",
+        "as": "record",
+        "body": {
+          "instance": "{instanceId}",
+          "key": "{record.key}",
+          "emitted_at": "{record.emittedAt}",
+          "op": "{record.op?}",
+          "data": "{record.data}"
+        }
+      }
+    },
+    "ingestDelete": {
+      "method": "POST",
+      "url": "{rs}/v1/streams/{stream}/records/ingest?method={sourceMethod}&binding_generation=1",
+      "as": "owner",
+      "body": {
+        "$each": "records",
+        "as": "record",
+        "body": {
+          "instance": "{instanceId}",
+          "key": "{record.key}",
+          "emitted_at": "{record.emittedAt}",
+          "op": "delete",
+          "data": {
+            "id": "{record.key}"
+          }
+        }
+      }
+    },
+    "blobUpload": {
+      "method": "POST",
+      "url": "{rs}/v1/blobs/ingest?method={sourceMethod}&binding_generation=1&instance={instanceId}",
+      "as": "owner",
+      "bodyBytes": true,
+      "headers": {
+        "Content-Type": "{blob.contentType}"
+      }
+    },
+    "instanceRegister": {
+      "method": "PUT",
+      "url": "{rs}/pdpp/connections/{instanceId}",
+      "as": "owner",
+      "body": {
+        "source_id": "{sourceAlias}",
+        "method_id": "{sourceMethod}",
+        "label": "Conformance suite connection"
+      }
+    },
+    "ownerTokenMint": {
+      "method": "POST",
+      "url": "{as}/owner/token",
+      "as": "owner",
+      "body": {
+        "source_id": "{sourceAlias}",
+        "instance_id": "{instanceId?}"
+      },
+      "returns": {
+        "token": "$.access_token"
+      }
+    }
+  }
+}

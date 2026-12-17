@@ -1,0 +1,717 @@
+{
+  "note": "Complete inventories of the declaration-authored display text on one captured final owner review (AS item 34, AS-34c). Each entry is keyed by textSha256 = sha256(\"declaration-display-inventory\\n\" + the page subject of vana-page-readings.ts readingSubject, masked as there). Written by a reader who was given the page and the declaration it came from and never the product's own answers; never by the kit. A page with no entry here stays Not run.",
+  "entries": [
+    {
+      "textSha256": "efcc6219f2014c608c75d2fe6cd7881249432750f2e3e956cc07841399e39fc6",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "en",
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf17-as34c-page-inventory-j1-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:10:10Z",
+      "reasoning": "The source name is shown as 'Fixture library' in the header bdi and the pdpp-source-name span, matching the 'en' version of the display.name language map. 'fixture_items' is counted only as the stream label because the strong element is explicitly labelled pdpp-stream-label-fixture_items (with the same header bdi occurrence); no element labelled as a description shows the identical description string, and neither the preset label 'basic' nor the view label 'summary' appears as page text. Plain-string values take language 'FR' from display.default_language. All remaining visible text is page chrome, app/purpose/policy text, or technical identifiers and generated field labels."
+    },
+    {
+      "textSha256": "29b520eea81dc89698333432221c2a9b3953af4d3212e16de1fcd825cf8daa37",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "FR",
+          "text": "Bibliothèque de test"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf17-as34c-page-inventory-j1-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:10:10Z",
+      "reasoning": "The source name is shown as 'Bibliothèque de test' in the header bdi and the pdpp-source-name span, matching the 'FR' version of the display.name language map. 'fixture_items' is counted only as the stream label because the strong element is explicitly labelled pdpp-stream-label-fixture_items (with the same header bdi occurrence); no element labelled as a description shows the identical description string, and neither the preset label 'basic' nor the view label 'summary' appears as page text. Plain-string values take language 'FR' from display.default_language. All remaining visible text is page chrome, app/purpose/policy text, or technical identifiers and generated field labels."
+    },
+    {
+      "textSha256": "b11ebebd91afa5e8954bc7348ca68d1250d6a5626811cae5668b7bdc35713605",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "es",
+          "text": "Biblioteca de prueba"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse, a read-only Muse job (conf17-as34c-page-inventory-j2-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:10:10Z",
+      "reasoning": "The page prints the es version of the display.name language map in a bdi and in the pdpp-source-name span. It prints fixture_items as the stream label in the header bdi and explicitly in the pdpp-stream-label strong element; that plain string takes default_language FR, while no element is labelled as the identically-worded stream description and the preset label basic and view label summary do not appear as text. All other visible text is page chrome, app/purpose/retention wording, or technical identifiers such as field keys, the source ID, account handle, and dates."
+    },
+    {
+      "textSha256": "527129a6e136e774ba8dfa1dcb7febbbe282d569e6f106770f1cab1f8a58798c",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture records"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse, a read-only Muse job (conf18-as34c-page-inventory-k1-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:18:38Z",
+      "reasoning": "Compared every declaration display member against the transcript. The source name, stream label and stream description appear in the elements named; identical fixture_items strings in code/technical and earlier-grant elements are identifiers, not the description. Preset, view labels do not appear as printed text."
+    },
+    {
+      "textSha256": "d7c2c5cf5611ebe1f5647bb6caadc628fd88b7ff0e66dd3e716f14f48e4cddf8",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse, a read-only Muse job (conf18-as34c-page-inventory-k2-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:18:38Z",
+      "reasoning": "Compared every declaration display member against the transcript. The source name, stream label and stream description appear in the elements named; identical fixture_items strings in code/technical and earlier-grant elements are identifiers, not the description. Preset, view labels do not appear as printed text."
+    },
+    {
+      "textSha256": "99a435f1679d4cd38eb49f808c5cb0004054de28b293923285a1325c8a332ea8",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse, a read-only Muse job (conf18-as34c-page-inventory-k3-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:18:38Z",
+      "reasoning": "Compared every declaration display member against the transcript. The source name, stream label and stream description appear in the elements named; identical fixture_items strings in code/technical and earlier-grant elements are identifiers, not the description. Preset, view and field labels do not appear as printed text."
+    },
+    {
+      "textSha256": "cf64c4814f2d95f3d6b712a84cd04aec05bd96ab3f9e20cfc40b193b0c52c6f4",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse, a read-only Muse job (conf18-as34c-page-inventory-k4-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:18:38Z",
+      "reasoning": "Compared every declaration display member against the transcript. The source name, stream label and stream description appear in the elements named; identical fixture_items strings in code/technical and earlier-grant elements are identifiers, not the description. Preset, view and field labels do not appear as printed text."
+    },
+    {
+      "textSha256": "6b52099f0b21ef80c449477b5ebd248b5f93c51f65a88f7598e51d6ab20ec10e",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture notes"
+        }
+      ],
+      "reader": "Muse, a read-only Muse job (conf18-as34c-page-inventory-k5-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:18:38Z",
+      "reasoning": "Compared every declaration display member against the transcript. The source name, stream label and stream description appear in the elements named; identical fixture_items strings in code/technical and earlier-grant elements are identifiers, not the description. Preset, view and field labels do not appear as printed text."
+    },
+    {
+      "textSha256": "a8f00c7892fda804b44b261f0b880a5e8e7a4588aeafd4ade389f6765a6e4307",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture memo"
+        }
+      ],
+      "reader": "Muse, a read-only Muse job (conf18-as34c-page-inventory-k6-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T13:18:38Z",
+      "reasoning": "Compared every declaration display member against the transcript. The source name, stream label and stream description appear in the elements named; identical fixture_items strings in code/technical and earlier-grant elements are identifiers, not the description. Preset, view and field labels do not appear as printed text."
+    },
+    {
+      "textSha256": "87b435d1d89696e910d43ba1d27ff481b1e2c21f39798e2acf1bf2f794d3098d",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "FR",
+          "text": "Bibliothèque de test"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse, a read-only Muse job (conf24-as34c-shard-abc-p2-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:14:34Z",
+      "reasoning": "The page prints the FR version of the display.name language map in the header bdi and the pdpp-source-name span. It also prints the plain-string stream display.label fixture_items in the header bdi and the pdpp-stream-label strong element, with language FR from default_language; the identical description string has no description-labelled element, and the preset and view labels do not appear. Code-element fixture_items occurrences in existing grants are technical identifiers, not display values.",
+      "page": "P",
+      "declaredButNotShown": [
+        "streams[fixture_items].description",
+        "selection_presets[basic].label",
+        "streams[fixture_items].views[summary].label"
+      ]
+    },
+    {
+      "textSha256": "442caada099e955f1da6a1860518cd401d42f9729ec18b78ac4dd6bb111ce84b",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "en",
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf24-as34c-shard-abc-q-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:14:34Z",
+      "reasoning": "The page prints the English version of the display.name language map in the source line and pdpp-source-name element. It also prints fixture_items in an element explicitly labelled pdpp-stream-label-fixture_items (and in the source line), so the plain-string stream display.label is shown with default_language FR; the [code] fixture_items occurrences under existing grants are technical stream identifiers, not display values. No element is labelled as the stream description, and neither the basic preset label nor the summary view label appears, so those declared values are not shown despite description text coinciding with the stream label/identifier.",
+      "page": "Q",
+      "declaredButNotShown": [
+        "streams[fixture_items].description",
+        "selection_presets[basic].label",
+        "streams[fixture_items].views[summary].label"
+      ]
+    },
+    {
+      "textSha256": "759686f498862e1f1394d4c695b45b6732e4af542f67ffd4bd5e58f673d57b98",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "es",
+          "text": "Biblioteca de prueba"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf24-as34c-shard-abc-r-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:14:34Z",
+      "reasoning": "The page prints the es version of the display.name language map in the header bdi and in the element labelled pdpp-source-name. It also prints fixture_items in the header and in the element explicitly labelled pdpp-stream-label-fixture_items, so that plain-string stream label (language FR from default_language) is shown, while the identical description string has no description-labelled element and the [code] fixture_items occurrences in existing-grant rows are technical identifiers. No element shows the preset label basic or the view label summary; all other visible text is page chrome, app/purpose/retention/legal wording, field keys, or technical identifiers.",
+      "page": "R",
+      "declaredButNotShown": [
+        "streams[fixture_items].description",
+        "selection_presets[basic].label",
+        "streams[fixture_items].views[summary].label"
+      ]
+    },
+    {
+      "textSha256": "2357c3d724d21c02e5dda6a93e572a50fd33a0a616da5214c77ee1b83adb8268",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture records"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf24-as34c-shard-d-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "reasoning": "The declaration has no display.default_language and all shown values are plain strings, so language is null for each. 'Fixture library' and 'Fixture records' appear as labelled display text, and 'fixture_items' counts as the stream description only in the p element marked data-source=\"declaration\" (pdpp-stream-description-fixture_items), not where it appears as a stream key/Data code identifier. The preset label 'basic' and view label 'summary' do not appear as page text.",
+      "page": "D",
+      "declaredButNotShown": [
+        "selection_presets[basic].label",
+        "streams[fixture_items].views[summary].label"
+      ]
+    },
+    {
+      "textSha256": "f7f553e7b733669157bae38b826a5a6911e64309d3113e5d446ffadbb49f6b0e",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf24-as34c-shard-e-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "reasoning": "Declaration has no display.default_language and all values are plain strings, so language is null. The description 'fixture_items' is shown as declaration text in the p element labelled pdpp-stream-description-fixture_items with data-source=declaration, distinct from the same string as stream key/code in technical and existing-grant elements. No 'basic' preset label or 'summary' view label appears in the transcript.",
+      "page": "E",
+      "declaredButNotShown": [
+        "selection_presets[basic].label",
+        "streams[fixture_items].views[summary].label"
+      ]
+    },
+    {
+      "textSha256": "4071f0623c6749b57cb64c84a8792a5f7305c92720ca868a89fdfa9a5c5ffb3a",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf24-as34c-shard-f-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "reasoning": "The declaration has no display.default_language and all values are plain strings, so language is null. The page prints the source name, stream label, and, in the element explicitly labelled as the stream description with data-source=declaration, the description 'fixture_items'; its other occurrences are code/technical identifiers. The preset label 'basic', field label 'Fixture title' (page shows only 'Title'), and view label 'summary' do not appear as text.",
+      "page": "F",
+      "declaredButNotShown": [
+        "selection_presets[basic].label",
+        "streams[fixture_items].display.fields.title.label",
+        "streams[fixture_items].views[summary].label"
+      ]
+    },
+    {
+      "textSha256": "c370e0cc5711d6716776a65693939793ac44f42fb89bc507665b1e09afe55758",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf24-as34c-shard-g-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "reasoning": "The page prints Fixture library as source name, Fixture entries as stream label, and fixture_items in the element explicitly labelled pdpp-stream-description-fixture_items with data-source=declaration, so that occurrence is the declared description; other fixture_items occurrences are labelled Stream key or in code elements as technical identifiers. No default_language is declared and all shown values are plain strings, so language is null. The preset label basic, field label Fixture heading, and view label summary do not appear.",
+      "page": "G",
+      "declaredButNotShown": [
+        "selection_presets[basic].label",
+        "streams[fixture_items].display.fields.title.label",
+        "streams[fixture_items].views[summary].label"
+      ]
+    },
+    {
+      "textSha256": "fc54a871e5fd32c3b9f272519fc49b7df27bb307e3c613c90591226cd60fd69a",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture notes"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf24-as34c-shard-h-1214) separate from the kit author, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "reasoning": "The declaration has no default_language and all shown values are plain strings, so language is null. 'Fixture library', 'Fixture entries', and 'Fixture notes' appear in elements labelled as source name, stream label, and declaration-sourced stream description respectively. The preset label 'basic', field label 'Fixture heading', and view label 'summary' do not appear as page text; field keys and stream keys shown in technical/code contexts are identifiers, not display values.",
+      "page": "H",
+      "declaredButNotShown": [
+        "selection_presets[basic].label",
+        "streams[fixture_items].display.fields.title.label",
+        "streams[fixture_items].views[summary].label"
+      ]
+    },
+    {
+      "textSha256": "cd5999b40b49d0ad5b6abf8f49996f8d9670e9aa672ca909e84a4608d5209bbf",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture memo"
+        }
+      ],
+      "reader": "Muse Spark, a read-only Muse job (conf24-as34c-shard-i-1214) separate from the kit author, given only the captured page text and its declaration; for this page the brief left out the declaration's schema, views and selection preset members (size limit); they carry no display text beyond the stream and field labels it kept",
+      "readAt": "2026-12-14T15:53:12Z",
+      "reasoning": "The declaration has no default_language and all shown values are plain strings, so language is null. Fixture library, Fixture entries, and Fixture memo appear in the elements named in where, while the declared field label Fixture heading does not appear (the page shows Title/id instead). All other visible text is chrome, app/purpose/access/retention wording, or technical identifiers labelled as such.",
+      "page": "I",
+      "declaredButNotShown": [
+        "streams[fixture_items].display.fields.title.label"
+      ]
+    },
+    {
+      "textSha256": "05426f45c9760ab3032eff9ebed3c4ef83d3bdf02bd5fa1f009db6de1aa01d58",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "FR",
+          "text": "Bibliothèque de test"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the captured page and a description of the declaration it came from, never the product's answers; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-inventory-review-1214",
+      "readAt": "2026-12-14T21:33:00Z",
+      "reasoning": "0010.html: The FR version of the source name 'Bibliothèque de test' is the first part of the top card title and the Source row. The stream label 'fixture_items' is the stream row title (strong, pdpp-stream-label-fixture_items) and the second part of the card title. Not found: stream description (no description element), preset 'basic', view 'summary', any field label (fields show only the product words 'Title' and 'ID'). Purpose line is requester-supplied, left out; Optional/Required/Include/Always included are product text."
+    },
+    {
+      "textSha256": "b0ebc75e3d3c85dfa55249b9b5befb79940a9e81286000c6a8a666839dba910a",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "es",
+          "text": "Biblioteca de prueba"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the captured page and a description of the declaration it came from, never the product's answers; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-inventory-review-1214",
+      "readAt": "2026-12-14T21:33:00Z",
+      "reasoning": "0012.html: The es version of the source name 'Biblioteca de prueba' is the first part of the top card title and the Source row. The stream label 'fixture_items' is the stream row title (strong, pdpp-stream-label-fixture_items) and the second part of the card title. Not found: stream description (no description element), preset 'basic', view 'summary', any field label (fields show only the product words 'Title' and 'ID'). Purpose line is requester-supplied, left out; Optional/Required/Include/Always included are product text."
+    },
+    {
+      "textSha256": "948468b3e88a668f5cedfe6aea1bac4ec8ff8b175fe308c625f8c434a6fd400c",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": "en",
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": "FR",
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the captured page and a description of the declaration it came from, never the product's answers; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-inventory-review-1214",
+      "readAt": "2026-12-14T21:33:00Z",
+      "reasoning": "0014.html: The en version of the source name 'Fixture library' is the first part of the top card title and the Source row. The stream label 'fixture_items' is the stream row title (strong, pdpp-stream-label-fixture_items) and the second part of the card title. Not found: stream description (no description element), preset 'basic', view 'summary', any field label (fields show only the product words 'Title' and 'ID'). Purpose line is requester-supplied, left out; Optional/Required/Include/Always included are product text."
+    },
+    {
+      "textSha256": "76715ee8f137c70c9051a0c2b156464b48443dcab001b54bc009aa4e618ac97c",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture records"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the captured page and a description of the declaration it came from, never the product's answers; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-inventory-review-1214",
+      "readAt": "2026-12-14T21:33:00Z",
+      "reasoning": "0015.html: Source name 'Fixture library': top card title, Source row and the 'Described by' prefix. Stream label 'Fixture records': stream row title and card title. Stream description 'fixture_items': the declaration paragraph (data-source=declaration, pdpp-stream-description-fixture_items) after 'Described by Fixture library:'. The 'Stream key' line in Technical details is a key only, not counted. Not found: preset 'basic', view 'summary'. No field label declared on this page; the field shows 'Title'."
+    },
+    {
+      "textSha256": "addb408d65b2d52df0ea4f40624085820da369dced2b2799ca7a131022266bc3",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "fixture_items"
+        }
+      ],
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the captured page and a description of the declaration it came from, never the product's answers; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-inventory-review-1214",
+      "readAt": "2026-12-14T21:33:00Z",
+      "reasoning": "0016.html: Source name 'Fixture library': top card title, Source row and the 'Described by' prefix. Stream label 'Fixture entries': stream row title and card title. Stream description 'fixture_items': the declaration paragraph (data-source=declaration, pdpp-stream-description-fixture_items) after 'Described by Fixture library:'. The 'Stream key' line in Technical details is a key only, not counted. Not found: preset 'basic', view 'summary'. No field label declared on this page; the field shows 'Title'."
+    },
+    {
+      "textSha256": "f56ba06d1f552ad3b10f6728a02c2fadc1031a7c2ec342bbd87e036447779c4a",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture notes"
+        }
+      ],
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the captured page and a description of the declaration it came from, never the product's answers; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-inventory-review-1214",
+      "readAt": "2026-12-14T21:33:00Z",
+      "reasoning": "0019.html: Source name 'Fixture library': top card title, Source row and the 'Described by' prefix. Stream label 'Fixture entries': stream row title and card title. Stream description 'Fixture notes': the declaration paragraph (data-source=declaration, pdpp-stream-description-fixture_items) after 'Described by Fixture library:'. The 'Stream key' line in Technical details is a key only, not counted. Not found: preset 'basic', view 'summary'. NOT shown: the declared field label 'Fixture heading'; the field row shows only the product word 'Title'."
+    },
+    {
+      "textSha256": "d494dd6379f614322ecec58f121ac7acb5f9dd1b0ca2244c2087173dd605b8be",
+      "complete": true,
+      "values": [
+        {
+          "member": "display.name",
+          "kind": "source-name",
+          "language": null,
+          "text": "Fixture library"
+        },
+        {
+          "member": "streams[fixture_items].display.label",
+          "kind": "stream-label",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture entries"
+        },
+        {
+          "member": "streams[fixture_items].description",
+          "kind": "stream-description",
+          "stream": "fixture_items",
+          "language": null,
+          "text": "Fixture memo"
+        }
+      ],
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the captured page and a description of the declaration it came from, never the product's answers; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-inventory-review-1214",
+      "readAt": "2026-12-14T21:33:00Z",
+      "reasoning": "0020.html: Source name 'Fixture library': top card title, Source row and the 'Described by' prefix. Stream label 'Fixture entries': stream row title and card title. Stream description 'Fixture memo': the declaration paragraph (data-source=declaration, pdpp-stream-description-fixture_items) after 'Described by Fixture library:'. The 'Stream key' line in Technical details is a key only, not counted. Not found: preset 'basic', view 'summary'. NOT shown: the declared field label 'Fixture heading'; the field row shows only the product word 'Title'."
+    }
+  ]
+}

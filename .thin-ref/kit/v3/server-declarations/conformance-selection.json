@@ -1,0 +1,397 @@
+{
+  "protocol_version": "0.1.0",
+  "source": {
+    "kind": "connector",
+    "id": "https://pdpp-conformance.invalid/source/selection"
+  },
+  "declaration_version": "selection-v1",
+  "publisher": {
+    "id": "https://pdpp-conformance.invalid/publisher/selection"
+  },
+  "display": {
+    "name": "Conformance selection fixture"
+  },
+  "streams": [
+    {
+      "name": "fixture_items",
+      "semantics": "mutable_state",
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "private_note": {
+            "type": "string"
+          },
+          "event_date": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "cursor_field": "event_date",
+      "consent_time_field": "event_date",
+      "views": [
+        {
+          "id": "summary",
+          "label": "Fixture view summary",
+          "fields": [
+            "title"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_optional",
+      "semantics": "mutable_state",
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "fixture_events",
+      "semantics": "mutable_state",
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "event_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "cursor_field": "event_at",
+      "consent_time_field": "event_at"
+    },
+    {
+      "name": "fixture_sort_dates",
+      "semantics": "mutable_state",
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "edited_day": {
+            "type": "string",
+            "format": "date"
+          },
+          "created_day": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "cursor_field": "edited_day",
+      "consent_time_field": "created_day",
+      "views": [
+        {
+          "id": "chronological",
+          "label": "Fixture view chronological",
+          "fields": [
+            "edited_day"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_sort_instants",
+      "semantics": "mutable_state",
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "edited_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "cursor_field": "edited_at",
+      "consent_time_field": "created_at",
+      "views": [
+        {
+          "id": "chronological",
+          "label": "Fixture view chronological",
+          "fields": [
+            "edited_at"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_editions",
+      "semantics": "mutable_state",
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id",
+        "edition"
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "edition": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "edition"
+        ]
+      }
+    },
+    {
+      "name": "fixture_statements",
+      "semantics": "mutable_state",
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "statement_day": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "consent_time_field": "statement_day"
+    },
+    {
+      "name": "fixture_required_editions",
+      "semantics": "mutable_state",
+      "description": "fixture_required_editions",
+      "display": {
+        "label": "fixture_required_editions"
+      },
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "entry_id"
+      ],
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string"
+          },
+          "edition": {
+            "type": "string"
+          },
+          "edition_notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry_id",
+          "edition"
+        ]
+      }
+    },
+    {
+      "name": "fixture_fields_only",
+      "semantics": "mutable_state",
+      "description": "fixture_fields_only",
+      "display": {
+        "label": "fixture_fields_only"
+      },
+      "selection": {
+        "fields": true,
+        "resources": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "fixture_nullable_time",
+      "semantics": "mutable_state",
+      "description": "fixture_nullable_time",
+      "display": {
+        "label": "fixture_nullable_time"
+      },
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reported_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "consent_time_field": "reported_day"
+    },
+    {
+      "name": "fixture_cursor_only",
+      "semantics": "mutable_state",
+      "description": "fixture_cursor_only",
+      "display": {
+        "label": "fixture_cursor_only"
+      },
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "updated_marker": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "cursor_field": "updated_marker"
+    }
+  ],
+  "selection_presets": [
+    {
+      "id": "basic",
+      "streams": [
+        {
+          "name": "fixture_items",
+          "view": "summary"
+        }
+      ],
+      "label": "Basic selection"
+    }
+  ]
+}

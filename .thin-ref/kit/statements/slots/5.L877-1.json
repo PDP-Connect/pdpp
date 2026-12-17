@@ -1,0 +1,33 @@
+{
+  "_slot": {
+    "recordId": "5.L877-1",
+    "status": "needs-draft",
+    "reason": "No reviewed or second-read draft is worded for record 5.L877-1; drafts exist only for suite cases under other ids.",
+    "evidenceMethod": "signed-statement",
+    "role": "source-declaration",
+    "level": null,
+    "coreLine": 877,
+    "coreText": "A declaration SHOULD put summary records, such as coverage receipts, in their own stream.",
+    "sourceDraft": null,
+    "reviewState": "none",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    }
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.L877-1"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": null,
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

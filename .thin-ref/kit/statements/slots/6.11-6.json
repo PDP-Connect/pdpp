@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "6.11-6",
+    "status": "ready",
+    "reason": "Drafted from product code for record 6.11-6; every claim carries a file:line; second read pending.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1192,
+    "coreText": "The AS MUST resolve each retained stream's schema-required field set from the retained declaration snapshot before final owner review.",
+    "sourceDraft": "n-consent2 draft 12-11 from product code at the packages tree of kit lane head (integration/pdpp-conformance-fixes)",
+    "reviewState": "Source-backed review against ff62d4414 lines: packages/core/src/pdpp-http/pdpp-auth.ts:1338-1345,1367-1372; packages/server/src/pdpp/declaration-registry.ts:247-256; packages/core/src/pdpp/approval.ts:549-554,602-616,767-783; packages/core/src/pdpp/resolve.ts:532-542; packages/core/src/pdpp/review.ts:526-536,582-592. | 12-14 second read by an independent reader (Claude Sonnet, read-only, against PS 0c65c4bfc, run for the signing agent): AGREE-WITH-EDITS, edits applied. Citation lines corrected.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "filledAt": "23:17Z",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.11-6"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The AS selects a source declaration and retains its snapshot in the authorization session (packages/core/src/pdpp-http/pdpp-auth.ts:1411-1418,1452-1455); the full server's registry retrieves and parses the stored snapshot (packages/server/src/pdpp/declaration-registry.ts:247-256). Before constructing final owner review, approval resolves the retained request against session.snapshot (packages/core/src/pdpp/approval.ts:555-560). Successful locked-rule stream resolution places the retained declaration's required fields that are in the resolved fields into required_fields (packages/core/src/pdpp/resolve.ts:532-542). The approval handler supplies the resolved stream rows and retained snapshot to buildConsentReview (packages/core/src/pdpp/approval.ts:608-622); the review puts the resolved required_fields into the owner model and binds those resolved streams into the review digest (packages/core/src/pdpp/review.ts:526-536,582-592). Issuance uses the session snapshot again (packages/core/src/pdpp/approval.ts:773-789). This describes the successful locked-rule authorization path, not other metadata lookup paths.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

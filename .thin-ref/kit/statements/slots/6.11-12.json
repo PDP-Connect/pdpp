@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "6.11-12",
+    "status": "ready",
+    "reason": "Drafted from product code for record 6.11-12; every claim carries a file:line; second read pending.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1194,
+    "coreText": "The AS MUST retain that binding in the consent evidence.",
+    "sourceDraft": "n-consent2 draft 12-11 from product code at the packages tree of kit lane head (integration/pdpp-conformance-fixes)",
+    "reviewState": "draft; second read pending; narrowed after second read conf-disp-readC-1211. packages/core/src/pdpp/review.ts:526-536; packages/core/src/pdpp/resolve.ts:538-542; packages/core/src/pdpp/issuance.ts:292-315,370-400; packages/core/src/pdpp/auth-state.ts:128-144,1094-1111,1217-1246,1269-1315,1318-1333; packages/core/src/pdpp-http/pdpp-auth.ts:1759-1776,2426-2455; packages/server/src/app.ts:1178; packages/core/src/pdpp/tokens.ts:126-127; packages/server/src/routes/pdpp-auth-consent-record.test.ts:77-109,162-184. citations renumbered to ff62d4414 (second reader conf-reread-03-1211) | 12-14 re-cited against the lane tip by an independent reader (conf14-muse-recite-1214a, read-only); corrected sentences applied where the lane changed what the cited code does.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "filledAt": "23:17Z",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.11-12"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The Personal Server retains the exact required_fields set in the consent evidence of each grant, in two forms, and reads it back as stored. First, the review digest covers the resolved streams, and each resolved stream of a locked-rules grant carries its required_fields (packages/core/src/pdpp/review.ts:526-536; packages/core/src/pdpp/resolve.ts:538-542). Approval recomputes the digest from the streams it is about to issue and refuses with stale_approval when it differs from the digest the owner approved (packages/core/src/pdpp/issuance.ts:292-315). Second, the consent evidence lists the set per stream: each entry's required_fields is copied from the reviewed stream, and the evidence also records the review digest and the declaration source id, version and digest (packages/core/src/pdpp/issuance.ts:370-400). The approve route stores this evidence as JSON in the consent_evidence_json column of the pdpp_grants row, in the same transaction that stores the grant and its authorization code and, when the session carries an authorization attempt, binds that attempt's id, request digest and the approved minimum (per-stream required_fields and time window from the consent evidence) onto the grant row; a second approval of the same attempt is refused whole with 409 invalid_request (packages/core/src/pdpp-http/pdpp-auth.ts:1854-1897; packages/core/src/pdpp/auth-state.ts:129-145, 1366-1388, 1418-1492). I found no other non-test statement in packages/ that writes that column. The store reads the evidence back with getConsentEvidence, which parses the stored JSON and returns null when the column is empty or does not parse (packages/core/src/pdpp/auth-state.ts:1513-1528). The owner route GET /pdpp/v1/owner/grants/consent returns that parsed evidence, plus requestDigest, reviewDigest and approvedMinimum, for a grant inside the owner token's scope, selected by grant_id or by a single request_digest (multiple scoped matches answer {ambiguous:true}) (packages/core/src/pdpp-http/pdpp-auth.ts:2547-2603; mounted at packages/server/src/app.ts:1221). A product test seeds a grant with evidence directly through insertGrant, including a per-stream required_fields, and checks that the route returns the stored members and not a rebuilt copy (packages/server/src/routes/pdpp-auth-consent-record.test.ts:77-109,162-184). Client token issuance for a grant is refused when its stored evidence exists and is not a JSON object. A grant row with no evidence is not refused by that check (packages/core/src/pdpp/auth-state.ts:1211-1228; packages/core/src/pdpp/tokens.ts:126-127). The integrity seal stored with each grant covers the grant document only, not the evidence (packages/core/src/pdpp/auth-state.ts:1389-1395). This statement covers what the Personal Server stores and reads back. I read no backup or restore code for the pdpp_grants table, so it makes no claim that the evidence survives a backup or restore. It does not cover the Vana Account consent broker.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

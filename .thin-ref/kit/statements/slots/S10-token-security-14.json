@@ -1,0 +1,33 @@
+{
+  "_slot": {
+    "recordId": "S10-token-security-14",
+    "status": "blocked",
+    "reason": "Record evidence method is \"exchange\": the suite refuses a statement for it (executable-observation-required, attestation.ts slotRefusal). A case passes and a statement-scoped part stays not-run; no route closes it with a signature today.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 2742,
+    "coreText": "Refresh issuance and family revocation MUST be serialized, or use equivalent atomic checks, so that a refresh cannot issue a usable token after the family is revoked.",
+    "sourceDraft": null,
+    "reviewState": "none",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    }
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "S10-token-security-14"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": null,
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

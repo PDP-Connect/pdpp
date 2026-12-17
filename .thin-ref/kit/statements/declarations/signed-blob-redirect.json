@@ -1,0 +1,14 @@
+{
+  "feature": "signed-blob-redirect",
+  "whatItIs": "Files are handed out through short-lived signed links to another store, instead of directly.",
+  "answer": "Vana's Personal Server does not offer signed-blob-redirect on this deployment",
+  "evidence": "`packages/core/src/pdpp-http/pdpp-blobs.ts:401-474` authorizes the read and answers GET with the bytes and status 200 (474), or HEAD with headers only (418-420); the file has no 302 and no `Location` header. `placeholderSignedBlobRedirectTarget` (487-489) is documented as not a real signed-URL service and \"not wired into any route\"; nothing under packages/ calls it.",
+  "core": "2364-2374: signed retrieval is an optional storage delegation, not required for direct byte serving.",
+  "tests": [
+    "family:8.L2373a/blob-location-verifies-with-storage-authority",
+    "family:RS-18e/captured-separated-signed-blob-deadline"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready",
+  "note": "12-14: family:RS-18e/signed-blob-deadline-starts-at-introspection-send is replaced by family:RS-18e/captured-separated-signed-blob-deadline, the test the suite at lane/conf-suitebatch2-1211 (2b4b539b14) ties to signed-url-blob-delivery."
+}

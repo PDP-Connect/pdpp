@@ -1,0 +1,34 @@
+{
+  "_slot": {
+    "recordId": "4.4-6",
+    "status": "ready",
+    "reason": "Unsigned source-only revision; HTTP status remains an ordinary observation.",
+    "evidenceMethod": "signed-statement",
+    "role": "resource-server",
+    "level": null,
+    "coreLine": 315,
+    "coreText": "The resource server MUST retain the state needed to determine visibility at every unexpired horizon.",
+    "sourceDraft": "eg-slotsB (sonnet) at kit lane/conf-kitbatch-1211 40d1d3c55",
+    "reviewState": "Pinned SQLite source: packages/core/src/localdb/schema.ts:200-204; packages/core/src/localdb/query.ts:474-475,526-532,553-580,587-605,621-642; packages/core/src/pdpp-http/pdpp-records.ts:481-483. Product compaction test: packages/server/src/localdb/replace-public.test.ts:156-170.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "4.4-6"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The Personal Server's SQLite store has a database-wide compaction floor, not a separate floor for each stream. The floor combines the deletion floor maintained by the trigger with the retained log boundary (packages/core/src/localdb/schema.ts:200-204; packages/core/src/localdb/query.ts:526-532). The query expires the cursor when its horizon falls below the floor, or when it lacks a body needed to prove visibility; it does not keep an older body for that query (query.ts:474-475,553-580,587-605,621-642). The records route maps that error at packages/core/src/pdpp-http/pdpp-records.ts:481-483. The compaction test (packages/server/src/localdb/replace-public.test.ts:156-170) asserts a gone cursor in one SQLite fixture, not retention across all stores, recovery domains, or live HTTP responses.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

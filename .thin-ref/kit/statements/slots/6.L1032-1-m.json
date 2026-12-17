@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "6.L1032-1-m",
+    "status": "ready",
+    "reason": "Unsigned requester-model revision; presentation is not attested.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1032,
+    "coreText": "If it has no positive trust signal, it MUST treat the client as unverified and SHOULD display an \"unverified app\" indicator.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "packages/core/src/pdpp/client-metadata.ts:111-132; product unit test packages/core/src/pdpp/review.test.ts:241-257 (registration approval).",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.L1032-1-m"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The requester model independently records approval from the registration and a verified domain only from client-document verification. Without the respective sources, approval defaults to false and no verified domain is added (packages/core/src/pdpp/client-metadata.ts:111-132; registration-approval test packages/core/src/pdpp/review.test.ts:241-257). This describes the model, not whether a browser shows an unverified-app indicator.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}
