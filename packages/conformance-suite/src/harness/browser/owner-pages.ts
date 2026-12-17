@@ -360,6 +360,10 @@ export async function playOwner(options: {
     while (!returned() && (await page.url().catch(() => url)) === url && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    if (DISPLAY_TASKS.has(task.task)) {
+      // A display task waits for the page to show what it shows; the page as shown then is what the owner reviews.
+      captures.push({ url: await page.url().catch(() => url), task: task.task, phase: "after", html: await page.html().catch(() => "") });
+    }
     if (task.task === decision) {
       // The page the owner is left on after the decision, so a later reader sees what the product showed in answer.
       captures.push({ url: await page.url().catch(() => url), task: task.task, phase: "after", html: await page.html().catch(() => "") });

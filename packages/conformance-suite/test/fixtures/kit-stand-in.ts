@@ -92,6 +92,8 @@ export interface StandIn {
     unusableScopedToken?: boolean;
     /** The blob route takes only a credential minted for one instance (the owner's own credential is refused, 401). */
     blobNeedsMintedToken?: boolean;
+    /** The consent page writes part of its review only once it has loaded (a script fills it in). */
+    consentLate?: boolean;
     /** The registration route takes only this connection id, the product's own form for it, and answers 400 to any other. */
     onlyConnection?: string;
     /** A second instance must be registered through `PUT /instances/{id}` before its records are taken. */
@@ -355,13 +357,16 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         const hidden = state.flags.consentHidesNames
           ? `<!-- notes from fixture-source --><script>var shown = "notes fixture-source";</script><span title="notes fixture-source"></span>`
           : "";
+        const late = state.flags.consentLate
+          ? `<div id="late"></div><script>setTimeout(() => { const d = document.getElementById("late"); d.textContent = ["Shown", "once", "loaded"].join(" "); d.setAttribute("data-ready", "1"); }, 1500);</script>`
+          : "";
         const clientBlock = state.flags.consentClient
           ? `<div id="client">${state.flags.consentClientRaw ? state.flags.consentClient : state.flags.consentClient.replace(/</gu, "&lt;")}</div><img id="logo" alt="" src="/logo.png" width="32" height="32">`
           : "";
         return html(
           response,
           200,
-          `${clientBlock}${hidden}<p>Share ${state.flags.consentHidesNames ? "something" : state.flags.consentBindsSourceInMarkup ? `Notes from <b>Fixture display name</b><div data-source-id="${SOURCE}"></div>` : asked}?</p><form method="post" action="/decide?to=${encodeURIComponent(state.flags.decideError ? denied : target)}"><input type="checkbox" id="confirm"><button id="approve" type="submit">Approve</button><button id="deny" type="submit" formaction="/decide?to=${encodeURIComponent(denied)}">Deny</button></form>`
+          `${clientBlock}${hidden}${late}<p>Share ${state.flags.consentHidesNames ? "something" : state.flags.consentBindsSourceInMarkup ? `Notes from <b>Fixture display name</b><div data-source-id="${SOURCE}"></div>` : asked}?</p><form method="post" action="/decide?to=${encodeURIComponent(state.flags.decideError ? denied : target)}"><input type="checkbox" id="confirm"><button id="approve" type="submit">Approve</button><button id="deny" type="submit" formaction="/decide?to=${encodeURIComponent(denied)}">Deny</button></form>`
         );
       }
       if (path === "/decide") {

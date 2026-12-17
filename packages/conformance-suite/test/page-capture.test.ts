@@ -69,6 +69,18 @@ describe("capturing a named region of the owner's page", { skip: !browserInstall
     }
   });
 
+  it("keeps the page as the display task left it, after its waits, as the review the owner saw", async () => {
+    const product = await standIn();
+    product.flags.consentLate = true;
+    try {
+      const outcome = await playShow(product, show(["wait", "css", "#late[data-ready]", 20]));
+      assert.equal(outcome.kind, "awaiting-decision");
+      assert.match(outcome.captures.at(-1)?.html ?? "", /Shown once loaded/u);
+    } finally {
+      await product.close();
+    }
+  });
+
   it("a region the page does not have is recorded as not found, never as empty text", async () => {
     const product = await standIn();
     try {
