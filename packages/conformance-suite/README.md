@@ -42,6 +42,11 @@ version named in the root `package.json` (`corepack enable` installs it). No acc
    printf '%s\n' "$SUITE_CACHE/packages/conformance-suite"
    ```
 
+   For a kit's **trusted, pinned** suite, the suite also provides the same fetch as a script:
+   ```sh
+   curl -fsSL "https://raw.githubusercontent.com/PDP-Connect/pdpp/$PDPP_SUITE_COMMIT/packages/conformance-suite/scripts/fetch.sh" | bash -s -- conformance/suite.env
+   ```
+
    The printed folder is the suite package folder; run the CLI from there. A kit needs no fetch
    script of its own: declarations, parameters and a launcher are the whole kit.
 
