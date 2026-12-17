@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import { type SeedExtra, seedResourceCast } from "../src/harness/seed/cast-seed.ts";
+import { DEFAULT_SOURCE } from "../src/harness/client-selection.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { parametersFor, runFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
 
@@ -20,6 +21,15 @@ function twoInstanceRun(product: StandIn): KitRun {
   const parameters = parametersFor();
   const routes = { ...parameters.routes, instanceRegister: { method: "PUT", url: "{as}/instances/{instanceId}", as: "owner" as const } };
   return { ...base, parameters: { ...parameters, routes } };
+}
+
+/** The same product where the owner's credential is minted per connection, which reads that connection only. */
+function mintingTwoInstanceRun(product: StandIn): KitRun {
+  const base = twoInstanceRun(product);
+  const ownerTokenMint = { method: "POST", url: "{as}/owner-token", as: "owner" as const, body: { instance_id: "{instanceId}" }, returns: { token: "$.access_token" } };
+  // The product names its two connections by its own handles, which its mint takes.
+  const connectionAliases = { [DEFAULT_SOURCE]: { first: "cin_a", second: "cin_b" } };
+  return { ...base, parameters: { ...base.parameters, connectionSetup: "mint-first", connectionAliases, routes: { ...base.parameters.routes, ownerTokenMint } } };
 }
 
 async function seed(product: StandIn, run: KitRun, extra?: SeedExtra) {
@@ -51,12 +61,23 @@ describe("the instances the owner may read, confirmed by the seed", () => {
     }
   });
 
-  it("broken twin: a product that answers every instance's read with every record confirms no instance", async () => {
+  it("names each instance its own minted credential reads, where the product mints one per connection", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    try {
+      const seeded = await seed(product, mintingTwoInstanceRun(product));
+      assert.deepEqual(seeded.fixture.ownerAuthorizedInstances?.notes, ["cin_a", "cin_b"]);
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("broken twin: a product whose credential for one connection reads every connection's records confirms no instance", async () => {
     const product = await standIn();
     product.flags.multi = true;
     product.flags.listIgnoresInstance = true;
     try {
-      const seeded = await seed(product, twoInstanceRun(product));
+      const seeded = await seed(product, mintingTwoInstanceRun(product));
       assert.equal(seeded.fixture.ownerAuthorizedInstances?.notes, undefined, "no input stays no input, so a case that needs two instances reads Not run");
     } finally {
       await product.close();

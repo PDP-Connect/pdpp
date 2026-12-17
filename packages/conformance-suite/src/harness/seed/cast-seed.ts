@@ -454,8 +454,9 @@ export async function seedResourceCast(options: {
       throw stop.fixture("seed-blob", "The product does not serve the suite's blob under the name its upload route returned, so a case that reads the blob cannot be judged");
     }
   }
-  // The instances the owner may read in each stream: the handles the owner's list showed, each read again by itself with
-  // the suite's own credential. A product that answers an instance's read with another instance's rows confirms none.
+  // The instances the owner may read in each stream: the handles the owner's list showed. Core's list read names no
+  // instance, so where the product mints a credential per connection, each is read again under its own credential; a
+  // product that answers it with another instance's rows confirms none. Otherwise the list's own rows are taken by handle.
   const authorized: Record<string, string[]> = {};
   for (const stream of streams) {
     const shown = [...new Set((readBack.get(stream.name) ?? []).map((row) => row.instance_id).filter((id): id is string => typeof id === "string"))];
@@ -463,7 +464,10 @@ export async function seedResourceCast(options: {
     for (const handle of shown) {
       if (!roleOfHandle.has(handle)) continue;
       // biome-ignore lint/performance/noAwaitInLoops: one instance's read, then the next.
-      const rows = run.multiInstance ? await listStream(queryBase, reader, stream.name, { ...scope, instance_id: handle }) : (readBack.get(stream.name) ?? []);
+      const written = roleOfHandle.get(handle) === "second" ? second : first;
+      const all = readBack.get(stream.name) ?? [];
+      const rows =
+        run.multiInstance && minted ? await listStream(queryBase, await minted.instanceReader(written), stream.name, scope) : run.multiInstance ? all.filter((row) => row.instance_id === handle) : all;
       if (rows.length > 0 && rows.every((row) => row.instance_id === handle)) confirmed.push(handle);
     }
     if (confirmed.length > 0) authorized[stream.name] = confirmed;

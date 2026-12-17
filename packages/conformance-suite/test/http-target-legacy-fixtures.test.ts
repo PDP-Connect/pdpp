@@ -45,9 +45,10 @@ async function target(product: StandIn, multiInstance: boolean) {
 async function copiesOf(origin: string, stream: string, id: string, handles: readonly string[]) {
   const found: { handle: string; data: Record<string, unknown> }[] = [];
   for (const handle of handles) {
-    const reply = await request(`${origin}/v1`, `${origin}/v1/streams/${stream}/records`, { token: OWNER_TOKEN, query: { instance_id: handle } });
-    for (const row of (reply.json as { data: { id: string; data: Record<string, unknown> }[] }).data ?? []) {
-      if (row.id === id) found.push({ handle, data: row.data });
+    // Core's list read names no instance; each row carries its own.
+    const reply = await request(`${origin}/v1`, `${origin}/v1/streams/${stream}/records`, { token: OWNER_TOKEN });
+    for (const row of (reply.json as { data: { id: string; instance_id: string; data: Record<string, unknown> }[] }).data ?? []) {
+      if (row.id === id && row.instance_id === handle) found.push({ handle, data: row.data });
     }
   }
   return found;

@@ -22,6 +22,8 @@ export interface MintedOwner {
    * the connection out (`{instanceId?}`); otherwise the owner's own credential.
    */
   reader(): Promise<string>;
+  /** The credential minted for one connection, which reads that connection's records only. */
+  instanceReader(instance: string): Promise<string>;
   /** The route context that writes one connection's records: the owner's context with that connection's credential. */
   writer(instance: string): Promise<RouteContext>;
 }
@@ -57,6 +59,15 @@ export function mintedOwner(run: KitRun, context: RouteContext, values: Template
   const template = JSON.stringify(ownerTokenMint);
   const perConnectionOnly = /\{instance(Id)?\}/u.test(template);
   const own = context.credentials.owner ?? "";
+  const instanceToken = (instance: string) =>
+    fresh(instance, async () => {
+      const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...values, instance, instanceId: instance }, context, run.parameters.connectionSetup);
+      if ("refused" in credential) {
+        const { step, status, body, method, url } = credential.refused;
+        throw refusal(step, status, body, method, url);
+      }
+      return credential.token;
+    });
   return {
     reader: () =>
       perConnectionOnly ? Promise.resolve(own) : fresh("\u0000source", async () => {
@@ -66,16 +77,7 @@ export function mintedOwner(run: KitRun, context: RouteContext, values: Template
         }
         return mappedText(minted.returned, "token", "ownerTokenMint");
       }),
-    writer: async (instance) => {
-      const token = await fresh(instance, async () => {
-        const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...values, instance, instanceId: instance }, context, run.parameters.connectionSetup);
-        if ("refused" in credential) {
-          const { step, status, body, method, url } = credential.refused;
-          throw refusal(step, status, body, method, url);
-        }
-        return credential.token;
-      });
-      return { ...unrenewed, credentials: { ...context.credentials, owner: token } };
-    },
+    instanceReader: instanceToken,
+    writer: async (instance) => ({ ...unrenewed, credentials: { ...context.credentials, owner: await instanceToken(instance) } }),
   };
 }

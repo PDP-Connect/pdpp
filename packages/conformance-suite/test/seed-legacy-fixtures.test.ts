@@ -283,8 +283,9 @@ describe("exact instant list fixture", () => {
     { instance: 1, id: "i-1", event_at: "2026-01-01T00:00:00.5Z" },
   ] as const;
   const listOf = async (queryBase: string, handle: string) => {
-    const reply = await request(queryBase, `${queryBase}/streams/legacy_instants/records`, { token: OWNER_TOKEN, query: { instance_id: handle } });
-    return ((reply.json as { data: { id: string }[] }).data ?? []).map(({ id }) => id);
+    // Core's list read names no instance; each row carries its own.
+    const reply = await request(queryBase, `${queryBase}/streams/legacy_instants/records`, { token: OWNER_TOKEN });
+    return ((reply.json as { data: { id: string; instance_id: string }[] }).data ?? []).filter((row) => row.instance_id === handle).map(({ id }) => id);
   };
 
   it("puts slot 0 in the instance whose client handle is first by code point, and reads the sort field from the grant", async () => {

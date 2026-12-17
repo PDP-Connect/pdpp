@@ -117,7 +117,8 @@ export function kitResourceControls(options: {
     for (let page = 0; page < 20; page += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: pages are read in order.
       const reply = await ownerRequest(`${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
-        ...instanceQuery(instanceId),
+        // Core's list read names no instance: the rows carry it, and isRecord picks this instance's.
+        ...scope,
         limit: "100",
         ...(cursor && { cursor }),
       });

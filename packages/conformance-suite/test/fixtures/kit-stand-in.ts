@@ -321,12 +321,16 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
       }
       if (path.startsWith("/v1/streams/") && path.endsWith("/records")) {
         const ownerToken = state.flags.readsNeedSourceToken ? "Bearer source:all" : `Bearer ${OWNER_TOKEN}`;
-        const allowed = request.headers.authorization === ownerToken || (state.flags.clientReads && request.headers.authorization === "Bearer client-token");
+        // A credential minted for one connection reads that connection's records.
+        const scoped = String(request.headers.authorization ?? "").startsWith("Bearer scoped:") ? String(request.headers.authorization).slice("Bearer scoped:".length) : null;
+        const allowed = request.headers.authorization === ownerToken || scoped !== null || (state.flags.clientReads && request.headers.authorization === "Bearer client-token");
         if (!allowed) return json(response, 401, {});
         state.listQueries.push(url.searchParams);
         if (state.flags.listStatus) return json(response, state.flags.listStatus, { error: "broken" });
+        // Core's list read defines no instance parameter: like a Core product, the stand-in refuses one.
+        if (url.searchParams.has("instance_id")) return json(response, 400, { error: { code: "invalid_request", message: "Unsupported query parameter 'instance_id'" } });
         const stream = decodeURIComponent(path.split("/")[3] ?? "");
-        const named = url.searchParams.get("instance_id");
+        const named = scoped;
         const data = rowsOf(stream)
           .filter((row) => named === null || state.flags.listIgnoresInstance || row.handle === named)
           .map((row) => ({ id: row.id.split("\u0000")[1], data: row.data, instance_id: row.handle, ...(state.flags.servesEvidence && { evidence: { profile: "p" } }) }));
