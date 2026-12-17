@@ -1,0 +1,38 @@
+{
+  "_slot": {
+    "recordId": "7.23-34",
+    "status": "ready",
+    "reason": "Unsigned source-only revision; sampled unit case is not a deployment observation.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1829,
+    "coreText": "The AS MUST retain the grant's lifecycle and authentication bindings while the grant can authorize further reads or processing, while held-data duties remain unresolved, or while legally retained data may remain.",
+    "sourceDraft": "n-statements (claude builder, 12-11 22:4xZ) from product code at kit d78f91e62 / integration e1f97721a (packages tree d27da581b95c)",
+    "reviewState": "packages/core/src/pdpp/auth-state.ts:128-190; packages/core/src/pdpp/lifecycle-store.ts:75-84. No indefinite-retention test established. | 12-14 re-cited against the lane tip by an independent reader (conf14-muse-recite-1214a, read-only); corrected sentences applied where the lane changed what the cited code does.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "statementGroup": [
+      "7.23-34",
+      "7.23-35"
+    ]
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-34"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The Personal Server stores grant, access-token, refresh-family and authorization-attempt bindings in separate authorization tables and keeps lifecycle endings in the lifecycle store (packages/core/src/pdpp/auth-state.ts:129-201; packages/core/src/pdpp/lifecycle-store.ts:75-84). This describes storage layout, not how long an ended grant's bindings survive or an absence of purge or compaction; unbound authorization attempts are deleted after 24 hours and a bound attempt is deleted with its grant (packages/core/src/pdpp/auth-state.ts:554, 757-772, 1349-1351). Evidence of the grant-binding retention duration is missing.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

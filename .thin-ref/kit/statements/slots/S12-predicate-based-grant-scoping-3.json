@@ -1,0 +1,33 @@
+{
+  "_slot": {
+    "recordId": "S12-predicate-based-grant-scoping-3",
+    "status": "needs-draft",
+    "reason": "No reviewed or second-read draft is worded for record S12-predicate-based-grant-scoping-3; drafts exist only for suite cases under other ids.",
+    "evidenceMethod": "signed-statement",
+    "role": "source-declaration",
+    "level": null,
+    "coreLine": 2890,
+    "coreText": "Implementations that need semantically bounded consent in v0.1 SHOULD prefer named streams with human-readable semantics (e.g., a source that exposes `amazon_messages` as a distinct stream) over ad hoc technical predicates.",
+    "sourceDraft": null,
+    "reviewState": "none",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    }
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "S12-predicate-based-grant-scoping-3"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": null,
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

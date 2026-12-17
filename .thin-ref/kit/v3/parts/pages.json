@@ -1,0 +1,200 @@
+{
+  "launcher": {
+    "envNames": [
+      "ACCOUNT_SESSION",
+      "OWNER_SIGNER_KEY"
+    ]
+  },
+  "identities": {
+    "owner": {
+      "pageSession": {
+        "name": "vana_account_session",
+        "credential": "${ACCOUNT_SESSION}",
+        "at": "{app}/apps"
+      },
+      "signerKey": "${OWNER_SIGNER_KEY}"
+    }
+  },
+  "pages": [
+    {
+      "task": "show",
+      "match": "{app}/pdpp/authorize*",
+      "commands": [
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-consent-review\"], [data-testid=\"pdpp-consent-fatal\"]",
+          60
+        ],
+        [
+          "capture",
+          "eligibility",
+          "[data-testid=\"pdpp-consent-fatal\"]",
+          "text"
+        ]
+      ]
+    },
+    {
+      "task": "approve",
+      "match": "{app}/pdpp/authorize*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-approve\"]"
+        ]
+      ]
+    },
+    {
+      "task": "deny",
+      "match": "{app}/pdpp/authorize*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-deny\"]"
+        ]
+      ]
+    },
+    {
+      "task": "narrow",
+      "match": "{app}/pdpp/authorize*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-customize\"]"
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-stream-keep-{decision.dropStream}\"]"
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-approve\"]"
+        ]
+      ]
+    },
+    {
+      "task": "history",
+      "match": "{app}/apps*",
+      "commands": [
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-grants-list-{sourceAlias}\"]",
+          60
+        ],
+        [
+          "capture",
+          "durability",
+          "[data-testid=\"pdpp-grants-durability-{sourceAlias}\"]",
+          "text"
+        ],
+        [
+          "capture",
+          "pending",
+          "[data-testid=\"pdpp-grants-history-{sourceAlias}\"]",
+          "text"
+        ]
+      ]
+    },
+    {
+      "task": "end",
+      "match": "{app}/apps*",
+      "commands": [
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-grants-show-{sourceAlias}\"]",
+          60
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-grants-show-{sourceAlias}\"]"
+        ],
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-grants-list-{sourceAlias}\"]",
+          60
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-grant-end-{decision.grantId}\"], [data-testid=\"pdpp-grant-choose-{decision.grantId}\"]"
+        ],
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-end-grants-list\"]",
+          30
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"disposition-{decision.disposition}-{decision.grantId}\"]"
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-end-grants-confirm\"]"
+        ],
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-end-grants-complete\"], [data-testid=\"pdpp-end-grants-pending\"], [data-testid=\"pdpp-end-grants-partial\"], [data-testid=\"pdpp-end-grants-error\"], [data-testid=\"pdpp-end-grants-unconfirmed\"]",
+          60
+        ]
+      ]
+    },
+    {
+      "task": "erase",
+      "match": "{app}/apps*",
+      "commands": [
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-grants-show-{sourceAlias}\"]",
+          60
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-grants-show-{sourceAlias}\"]"
+        ],
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-grants-list-{sourceAlias}\"]",
+          60
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-grant-erase-{decision.grantId}\"]"
+        ],
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-erase-notice-{decision.grantId}\"]",
+          30
+        ],
+        [
+          "click",
+          "css",
+          "[data-testid=\"pdpp-end-grants-confirm\"]"
+        ],
+        [
+          "wait",
+          "css",
+          "[data-testid=\"pdpp-end-grants-complete\"], [data-testid=\"pdpp-end-grants-pending\"], [data-testid=\"pdpp-end-grants-partial\"], [data-testid=\"pdpp-end-grants-error\"], [data-testid=\"pdpp-end-grants-unconfirmed\"]",
+          60
+        ]
+      ]
+    }
+  ]
+}

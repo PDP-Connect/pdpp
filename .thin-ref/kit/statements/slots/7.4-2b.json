@@ -1,0 +1,33 @@
+{
+  "_slot": {
+    "recordId": "7.4-2b",
+    "status": "ready",
+    "reason": "Statement drafted from product code at the kit head with a file:line for each claim. The product test it names (d3f89dd0b, from fix/batch-1211-subject-handle) is in integration/pdpp-conformance-fixes at 67b989a95 and in the kit lane, so the build the statement is signed for contains it; the block on that landing is lifted. Suite: lane/conf-c-nsubject3-suite-1211.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1429,
+    "coreText": "It MUST give one client the same identifier for that subject, grantor, or instance in every grant and response, and MUST NOT reassign the identifier to another subject, grantor, or instance.",
+    "sourceDraft": "n-subject3 (sonnet) at kit lane/conf-kitbatch-1211 846935e05",
+    "reviewState": "draft from product code at the kit lane head; every claim carries a file:line in the statement; second read pending. Statement part only: the suite's case measures the client arm and keeps it as an observed pass. | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-07-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    }
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.4-2b"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "Every newly assigned identifier a client holds is an HMAC-SHA256 over a domain tag and the length-prefixed internal subject id, client id and, for an instance handle, instance id; an identifier already stored before derivation existed is kept as stored, keyed by a 32-byte key the store loads or creates in a file beside the database (packages/core/src/pdpp/auth-state.ts:1030-1042; key file: packages/core/src/pdpp/store.ts:45 and :100-109). It is stored once per (subject, client) and per (subject, client, instance), and the stored value is UNIQUE across the whole table, so no value is stored for a second pair (packages/core/src/pdpp/auth-state.ts:273-294, :1054-1086, :1092-1144); a grant is issued with the value for the authenticated session's subject and the grant's client (packages/core/src/pdpp-http/pdpp-auth.ts:1799-1821). Because the subject and the key are inputs of that derivation, an identifier a client holds follows the subject and the issuer (the key belongs to one issuer's store): the product test 'derives a different subject id and instance handle when only the subject, the instance or the issuer changes' (packages/core/src/pdpp/store.test.ts) changes only the subject, only the instance, only the issuer's key, and moves a character across the subject/client boundary, and each gives a different value, while asking again gives the same value. The suite case measured only the client arm on one owner and one issuer: the same subject.id and instance handles in a client's two grants. This statement does not claim a measured second subject or second issuer, and says nothing about grantors: the Personal Server issues none (no `grantors` appears in packages/core/src or packages/server/src; the representative-approval declaration row covers that).",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

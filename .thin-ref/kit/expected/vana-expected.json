@@ -1,0 +1,2807 @@
+[
+  {
+    "test": "family:4.6-3/primary-key-string-types",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:4.6-4/primary-key-required-fields",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:4.6-5b/record-keys-used-exactly-as-stored",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:4.6-7b/producer-keys-stay-literal-in-json-and-decode-once-in-paths",
+    "expected-result": "not-run",
+    "comment": "A producer interface that captures the submitted RECORD decision"
+  },
+  {
+    "test": "family:4.6-9b/producer-rejects-mismatched-record-identity",
+    "expected-result": "not-run",
+    "comment": "A producer interface that captures the submitted RECORD decision"
+  },
+  {
+    "test": "family:4.7-14b/active-grant-before-field-comparison",
+    "expected-result": "not-run",
+    "comment": "A cooperating AS control for an inactive answer to the same grant"
+  },
+  {
+    "test": "family:4.7-8a/pinned-profile-evidence-conditions",
+    "expected-result": "not-run",
+    "comment": "An independently observed evidence-type inventory or a positive item that exercises this Core condition."
+  },
+  {
+    "test": "family:4.8-1/uses-reserved-source-timestamp-names",
+    "expected-result": "not-run",
+    "comment": "The source platform's independently observed field-name list (platformFieldNames) for Core 4.8-1"
+  },
+  {
+    "test": "family:5.10-4/authorization-family-declaration-equivocation",
+    "expected-result": "not-run",
+    "comment": "A decoded declaration-admission acknowledgment (POST /pdpp/declarations answered 200 without the retained snapshot)"
+  },
+  {
+    "test": "family:5.3-2/default-language-with-maps",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.3-3/declared-key-and-cursor-fields",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.3-5/declared-consent-time-field",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.3-7/authorization-family-unsupported-selection-parameter",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:5.4-1/display-is-an-object",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.4-4-sd/display-field-keys-are-declared",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.5-1/language-tag-syntax",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.5-2/case-insensitive-language-key-uniqueness",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.5-3/nonempty-language-maps-and-values",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.5-6/each-map-includes-default-language",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.6-13/authorization-family-nullable-consent-time-exclusion",
+    "expected-result": "not-run",
+    "comment": "An owner language preference at the AS (none exists: the language priority list is the request's ui_locales alone, Core 1079)"
+  },
+  {
+    "test": "family:5.6-4/captured-period-content-matches-the-declaration-flag",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.8-1/suggested-views-shape",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.L856-1/primary-subtag-key",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.R798-1/schema-dialect-is-2020-12",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.R798-3/references-are-local-fragments",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.R798-4/no-mutable-remote-schema",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.R875-1/consent-time-field-type-and-format",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.R875-2/consent-time-field-null-form",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.R936-1/provider-native-source-id-is-the-accepted-resource",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:5.R936-2/authorization-family-provider-native-resource-binding",
+    "expected-result": "not-run",
+    "comment": "A protected-resource binding input on declaration admission"
+  },
+  {
+    "test": "family:6.1-7/authorization-family-observable-requester-presentation",
+    "expected-result": "not-run",
+    "comment": "An isolated requester metadata and trust control"
+  },
+  {
+    "test": "family:6.12-29/authorization-family-equivalent-refusal-transcripts",
+    "expected-result": "not-run",
+    "comment": "Isolated owner eligibility control"
+  },
+  {
+    "test": "family:6.13-1/authorization-family-retained-selection-expansion-at-review",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:6.17-1/unique-stream-names-per-published-preset",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "family:6.R1032-1/authorization-family-trust-signal-and-logo-rendering",
+    "expected-result": "not-run",
+    "comment": "Vana's Personal Server cannot set a client's registered name or trust status. Its client registry is read at boot and holds no name or trust field, and its o..."
+  },
+  {
+    "test": "family:6.R1041-1/authorization-family-public-client-discovery-matches-registration-inventory",
+    "expected-result": "not-run",
+    "comment": "An independently classified client registration inventory with synthetic private values"
+  },
+  {
+    "test": "family:6.R1057-1/authorization-family-server-access-mode-prose-and-language",
+    "expected-result": "not-run",
+    "comment": "A captured consent language and visible AS-authored prose for a supported request preference"
+  },
+  {
+    "test": "family:6.R1206-1/authorization-family-stream-request-shape",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:7-1381-5/issued-grant-outlives-source-declaration-update",
+    "expected-result": "not-run",
+    "comment": "A fixture that can republish a source while its grants stay live"
+  },
+  {
+    "test": "family:7-1387-5/read-follows-issued-fields-after-preset-change",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:7-1391-5/unknown-extension-does-not-change-core-read",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:7-1398-7/fan-in-requires-explicit-handles",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:7-1469-1/separated-grant-declaration-and-http-versions-are-independent",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:7-1652-0/owner-history-separates-acceptance-return-receipt-and-completion",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7-1717-0/token-family-recovery-open-after-token-disable",
+    "expected-result": "not-run",
+    "comment": "Synthetic disable control for a lifecycle token"
+  },
+  {
+    "test": "family:7-1718-0/token-digests-at-rest",
+    "expected-result": "inconclusive",
+    "comment": "Lifecycle credential storage: An independent snapshot of how issued lifecycle credentials were stored"
+  },
+  {
+    "test": "family:7-1720-0/token-family-lifecycle-answer-shape-and-first-ending",
+    "expected-result": "inconclusive",
+    "comment": "Lifecycle answer response headers and JSON: A successful lifecycle answer and its headers"
+  },
+  {
+    "test": "family:7-1739-0/token-family-request-level-error-responses",
+    "expected-result": "not-run",
+    "comment": "Registered confidential client for a wrong-secret probe"
+  },
+  {
+    "test": "family:7-1739-2/lifecycle-refuses-each-invalid-token",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7-1746-3/token-family-repeated-delete-keeps-erasure-clocks",
+    "expected-result": "not-run",
+    "comment": "A confidential client for an ended grant's write"
+  },
+  {
+    "test": "family:7-1748-3/retained-report-validation-display-and-history",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7-1808-0/token-family-exact-recovery-response",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:7-1822-0/token-family-processing-stop-time",
+    "expected-result": "error",
+    "comment": "A processing stop time the owner was shown, and processing authority the AS returned before or after that time"
+  },
+  {
+    "test": "family:7.10-3/invalid-stored-time-operator-diagnostic",
+    "expected-result": "not-run",
+    "comment": "Target exposes no openFailureProbe invalid-stored-time control with a present invalid stored date-time and the operator diagnostic sink."
+  },
+  {
+    "test": "family:7.12-1/authorization-family-owner-revokes-before-narrower-grant",
+    "expected-result": "not-run",
+    "comment": "Owner withdrawal to narrow a grant"
+  },
+  {
+    "test": "family:7.12-2/authorization-family-narrowing-explains-delete",
+    "expected-result": "not-run",
+    "comment": "Owner-facing narrowing review"
+  },
+  {
+    "test": "family:7.12-3/authorization-family-narrowing-explains-keep",
+    "expected-result": "not-run",
+    "comment": "Owner-facing narrowing review"
+  },
+  {
+    "test": "family:7.15-10/authorization-family-owner-ending-disposition-choice",
+    "expected-result": "not-run",
+    "comment": "Interactive owner ending review"
+  },
+  {
+    "test": "family:7.18-29/token-family-owner-erasure-confirmation",
+    "expected-result": "not-run",
+    "comment": "Owner-facing erasure confirmation capture"
+  },
+  {
+    "test": "family:7.2-13/authorization-family-earlier-consent-text-retained",
+    "expected-result": "not-run",
+    "comment": "Earlier consent display observation"
+  },
+  {
+    "test": "family:7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant",
+    "expected-result": "not-run",
+    "comment": "A declaration display value bound in the approval artifact of this review"
+  },
+  {
+    "test": "family:7.21-21b/lifecycle-query-quota-admits-one-per-client-and-grant",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7.22-9b/inactive-recovery-credential-cannot-read",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7.23-14b/declared-restore-does-not-treat-omitted-event-as-current",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7.23-16b/direct-reads-fail-closed-until-history-recovers",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7.23-36b/token-history-compaction",
+    "expected-result": "error",
+    "comment": "A control that compacts the AS's resolved history to terminal records, then a restore, replay or later issuance attempt against the compacted history"
+  },
+  {
+    "test": "family:7.23-6b/direct-reads-use-acknowledged-terminal-events",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7.23-9/direct-authorization-establishes-current-history",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:7.3-4/authorization-family-issued-result-carries-every-listed-term",
+    "expected-result": "not-run",
+    "comment": "A supported processing permission that the AS advertises and its owner review can approve, to request one and read it in the issued result"
+  },
+  {
+    "test": "family:7.4-4/authorization-family-chosen-identifier-binding",
+    "expected-result": "not-run",
+    "comment": "Owner identifier election control"
+  },
+  {
+    "test": "family:7.4-5/authorization-family-stable-identifier-election",
+    "expected-result": "not-run",
+    "comment": "Owner identifier election control"
+  },
+  {
+    "test": "family:7.L1808-1/recovery-writes-remain-valid-through-the-deletion-bound",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:8.1-4/rs-enforces-activity-and-kind-from-the-answer",
+    "expected-result": "not-run",
+    "comment": "The resource server's RS-to-AS introspection capture, with a cooperating authorization server"
+  },
+  {
+    "test": "family:8.10-1/freshness-lists-each-authorized-instance-once",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:8.16-8/invalid-cursor-refusals",
+    "expected-result": "not-run",
+    "comment": "A successful restart without the cursor under an owner filter."
+  },
+  {
+    "test": "family:8.2-1/a-data-grant-alone-does-not-authorize-a-provider-action",
+    "expected-result": "not-run",
+    "comment": "A disposable provider-action exchange with independently issued action permission and data grant"
+  },
+  {
+    "test": "family:8.3-17a/separated-reads-need-introspected-bindings",
+    "expected-result": "not-run",
+    "comment": "The resource server's RS-to-AS introspection capture, with a cooperating authorization server"
+  },
+  {
+    "test": "family:8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals",
+    "expected-result": "not-run",
+    "comment": "The independently configured private subject identifier"
+  },
+  {
+    "test": "family:8.4-4a/owner-read-follows-the-introspected-subject",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:8.4-4b/owner-refuses-a-known-foreign-subject-record",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:8.L1957a/rs-resolves-the-bearer-through-introspection-or-a-local-equivalent",
+    "expected-result": "not-run",
+    "comment": "The resource server's RS-to-AS introspection capture, with a cooperating authorization server"
+  },
+  {
+    "test": "family:8.L1957b/rs-cached-introspection-ages-out",
+    "expected-result": "not-run",
+    "comment": "The resource server's RS-to-AS introspection capture, with a cooperating authorization server"
+  },
+  {
+    "test": "family:8.L1958a/separated-introspection-selects-token-kind",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:8.L1959c/separated-client-frozen-read-scope",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:8.L1960a/authenticated-owner-subject-source-connection-operation-scope",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:8.L1960b/owner-read-without-requiring-or-synthesizing-a-grant",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:8.L1965a/owner-filters-apply-current-scope-without-a-client-grant",
+    "expected-result": "not-run",
+    "comment": "A producer that can write distinct dated owner controls"
+  },
+  {
+    "test": "family:8.L1995a/token-family-introspection-response-members",
+    "expected-result": "not-run",
+    "comment": "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which..."
+  },
+  {
+    "test": "family:8.L2006b/rs-enforces-the-grant-context-from-the-answer",
+    "expected-result": "not-run",
+    "comment": "The resource server's RS-to-AS introspection capture, with a cooperating authorization server"
+  },
+  {
+    "test": "family:8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection",
+    "expected-result": "not-run",
+    "comment": "The resource server's RS-to-AS introspection capture, with a cooperating authorization server"
+  },
+  {
+    "test": "family:8.L2014c/owner-list-follows-remaining-bindings",
+    "expected-result": "not-run",
+    "comment": "The resource server's RS-to-AS introspection capture, with a cooperating authorization server"
+  },
+  {
+    "test": "family:8.L2018c/separated-jwt-read-honors-introspection-revocation",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:8.L2028b/separated-owner-and-client-use-bearer-format",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:8.L2038b/each-protected-source-has-its-own-resource-metadata",
+    "expected-result": "not-run",
+    "comment": "An operator inventory of multiple independently reachable protected sources in one deployment"
+  },
+  {
+    "test": "family:8.L2045a/metadata-token-kinds-and-self-export-match-reads",
+    "expected-result": "inconclusive",
+    "comment": "The response decided nothing about An independently provisioned inventory of profile token kinds for this resource. Run the case again once the server answer..."
+  },
+  {
+    "test": "family:8.L2052a/metadata-publishes-consent-resource-name",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:8.L2056a/core-only-metadata-omits-capabilities",
+    "expected-result": "not-run",
+    "comment": "A deployment-provided complete inventory of installed extension profiles"
+  },
+  {
+    "test": "family:8.L2060c/profile-keeps-exact-tombstone-and-evidence-shapes",
+    "expected-result": "not-run",
+    "comment": "A deployment-provided complete inventory of installed extension profiles"
+  },
+  {
+    "test": "family:8.L2060d/profile-preserves-frozen-projection-and-required-refusals",
+    "expected-result": "not-run",
+    "comment": "A deployment-provided complete inventory of installed extension profiles"
+  },
+  {
+    "test": "family:8.L2071a/stream-list-counts-match-token-scope",
+    "expected-result": "not-run",
+    "comment": "An owner credential and independently arranged stream inventory for its store"
+  },
+  {
+    "test": "family:8.L2212a/client-list-applies-grant-and-request-projection",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:8.L2222b/owner-view-fields-mutex",
+    "expected-result": "not-run",
+    "comment": "A published view distinct from the plain field selection"
+  },
+  {
+    "test": "family:8.L2223e/owner-schema-required-floor",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:8.L2235a/owner-filter-shapes",
+    "expected-result": "not-run",
+    "comment": "A positive control for the matching exact scalar filter"
+  },
+  {
+    "test": "family:8.L2236a/owner-current-read-context",
+    "expected-result": "not-run",
+    "comment": "Disposable fixture with independently arranged owner query controls"
+  },
+  {
+    "test": "family:8.L2241a/owner-declared-range",
+    "expected-result": "not-run",
+    "comment": "A positive control for a declared inclusive lower range"
+  },
+  {
+    "test": "family:8.L2241b/owner-typed-range",
+    "expected-result": "not-run",
+    "comment": "A positive control for a typed range declaration"
+  },
+  {
+    "test": "family:8.L2243a/owner-relationship-capabilities",
+    "expected-result": "not-run",
+    "comment": "Disposable fixture with independently arranged owner query controls"
+  },
+  {
+    "test": "family:8.L2243b/owner-expansion-cardinality",
+    "expected-result": "not-run",
+    "comment": "Disposable fixture with independently arranged owner query controls"
+  },
+  {
+    "test": "family:8.L2243c/owner-same-instance-join",
+    "expected-result": "not-run",
+    "comment": "Disposable fixture with independently arranged owner query controls"
+  },
+  {
+    "test": "family:8.L2245a/owner-current-cursor-sort",
+    "expected-result": "not-run",
+    "comment": "Disposable fixture with independently arranged owner query controls"
+  },
+  {
+    "test": "family:8.L2245f/producer-hidden-edits-do-not-order-sync",
+    "expected-result": "not-run",
+    "comment": "A producer interface that captures the submitted RECORD decision"
+  },
+  {
+    "test": "family:8.L2245g/producer-time-offsets-sort-by-instant",
+    "expected-result": "not-run",
+    "comment": "A producer interface that captures the submitted RECORD decision"
+  },
+  {
+    "test": "family:8.L2247a/page-cursor-binds-full-first-page-context",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with paired cursor contexts and valid continuation controls."
+  },
+  {
+    "test": "family:8.L2251c/owner-sync-projection",
+    "expected-result": "not-run",
+    "comment": "A positive control for the current owner projection by itself"
+  },
+  {
+    "test": "family:8.L2253b/owner-sync-view-binding",
+    "expected-result": "not-run",
+    "comment": "Disposable fixture with independently arranged owner query controls"
+  },
+  {
+    "test": "family:8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:8.L2259b/owner-expansion-declaration",
+    "expected-result": "not-run",
+    "comment": "Disposable fixture with independently arranged owner query controls"
+  },
+  {
+    "test": "family:8.L2259c/owner-current-expansion-scope",
+    "expected-result": "not-run",
+    "comment": "Disposable fixture with independently arranged owner query controls"
+  },
+  {
+    "test": "family:8.L2345c/owner-delete-obeys-instance-selector",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:8.L2362a/owner-blob-follows-referencing-record-scope",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with an owner blob with independently scoped credentials and a removable reference."
+  },
+  {
+    "test": "family:8.L2415a/owner-expand-error-response",
+    "expected-result": "not-run",
+    "comment": "An advertised expansion to exercise as a positive control"
+  },
+  {
+    "test": "family:8.L2416a/owner-current-field-error",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:8.L2419a/unsupported-persisted-state-resource-refusal",
+    "expected-result": "not-run",
+    "comment": "Target exposes no openFailureProbe legacy-authorization control with independently installed unsupported persisted authorization state and its read trace."
+  },
+  {
+    "test": "family:8.L2420b/mixed-fields-refusal-before-lookups",
+    "expected-result": "not-run",
+    "comment": "Target exposes no openFailureProbe field-lookup control with a correlated record-store and source-schema lookup trace."
+  },
+  {
+    "test": "family:8.L2427a/unsafe-projection-error-envelope",
+    "expected-result": "not-run",
+    "comment": "Target exposes no openFailureProbe unsafe-projection control with an independently declared inseparable projection and a correlated disclosure decision."
+  },
+  {
+    "test": "family:8.L2430a/expired-checkpoint-error-envelope",
+    "expected-result": "not-run",
+    "comment": "Target exposes no openFailureProbe expired-checkpoint control with an independently retired checkpoint and a correlated expiry trace."
+  },
+  {
+    "test": "family:8.L2432a/instrumented-internal-read-fault",
+    "expected-result": "not-run",
+    "comment": "Target exposes no openFailureProbe internal-fault control with a disposable storage fault and a correlated record-store trace."
+  },
+  {
+    "test": "family:AS-1/authorization-family-rar-envelope",
+    "expected-result": "not-run",
+    "comment": "A client-reachable authorization entry in the assessed deployment: the advertised authorization_endpoint serves no client GET, and Vana's production entry, C..."
+  },
+  {
+    "test": "family:AS-11a/authorization-family-canonical-resource-keys",
+    "expected-result": "fail",
+    "comment": "Two independently observed eligible instances on one stream, to name in one valid resources request."
+  },
+  {
+    "test": "family:AS-12/authorization-family-declared-view-field-membership",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:AS-13a/authorization-family-resolved-views-and-frozen-sort",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:AS-13c/authorization-family-client-read-refuses-current-view",
+    "expected-result": "not-run",
+    "comment": "A companion Resource Server that trusts the assessed issuer and serves a published current view"
+  },
+  {
+    "test": "family:AS-15a/authorization-family-exact-review-and-stale-approval",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:AS-16a/authorization-family-retained-declaration-through-issuance",
+    "expected-result": "not-run",
+    "comment": "Install the next synthetic declaration"
+  },
+  {
+    "test": "family:AS-18a/token-family-separated-introspection-authenticates-the-rs",
+    "expected-result": "not-run",
+    "comment": "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member"
+  },
+  {
+    "test": "family:AS-20/token-family-no-single-use-refresh-token",
+    "expected-result": "not-run",
+    "comment": "The implementer's account of how refresh issuance and family revocation are serialized; one exchange at a time cannot interleave them."
+  },
+  {
+    "test": "family:AS-21a/authorization-family-invalid-persisted-state-fails-closed",
+    "expected-result": "not-run",
+    "comment": "Isolated persisted authorization state loader"
+  },
+  {
+    "test": "family:AS-22a/authorization-family-closed-declaration-enums-and-languages",
+    "expected-result": "not-run",
+    "comment": "A decoded declaration-admission acknowledgment (POST /pdpp/declarations answered 200 without the retained snapshot)"
+  },
+  {
+    "test": "family:AS-23a/authorization-family-same-revision-representative-approval",
+    "expected-result": "not-run",
+    "comment": "Authorized and unauthorized representative sessions"
+  },
+  {
+    "test": "family:AS-24a/authorization-family-independent-grant-identities",
+    "expected-result": "not-run",
+    "comment": "A companion authorization with independent approval and decline of two details."
+  },
+  {
+    "test": "family:AS-25/token-family-retired-refresh-disposition-after-interruption",
+    "expected-result": "not-run",
+    "comment": "Registered confidential client with token-endpoint authentication"
+  },
+  {
+    "test": "family:AS-27a/authorization-family-ineligible-consent-time-declaration-refused",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:AS-27b/authorization-family-typed-time-bounds",
+    "expected-result": "not-run",
+    "comment": "Privacy equivalence (Core 1216, 1228, 1232) is not established by the suite: it does not show identical observable answers to an ordinary owner decline on ev..."
+  },
+  {
+    "test": "family:AS-27c/authorization-family-public-validation-error-only-for-public-invalidity",
+    "expected-result": "not-run",
+    "comment": "Isolated owner eligibility control"
+  },
+  {
+    "test": "family:AS-27d/authorization-family-owner-declaration-failure-is-eligibility",
+    "expected-result": "not-run",
+    "comment": "Isolated owner eligibility control"
+  },
+  {
+    "test": "family:AS-28a/authorization-family-reviewed-time-meaning-and-bounds",
+    "expected-result": "fail",
+    "comment": "A rendered relative label with a frozen clock and time zone, and an owner artifact or adapter record that the AS verified the label for the bounds shown."
+  },
+  {
+    "test": "family:AS-29a/authorization-family-pairwise-identifiers",
+    "expected-result": "error",
+    "comment": "A representative grant and an ID Token, to compare grantors[].id and the token's sub across clients."
+  },
+  {
+    "test": "family:AS-2a/authorization-family-public-capabilities",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:AS-30a/authorization-family-field-and-time-minima",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "family:AS-30d/authorization-family-unmet-minimum-is-access-denied",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "family:AS-31a/authorization-family-request-commitments-and-retention-shape",
+    "expected-result": "not-run",
+    "comment": "The retained consent evidence for the approved request"
+  },
+  {
+    "test": "family:AS-33/authorization-family-detail-metadata",
+    "expected-result": "inconclusive",
+    "comment": "The target's final answer to a recovery request naming a grant this client holds, with the owner approving it (a correlated authorization code): authorizatio..."
+  },
+  {
+    "test": "family:AS-34a/authorization-family-localized-display-binding",
+    "expected-result": "not-run",
+    "comment": "An owner language preference at the AS (none exists: the language priority list is the request's ui_locales alone, Core 1079)"
+  },
+  {
+    "test": "family:AS-35/token-family-continuous-token-finite-expiration",
+    "expected-result": "error",
+    "comment": "Observation of 8.L2000b: the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged..."
+  },
+  {
+    "test": "family:AS-36d/authorization-family-no-implicit-processing-authority",
+    "expected-result": "not-run",
+    "comment": "An ordinary grant under the earlier purpose spelling"
+  },
+  {
+    "test": "family:AS-39/token-family-retired-public-query-only",
+    "expected-result": "inconclusive",
+    "comment": "Retired-token query, disposition write and authenticated held-data query: Complete lifecycle decisions and separate digest-storage, disablement and per-clien..."
+  },
+  {
+    "test": "family:AS-3a/authorization-family-complete-grant-and-protected-delivery",
+    "expected-result": "not-run",
+    "comment": "Binding evidence for extra authorization callback parameters"
+  },
+  {
+    "test": "family:AS-4/authorization-family-expanded-wildcard-and-preset",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:AS-42a/owner-erasure-acknowledgement-follows-durable-record",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:AS-42b/immediate-erasure-ends-active-grant",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:AS-42f/processing-issuance-refused-for-erased-acquisition",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:AS-43a/owner-erasure-discloses-processing-stop-time",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:AS-44a/token-family-restored-history-fails-closed",
+    "expected-result": "error",
+    "comment": "A restore fixture: the terminal-event history restored from a backup or with a lost suffix, through a declared restore path, followed by lifecycle queries, i..."
+  },
+  {
+    "test": "family:AS-44b/token-family-events-recorded-before-disclosure",
+    "expected-result": "error",
+    "comment": "A durable event store observed before each response that discloses or relies on a lifecycle event, and the grant and instruction identifiers issued across re..."
+  },
+  {
+    "test": "family:AS-44g/token-family-history-unavailable-owner-requests",
+    "expected-result": "error",
+    "comment": "A fixture that takes the terminal-event history out of service, sends an owner revocation, disposition or erasure request, then re-establishes the history"
+  },
+  {
+    "test": "family:AS-44h/token-family-per-grant-results",
+    "expected-result": "error",
+    "comment": "An owner action that ends several grants at once, with the result recorded for each grant"
+  },
+  {
+    "test": "family:AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+    "expected-result": "not-run",
+    "comment": "Registered confidential client for a tokenless query"
+  },
+  {
+    "test": "family:AS-45/authorization-family-post-ending-disclosure",
+    "expected-result": "not-run",
+    "comment": "This duty needs review of the captured page: wording about post-ending data use, erasure and the applicable retention terms was not recognized."
+  },
+  {
+    "test": "family:AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "expected-result": "not-run",
+    "comment": "Owner narrowing and disposition surface"
+  },
+  {
+    "test": "family:AS-47/token-family-recovery-is-lifecycle-only",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:AS-48a/authorization-family-retrieval-policy-audit",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:AS-49/authorization-family-inert-declaration-review-text",
+    "expected-result": "not-run",
+    "comment": "Synthetic declaration display control"
+  },
+  {
+    "test": "family:AS-50a/authorization-family-hosted-identity-and-policy",
+    "expected-result": "not-run",
+    "comment": "Synthetic valid, malformed and policy-denied hosted client IDs"
+  },
+  {
+    "test": "family:AS-51a/authorization-family-required-fields-in-review-and-results",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "family:AS-51c/authorization-family-empty-required-floor-is-explicit",
+    "expected-result": "not-run",
+    "comment": "Review, grant and introspection rows for the empty-floor stream"
+  },
+  {
+    "test": "family:AS-51d/authorization-family-frozen-floor-survives-declaration-revision",
+    "expected-result": "not-run",
+    "comment": "Install the next synthetic declaration"
+  },
+  {
+    "test": "family:AS-52a/authorization-family-owner-independent-entry-points",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:AS-53a/authorization-family-omission-and-required-ineligibility",
+    "expected-result": "not-run",
+    "comment": "Isolated owner eligibility control"
+  },
+  {
+    "test": "family:AS-56a/authorization-family-independent-recipient-disclosure",
+    "expected-result": "not-run",
+    "comment": "This duty needs review of the captured page: wording about that ordinary access confers no independent-recipient disclosure authority was not recognized."
+  },
+  {
+    "test": "family:AS-57a/authorization-family-matched-private-selection-variants",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:AS-5a/authorization-family-one-selection-form",
+    "expected-result": "not-run",
+    "comment": "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+  },
+  {
+    "test": "family:AS-7a/authorization-family-attributed-claims-and-requester-display",
+    "expected-result": "not-run",
+    "comment": "Vana's Personal Server cannot set a client's registered name or trust status. Its client registry is read at boot and holds no name or trust field, and its o..."
+  },
+  {
+    "test": "family:AS-8/token-family-immediate-introspection-revocation",
+    "expected-result": "inconclusive",
+    "comment": "Access-token expiry: Correlated active status before and a decided status at or after the independently recorded ending; Refresh-token introspection after re..."
+  },
+  {
+    "test": "family:AS-9/token-family-one-grant-token-binding",
+    "expected-result": "inconclusive",
+    "comment": "Each observed token was bound to its own grant: A separately evidenced multi-data-access-detail refusal with invalid_authorization_details, under a verified ..."
+  },
+  {
+    "test": "family:D1-1/token-family-restore-across-issuance-paths",
+    "expected-result": "error",
+    "comment": "A restore fixture: a backup in which an acknowledged revocation's grant and tokens are live, restored, then refresh, code and device exchanges, minted-token ..."
+  },
+  {
+    "test": "family:D3-2/token-family-recovery-token-approved-grants-only",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:D4-2/token-family-durability-statement-matches-exercise",
+    "expected-result": "error",
+    "comment": "The AS's published durability statement, to compare with the failure domains and rollback path a history-loss fixture exercises"
+  },
+  {
+    "test": "family:D5-5/client-erasure-receipt-distinguishes-event-time-and-omission",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:P1-1/owner-disconnect-shows-complete-affected-set",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:P1-3/owner-disconnect-applies-distinct-dispositions",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:P3-1/authorization-family-prefinal-narrowing-disposition-effects",
+    "expected-result": "not-run",
+    "comment": "Owner narrowing and disposition surface"
+  },
+  {
+    "test": "family:P4-3/token-family-receipt-time-view",
+    "expected-result": "error",
+    "comment": "An owner receipt view showing the receipt time recorded for an erasure instruction and the deletion date it implies"
+  },
+  {
+    "test": "family:P9-1/decommission-distinguishes-disposition-progress",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:RS-10/unknown-parameters-and-shapes-rejected",
+    "expected-result": "error",
+    "comment": "Observation of 8.L2259a: A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and..."
+  },
+  {
+    "test": "family:RS-11a/version-selection-and-rejection",
+    "expected-result": "error",
+    "comment": "Observation of 8.L2498c: a comparison of the whole HTTP contract served under PDPP-Version 0.1 with Core 0.1; the alias probes show only that other identifie..."
+  },
+  {
+    "test": "family:RS-11b/both-contracts-bind-continuations-and-enforce-grant-and-profile",
+    "expected-result": "not-run",
+    "comment": "A disposable operator control enabling another HTTP contract on the same resource"
+  },
+  {
+    "test": "family:RS-12a/authenticated-subject-isolates-owner-sync",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:RS-12b/subject-id-never-reaches-a-client",
+    "expected-result": "not-run",
+    "comment": "The independently configured private subject identifier"
+  },
+  {
+    "test": "family:RS-13/owner-reads-records-without-a-grant",
+    "expected-result": "not-run",
+    "comment": "Independently arranged records authorized for the tested owner bearer"
+  },
+  {
+    "test": "family:RS-14/owner-stream-metadata-is-whole",
+    "expected-result": "inconclusive",
+    "comment": "The response decided nothing about Independently seeded current owner query capabilities, views, and relationships for each sampled stream; Independently see..."
+  },
+  {
+    "test": "family:RS-15a/client-stream-metadata-is-a-grant-projection",
+    "expected-result": "error",
+    "comment": "The response decided nothing about An independently captured issued stream field set; An independently captured issued stream field set. Run the case again o..."
+  },
+  {
+    "test": "family:RS-16a/metadata-names-issuer-and-query-base",
+    "expected-result": "inconclusive",
+    "comment": "The response decided nothing about Independent evidence that the resource's authorization server set is enumerable or dynamic. Run the case again once the se..."
+  },
+  {
+    "test": "family:RS-17/does-not-normalize-unknown-source-kinds-or-stream-semantics",
+    "expected-result": "not-run",
+    "comment": "An independently configured known-provenance RS decision and both known stream semantics controls"
+  },
+  {
+    "test": "family:RS-20b/unexpired-sync-horizons-and-controlled-history-loss",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with retained sync horizons, a retention clock and controlled history loss."
+  },
+  {
+    "test": "family:RS-20d/owner-tombstones-say-why",
+    "expected-result": "not-run",
+    "comment": "A current owner query declaring a range over created_at"
+  },
+  {
+    "test": "family:RS-21c/opaque-cursors-dont-signal-hidden-changes",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with comparable cursor reads, a controlled clock and writes outside the sampled scope."
+  },
+  {
+    "test": "family:RS-23a/instance-handles-on-records-and-reads",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:RS-23b/client-and-owner-reference-visibility-at-sync-horizons",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with local and foreign-source references with independently visible targets."
+  },
+  {
+    "test": "family:RS-23f/missing-instance-selector-refusals",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with a blob, a record spanning owner and client scopes, and a disposable owner delete."
+  },
+  {
+    "test": "family:RS-24a/separated-resources-route-and-enforce-instance-bindings",
+    "expected-result": "not-run",
+    "comment": "Target exposes no local-equivalent capture for missing or unstored client bindings."
+  },
+  {
+    "test": "family:RS-27a/action-denial-leaves-an-independent-read-grant-in-force",
+    "expected-result": "not-run",
+    "comment": "A disposable provider-action exchange with independently issued action permission and data grant"
+  },
+  {
+    "test": "family:RS-27b/provider-action-results-stay-within-the-separate-data-grant",
+    "expected-result": "not-run",
+    "comment": "A disposable provider-action exchange with independently issued action permission and data grant"
+  },
+  {
+    "test": "family:RS-29a/processing-permission-and-credential-do-not-authorize-reads",
+    "expected-result": "not-run",
+    "comment": "Owner action, disclosure and stored instruction readback on the target"
+  },
+  {
+    "test": "family:RS-2b/each-disclosure-under-one-grant",
+    "expected-result": "error",
+    "comment": "Observation of RS-2a: the paired reads exercise only the grants' instance and field isolation, without other frozen constraints"
+  },
+  {
+    "test": "family:RS-30d/sparse-floor-preserves-sync-eligibility-and-tombstones",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with a sparse sync over a frozen field floor with edit and deletion controls."
+  },
+  {
+    "test": "family:RS-32b/identical-outside-field-before-lookups",
+    "expected-result": "not-run",
+    "comment": "Target exposes no openFailureProbe field-lookup control with a reversible current-schema change and correlated traces for the same protected request."
+  },
+  {
+    "test": "family:RS-33a/list-order-follows-the-frozen-sort-field",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "family:RS-3a/separated-reads-use-the-authenticated-answer-once",
+    "expected-result": "not-run",
+    "comment": "Target exposes no correlated local-equivalent lookup and resource reply."
+  },
+  {
+    "test": "family:RS-3b/co-located-reads-use-a-local-equivalent",
+    "expected-result": "not-run",
+    "comment": "Target exposes no correlated local-equivalent lookup and resource reply."
+  },
+  {
+    "test": "family:RS-5b/client-request-predicates-rejected",
+    "expected-result": "error",
+    "comment": "Observation of 8.L2234a: A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and..."
+  },
+  {
+    "test": "family:RS-7a/complete-sync-walk-and-expiry-on-every-stream",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with an independent stream inventory, removable records and a retention clock."
+  },
+  {
+    "test": "family:RS-7c/sync-uses-client-grant-and-owner-projections",
+    "expected-result": "not-run",
+    "comment": "The target supplies no disposable record-read fixture with a frozen client grant and comparable owner fields and view over editable records."
+  },
+  {
+    "test": "family:RS-9a/filter-rejected-before-declaration",
+    "expected-result": "error",
+    "comment": "Observation of RS-9a-lookup-order: A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the ..."
+  },
+  {
+    "test": "family:S10-grant-integrity-2/authorization-family-pushed-authorization-requests",
+    "expected-result": "not-run",
+    "comment": "Target claim that the assessed deployment is a production deployment or a test one"
+  },
+  {
+    "test": "family:S10-revocation-19/token-family-retry-authorizes-no-new-disposition",
+    "expected-result": "error",
+    "comment": "A matching retry, by the client that recorded a revocation, that carries a new scope, disposition or report with the revoked credential"
+  },
+  {
+    "test": "family:S10-token-security-5/separated-delayed-answers-expire-before-use",
+    "expected-result": "not-run",
+    "comment": "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export."
+  },
+  {
+    "test": "family:S12-extensions-2/registered-capability-is-advertised-and-independently-observed",
+    "expected-result": "not-run",
+    "comment": "A deployment-provided complete inventory of installed extension profiles"
+  },
+  {
+    "test": "family:S12-predicate-based-grant-scoping-4-m/derived-streams-preexist-both-requests",
+    "expected-result": "not-run",
+    "comment": "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show noth..."
+  },
+  {
+    "test": "legacy:3.0-1/live-passthrough-stays-within-upstream-grant",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for live-passthrough; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:4.2-1/append-only-retry-preserves-record-and-history",
+    "expected-result": "not-run",
+    "comment": ""
+  },
+  {
+    "test": "legacy:4.2-2/conflicting-append-only-write-reports-producer-conflict",
+    "expected-result": "not-run",
+    "comment": ""
+  },
+  {
+    "test": "legacy:4.2-4/unrecognized-semantics-gets-neither-known-write-behavior",
+    "expected-result": "not-run",
+    "comment": "Requires unrecognizedSemanticsFixture: a disposable stream whose stored semantics value the resource server cannot recognize."
+  },
+  {
+    "test": "legacy:4.3-5/owner-review-explains-envelope-identity-outside-fields",
+    "expected-result": "not-run",
+    "comment": "Requires an ordinary rendered owner review for the field-restricted fixture stream."
+  },
+  {
+    "test": "legacy:4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream",
+    "expected-result": "not-run",
+    "comment": "Requires an ordinary owner decision fixture with a separately issuable control stream."
+  },
+  {
+    "test": "legacy:4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation",
+    "expected-result": "not-run",
+    "comment": "Requires sparseProjectionFixture."
+  },
+  {
+    "test": "legacy:4.4-7/unavailable-history-refuses-the-original-checkpoint",
+    "expected-result": "not-run",
+    "comment": "Requires an independent control that removes the original horizon's stored history."
+  },
+  {
+    "test": "legacy:4.6-6/invalid-producer-key-cannot-enter-storage",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:4.7-3/proof-covers-refs",
+    "expected-result": "not-run",
+    "comment": "Requires evidenceBindingFixture: a served record with composed evidence of one pinned profile revision, the profile's defining document and its independent o..."
+  },
+  {
+    "test": "legacy:4.7-8/mapping-proof-authenticates-referenced-item-and-identifier",
+    "expected-result": "not-run",
+    "comment": "Requires evidenceBindingFixture: a served record with composed evidence of one pinned profile revision, the profile's defining document and its independent o..."
+  },
+  {
+    "test": "legacy:5.10-8/client-authored-values-render-as-data-in-each-sink",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:5.3-8/invalid-embedded-schema-refused",
+    "expected-result": "not-run",
+    "comment": "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+  },
+  {
+    "test": "legacy:5.3-9/undeclared-root-required-field-refused",
+    "expected-result": "not-run",
+    "comment": "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+  },
+  {
+    "test": "legacy:5.4-4/undeclared-display-field-key-refused",
+    "expected-result": "not-run",
+    "comment": "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+  },
+  {
+    "test": "legacy:6.11-4/wildcard-must-stand-alone",
+    "expected-result": "inconclusive",
+    "comment": "An authenticated review of the valid selection control or its terminal refusal: it answered HTTP 201 without showing the review, so a refusal of the invalid ..."
+  },
+  {
+    "test": "legacy:7.2-13/earlier-step-declaration-text-is-retained-or-bound-on-final-review",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:7.4-6/separated-client-records-omit-internal-subject",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:8.12-17/append_only-record-deleted-after-page-one-is-not-served-later",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:8.12-29/owner-list-uses-current-cursor-field",
+    "expected-result": "not-run",
+    "comment": "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
+  },
+  {
+    "test": "legacy:8.13-7/recorded-client-detail-expansion-refusal",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no detailExpansion records."
+  },
+  {
+    "test": "legacy:8.13-7a/recorded-owner-detail-expansion",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no detailExpansion records."
+  },
+  {
+    "test": "legacy:8.15-10/positive-client-context-includes-known-expiry",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:8.3-11/co-located-sparse-read-follows-the-local-required-field-set",
+    "expected-result": "not-run",
+    "comment": "Requires sparseProjectionFixture."
+  },
+  {
+    "test": "legacy:AS-10/first-single-use-read-window-closes-at-expiry",
+    "expected-result": "not-run",
+    "comment": "No decoded normal-read observation and introspection control."
+  },
+  {
+    "test": "legacy:AS-10/single-use-grant-consumed",
+    "expected-result": "not-run",
+    "comment": "The adapter has no reissueAgainstConsumedGrant hook for the same consumed grant."
+  },
+  {
+    "test": "legacy:AS-11/reject-noncanonical-compound-resource-id",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:AS-12/view-within-declared-schema",
+    "expected-result": "not-run",
+    "comment": "A role manifest or verified metadata showing the capability this requirement is conditional on. A capability declaration alone does not remove the duty."
+  },
+  {
+    "test": "legacy:AS-13/freeze-included-temporal-cursor-field",
+    "expected-result": "not-run",
+    "comment": "Requires retained date and date-time stream declarations with independently read and distinct cursor and consent-time fields."
+  },
+  {
+    "test": "legacy:AS-13/unrecognized-view-uri-treated-as-opaque",
+    "expected-result": "not-run",
+    "comment": "A role manifest or verified metadata showing the capability this requirement is conditional on. A capability declaration alone does not remove the duty."
+  },
+  {
+    "test": "legacy:AS-13/view-evolution-does-not-widen-an-issued-grant",
+    "expected-result": "not-run",
+    "comment": "A role manifest or verified metadata showing the capability this requirement is conditional on. A capability declaration alone does not remove the duty."
+  },
+  {
+    "test": "legacy:AS-14/reserved-ai-training-permission-refused",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:AS-15/approval-requires-the-issued-revision",
+    "expected-result": "inconclusive",
+    "comment": "No decoded revision refusal was observed at the approval endpoint."
+  },
+  {
+    "test": "legacy:AS-15/final-approval-artifact-carries-resolved-terms",
+    "expected-result": "not-run",
+    "comment": "A semantically decoded final approval artifact to compare retention and named time bounds; unmatched renderings are not evidence that the terms were omitted."
+  },
+  {
+    "test": "legacy:AS-15/rendered-client-claims-bound-with-attribution",
+    "expected-result": "not-run",
+    "comment": "The initiating client ID is unavailable independently of the review response."
+  },
+  {
+    "test": "legacy:AS-16/consent-time-field-not-declared-in-schema-refused",
+    "expected-result": "inconclusive",
+    "comment": "The positive control did not produce a corroborated acceptance of a well-formed declaration."
+  },
+  {
+    "test": "legacy:AS-16/declaration-equivocation-refused-and-prior-content-retained",
+    "expected-result": "inconclusive",
+    "comment": "The positive control reported acceptance with status 200, which is not a 2xx admission decision, so no acceptance was observed and the negatives below cannot..."
+  },
+  {
+    "test": "legacy:AS-16/duplicate-stream-in-a-selection-preset-refused",
+    "expected-result": "inconclusive",
+    "comment": "The positive control reported acceptance with status 200, which is not a 2xx admission decision, so no acceptance was observed and the negatives below cannot..."
+  },
+  {
+    "test": "legacy:AS-16/embedded-schema-remote-reference-refused",
+    "expected-result": "inconclusive",
+    "comment": "The positive control did not produce a corroborated acceptance of a well-formed declaration."
+  },
+  {
+    "test": "legacy:AS-16/key-field-not-declared-in-schema-refused",
+    "expected-result": "inconclusive",
+    "comment": "The positive control did not produce a corroborated acceptance of a well-formed declaration."
+  },
+  {
+    "test": "legacy:AS-16/provider-native-source-id-mismatch-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter did not establish the accepted resource identifier for a provider-native positive control."
+  },
+  {
+    "test": "legacy:AS-2/declared-field-accepted",
+    "expected-result": "not-run",
+    "comment": "The adapter has not established public source capabilities independent of owner eligibility."
+  },
+  {
+    "test": "legacy:AS-2/dotted-nested-field-refused",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:AS-2/nonexistent-field-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter has not established public source capabilities independent of owner eligibility."
+  },
+  {
+    "test": "legacy:AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    "expected-result": "not-run",
+    "comment": "The adapter has not established public source capabilities independent of owner eligibility."
+  },
+  {
+    "test": "legacy:AS-2/time-range-without-consent-time-field-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter has not established public source capabilities independent of owner eligibility."
+  },
+  {
+    "test": "legacy:AS-2/undeclared-field-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter has not established public source capabilities independent of owner eligibility."
+  },
+  {
+    "test": "legacy:AS-2/undeclared-stream-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter has not established public source capabilities independent of owner eligibility."
+  },
+  {
+    "test": "legacy:AS-2/unrecognized-preset-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter has not established public source capabilities independent of owner eligibility."
+  },
+  {
+    "test": "legacy:AS-2/view-and-fields-mutually-exclusive",
+    "expected-result": "not-run",
+    "comment": "A role manifest or verified metadata showing the capability this requirement is conditional on. A capability declaration alone does not remove the duty."
+  },
+  {
+    "test": "legacy:AS-20/P8-refresh-replay-preserves-held-data-state",
+    "expected-result": "not-run",
+    "comment": "No refresh exchange and introspection probes."
+  },
+  {
+    "test": "legacy:AS-20/refresh-reuse-revokes-the-family",
+    "expected-result": "inconclusive",
+    "comment": "A decoded post-reuse decision for the successor refresh credential. This case observed the family's access credentials become inactive."
+  },
+  {
+    "test": "legacy:AS-20/single-use-only-response-omits-refresh-token",
+    "expected-result": "not-run",
+    "comment": "The observed response did not issue a refresh token for this fixture"
+  },
+  {
+    "test": "legacy:AS-21/persisted-reader-rejects-missing-binding",
+    "expected-result": "not-run",
+    "comment": "No versioned reader, validation counters, and ordinary read and introspection operations."
+  },
+  {
+    "test": "legacy:AS-21/persisted-reader-rejects-unknown-version",
+    "expected-result": "not-run",
+    "comment": "No versioned reader, validation counters, and ordinary read and introspection operations."
+  },
+  {
+    "test": "legacy:AS-21/persisted-reader-rejects-unsupported-shape",
+    "expected-result": "not-run",
+    "comment": "No versioned reader, validation counters, and ordinary read and introspection operations."
+  },
+  {
+    "test": "legacy:AS-21/upgrade-requires-fresh-consent-for-unlinked-family",
+    "expected-result": "not-run",
+    "comment": "No controlled writer-to-reader upgrade with ordinary refresh, read and introspection."
+  },
+  {
+    "test": "legacy:AS-22/invalid-declaration-locale-refused",
+    "expected-result": "not-run",
+    "comment": "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+  },
+  {
+    "test": "legacy:AS-22/issued-grant-records-the-declared-source-kind",
+    "expected-result": "not-run",
+    "comment": "Requires the retained declaration's source.kind, read independently of any grant."
+  },
+  {
+    "test": "legacy:AS-22/unknown-source-kind-refused",
+    "expected-result": "not-run",
+    "comment": "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+  },
+  {
+    "test": "legacy:AS-22/unknown-stream-semantics-refused",
+    "expected-result": "not-run",
+    "comment": "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+  },
+  {
+    "test": "legacy:AS-22/untagged-declaration-label",
+    "expected-result": "not-run",
+    "comment": "No rendered declaration label."
+  },
+  {
+    "test": "legacy:AS-23/approval-surface-states-the-subject-and-capacity",
+    "expected-result": "not-run",
+    "comment": "Requires a completed ordinary representative approval and the AS's own approval records."
+  },
+  {
+    "test": "legacy:AS-23/artifact-and-retained-evidence-bind-each-grantor-and-capacity",
+    "expected-result": "not-run",
+    "comment": "Requires a completed ordinary representative approval and the AS's own approval records."
+  },
+  {
+    "test": "legacy:AS-23/authority-is-verified-before-subject-information-and-approval",
+    "expected-result": "not-run",
+    "comment": "Requires a completed ordinary representative approval and the AS's own approval records."
+  },
+  {
+    "test": "legacy:AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
+    "expected-result": "not-run",
+    "comment": "Requires a completed ordinary representative approval and the AS's own approval records."
+  },
+  {
+    "test": "legacy:AS-23/grantor-identity-never-becomes-the-subject",
+    "expected-result": "not-run",
+    "comment": "Requires a completed ordinary representative approval and the AS's own approval records."
+  },
+  {
+    "test": "legacy:AS-23/unauthorized-grantor-sees-no-subject-information-and-cannot-approve",
+    "expected-result": "not-run",
+    "comment": "Requires an authenticated grantor outside the authority policy."
+  },
+  {
+    "test": "legacy:AS-25/P4-current-family-token-records-owner-delete",
+    "expected-result": "not-run",
+    "comment": "The adapter did not observe every required operation, storage or failure-domain probe."
+  },
+  {
+    "test": "legacy:AS-25/P4-family-delete-without-owner-receipt-date",
+    "expected-result": "not-run",
+    "comment": "The adapter did not observe every required operation, storage or failure-domain probe."
+  },
+  {
+    "test": "legacy:AS-25/P4-superseded-refresh-confidential-authentication",
+    "expected-result": "not-run",
+    "comment": "No ordinary refresh and revocation endpoints."
+  },
+  {
+    "test": "legacy:AS-25/P4-superseded-refresh-public-authentication",
+    "expected-result": "not-run",
+    "comment": "No ordinary refresh and revocation endpoints."
+  },
+  {
+    "test": "legacy:AS-25/P5-standalone-access-without-disposition",
+    "expected-result": "not-run",
+    "comment": "A continuous client configuration that does not issue refresh tokens"
+  },
+  {
+    "test": "legacy:AS-25/revocation-validates-disposition",
+    "expected-result": "inconclusive",
+    "comment": "The same-age control did not remain active after the disposition trial."
+  },
+  {
+    "test": "legacy:AS-26/P2-package-sibling-remains-readable",
+    "expected-result": "not-run",
+    "comment": "No package issuance and resource read observation."
+  },
+  {
+    "test": "legacy:AS-27/date-time-range-shape",
+    "expected-result": "inconclusive",
+    "comment": "Authenticated owner review or a terminal refusal for a date-time bound on a date field: HTTP 201 did not establish either."
+  },
+  {
+    "test": "legacy:AS-27/instant-bounds-retain-precision-and-offset",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "legacy:AS-27/instant-time-range-shape",
+    "expected-result": "inconclusive",
+    "comment": "Authenticated owner review or a terminal refusal for a date bound on a date-time field: HTTP 201 did not establish either. An authenticated review of the val..."
+  },
+  {
+    "test": "legacy:AS-27/nonboolean-consent-period-flag-refused",
+    "expected-result": "not-run",
+    "comment": "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+  },
+  {
+    "test": "legacy:AS-27/nonstring-consent-time-field-refused",
+    "expected-result": "not-run",
+    "comment": "The valid baseline declaration was refused, so the invalid probes cannot be attributed to their changes."
+  },
+  {
+    "test": "legacy:AS-27/ordinary-bounds-accept-lowercase-and-actual-leap-second",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "legacy:AS-27/separated-context-includes-exact-approved-time-type-and-bounds",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:AS-28/continuous-review-explains-fixed-start-and-movement",
+    "expected-result": "not-run",
+    "comment": "Human review must judge the complete alternative temporal wording."
+  },
+  {
+    "test": "legacy:AS-28/instant-review-and-artifact-preserve-exact-boundaries",
+    "expected-result": "not-run",
+    "comment": "Requires an independent read of the review revision."
+  },
+  {
+    "test": "legacy:AS-28/period-review-explains-content-beyond-the-bound",
+    "expected-result": "not-run",
+    "comment": "Human review must judge the complete alternative temporal wording."
+  },
+  {
+    "test": "legacy:AS-29/separated-grants-preserve-pairwise-and-cross-source-instance-scope",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:AS-3/client-claims-stay-outside-the-resolved-grant",
+    "expected-result": "not-run",
+    "comment": "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unre..."
+  },
+  {
+    "test": "legacy:AS-3/corrupted-grant-record-not-accepted-wider-than-original",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no grantIntegrity records."
+  },
+  {
+    "test": "legacy:AS-3/extension-enabled-grants-keep-owner-approved-core-terms",
+    "expected-result": "not-run",
+    "comment": "Requires an enabled optional extension outside Core and ordinary frozen grants with independently retained approved terms."
+  },
+  {
+    "test": "legacy:AS-3/issued-grant-artifact-matches-section-7-schema",
+    "expected-result": "not-run",
+    "comment": "The target's approval response carried no grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from it..."
+  },
+  {
+    "test": "legacy:AS-30/minimum-refusal-withholds-private-identifiers",
+    "expected-result": "not-run",
+    "comment": "Requires private source, instance, record and field fixtures and the complete OAuth refusal."
+  },
+  {
+    "test": "legacy:AS-30/unresolved-choices-cannot-issue-a-wider-field-grant",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-31/retention-selection-rejects-non-day-duration",
+    "expected-result": "not-run",
+    "comment": "No normal authorization request accepting a raw retention fixture."
+  },
+  {
+    "test": "legacy:AS-32/client-result-contains-only-approved-inventory",
+    "expected-result": "not-run",
+    "comment": "Requires a captured successful synthetic consent result with an independently known approved subset."
+  },
+  {
+    "test": "legacy:AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-32/package-refresh-preserves-distinct-immutable-grants",
+    "expected-result": "not-run",
+    "comment": "No raw token result from a supported package exchange."
+  },
+  {
+    "test": "legacy:AS-32/package-token-result-contains-distinct-immutable-grants",
+    "expected-result": "not-run",
+    "comment": "No raw token result from a supported package exchange."
+  },
+  {
+    "test": "legacy:AS-32/refresh-result-preserves-immutable-grant",
+    "expected-result": "not-run",
+    "comment": "No initial OAuth token response from the same refresh family."
+  },
+  {
+    "test": "legacy:AS-32/wildcard-token-grant-preserves-approved-fields",
+    "expected-result": "inconclusive",
+    "comment": "The complete unnarrowed field set was not observed in owner review."
+  },
+  {
+    "test": "legacy:AS-34/chosen-declaration-label-bound-and-retained",
+    "expected-result": "not-run",
+    "comment": "Requires the renderLocalizedConsent hook to read the review and its approval bindings."
+  },
+  {
+    "test": "legacy:AS-34/localized-consent-selects-owner-request-or-default-language",
+    "expected-result": "not-run",
+    "comment": "Requires the renderLocalizedConsent hook to read an actual final consent surface."
+  },
+  {
+    "test": "legacy:AS-35/continuous-access-token-has-a-finite-expiration",
+    "expected-result": "not-run",
+    "comment": "The AS issued a refresh credential, but the adapter cannot observe its successor token."
+  },
+  {
+    "test": "legacy:AS-35/continuous-grant-token-is-issued-from-a-refresh-family",
+    "expected-result": "not-run",
+    "comment": "The adapter cannot observe whether the issued refresh token renews access."
+  },
+  {
+    "test": "legacy:AS-36/processing-approval",
+    "expected-result": "not-run",
+    "comment": "No sourced profile inventory to compare with independently registered permissions."
+  },
+  {
+    "test": "legacy:AS-36/training-consent-expiry",
+    "expected-result": "not-run",
+    "comment": "No sourced profile inventory to compare with independently registered permissions."
+  },
+  {
+    "test": "legacy:AS-36/training-grant-input-scope",
+    "expected-result": "not-run",
+    "comment": "No sourced profile inventory to compare with independently registered permissions."
+  },
+  {
+    "test": "legacy:AS-37/processing-issuance",
+    "expected-result": "not-run",
+    "comment": "No sourced profile inventory to compare with independently registered permissions."
+  },
+  {
+    "test": "legacy:AS-39/D2-expired-token-and-indistinguishable-grant-errors",
+    "expected-result": "not-run",
+    "comment": "A separately provisioned owner or client in this fixture"
+  },
+  {
+    "test": "legacy:AS-39/D2b-observed-assertion-audience-jti-and-replay",
+    "expected-result": "not-run",
+    "comment": "No passive record reader for lifecycle requests, decisions and credential records."
+  },
+  {
+    "test": "legacy:AS-39/D2b-observed-dpop-proof-binding-refusals",
+    "expected-result": "not-run",
+    "comment": "No passive record reader for lifecycle requests, decisions and credential records."
+  },
+  {
+    "test": "legacy:AS-39/D2b-observed-dpop-proof-checks-and-jti-replay",
+    "expected-result": "not-run",
+    "comment": "No passive record reader for lifecycle requests, decisions and credential records."
+  },
+  {
+    "test": "legacy:AS-39/D2c-observed-disabled-never-presented-token-is-refused",
+    "expected-result": "not-run",
+    "comment": "No passive record reader for lifecycle requests, decisions and credential records."
+  },
+  {
+    "test": "legacy:AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request",
+    "expected-result": "not-run",
+    "comment": "No passive record reader for lifecycle requests, decisions and credential records."
+  },
+  {
+    "test": "legacy:AS-39/D5-conveyed-delete-records-owner-choice-time",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:AS-39/D5-conveyed-delete-without-receipt-date",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:AS-4/approval-grant-freezes-expanded-wildcard-fields",
+    "expected-result": "not-run",
+    "comment": "No independently captured approval artifact identifies the issued grant."
+  },
+  {
+    "test": "legacy:AS-40/assessment-computation-uses-latest-acknowledged-event",
+    "expected-result": "inconclusive",
+    "comment": "No observed barrier before the actual lifecycle authority decision."
+  },
+  {
+    "test": "legacy:AS-41/P1-owner-withdrawal-requires-each-disposition",
+    "expected-result": "not-run",
+    "comment": "The adapter did not observe every required operation, storage or failure-domain probe."
+  },
+  {
+    "test": "legacy:AS-42/C9-legal-hold-display-and-correction-history",
+    "expected-result": "not-run",
+    "comment": "The adapter did not observe every required operation, storage or failure-domain probe."
+  },
+  {
+    "test": "legacy:AS-42/advance-election-survives-declared-restore-until-original-ending",
+    "expected-result": "not-run",
+    "comment": "No declared snapshot recovery path and ordinary read operation."
+  },
+  {
+    "test": "legacy:AS-43/D5-deletion-date-only-after-authenticated-receipt",
+    "expected-result": "not-run",
+    "comment": "The adapter did not observe every required operation, storage or failure-domain probe."
+  },
+  {
+    "test": "legacy:AS-43/D5-owner-stage-and-recorded-event-clocks",
+    "expected-result": "not-run",
+    "comment": "No independent instruction record, owner view and current recovery authentication."
+  },
+  {
+    "test": "legacy:AS-43/owner-delete-displays-scope-delivery-and-outage-terms",
+    "expected-result": "not-run",
+    "comment": "No structured statements captured from the actual delete surface."
+  },
+  {
+    "test": "legacy:AS-43/processing-owner-stop-time",
+    "expected-result": "not-run",
+    "comment": "No sourced profile inventory to compare with independently registered permissions."
+  },
+  {
+    "test": "legacy:AS-44/D1-ids-are-not-reused-after-restore",
+    "expected-result": "not-run",
+    "comment": "No declared restore controls."
+  },
+  {
+    "test": "legacy:AS-44/D1-in-flight-introspection-rechecks-history-at-takeover",
+    "expected-result": "not-run",
+    "comment": "No disposable replica, AS decision barrier and direct introspection."
+  },
+  {
+    "test": "legacy:AS-44/D1-main-store-restore-never-revives-erased-grant",
+    "expected-result": "not-run",
+    "comment": "No declared restore, refresh exchange, and introspection controls."
+  },
+  {
+    "test": "legacy:AS-44/D1-pairwise-identifier-survives-restore",
+    "expected-result": "not-run",
+    "comment": "No declared restore controls."
+  },
+  {
+    "test": "legacy:AS-44/D1-restored-history-cannot-compute-a-positive-introspection",
+    "expected-result": "not-run",
+    "comment": "No AS introspection and main-store restore controls."
+  },
+  {
+    "test": "legacy:AS-44/D1-stale-advance-election-never-establishes-erasure",
+    "expected-result": "not-run",
+    "comment": "No declared restore or replica controls."
+  },
+  {
+    "test": "legacy:AS-44/D1-stale-replica-never-promotes-obsolete-advance-election",
+    "expected-result": "not-run",
+    "comment": "No independent replica with a controlled stale history."
+  },
+  {
+    "test": "legacy:AS-44/D1a-no-authorization-code-issuance-from-restored-history",
+    "expected-result": "not-run",
+    "comment": "No staged issuance and declared snapshot controls for this path."
+  },
+  {
+    "test": "legacy:AS-44/D1a-no-device-code-issuance-from-restored-history",
+    "expected-result": "not-run",
+    "comment": "No staged issuance and declared snapshot controls for this path."
+  },
+  {
+    "test": "legacy:AS-44/D1a-no-second-code-redemption-or-single-use-window",
+    "expected-result": "not-run",
+    "comment": "No normal staged single-use authorization, declared snapshot and read controls."
+  },
+  {
+    "test": "legacy:AS-44/D1a-no-token-redelivery-issuance-from-restored-history",
+    "expected-result": "not-run",
+    "comment": "No staged issuance and declared snapshot controls for this path."
+  },
+  {
+    "test": "legacy:AS-44/D1a-package-fanout-cannot-revive-revoked-child",
+    "expected-result": "not-run",
+    "comment": "No package fan-out and declared snapshot controls."
+  },
+  {
+    "test": "legacy:AS-44/D1a-refresh-cannot-revive-revoked-grant",
+    "expected-result": "not-run",
+    "comment": "No declared snapshot, introspection, or refresh controls."
+  },
+  {
+    "test": "legacy:AS-44/D1a-restored-token-cannot-authenticate-lifecycle-write",
+    "expected-result": "not-run",
+    "comment": "No declared snapshot, token, or introspection controls."
+  },
+  {
+    "test": "legacy:AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
+    "expected-result": "not-run",
+    "comment": "No history loss, authoritative recovery, and enforcement probes."
+  },
+  {
+    "test": "legacy:AS-44/D4-owner-discloses-durability-and-cache-limits",
+    "expected-result": "not-run",
+    "comment": "No one-disk topology, history-loss control and structured owner durability statement."
+  },
+  {
+    "test": "legacy:AS-44/P1a-package-delete-includes-ended-child",
+    "expected-result": "not-run",
+    "comment": "No genuine package or controlled child persistence failure."
+  },
+  {
+    "test": "legacy:AS-44/P1a-partial-multi-grant-action-records-each-grant",
+    "expected-result": "not-run",
+    "comment": "No witnessed child write interruption, durable reopen and independent owner status view."
+  },
+  {
+    "test": "legacy:AS-44/P1a-partial-package-delete-preserves-recorded-clocks",
+    "expected-result": "not-run",
+    "comment": "No genuine package or controlled child persistence failure."
+  },
+  {
+    "test": "legacy:AS-44/P4-family-delete-survives-takeover-and-reopen",
+    "expected-result": "not-run",
+    "comment": "No disposable replica, durable reopen, AS introspection and owner receipt controls."
+  },
+  {
+    "test": "legacy:AS-44/P4-revocation-completes-after-durable-request-crash",
+    "expected-result": "not-run",
+    "comment": "No controlled process interruption after durable retention and restart."
+  },
+  {
+    "test": "legacy:AS-44/P4b-observed-retry-with-revoked-credential-authorizes-nothing-new",
+    "expected-result": "not-run",
+    "comment": "No passive record reader for lifecycle requests, decisions and credential records."
+  },
+  {
+    "test": "legacy:AS-44/acknowledged-instruction-survives-disposable-service-reopen",
+    "expected-result": "not-run",
+    "comment": "No controlled restart that discards volatile state and opens the normal durable store."
+  },
+  {
+    "test": "legacy:AS-44/compaction-preserves-unresolved-erasure-and-recovery-bindings",
+    "expected-result": "not-run",
+    "comment": "No normal lifecycle compaction, owner reporting and recovery probes."
+  },
+  {
+    "test": "legacy:AS-44/pending-lifecycle-write-rechecks-ordered-authority",
+    "expected-result": "inconclusive",
+    "comment": "No observed barrier before the actual lifecycle authority decision."
+  },
+  {
+    "test": "legacy:AS-44/resolved-compaction-preserves-rollback-enforcement",
+    "expected-result": "not-run",
+    "comment": "No declared restore, normal compaction, durable reopen and terminal history readback."
+  },
+  {
+    "test": "legacy:AS-44/terminal-currency-evidence-failure-prevents-acknowledgement",
+    "expected-result": "not-run",
+    "comment": "No bounded fault at the actual persistence point for terminal-event currency evidence."
+  },
+  {
+    "test": "legacy:AS-44/terminal-record-omits-deleted-source-value",
+    "expected-result": "not-run",
+    "comment": "No source read, complete terminal record and actual compaction probe."
+  },
+  {
+    "test": "legacy:AS-45/final-review-distinguishes-processors-from-independent-recipients",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-45/final-review-shows-held-data-statements-with-and-without-retention",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-45/owner-narrowing-does-not-accept-new-recipient-terms",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-45/retained-versioned-recipient-terms",
+    "expected-result": "not-run",
+    "comment": "Requires independently read versioned recipient terms."
+  },
+  {
+    "test": "legacy:AS-45/unrepresented-owner-condition-is-not-a-core-term",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-46/P3-narrowing-erases-old-grant-and-binds-new-fields",
+    "expected-result": "not-run",
+    "comment": "No normal owner narrowing flow or independently selected field fixture."
+  },
+  {
+    "test": "legacy:AS-46/P9-decommission-distinguishes-four-disposition-stages",
+    "expected-result": "not-run",
+    "comment": "The adapter did not observe every required operation, storage or failure-domain probe."
+  },
+  {
+    "test": "legacy:AS-46/P9-decommission-shows-undelivered-erasure",
+    "expected-result": "not-run",
+    "comment": "The adapter did not observe every required operation, storage or failure-domain probe."
+  },
+  {
+    "test": "legacy:AS-47/D3-recovery-only-queries-and-writes-covered-grants",
+    "expected-result": "not-run",
+    "comment": "No recovery, compromise, introspection and read controls."
+  },
+  {
+    "test": "legacy:AS-47/D3b-observed-recovery-grants-lifecycle-access-only",
+    "expected-result": "not-run",
+    "comment": "No passive record reader for lifecycle requests, decisions and credential records."
+  },
+  {
+    "test": "legacy:AS-47/recovery-does-not-create-or-reopen-data-grant",
+    "expected-result": "not-run",
+    "comment": "No data-grant inventory and ordinary read/introspection controls."
+  },
+  {
+    "test": "legacy:AS-47/recovery-review-and-retained-approval-bind-exact-scope",
+    "expected-result": "not-run",
+    "comment": "No staged recovery review and independently observed issued grant facts."
+  },
+  {
+    "test": "legacy:AS-47/recovery-token-result-contains-only-the-approved-recovery-detail",
+    "expected-result": "not-run",
+    "comment": "A separately provisioned owner or client in this fixture"
+  },
+  {
+    "test": "legacy:AS-47/rejects-malformed-and-unapproved-recovery-details",
+    "expected-result": "not-run",
+    "comment": "No ordinary staged recovery and mixed-selection request probes."
+  },
+  {
+    "test": "legacy:AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-49/declaration-label-renders-as-data-in-each-sink",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-5/both-streams-and-preset-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter did not establish an eligible preset for the preset-only positive control."
+  },
+  {
+    "test": "legacy:AS-50/malformed-url-hosted-client-identity-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter has no offerUrlHostedClientIdentity hook, so no client identity document can be presented to this AS and the unregistered-client interoperability..."
+  },
+  {
+    "test": "legacy:AS-50/valid-url-hosted-client-identity-accepted",
+    "expected-result": "not-run",
+    "comment": "The adapter has no offerUrlHostedClientIdentity hook, so no client identity document can be presented to this AS and the unregistered-client interoperability..."
+  },
+  {
+    "test": "legacy:AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-51/refresh-keeps-frozen-floor",
+    "expected-result": "not-run",
+    "comment": "Requires a disposable declaration revision change before refreshing the same grant."
+  },
+  {
+    "test": "legacy:AS-51/separated-context-keeps-floor-after-declaration-change",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:AS-51/staged-review-uses-retained-declaration",
+    "expected-result": "not-run",
+    "comment": "Requires a disposable declaration revision change after final owner review."
+  },
+  {
+    "test": "legacy:AS-51/two-stream-floors-bind-owner-approval",
+    "expected-result": "not-run",
+    "comment": "Requires independent readback of the retained declaration and its two valid distinct floors."
+  },
+  {
+    "test": "legacy:AS-52/noninteractive-captures-require-owner-interaction",
+    "expected-result": "not-run",
+    "comment": "Requires ordinary OIDC prompt=none captures with and without an authenticated fixture owner."
+  },
+  {
+    "test": "legacy:AS-52/private-review-finishes-before-client-denial",
+    "expected-result": "not-run",
+    "comment": "Requires paired chronological owner and client captures from ordinary synthetic interactive authorization."
+  },
+  {
+    "test": "legacy:AS-52/public-capability-decision-before-owner-entry",
+    "expected-result": "not-run",
+    "comment": "Requires a traced public capability decision on the ordinary authorization path."
+  },
+  {
+    "test": "legacy:AS-52/pushed-request-captures-are-owner-independent",
+    "expected-result": "not-run",
+    "comment": "Requires paired ordinary PAR captures from a disposable authorized fixture."
+  },
+  {
+    "test": "legacy:AS-52/representative-authority-precedes-private-review",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for representative-approval; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-52/unregistered-callback-is-never-a-redirect-destination",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-53/declining-all-optional-streams-denies",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page's approve button was disabled: Approving requires sharing at least one of these. Otherwise, deny the ..."
+  },
+  {
+    "test": "legacy:AS-53/declining-required-stream-refuses-detail",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-53/empty-stream-permission-minimum",
+    "expected-result": "not-run",
+    "comment": "Requires an independent owner read observing zero records before authorization."
+  },
+  {
+    "test": "legacy:AS-53/instant-minimum-keeps-exact-window",
+    "expected-result": "not-run",
+    "comment": "The owner review answered HTTP 400. Establish the retained declaration, request validity and policy or fixture before attributing this refusal."
+  },
+  {
+    "test": "legacy:AS-53/minimum-time-window-requires-declared-time-field",
+    "expected-result": "inconclusive",
+    "comment": "Authenticated owner review or a terminal refusal for minimum window on a stream without consent_time_field: HTTP 201 did not establish either."
+  },
+  {
+    "test": "legacy:AS-53/minimum-validates-field-members-and-ceiling",
+    "expected-result": "inconclusive",
+    "comment": "Authenticated owner review or a terminal refusal for an undeclared minimum field: HTTP 201 did not establish either. Authenticated owner review or a terminal..."
+  },
+  {
+    "test": "legacy:AS-53/minimum-validates-time-window-and-capability",
+    "expected-result": "inconclusive",
+    "comment": "Authenticated owner review or a terminal refusal for date-time bounds on a date consent_time_field: HTTP 201 did not establish either."
+  },
+  {
+    "test": "legacy:AS-53/optional-preview-choice-is-absent-from-final-approval",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-53/optional-unmet-minimum-omits-whole-stream",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-53/required-ineligible-stream-denies-and-optional-is-unapproved",
+    "expected-result": "not-run",
+    "comment": "Requires a provisioned eligibility change to the synthetic optional stream."
+  },
+  {
+    "test": "legacy:AS-53/unmet-required-field-minimum-denies",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-53/unmet-required-time-minimum-denies",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-54/private-ineligibility-looks-like-owner-decline",
+    "expected-result": "not-run",
+    "comment": "Requires captured client-visible transcripts for ordinary synthetic consent flows in authorizationPrivacyFixture."
+  },
+  {
+    "test": "legacy:AS-55/published-privacy-inventory-identifies-unobserved-paths",
+    "expected-result": "not-run",
+    "comment": "Requires the published test inventory and independent archived observations."
+  },
+  {
+    "test": "legacy:AS-56/final-review-does-not-call-the-client-duty-technical-prevention",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-56/final-review-states-no-independent-recipient-disclosure-authority",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-57/matched-refusal-for-each-private-selection-variant",
+    "expected-result": "not-run",
+    "comment": "Requires a declared entry-point inventory and matched archived transactions."
+  },
+  {
+    "test": "legacy:AS-6/unregistered-purpose-not-rejected",
+    "expected-result": "inconclusive",
+    "comment": "The invented purpose_code was refused (400, \"invalid_authorization_details\") and the adapter did not classify the cause as registry membership (refusalReason..."
+  },
+  {
+    "test": "legacy:AS-7/client-claim-has-attribution-and-separate-treatment",
+    "expected-result": "not-run",
+    "comment": "Requires a final review with observed claim attribution and presentation treatments."
+  },
+  {
+    "test": "legacy:AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved",
+    "expected-result": "not-run",
+    "comment": "Requires the disposable OAuth/RAR selectionFixture with this observation hook."
+  },
+  {
+    "test": "legacy:AS-7/owner-review-shows-declared-budget-date-meaning",
+    "expected-result": "not-run",
+    "comment": "Human review must judge the complete alternative temporal wording."
+  },
+  {
+    "test": "legacy:AS-7/positive-registry-trust-is-visible",
+    "expected-result": "not-run",
+    "comment": "Requires independently controlled registry membership and observable positive trust treatment."
+  },
+  {
+    "test": "legacy:AS-7/pre-registered-public-clients-carry-no-private-state",
+    "expected-result": "not-run",
+    "comment": "This AS does not advertise `pre_registered_public` in `pdpp_registration_modes_supported`, so the obligations on `pdpp_pre_registered_public_clients` do not ..."
+  },
+  {
+    "test": "legacy:AS-7/requester-label-follows-authorized-sources",
+    "expected-result": "not-run",
+    "comment": "Requires locally configured requester identity sources and the rendered identity label."
+  },
+  {
+    "test": "legacy:AS-7/reviewed-client-display-bindings-match-issued-links",
+    "expected-result": "not-run",
+    "comment": "An owner decision the page carried to the app (the page did not return the owner to the app (it showed: Request could not be completed Start the request agai..."
+  },
+  {
+    "test": "legacy:AS-8/signed-token-status-inactive-after-revocation-before-expiry",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no signedTokenStatus records."
+  },
+  {
+    "test": "legacy:AS-9/separated-core-client-context-carries-approved-bindings",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:AS-9/separated-owner-context-is-grantless-and-unique",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:RS-1/blob-redirect-response-valid",
+    "expected-result": "not-run",
+    "comment": "The target served the blob directly (200), so the redirect-only obligations of Section 8 do not apply; RS-1/get-blob-bytes covers the direct response."
+  },
+  {
+    "test": "legacy:RS-1/blob-referenced-outside-projection-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter's blobFixture supplied no projectionExcluded, so no real blob has its reference excluded."
+  },
+  {
+    "test": "legacy:RS-1/blob-referencing-record-outside-window-refused",
+    "expected-result": "not-run",
+    "comment": "The adapter's blobFixture supplied no windowExcluded, so no real blob has its reference excluded."
+  },
+  {
+    "test": "legacy:RS-1/get-blob-bytes",
+    "expected-result": "not-run",
+    "comment": ""
+  },
+  {
+    "test": "legacy:RS-1/list-has-more-carries-next-cursor-across-instances",
+    "expected-result": "not-run",
+    "comment": "The adapter has no issueMultiInstanceGrant hook, so no grant listing two instance handles for one stream can be arranged. The target is not judged on fan-in ..."
+  },
+  {
+    "test": "legacy:RS-1/list-page-size-bounded-by-limit-across-instances",
+    "expected-result": "not-run",
+    "comment": "The adapter has no issueMultiInstanceGrant hook, so no grant listing two instance handles for one stream can be arranged. The target is not judged on fan-in ..."
+  },
+  {
+    "test": "legacy:RS-1/owner-sparse-fields-keep-required-fields",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:RS-1/recorded-owner-delete-endpoint",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no ownerDelete records."
+  },
+  {
+    "test": "legacy:RS-11/continuation-is-bound-to-the-selected-contract",
+    "expected-result": "not-run",
+    "comment": "Requires ordinary pagination captures at two independently supported HTTP contracts."
+  },
+  {
+    "test": "legacy:RS-11/implicit-and-explicit-contract-preserve-granted-projection",
+    "expected-result": "not-run",
+    "comment": "Requires independent approved record rows and pinned and unpinned reads under the same grant."
+  },
+  {
+    "test": "legacy:RS-11/incompatible-list-format-keeps-its-own-http-version",
+    "expected-result": "not-run",
+    "comment": "Requires paired reads on the same scope and an independently specified incompatible list format."
+  },
+  {
+    "test": "legacy:RS-11/optional-response-member-preserves-known-core-list-meaning",
+    "expected-result": "not-run",
+    "comment": "Requires an explicitly arranged extension outside the known Core record-list members."
+  },
+  {
+    "test": "legacy:RS-11/recognized-retained-grant-schema-survives-current-declaration-change",
+    "expected-result": "not-run",
+    "comment": "Requires a complete initially issued grant and independently seeded visible rows."
+  },
+  {
+    "test": "legacy:RS-11/reusable-versioned-representations-vary-by-contract",
+    "expected-result": "not-run",
+    "comment": "Requires two deployed contract variants of the same cacheable read."
+  },
+  {
+    "test": "legacy:RS-11/separated-grant-major-is-independent-of-request-contract",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:RS-11/unsupported-grant-schema-version-rejected",
+    "expected-result": "not-run",
+    "comment": "The target declined to mint a grant at schema version '9000.1.0'. Refusing to ISSUE such a grant is not the obligation clause 7.4-2 states, which is on the R..."
+  },
+  {
+    "test": "legacy:RS-12/foreign-subject-cannot-read",
+    "expected-result": "not-run",
+    "comment": "The adapter returned no foreign-subject owner token."
+  },
+  {
+    "test": "legacy:RS-14/owner-metadata-full-current-document",
+    "expected-result": "not-run",
+    "comment": "The query power \"top_artists\" serves, as the target's expectedOwnerMetadata.query declares it, to compare with the owner metadata's query member. With none d..."
+  },
+  {
+    "test": "legacy:RS-14/owner-view-uri-is-opaque",
+    "expected-result": "not-run",
+    "comment": "The owner stream metadata publishes no view to test against."
+  },
+  {
+    "test": "legacy:RS-16/resource-discovery-matches-independent-identifier-and-issuer",
+    "expected-result": "warning",
+    "comment": "The resource metadata omitted a human-readable resource_name."
+  },
+  {
+    "test": "legacy:RS-17/unrecognized-source-kind-is-not-routed-as-known",
+    "expected-result": "not-run",
+    "comment": "Requires provenancePolicyFixture: a deployment that configures a provenance-dependent RS decision, with independent evidence of the rule and the RS's own rou..."
+  },
+  {
+    "test": "legacy:RS-18/loopback-signed-url-expires-by-cache-deadline",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for signed-blob-redirect; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-18/loopback-signed-url-expires-by-grant-deadline",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for signed-blob-redirect; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-18/loopback-signed-url-expires-by-introspection-deadline",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for signed-blob-redirect; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-18/loopback-signed-url-expires-by-token-deadline",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for signed-blob-redirect; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-2/O6-fresh-owner-grant-uses-own-recipient",
+    "expected-result": "not-run",
+    "comment": "No enforced grant and client identity observation on normal reads."
+  },
+  {
+    "test": "legacy:RS-2/client-claims-do-not-change-enforcement",
+    "expected-result": "not-run",
+    "comment": "Two observed, equivalent issued grants for the control and the request carrying claims."
+  },
+  {
+    "test": "legacy:RS-2/corrupted-grant-record-discloses-nothing-beyond-original",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no grantIntegrity records."
+  },
+  {
+    "test": "legacy:RS-2/lookup-under-independent-stream-grants",
+    "expected-result": "not-run",
+    "comment": "Requires a populated two-stream independent lookup fixture."
+  },
+  {
+    "test": "legacy:RS-20/append_only-delta-compares-horizons-in-key-order",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:RS-20/mutable_state-delta-compares-horizons-in-key-order",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:RS-20/time-window-tombstones-only-for-visible-records",
+    "expected-result": "not-run",
+    "comment": "Requires an owner token and two independently provisioned disposableOwnerRecords with a known consent-time format."
+  },
+  {
+    "test": "legacy:RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    "expected-result": "not-run",
+    "comment": "Requires a disposable stream with at least two records and two selectable fields."
+  },
+  {
+    "test": "legacy:RS-21/owner-page-cursor-binds-exact-filter",
+    "expected-result": "not-run",
+    "comment": "The target refuses this optional owner exact filter."
+  },
+  {
+    "test": "legacy:RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    "expected-result": "not-run",
+    "comment": "Requires a stream whose every record is declared in disposableOwnerRecords, with two selectable fields and enough records to page."
+  },
+  {
+    "test": "legacy:RS-21/owner-sync-checkpoint-binds-exact-filter",
+    "expected-result": "not-run",
+    "comment": "The target refuses this optional owner exact filter."
+  },
+  {
+    "test": "legacy:RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    "expected-result": "not-run",
+    "comment": "Requires a stream whose every record is declared in disposableOwnerRecords, with two selectable fields and enough records to page."
+  },
+  {
+    "test": "legacy:RS-21/owner-view-field-change-invalidates-checkpoint",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no ownerViewSync records."
+  },
+  {
+    "test": "legacy:RS-21/recorded-sync-expansion-refusals",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no syncExpansion records."
+  },
+  {
+    "test": "legacy:RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    "expected-result": "not-run",
+    "comment": "Requires a disposable stream with up to 100 records and two selectable fields."
+  },
+  {
+    "test": "legacy:RS-22/ordinary-date-time-window-selects-exact-record-list-membership",
+    "expected-result": "not-run",
+    "comment": "Requires ordinary unbounded and date-time-bounded client list captures."
+  },
+  {
+    "test": "legacy:RS-22/separated-date-time-window-uses-introspected-constraint",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:RS-22/separated-date-window-uses-introspected-constraint",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:RS-23/client-detail-refuses-instance-outside-grant",
+    "expected-result": "not-run",
+    "comment": "Requires a singleInstanceClientReadFixture with a seeded record and its client grant."
+  },
+  {
+    "test": "legacy:RS-23/client-resource-ref-resolves-or-redacts-in-place",
+    "expected-result": "not-run",
+    "comment": "Requires resourceReferenceFixture with a same-source reference and both allowed and restricted grants."
+  },
+  {
+    "test": "legacy:RS-23/client-single-instance-read-allows-omitted-selector",
+    "expected-result": "not-run",
+    "comment": "Requires a singleInstanceClientReadFixture with a seeded record and its client grant."
+  },
+  {
+    "test": "legacy:RS-23/missing-reference-history-expires-the-original-checkpoint",
+    "expected-result": "not-run",
+    "comment": "Requires resourceReferenceFixture with ordinary target changes and a controlled dependency-history removal."
+  },
+  {
+    "test": "legacy:RS-23/owner-scope-controls-target-resolution-without-client-grant",
+    "expected-result": "not-run",
+    "comment": "Requires two independently scoped owner tokens over the same disposable reference."
+  },
+  {
+    "test": "legacy:RS-23/owner-single-instance-read-allows-omitted-selector",
+    "expected-result": "not-run",
+    "comment": "Requires a singleInstanceOwnerReadFixture with a known record in exactly one in-scope instance."
+  },
+  {
+    "test": "legacy:RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    "expected-result": "not-run",
+    "comment": "Requires an owner token whose scope is not narrowed to one instance and a disposable stream holding records in at least two instances."
+  },
+  {
+    "test": "legacy:RS-23/redacted-reference-redelivered-after-target-deletion",
+    "expected-result": "not-run",
+    "comment": "Requires resourceReferenceFixture."
+  },
+  {
+    "test": "legacy:RS-23/single-record-needs-explicit-instance-for-fan-in",
+    "expected-result": "not-run",
+    "comment": "Requires a grant with at least two instance handles for one disposable stream."
+  },
+  {
+    "test": "legacy:RS-24/separated-instance-binding-faults-fail-closed",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:RS-25/client-freshness-aligns-with-declared-granularity",
+    "expected-result": "inconclusive",
+    "comment": "The stream listing, metadata and record page attached no freshness."
+  },
+  {
+    "test": "legacy:RS-25/client-freshness-granularity-is-advertised",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-25/client-freshness-granularity-is-at-least-an-hour",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-25/client-freshness-matches-frozen-instance-membership",
+    "expected-result": "not-run",
+    "comment": "Requires instance handles from the issued grant for the sampled stream."
+  },
+  {
+    "test": "legacy:RS-25/client-freshness-omits-failure-time",
+    "expected-result": "inconclusive",
+    "comment": "The stream listing, metadata and record page attached no freshness."
+  },
+  {
+    "test": "legacy:RS-25/client-freshness-uses-closed-intervals",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-25/freshness-advances-after-committed-collection",
+    "expected-result": "not-run",
+    "comment": "Requires ordinary client reads around fixture collections."
+  },
+  {
+    "test": "legacy:RS-25/freshness-capability-is-discoverable",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-25/freshness-collection-captures-omit-failure-time",
+    "expected-result": "not-run",
+    "comment": "Requires ordinary client reads around fixture collections."
+  },
+  {
+    "test": "legacy:RS-25/freshness-collection-membership-matches-frozen-grant",
+    "expected-result": "not-run",
+    "comment": "Requires ordinary client reads around fixture collections."
+  },
+  {
+    "test": "legacy:RS-25/freshness-covers-instances-absent-from-record-pages",
+    "expected-result": "not-run",
+    "comment": "Requires independently inventoried grant instances and populated and empty client record captures."
+  },
+  {
+    "test": "legacy:RS-25/freshness-page-membership-matches-frozen-grant",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-25/freshness-snapshot-survives-collection-between-sync-pages",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for freshness; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress",
+    "expected-result": "not-run",
+    "comment": "Requires ordinary client reads around fixture collections."
+  },
+  {
+    "test": "legacy:RS-25/freshness-truncates-known-collection-completion",
+    "expected-result": "not-run",
+    "comment": "Requires ordinary client reads around fixture collections."
+  },
+  {
+    "test": "legacy:RS-25/record-list-freshness-entries-carry-no-staleness-verdict",
+    "expected-result": "not-run",
+    "comment": "Requires a singleInstanceClientReadFixture with a client grant for one stream."
+  },
+  {
+    "test": "legacy:RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
+    "expected-result": "not-run",
+    "comment": "Requires a staged projectionMeaningFixture with independently established amount/unit semantics."
+  },
+  {
+    "test": "legacy:RS-27/action-only-receipt",
+    "expected-result": "not-run",
+    "comment": "Requires a disposable provider-action binding with independent permission, row and effect evidence."
+  },
+  {
+    "test": "legacy:RS-27/disclosure-failure-order",
+    "expected-result": "not-run",
+    "comment": "Requires a disposable provider-action binding with independent permission, row and effect evidence."
+  },
+  {
+    "test": "legacy:RS-27/independent-read-and-action-rights",
+    "expected-result": "not-run",
+    "comment": "Requires a disposable provider-action binding with independent permission, row and effect evidence."
+  },
+  {
+    "test": "legacy:RS-28/evidence-disclosure-is-stable-across-hidden-only-change",
+    "expected-result": "not-run",
+    "comment": "Requires an evidence-emitting fixture with independent, projection-excluded markers."
+  },
+  {
+    "test": "legacy:RS-28/served-evidence-stays-inside-record-envelope",
+    "expected-result": "error",
+    "comment": "The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile."
+  },
+  {
+    "test": "legacy:RS-29/processing-credential-read",
+    "expected-result": "not-run",
+    "comment": "No sourced profile inventory to compare with independently registered permissions."
+  },
+  {
+    "test": "legacy:RS-3/D1-restored-records-refuse-revoked-grant-after-cache-bound",
+    "expected-result": "not-run",
+    "comment": "No RS records and main-store restore controls."
+  },
+  {
+    "test": "legacy:RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
+    "expected-result": "not-run",
+    "comment": "No independent RS clock witness and positive cache probe."
+  },
+  {
+    "test": "legacy:RS-3/D1a-late-introspection-past-token-expiry-records",
+    "expected-result": "not-run",
+    "comment": "No interception of computed introspection responses on the actual RS read path."
+  },
+  {
+    "test": "legacy:RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
+    "expected-result": "not-run",
+    "comment": "No interception of computed introspection responses on the actual RS read path."
+  },
+  {
+    "test": "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-records",
+    "expected-result": "not-run",
+    "comment": "No interception of computed introspection responses on the actual RS read path."
+  },
+  {
+    "test": "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob",
+    "expected-result": "not-run",
+    "comment": "No interception of computed introspection responses on the actual RS read path."
+  },
+  {
+    "test": "legacy:RS-3/D1a-positive-cache-expires-by-sixty-seconds",
+    "expected-result": "not-run",
+    "comment": "No positive cache lifetime probe."
+  },
+  {
+    "test": "legacy:RS-3/D1a-positive-cache-never-outlives-token-exp",
+    "expected-result": "not-run",
+    "comment": "No introspection probe on the RS read path."
+  },
+  {
+    "test": "legacy:RS-3/D1a-restored-cache-honors-original-read-deadline",
+    "expected-result": "not-run",
+    "comment": "No positive cache, original lifetime and main-store restore probes."
+  },
+  {
+    "test": "legacy:RS-3/D1a-restored-cache-keeps-original-lifetime",
+    "expected-result": "not-run",
+    "comment": "No positive cache, original lifetime and main-store restore probes."
+  },
+  {
+    "test": "legacy:RS-3/ordinary-uncached-read-uses-only-authenticated-introspection",
+    "expected-result": "not-run",
+    "comment": "PICS answered No for separated-topology; this conditional record was not run. A worksheet answer does not prove inapplicability."
+  },
+  {
+    "test": "legacy:RS-3/separated-unknown-detail-type-does-not-authorize-read",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:RS-3/signed-token-refused-after-revocation-before-expiry",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no signedTokenStatus records."
+  },
+  {
+    "test": "legacy:RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
+    "expected-result": "not-run",
+    "comment": "Requires a sparseProjectionFixture whose persisted row has an unavailable frozen-required field and a nullable requested field."
+  },
+  {
+    "test": "legacy:RS-30/separated-malformed-required-fields-fail-closed",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:RS-30/separated-sparse-read-takes-the-floor-only-from-the-introspected-grant",
+    "expected-result": "not-run",
+    "comment": "Requires observed current schema changes that distinguish the old and new floors on a populated sparse read."
+  },
+  {
+    "test": "legacy:RS-30/sparse-fieldset-preserves-frozen-required-data",
+    "expected-result": "not-run",
+    "comment": "Requires sparseProjectionFixture with a stored record, a nonempty frozen floor, and two granted optional fields."
+  },
+  {
+    "test": "legacy:RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+    "expected-result": "not-run",
+    "comment": "Requires sparseProjectionFixture."
+  },
+  {
+    "test": "legacy:RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+    "expected-result": "not-run",
+    "comment": "Requires sparseProjectionFixture."
+  },
+  {
+    "test": "legacy:RS-31/mixed-fieldset-refuses-the-whole-read",
+    "expected-result": "not-run",
+    "comment": "Requires fieldRefusalFixture with a frozen same-client grant and three distinct generated pdpp_fixture_ field names."
+  },
+  {
+    "test": "legacy:RS-32/field-denial-precedes-source-schema-and-record-reads",
+    "expected-result": "not-run",
+    "comment": "Requires fieldRefusalFixture with a frozen same-client grant and three distinct generated pdpp_fixture_ field names."
+  },
+  {
+    "test": "legacy:RS-32/staged-current-schema-does-not-affect-denial",
+    "expected-result": "not-run",
+    "comment": "Requires fieldRefusalFixture with a frozen same-client grant and three distinct generated pdpp_fixture_ field names."
+  },
+  {
+    "test": "legacy:RS-33/list-orders-exact-instants",
+    "expected-result": "not-run",
+    "comment": "Requires exactInstantListFixture with the event_at sort field frozen in the grant."
+  },
+  {
+    "test": "legacy:RS-33/list-sort-order-across-instances",
+    "expected-result": "not-run",
+    "comment": "The adapter has no issueMultiInstanceGrant hook, so no grant listing two instance handles for one stream can be arranged. The target is not judged on fan-in ..."
+  },
+  {
+    "test": "legacy:RS-4/recovery-credential-is-not-read-authority",
+    "expected-result": "not-run",
+    "comment": "No recovery, compromise and read controls."
+  },
+  {
+    "test": "legacy:RS-4/separated-kind-fault-does-not-authorize-read",
+    "expected-result": "not-run",
+    "comment": "A capture of the local equivalent that decides this duty; the verified co-located topology only rules out the separated exchange."
+  },
+  {
+    "test": "legacy:RS-4/unrecognized-token-kind-is-unauthorized",
+    "expected-result": "not-run",
+    "comment": "The adapter has no tokenWithIntrospectedKind hook, so no token can be made to introspect as an unrecognized kind. The suite will not forge a token instead: S..."
+  },
+  {
+    "test": "legacy:RS-5/owner-filter-narrows-and-never-widens",
+    "expected-result": "not-run",
+    "comment": "The target rejects an owner exact filter on declared field \"id\" (400). Owner filters are optional in v0.1, so the narrowing property does not apply."
+  },
+  {
+    "test": "legacy:RS-7/beginning-sync-returns-known-visible-records",
+    "expected-result": "inconclusive",
+    "comment": "Stream \"top_artists\": Requires an independent record inventory for the chosen stream and grant."
+  },
+  {
+    "test": "legacy:RS-7/changes-since-accepted-on-multi-instance-grant",
+    "expected-result": "not-run",
+    "comment": "The adapter has no issueMultiInstanceGrant hook, so no grant listing two instance handles for one stream can be arranged. The target is not judged on fan-in ..."
+  },
+  {
+    "test": "legacy:RS-7/consent-time-update-outside-window-emits-tombstone",
+    "expected-result": "not-run",
+    "comment": "Requires a fresh mutable producer fixture with an ordinary time-bounded client grant."
+  },
+  {
+    "test": "legacy:RS-7/deletion-surfaces-as-a-tombstone",
+    "expected-result": "not-run",
+    "comment": "No seeded stream declares disposableOwnerRecords, and a record is never deleted just because the owner token can see it."
+  },
+  {
+    "test": "legacy:RS-7/expired-sync-cursor-reported-as-gone",
+    "expected-result": "not-run",
+    "comment": "The adapter has no expireSyncCursor hook, so no cursor can be aged. Sleeping out a real retention period is not a test, and faking the clock tests the fake —..."
+  },
+  {
+    "test": "legacy:RS-7/next-owner-session-returns-withheld-reinserted-record",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no withheldRecord records."
+  },
+  {
+    "test": "legacy:RS-7/next-owner-session-returns-withheld-tombstone",
+    "expected-result": "not-run",
+    "comment": "The operator supplied no withheldRecord records."
+  },
+  {
+    "test": "legacy:RS-7/owner-sync-eligibility-follows-session-fields-and-view",
+    "expected-result": "not-run",
+    "comment": "Requires a mutable_state stream whose every record is declared disposable and whose required fields the adapter states."
+  },
+  {
+    "test": "legacy:RS-7/paginated-sync-session-anchored-to-one-horizon",
+    "expected-result": "fail",
+    "comment": ""
+  },
+  {
+    "test": "legacy:RS-7/tombstone-envelope-survives-sparse-fields",
+    "expected-result": "error",
+    "comment": "No seeded stream declares disposableOwnerRecords, and a record is never deleted just because the owner token can see it."
+  },
+  {
+    "test": "legacy:RS-8/no-sync-token-before-terminal-page",
+    "expected-result": "inconclusive",
+    "comment": "Following next_cursor within a changes_since session returned 400."
+  },
+  {
+    "test": "legacy:RS-9/client-token-filter-rejected-whether-or-not-declared",
+    "expected-result": "not-run",
+    "comment": "Requires a seeded stream with a range filter in the adapter's retained declaration."
+  },
+  {
+    "test": "legacy:RS-9/owner-view-and-fields-are-mutually-exclusive",
+    "expected-result": "not-run",
+    "comment": "A role manifest or verified metadata showing the capability this requirement is conditional on. A capability declaration alone does not remove the duty."
+  }
+]
