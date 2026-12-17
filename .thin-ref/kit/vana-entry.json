@@ -1,0 +1,4 @@
+{
+  "_comment": "Which route the client's authorization request and the owner's review take: \"personal-server\" (the server's own routes, the default) or \"account\" (Vana Account's pushed-request, consent and completion routes). The environment variable PDPP_VANA_ENTRY overrides this file; the remote check runner passes no environment, so it reads this file.",
+  "entry": "personal-server"
+}

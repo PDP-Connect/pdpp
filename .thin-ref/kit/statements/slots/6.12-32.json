@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "6.12-32",
+    "status": "ready",
+    "reason": "Drafted from product code for record 6.12-32; every claim carries a file:line; second read pending.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1238,
+    "coreText": "The AS MUST apply this boundary before it resolves owner-specific source or instance eligibility for final owner review (Section 7).",
+    "sourceDraft": "n-consent2 draft 12-11 from product code at the packages tree of kit lane head (integration/pdpp-conformance-fixes)",
+    "reviewState": "draft; second read pending; narrowed after second read conf-disp-readC-1211. packages/core/src/pdpp-http/pdpp-auth.ts:1147-1159,1268-1286,1294-1328,1338-1389.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "filledAt": "23:15Z",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-32"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The authorize route performs public request validation before folding the four session eligibility results into an owner-authenticated session (packages/core/src/pdpp-http/pdpp-auth.ts:1329-1347,1409-1473). Client identity resolution may call a configured resolver during redirect admission (packages/core/src/pdpp-http/pdpp-auth.ts:1208-1220). Pairwise instance lookup reads owner-dependent state before the token's source-scope and subsequent session eligibility checks (packages/core/src/pdpp-http/pdpp-auth.ts:1365-1399). This is the observed order, not a claim that every owner-independent step precedes the first owner-state read.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

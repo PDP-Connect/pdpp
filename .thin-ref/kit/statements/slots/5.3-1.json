@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "5.3-1",
+    "status": "ready",
+    "reason": "Unsigned second-read revision, limited to the two admission paths.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 779,
+    "coreText": "The authorization server MUST treat `publisher.id` as authenticated only where an accepted channel or configured mapping binds that publisher to the declaration; absent that binding it MUST NOT support source acceptance, redirect policy, attribution, or any other trust decision.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "Unsigned source-only draft. packages/server/src/pdpp/bootstrap.ts:175-191; packages/server/src/routes/pdpp-declarations.ts:64-76; packages/server/src/pdpp/declaration-registry.ts:117-153; operator-credential unit tests packages/server/src/routes/pdpp-declarations.test.ts:237-251. | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-10-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.3-1"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "This Personal Server admits a Source Declaration through operator configuration or an operator-authenticated submission. Only the submitted path requires a connector this deployment serves (packages/server/src/pdpp/bootstrap.ts:175-191; packages/server/src/routes/pdpp-declarations.ts:64-76; packages/server/src/pdpp/declaration-registry.ts:117-153). The submission route checks the operator credential, not publisher.id; the tests at packages/server/src/routes/pdpp-declarations.test.ts:266-279 check that credential gate only. This statement does not cover later attribution, redirect policy or trust decisions.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

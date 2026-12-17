@@ -1,0 +1,43 @@
+[
+  {
+    "feature": "owner expansion",
+    "description": "owner expansion switched on, on two test streams that declare it (no source Vana ships declares it, so the shipped product has it off). A pass shows the product expands a declared relation correctly; it does not show that any shipped source offers expansion.",
+    "requirementIds": [
+      "8.L2243a",
+      "8.L2243b",
+      "8.L2243c",
+      "8.L2259b",
+      "8.L2259c"
+    ],
+    "kitCommit": "fe2895226f58e7eb96f02d63f5a0ee45a2516acc"
+  },
+  {
+    "feature": "grant lifetime",
+    "description": "a registered app whose access lasts 20 seconds, so the case can wait for the grant to end. Vana as shipped registers no apps; an ordinary app, identified by a client document, gets the product's default of 180 days, which no case waits out. A pass shows the product ends a grant correctly at a configured lifetime; it does not show that the 180-day default ends an ordinary app's access. That the default is applied to an ordinary app is shown separately, by 6.16-13 and 6.16-21.",
+    "requirementIds": [
+      "7.8-1",
+      "8.L2000a",
+      "AS-44c",
+      "AS-42c",
+      "P6-3"
+    ],
+    "kitCommit": "062f6094c75a81f98cee3ee6b1eb88650f483b93"
+  },
+  {
+    "feature": "short access-token lifetime",
+    "description": "a throwaway server started with an access token that lasts two minutes (and a grant lifetime, as above) so the case can wait for the token to end. The product's default access-token lifetime is one hour. A pass shows the product closes the read window at the token's expiry; it does not show that the shipped lifetime does.",
+    "requirementIds": [
+      "7.8-3"
+    ],
+    "kitCommit": "cd790334abbe23bab8c87d698fb0d54e93d6b20f"
+  },
+  {
+    "feature": "read rate limit",
+    "description": "a throwaway server started with a small read budget per grant: 20 reads, then 5 reads a second. The product's default is 1000 reads, then 100 a second, which the test's 150 reads never reach. A pass shows the product refuses a read over budget with 429 and Retry-After; it does not show where the default limit sits.",
+    "requirementIds": [
+      "8.L2431a",
+      "8.L2431b"
+    ],
+    "kitCommit": "079f7e1e6c42df649f2d50483b1f3acde965cb01"
+  }
+]

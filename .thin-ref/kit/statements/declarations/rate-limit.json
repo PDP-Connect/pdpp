@@ -1,0 +1,13 @@
+{
+  "feature": "rate-limit",
+  "whatItIs": "The server answers a request over a usage limit with the standard 429 `rate_limit_exceeded` error and a `Retry-After` header.",
+  "answer": "Vana's Personal Server does not offer rate-limit on this deployment: its resource-server record reads have no 429 `rate_limit_exceeded` limiter (grant-lifecycle queries are separately limited with 429 `slow_down`)",
+  "evidence": "`packages/server/src/app.ts:644-710` mounts the Core read router without an application rate limiter; the record-read routes in `packages/core/src/pdpp-http/pdpp-records.ts:1268-1597` authenticate, validate and read with no 429 limiter. The code `rate_limit_exceeded` appears only in the error catalog (`packages/core/src/errors/pdpp-catalog.ts:45,82,112`); no product code emits it. The one limiter that does exist is per grant on grant-lifecycle queries: `rateLimit()` (`packages/core/src/pdpp/lifecycle.ts:1037-1075`, called at 518 and 688) answers 429 `slow_down` with `retryAfterSeconds` (documented at `packages/core/src/pdpp-http/pdpp-auth.ts:3063`). That is a different code on a different surface, so it does not settle the 429 `rate_limit_exceeded` rules for record reads; this declaration is worded for the record-read surface only. The ingest API's 429 `INGEST_CAPACITY` (`packages/core/src/api/index.ts:2513,3861`) and the 429 answers of the chunked import routes (`packages/server/src/routes/chunked-scope-import.ts:649,706,717,885`) are writes, not Core reads. A search of `packages/server/src` and `packages/core/src` finds no other emitter of 429 on a read route. External proxy limits are not declared here.",
+  "core": "2431 specifies 429 `rate_limit_exceeded` and `Retry-After` when rate-limiting replies are emitted; it does not require a limiter.",
+  "tests": [
+    "family:8.L2431a/rate-limit-exhaustion-refusal",
+    "family:8.L2431b/rate-limit-refusal-retry-after"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

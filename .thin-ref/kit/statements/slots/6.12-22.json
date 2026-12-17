@@ -1,0 +1,34 @@
+{
+  "_slot": {
+    "recordId": "6.12-22",
+    "status": "ready",
+    "reason": "Reworded 12-14 after an independent second read; claims from code only.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1232,
+    "coreText": "The AS MUST apply this boundary at every supported authorization entry point, including pushed authorization requests and noninteractive requests.",
+    "sourceDraft": "n-stmtcheck (claude builder, 12-12 02:4xZ) from product code at kit lane aa19a8c61",
+    "reviewState": "12-14 independent second read (Dalan read job conf-sign-reread-6-12-22-1214, Muse, read-only, at kit 0a0441062f): claims 1, 2, 3, 5, 11, 13 corrected in this text (route citations, other pending-record routes, extra inputs the route reads, scope storage, store-failure answer); the 12 December throwaway-server scope measurement could not be checked from code, so this text drops it and claims the boundary from code only. Status ready after the corrections. | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-13-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-22"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The Personal Server has two routes that start a data-access authorization. The first is POST /pdpp/v1/authorize, which opens a Core data-access session for an authenticated owner (packages/core/src/pdpp-http/pdpp-auth.ts:1103-1119). GET /authorize/:session_id/review, POST /authorize/:session_id/approve and POST /authorize/:session_id/deny continue a session that route opened and start none (pdpp-auth.ts:1498,1641,1924). The second is GET /mcp/oauth/authorize, the MCP connector's OAuth front channel (packages/server/src/routes/mcp.ts:1012). Two other routes create a pending record of another kind, and neither starts a data-access authorization: the owner-only POST /v1/mcp/connections creates a pending MCP connection that awaits approval (packages/server/src/routes/mcp.ts:634-648), and POST / in the device routes starts a device login (packages/server/src/routes/auth-device.ts:266-267). GET /mcp/oauth/authorize takes these query parameters only: response_type, client_id, redirect_uri, the PKCE challenge, state and scope (mcp.ts:1025-1032). It takes no authorization_details, so no source, stream or instance is named and no eligibility is resolved before the owner. Beside those parameters it reads the request origin and ingress and looks up the registered client (mcp.ts:1023, 1045, 1056). Its client-visible answers before the owner are: a 404 when MCP OAuth is not configured (mcp.ts:1013-1021); an unsupported response_type, and a missing client_id, a missing or disallowed redirect_uri, or missing or non-S256 PKCE values (mcp.ts:1034-1041, 1080-1089; packages/core/src/mcp/connection-api.ts:1252-1281), which go back as a redirect with an OAuth error only when the redirect_uri is an allowed one and otherwise as a 400 JSON answer (mcp.ts:383-410); a 500 MCP_APPROVAL_URL_MISSING when the approval URL, present when the request began, is no longer configured after the pending authorization is created (mcp.ts:1064-1073, 376-382); a generic invalid_request when the client registry or a store fails (mcp.ts:1080-1089); and otherwise a redirect to the approval page (mcp.ts:1075-1079). Before the redirect the route stores a pending authorization and revokes the same client's earlier pending connections and, in the in-code fallback, any expired pending connection that has a client_id (a store-provided replacePendingOAuthConnections is delegated to instead); none of these was approved by an owner (packages/core/src/mcp/connection-api.ts:1248-1329, 1331-1377). The route does not check the scope value: createMcpOAuthAuthorization stores any truthy scope as given, including a whitespace-only scope, and omits an empty-string or absent one, and does not call the scope check assertStorableScopes (connection-api.ts:1313, 1237-1246); a missing scope defaults to vana:read (mcp.ts:1032). In the normal path no answer depends on the owner's approvals or data. The Personal Server publishes no pushed-authorization route: no par route is registered in packages/core/src or packages/server/src, and its metadata names Account's endpoint as the pushed_authorization_request_endpoint (pdpp-auth.ts:616-622). In the Vana deployment, Account's POST /api/pdpp/par and GET /pdpp/authorize are the other entry points. They are Account's routes, not the Personal Server's, and the cases capture them on the wire; this statement makes no claim about their code. For the Personal Server's own entry points this statement claims the boundary as shown above from code, in the assessed Personal Server build. Line numbers may have moved in later builds; the file and function names identify the code. It rests on no measurement.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

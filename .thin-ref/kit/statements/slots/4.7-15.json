@@ -1,0 +1,34 @@
+{
+  "_slot": {
+    "recordId": "4.7-15",
+    "status": "ready",
+    "reason": "Drafted from product code for record 4.7-15; every claim carries a file:line; second read pending. A case observes the part an exchange can show and keeps its pass as an observed pass; this statement covers only the remainder.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": null,
+    "coreLine": 449,
+    "coreText": "If Q is not a subset of G, the RS MUST reject the whole read with HTTP 403 `field_not_granted` before any source-schema or record-data lookup.",
+    "sourceDraft": "n-reads2 (claude builder, 12-11 23:3xZ) from product code at kit 6574b0673 / integration e1f97721a (packages tree d27da581b95c)",
+    "reviewState": "draft; second read pending. packages/core/src/storage/pdpp-records/enforcement.ts:110,145-160; packages/core/src/api/pdpp-records-list.ts:488-492,521,621-631,783-800; packages/core/src/pdpp-http/pdpp-records.ts:1607-1632,1656-1661,1683-1689,1734; packages/core/src/api/pdpp-record-query.ts:3-5. Observed part: RS-31/mixed-fieldset-refuses-the-whole-read, RS-32/field-denial-precedes-source-schema-and-record-reads (403 field_not_granted, mixed and wholly outside field sets; RS-32 reads the source-schema trace where the kit supplies one). citations renumbered to ff62d4414 (second reader conf-reread-02-1211) | 12-14 second read by an independent reader (Claude Sonnet, read-only, against PS 0c65c4bfc, run for the signing agent): AGREE-WITH-EDITS, edits applied. Replaced 'sync-shape' with changes_since reads; scoped the refusal to a stream the grant covers (an uncovered stream throws grant_stream_not_allowed first, enforcement.ts:110-116). | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-12-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "4.7-15"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "For a client token, a list (including a changes_since read) or single-record read whose fields request names a field outside the grant's field list, for a stream the grant covers, is refused as a whole with 403 field_not_granted before the server reads a source declaration (the source schema) or any record. The one place that compares the request with the grant is resolveReadScope: it finds the stream grant (packages/core/src/storage/pdpp-records/enforcement.ts:112), then compares each requested field with the grant's field list and throws field_not_granted for any outside it (packages/core/src/storage/pdpp-records/enforcement.ts:148-162), and only then runs the declaration lookup (packages/core/src/storage/pdpp-records/enforcement.ts:164-165). For a client token the declaration is passed to it as a lookup that has not run (packages/core/src/api/pdpp-records-list.ts:823-840; packages/core/src/pdpp-http/pdpp-records.ts:1624-1631). On the list route resolveReadScope runs at packages/core/src/api/pdpp-records-list.ts:546, and everything that touches stored records follows it: the reader open at packages/core/src/api/pdpp-records-list.ts:659-664 and the page read at packages/core/src/api/pdpp-records-list.ts:683-698 (the page reader at packages/core/src/api/pdpp-records-list.ts:345-351); on the single-record route it runs at packages/core/src/pdpp-http/pdpp-records.ts:1624-1635, before the instance choice (packages/core/src/pdpp-http/pdpp-records.ts:1657-1662), the record lookup (packages/core/src/pdpp-http/pdpp-records.ts:1684-1690) and the legacy lookup (packages/core/src/pdpp-http/pdpp-records.ts:1735). The case observes the whole-read refusal and the code of the answer on the wire; the wire does not show what was looked up before it. This statement covers stream-metadata reads only in that they take no fields parameter (packages/core/src/api/pdpp-record-query.ts:9-11).",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}
