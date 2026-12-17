@@ -90,6 +90,8 @@ export interface StandIn {
     mintDrops?: boolean;
     /** The owner token route hands out a token the product then refuses to read with. */
     unusableScopedToken?: boolean;
+    /** The blob route takes only a credential minted for one instance (the owner's own credential is refused, 401). */
+    blobNeedsMintedToken?: boolean;
     /** A second instance must be registered through `PUT /instances/{id}` before its records are taken. */
     registerRequired?: boolean;
     /** A second registration of an instance already registered answers 409. */
@@ -248,6 +250,9 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
       }
       if (path === "/blobs" && request.method === "POST") {
         if (state.flags.blobStatus) return json(response, state.flags.blobStatus, { error: "nope" });
+        if (state.flags.blobNeedsMintedToken && !String(request.headers.authorization ?? "").startsWith("Bearer scoped:")) {
+          return json(response, 401, { error: "authentication_error" });
+        }
         const record = url.searchParams.get("record_key") ?? "";
         const path = url.searchParams.get("json_path") ?? "";
         // A record's own `blob_ref` is named by its key; any other field of the record is named by the key and the field.

@@ -1,0 +1,59 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A product whose owner credential is limited to one source and connection takes the suite's blob and records only under a
+// credential minted for that connection. When the kit declares a registration and a mint route, the seed registers each
+// instance, mints its credential, and writes under it, as the authorization fixture's seed already does.
+//
+// Protected risk: the seed's blob is refused (401), the whole resource cast is never loaded, and every case that reads it
+// is reported as a kit credential fault instead of being measured.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
+import { parametersFor, runFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
+
+function mintingRun(product: StandIn): KitRun {
+  const base = runFor(product.origin);
+  const parameters = parametersFor();
+  return {
+    ...base,
+    parameters: {
+      ...parameters,
+      connectionSetup: "mint-first",
+      routes: {
+        ...parameters.routes,
+        instanceRegister: { method: "PUT", url: "{as}/instances/{instanceId}", as: "owner" },
+        ownerTokenMint: { method: "POST", url: "{as}/owner-token", as: "owner", body: { instance_id: "{instanceId}" }, returns: { token: "$.access_token" } },
+      },
+    },
+  };
+}
+
+async function seed(product: StandIn, run: KitRun) {
+  const journey = await AuthorizationJourney.open(run);
+  try {
+    return await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session: await journey.ownerSession() });
+  } finally {
+    await journey.close();
+  }
+}
+
+describe("seeding under a credential minted for the connection", () => {
+  it("uploads the blob and writes the records with the minted credential, and reads them back", async () => {
+    const product = await standIn();
+    product.flags.blobNeedsMintedToken = true;
+    try {
+      const seeded = await seed(product, mintingRun(product));
+      assert.ok(product.blobs.size > 0, "the blob was taken");
+      // A single-instance run writes the first instance only; none of its records may be missing.
+      assert.deepEqual([...seeded.readback.missing].filter((key) => key.startsWith("first/")), []);
+      assert.ok(seeded.readback.present.size > 0);
+      assert.ok(product.registered.length > 0, "the connection was registered by the mint step");
+    } finally {
+      await product.close();
+    }
+  });
+});

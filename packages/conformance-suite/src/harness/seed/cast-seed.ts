@@ -16,7 +16,9 @@ import type { ResourceCast, ResourceStreamFixture, ResourcesFamily } from "../fa
 import { request, requestBytes } from "../http.ts";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
+import { ProductAnswer } from "../product-answer.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
+import { sourceCredential } from "./source-connection.ts";
 import { type DeclarationControls, declarationControlsFromRoutes } from "../families/resources-from-routes.ts";
 import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
 
@@ -261,6 +263,31 @@ export async function seedResourceCast(options: {
   if (!accepted(declared.reply.status)) {
     throw routeRefusal("declarationSubmit", "declaration route", declared.reply, declare.as !== "none");
   }
+  // A product whose owner credential is limited to one source and connection (the kit declares a registration and a mint,
+  // as for the authorization fixture's source): each instance is registered and gets its own minted credential, which
+  // writes that instance's blobs and records. The owner's own credential still reads them back.
+  const { instanceRegister, ownerTokenMint } = routes;
+  const mintsPerInstance = Boolean(instanceRegister && ownerTokenMint);
+  const writers = new Map<string, RouteContext>();
+  const writerFor = async (instance: string): Promise<RouteContext> => {
+    if (!(instanceRegister && ownerTokenMint)) return context;
+    const kept = writers.get(instance);
+    if (kept) return kept;
+    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...caseValues, instance, instanceId: instance }, context, run.parameters.connectionSetup);
+    if ("refused" in credential) {
+      const { status, body, method, url } = credential.refused;
+      const what = credential.refused.step === "mint" ? "owner credential mint route" : "instance registration route";
+      if (status === 401 || status === 403) {
+        throw kitFault("identities", `credential or session was refused by the ${what} (HTTP ${status}), so the product was not asked the question.`);
+      }
+      throw new ProductAnswer("seed", { status, body, request: { method, url } });
+    }
+    // A minted credential gets no renew: a 401 on it must not re-sign the owner and retry with the same minted token.
+    const { renew: _renew, ...unrenewed } = context;
+    const writer: RouteContext = { ...unrenewed, credentials: { ...context.credentials, owner: credential.token } };
+    writers.set(instance, writer);
+    return writer;
+  };
   // The suite's blob goes up first, because the product names it: the record that refers to it carries that name.
   const blob = planned.blob;
   const upload = routes.blobUpload;
@@ -272,7 +299,7 @@ export async function seedResourceCast(options: {
       upload,
       // flip:res: the octets for a `bodyBytes` route, and the instance the record belongs to.
       { ...caseValues, stream: blobbed.stream, id: blobbed.id, instance: blobbed.instance_id, instanceId: blobbed.instance_id, record: { key: blobbed.id }, blob: { text, bytes: blob.bytes, contentType: blob.contentType, path: "/blob_ref" } },
-      context
+      await writerFor(blobbed.instance_id)
     );
     if (!accepted(sent.reply.status)) {
       // A declared upload route that refuses is the product's answer. The suite does not go on without the file.
@@ -300,7 +327,7 @@ export async function seedResourceCast(options: {
     const record = records.find((candidate) => candidate.stream === spec.stream && candidate.id === spec.id && candidate.instance_id === owner);
     if (!record) continue;
     const bytes = Buffer.from(spec.text, "utf8");
-    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, blob: { text: spec.text, bytes, contentType: spec.contentType, path: `/${spec.field}` } }, context);
+    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, blob: { text: spec.text, bytes, contentType: spec.contentType, path: `/${spec.field}` } }, await writerFor(owner));
     const blobId = object(sent.reply.json).blob_id;
     if (!accepted(sent.reply.status) || typeof blobId !== "string") continue;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -325,7 +352,8 @@ export async function seedResourceCast(options: {
   // A product that has to be told about a second instance before it takes records for it: the owner's route registers
   // it under the cast's own name. Nothing is judged from the reply; the read-back below decides what is held.
   const register = routes.instanceRegister;
-  if (run.multiInstance && register) {
+  // With a credential minted per instance, the mint step registers it (writerFor).
+  if (run.multiInstance && register && !mintsPerInstance) {
     const registered = await callRoute(register, { ...caseValues, instanceId: second }, context);
     // A product that already holds the instance (a second seed, or a run against a product that kept it) answers 409:
     // that is the instance being there, which the read-back below confirms or refuses. Any other refusal is its answer.
@@ -342,7 +370,7 @@ export async function seedResourceCast(options: {
         .map(({ id, data }) => ({ id, key: id, emittedAt: "2026-03-01T00:00:00Z", data }));
       if (rows.length === 0) continue;
       // biome-ignore lint/performance/noAwaitInLoops: one instance's records for one stream, then the next.
-      const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, instance, instanceId: instance, records: rows }, context);
+      const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, instance, instanceId: instance, records: rows }, await writerFor(instance));
       if (!accepted(sent.reply.status)) {
         throw routeRefusal("ingest", `ingest route (stream ${stream.name})`, sent.reply, ingest.as !== "none");
       }
