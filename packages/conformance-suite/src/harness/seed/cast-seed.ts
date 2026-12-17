@@ -231,8 +231,11 @@ export async function seedResourceCast(options: {
   if (first === undefined) {
     throw stop.control("seed", "The launcher values the kit's connection handle for the cast source names (parameters.connectionAliases)");
   }
-  const planned = resourceData({ ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first } }, sourceId);
-  const second = DEFAULT_NAMES.instances.second;
+  const second = connectionOf(run, sourceId, DEFAULT_NAMES.instances.second, "second");
+  if (second === undefined) {
+    throw stop.control("seed", "The launcher values the kit's connection handle for the cast source's second connection names (parameters.connectionAliases)");
+  }
+  const planned = resourceData({ ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first, second } }, sourceId);
   const roleOf = (instance: string): Role => (instance === first ? "first" : "second");
   // A target's own streams and rows go in beside the cast; a second instance's rows go in only where the product keeps two.
   const extraRecords: ClientFixtureRecord[] = (extra?.rows ?? [])
@@ -449,7 +452,7 @@ export async function seedResourceCast(options: {
     else altered.add(key);
   }
 
-  const names = { ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first: handle, second: handleOf.get("second") ?? DEFAULT_NAMES.instances.second } };
+  const names = { ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first: handle, second: handleOf.get("second") ?? second } };
   const seeded = resourceData(names, sourceId);
   const readback = { present, missing, altered };
   if (storedBlob && blobbed && present.has(itemKey("first", blobbed.stream, blobbed.id))) {

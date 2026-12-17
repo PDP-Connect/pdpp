@@ -521,12 +521,22 @@
       }
     },
     "connectionAliases": {
-      "description": "The product's own handle for the one connection the suite writes for a suite source (the authorization fixture source, the owner's other source), keyed by the suite source id. A value may name launcher values as ${NAME}. Without an entry the suite uses its own handle.",
+      "description": "The product's own handle for the connection the suite writes for a suite source (the authorization fixture source, the owner's other source), keyed by the suite source id. A value may name launcher values as ${NAME}. For the fixture source of a multi-instance product, where the suite writes two connections, the value may be {first, second}; a plain value names the first only. Without an entry the suite uses its own handle.",
       "type": "object",
       "maxProperties": 8,
       "additionalProperties": {
-        "type": "string",
-        "minLength": 1
+        "oneOf": [
+          { "type": "string", "minLength": 1 },
+          {
+            "type": "object",
+            "required": ["first", "second"],
+            "additionalProperties": false,
+            "properties": {
+              "first": { "type": "string", "minLength": 1 },
+              "second": { "type": "string", "minLength": 1 }
+            }
+          }
+        ]
       }
     },
     "connectionSetup": {

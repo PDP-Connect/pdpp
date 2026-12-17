@@ -768,7 +768,9 @@ writes for that source (the authorization fixture source, the owner's other sour
 one of those suite sources. `${NAME}` in a value is a launcher value, and may name only a value the launcher gives
 for naming a connection: it must not name any value used as an identity credential, password or client secret, so a
 credential is never sent as a connection id. A name starts with a letter (`[A-Z][A-Z0-9_]*`); an alias that still
-contains `${` after filling, or is empty, is refused. Without an entry the suite uses its own handle.
+contains `${` after filling, or is empty, is refused. Without an entry the suite uses its own handle. For the fixture
+source of a multi-instance product the suite writes two connections; the value may then be `{ "first": ..., "second": ... }`,
+and a plain value names the first connection only (the second keeps the suite's own handle).
 `connectionSetup` declares the order in which such a source's connection is set up, as a fixed variant the kit
 chooses, never by trial: `register-first` (the default) registers the connection under the owner's credential
 (`instanceRegister`), then mints an owner credential for it (`ownerTokenMint`); `mint-first` first mints an owner

@@ -94,8 +94,8 @@ export interface StandIn {
     blobNeedsMintedToken?: boolean;
     /** The consent page writes part of its review only once it has loaded (a script fills it in). */
     consentLate?: boolean;
-    /** The registration route takes only this connection id, the product's own form for it, and answers 400 to any other. */
-    onlyConnection?: string;
+    /** The registration route takes only these connection ids, the product's own form for them, and answers 400 to any other. */
+    onlyConnections?: readonly string[];
     /** A second instance must be registered through `PUT /instances/{id}` before its records are taken. */
     registerRequired?: boolean;
     /** A second registration of an instance already registered answers 409. */
@@ -205,7 +205,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
       if (registerMatch && request.method === "PUT") {
         if (state.flags.registerStatus) return json(response, state.flags.registerStatus, { error: "nope" });
         const known = decodeURIComponent(registerMatch[1] ?? "");
-        if (state.flags.onlyConnection !== undefined && known !== state.flags.onlyConnection) return json(response, 400, { error: "connection_id_invalid" });
+        if (state.flags.onlyConnections !== undefined && !state.flags.onlyConnections.includes(known)) return json(response, 400, { error: "connection_id_invalid" });
         if (state.flags.registerConflictsWhenKnown && state.registered.includes(known)) return json(response, 409, { error: "exists" });
         state.registered.push(known);
         return json(response, 200, {});

@@ -100,6 +100,9 @@ export interface KitClient {
  * `schema/adapter-parameters-3.schema.json` with nothing added. Intake validates the whole document; `validateKit`
  * refuses again, before anything is sent, every name outside the contract's closed lists.
  */
+/** A connection handle, or the handles of the two connections the suite writes for a source of a multi-instance product. */
+export type ConnectionAlias = string | { readonly first: string; readonly second: string };
+
 export interface KitParameters {
   readonly addresses?: Readonly<Partial<Record<KitAddressName, string>>>;
   readonly authorizationEntry?: {
@@ -120,8 +123,11 @@ export interface KitParameters {
   /** `foreign`: one record of another source the owner holds, written with that source's own credential (flip:res). */
   readonly seed?: { readonly extra?: SeedExtra; readonly foreign?: { readonly stream: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> } };
   readonly sourceAliases?: Readonly<Record<string, string>>;
-  /** The product's handle for the one connection the suite writes for a suite source; `${NAME}` names a launcher value. */
-  readonly connectionAliases?: Readonly<Record<string, string>>;
+  /**
+   * The product's handle for the connection the suite writes for a suite source; `${NAME}` names a launcher value. A
+   * source the suite writes two connections for (the fixture source of a multi-instance product) may name both.
+   */
+  readonly connectionAliases?: Readonly<Record<string, ConnectionAlias>>;
   /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
   readonly connectionSetup?: "register-first" | "mint-first";
 }
@@ -297,7 +303,10 @@ export function validateKit(run: KitRun): void {
     const name = client.secret === undefined ? undefined : REFERENCE.exec(client.secret)?.[1];
     if (name !== undefined) credentialNames.add(name);
   }
-  for (const [source, alias] of Object.entries(connectionAliases)) {
+  for (const [source, entry] of Object.entries(connectionAliases).flatMap(([name, value]) =>
+    (typeof value === "string" ? [value] : [value.first, value.second]).map((alias) => [name, alias] as const)
+  )) {
+    const alias = entry;
     if (alias === "") {
       throw kitFault("connectionAliases", `connection alias for "${source.slice(0, 40)}" is empty; give the product's handle or omit it.`);
     }
@@ -375,11 +384,13 @@ export function ownerReadScopeOf(run: KitRun, source: string, sourceAlias: strin
 }
 
 /**
- * The handle of the one connection the suite writes for `source`: the kit's `connectionAliases` entry with its `${NAME}`
- * values filled in, else the suite's own handle. Undefined when the entry names a value the launcher did not give.
+ * The handle of a connection the suite writes for `source` (its first, or its second where the suite writes two): the
+ * kit's `connectionAliases` entry with its `${NAME}` values filled in, else the suite's own handle. A plain entry names
+ * the first connection only. Undefined when the entry names a value the launcher did not give.
  */
-export function connectionOf(run: KitRun, source: string, suiteHandle: string): string | undefined {
-  const alias = run.parameters.connectionAliases?.[source];
+export function connectionOf(run: KitRun, source: string, suiteHandle: string, which: "first" | "second" = "first"): string | undefined {
+  const entry = run.parameters.connectionAliases?.[source];
+  const alias = typeof entry === "string" ? (which === "first" ? entry : undefined) : entry?.[which];
   if (alias === undefined) return suiteHandle;
   let missing = false;
   const handle = alias.replace(new RegExp(`\\$\\{(${REFERENCE_NAME})\\}`, "gu"), (_whole, name: string) => {

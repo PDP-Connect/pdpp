@@ -16,8 +16,8 @@ import { DEFAULT_SOURCE } from "../src/harness/client-selection.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
 import { parametersFor, runFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
 
-function mintingRun(product: StandIn): KitRun {
-  const base = runFor(product.origin);
+function mintingRun(product: StandIn, multiInstance = false): KitRun {
+  const base = runFor(product.origin, multiInstance);
   const parameters = parametersFor();
   return {
     ...base,
@@ -61,7 +61,7 @@ describe("seeding under a credential minted for the connection", () => {
   it("registers the connection under the kit's handle for the cast source, the product's own form for it", async () => {
     const product = await standIn();
     product.flags.blobNeedsMintedToken = true;
-    product.flags.onlyConnection = "notes:0xowner";
+    product.flags.onlyConnections = ["notes:0xowner"];
     try {
       const base = mintingRun(product);
       const run: KitRun = {
@@ -74,6 +74,23 @@ describe("seeding under a credential minted for the connection", () => {
       assert.deepEqual(product.registered, ["notes:0xowner"]);
       assert.ok(product.blobs.size > 0, "the blob was taken");
       assert.deepEqual([...seeded.readback.missing].filter((key) => key.startsWith("first/")), []);
+      assert.ok(seeded.readback.present.size > 0);
+    } finally {
+      await product.close();
+    }
+  });
+  it("registers both connections of a multi-instance product under the handles the kit names for them", async () => {
+    const product = await standIn();
+    product.flags.blobNeedsMintedToken = true;
+    // The product keeps two connections and takes only its own handles for them.
+    product.flags.multi = true;
+    product.flags.onlyConnections = ["cin_a", "cin_b"];
+    try {
+      const base = mintingRun(product, true);
+      const run: KitRun = { ...base, parameters: { ...base.parameters, connectionAliases: { [DEFAULT_SOURCE]: { first: "cin_a", second: "cin_b" } } } };
+      const seeded = await seed(product, run);
+      assert.deepEqual([...product.registered].sort(), ["cin_a", "cin_b"]);
+      assert.deepEqual([...seeded.readback.missing], []);
       assert.ok(seeded.readback.present.size > 0);
     } finally {
       await product.close();
