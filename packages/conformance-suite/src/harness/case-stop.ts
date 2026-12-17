@@ -106,7 +106,7 @@ export function stopOutcomeOf(error: unknown): StopOutcome | undefined {
     outcome: "not-run",
     reason: reason.productAnswered(
       error.member,
-      `The product answered HTTP ${error.status} to the ${error.member} step. Make that step succeed before running the case again.`
+      `The product answered HTTP ${error.status}${error.errorCode ? ` (${error.errorCode})` : ""} to the ${error.member} step. Make that step succeed before running the case again.`
     ),
   };
 }
