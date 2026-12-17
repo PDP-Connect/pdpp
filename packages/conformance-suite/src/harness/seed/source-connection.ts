@@ -54,25 +54,27 @@ export async function sourceCredential(
           },
         };
   };
-  const mint = async (): Promise<{ readonly token: string } | SourceCredential> => {
-    const minted = await callRoute(routes.ownerTokenMint, values, context);
-    if (!accepted(minted.reply.status)) {
-      return {
-        refused: { step: "mint", status: minted.reply.status, body: minted.reply.json, method: routes.ownerTokenMint.method, url: minted.url },
-      };
-    }
-    return { token: mappedText(minted.returned, "token", "ownerTokenMint") };
-  };
   if (setup === "register-first") {
     const refused = await register(context);
     if (refused) return refused;
-    return mint();
+    return mintSourceCredential(routes.ownerTokenMint, values, context);
   }
-  const minted = await mint();
+  const minted = await mintSourceCredential(routes.ownerTokenMint, values, context);
   if ("refused" in minted) return minted;
   // No renew: a 401 on the minted token must not re-sign the owner and retry with the same minted token.
   const { renew: _renew, ...unrenewed } = context;
   const writer: RouteContext = { ...unrenewed, credentials: { ...context.credentials, owner: minted.token } };
   const refused = await register(writer);
   return refused ?? minted;
+}
+
+/** Minting alone leaves the product's connection state unchanged. */
+export async function mintSourceCredential(route: RouteTemplate, values: TemplateValues, context: RouteContext): Promise<SourceCredential> {
+  const minted = await callRoute(route, values, context);
+  if (!accepted(minted.reply.status)) {
+    return {
+      refused: { step: "mint", status: minted.reply.status, body: minted.reply.json, method: route.method, url: minted.url },
+    };
+  }
+  return { token: mappedText(minted.returned, "token", "ownerTokenMint") };
 }

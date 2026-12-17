@@ -25,12 +25,12 @@ export interface DeclaredFieldControl {
   readonly stage: (stream: string, field: string, declared: boolean) => Promise<readonly string[] | null>;
 }
 
-/** Undefined when the kit declares no declaration route, or no owner credential to read the result back with. */
+/** Undefined when the kit declares no declaration route. */
 export function declaredFieldControl(options: {
-  readonly ownerToken: string;
+  readonly ownerToken: () => Promise<string>;
   readonly queryBase: string;
   readonly run: KitRun;
-  readonly seeded: Pick<SeededResources, "declaration" | "ownerReadScope">;
+  readonly seeded: Pick<SeededResources, "declaration" | "freshDeclaration" | "ownerReadScope">;
   readonly session?: RouteContext["session"];
   readonly sourceAlias: string;
 }): DeclaredFieldControl | undefined {
@@ -40,8 +40,9 @@ export function declaredFieldControl(options: {
   const context = routeContext(run, session);
   let changed = false;
 
-  const send = async (declaration: SeededResources["declaration"]) => {
-    const values = { ...baseValues(run), source: declaration.source.id, sourceAlias, streams: declaration.streams, declaration };
+  const send = async (original: SeededResources["declaration"]) => {
+    const declaration = seeded.freshDeclaration(original);
+    const values = { ...baseValues(run), source: declaration.source.id, sourceAlias, streams: declaration.streams, declaration, version: declaration.source.version };
     const sent = await callRoute(submitRoute, values, context);
     if (sent.reply.status < 200 || sent.reply.status >= 300) {
       throw routeRefusal("declarationSubmit", "declaration route", sent.reply, submitRoute.as !== "none");
@@ -67,7 +68,7 @@ export function declaredFieldControl(options: {
         ...seeded.declaration,
         streams: seeded.declaration.streams.map((candidate) => (candidate === original ? { ...candidate, properties } : candidate)),
       });
-      const read = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}`, { token: ownerToken, query: { ...seeded.ownerReadScope } });
+      const read = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}`, { token: await ownerToken(), query: { ...seeded.ownerReadScope } });
       const body = object(read.json);
       const served = object(object(body.schema).properties);
       return read.status === 200 && body.object === "stream_metadata" ? Object.keys(served) : null;

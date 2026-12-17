@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { request } from "../src/harness/http.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { OWNER_TOKEN, parametersFor, runFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
@@ -22,10 +23,10 @@ afterEach(() => {
   else process.env.PDPP_CONFORMANCE_SUITE_RESOURCES = before;
 });
 
-async function target(product: StandIn, multiInstance: boolean) {
+async function target(product: StandIn, multiInstance: boolean, extraRoutes?: KitRun["parameters"]["routes"]) {
   const base = runFor(product.origin, multiInstance);
   const parameters = parametersFor();
-  const routes = { ...parameters.routes, instanceRegister: { method: "PUT", url: "{as}/instances/{instanceId}", as: "owner" as const } };
+  const routes = { ...parameters.routes, instanceRegister: { method: "PUT", url: "{as}/instances/{instanceId}", as: "owner" as const }, ...extraRoutes };
   const adapter = new HttpTargetAdapter({
     targetId: "stand-in",
     targetVersion: "0",
@@ -53,6 +54,71 @@ async function copiesOf(origin: string, stream: string, id: string, handles: rea
   }
   return found;
 }
+
+const MINT: NonNullable<KitRun["parameters"]["routes"]>["ownerTokenMint"] = {
+  method: "POST",
+  url: "{as}/owner-token",
+  as: "owner",
+  body: { source_id: "{sourceAlias}", instance_id: "{instanceId?}" },
+  returns: { token: "$.access_token" },
+};
+
+describe("owner reads after the credential minted for the seed expires", () => {
+  it("refreshes the resource family before the next case reads", async (t) => {
+    const realNow = Date.now;
+    let elapsed = 0;
+    t.mock.method(Date, "now", () => realNow() + elapsed);
+    const product = await standIn();
+    t.after(() => product.close());
+    product.flags.readsNeedSourceToken = true;
+    const adapter = await target(product, false, { ownerTokenMint: MINT });
+    t.after(() => adapter.teardown());
+    const family = adapter.families?.resources;
+    assert.ok(family);
+    assert.equal(family.ownerToken, "source:all");
+
+    elapsed = 16 * 60 * 1000;
+    product.flags.sourceReadToken = "source:renewed";
+    await family.beforeCase?.();
+    const reply = await request(family.queryBase, `${family.queryBase}/streams/notes/records`, {
+      token: family.ownerToken as string,
+    });
+    assert.equal(reply.status, 200);
+    assert.equal(family.ownerToken, "source:renewed");
+  });
+
+  it("builds a later legacy fixture with the current credential", async (t) => {
+    const realNow = Date.now;
+    let elapsed = 0;
+    t.mock.method(Date, "now", () => realNow() + elapsed);
+    const product = await standIn();
+    t.after(() => product.close());
+    product.flags.readsNeedSourceToken = true;
+    const adapter = await target(product, false, { ownerTokenMint: MINT });
+    t.after(() => adapter.teardown());
+    assert.equal((await adapter.singleInstanceOwnerReadFixture())?.token, "source:all");
+
+    elapsed = 16 * 60 * 1000;
+    product.flags.sourceReadToken = "source:renewed";
+    assert.equal((await adapter.singleInstanceOwnerReadFixture())?.token, "source:renewed");
+  });
+  it("reads a staged field's schema with the current credential", async (t) => {
+    const realNow = Date.now;
+    let elapsed = 0;
+    t.mock.method(Date, "now", () => realNow() + elapsed);
+    const product = await standIn();
+    t.after(() => product.close());
+    product.flags.readsNeedSourceToken = true;
+    const adapter = await target(product, false, { ownerTokenMint: MINT });
+    t.after(() => adapter.teardown());
+    const fixture = await adapter.fieldRefusalFixture();
+    assert.ok(fixture);
+
+    elapsed = 16 * 60 * 1000;
+    product.flags.sourceReadToken = "source:renewed";
+    assert.equal((await fixture.stageSchema(false))?.includes(fixture.deniedFields[0]), false);
+  });
+});
 
 describe("the generic target's record fixtures, seeded by name and written by handle", () => {
   it("the sparse record's edit lands on the record the seed wrote, once, in its own instance", async () => {

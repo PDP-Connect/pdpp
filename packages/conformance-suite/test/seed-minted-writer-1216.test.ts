@@ -97,6 +97,24 @@ describe("seeding under a credential minted for the connection", () => {
       await product.close();
     }
   });
+  it("checks writes by instance without sending the list's source selector on a detail read", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    product.flags.detailRequiresCoreQuery = true;
+    const run = mintingRun(product, true);
+    try {
+      const session = { cookie: "session=ok", origin: product.origin };
+      const queryBase = `${product.origin}/v1`;
+      const seeded = await seedResourceCast({ queryBase, run, session });
+      const store = kitResourceControls({ queryBase, run, session, originals: seeded.originals });
+      const { instances, records, streams } = seeded.fixture.cast;
+      assert.ok(store?.controls.write);
+      await store.controls.write({ kind: "patch", stream: streams.primary, id: records.shared, instanceId: instances.second, data: { title: "changed in second" } });
+    } finally {
+      await product.close();
+    }
+  });
+
   it("reads the cast back, and lets cases write and read it, under a credential minted for the whole source", async () => {
     const product = await standIn();
     product.flags.blobNeedsMintedToken = true;
@@ -116,7 +134,7 @@ describe("seeding under a credential minted for the connection", () => {
         const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session });
         assert.deepEqual([...seeded.readback.missing].filter((key) => key.startsWith("first/")), []);
         assert.ok(seeded.readback.present.size > 0);
-        assert.equal(seeded.ownerReader, "source:all");
+        assert.equal(await seeded.freshOwnerReader(), "source:all");
         const store = kitResourceControls({ queryBase: `${product.origin}/v1`, run, session, originals: seeded.originals });
         const { instances, records, streams } = seeded.fixture.cast;
         await store?.controls.write?.({ kind: "patch", stream: streams.primary, id: records.shared, instanceId: instances.first, data: { title: "changed" } });

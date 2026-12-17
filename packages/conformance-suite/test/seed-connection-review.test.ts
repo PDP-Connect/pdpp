@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
+import { ownerInstanceControl } from "../src/harness/families/flip-res-owner-instance.ts";
 import { connectionOf, type KitRun, validateKit } from "../src/harness/kit/kit-config.ts";
 import type { RouteContext, RouteTemplate } from "../src/harness/kit/route-template.ts";
 import { sourceCredential } from "../src/harness/seed/source-connection.ts";
@@ -119,4 +120,74 @@ it("M7b: a registration refused 401 under the minted credential is not renewed o
   } finally {
     await fake.close();
   }
+});
+
+it("disconnects with a mint alone, then registers and restores records using minted credentials", async (t) => {
+  const seen: string[] = [];
+  let connected = true;
+  const server = createServer((incoming, response) => {
+    incoming.resume();
+    incoming.on("end", () => {
+      const { method, url } = incoming;
+      const token = incoming.headers.authorization;
+      seen.push(`${method} ${url} ${token}`);
+      const send = (status: number, body: unknown = {}) =>
+        response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+      if (url === "/api/owner-token" && token === "Bearer boot") {
+        return send(200, { access_token: "minted" });
+      }
+      if (token !== "Bearer minted") return send(401);
+      if (url === "/api/connections/c-1" && method === "DELETE") {
+        connected = false;
+        return send(200);
+      }
+      if (url === "/api/connections/c-1" && method === "PUT") {
+        if (connected) return send(409);
+        connected = true;
+        return send(200);
+      }
+      return send(url === "/api/ingest/notes" && connected ? 200 : 404);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const base = kit({}, { OWNER_TOKEN: "boot" });
+  const control = ownerInstanceControl({
+    originals: new Map([["c-1\u0000notes\u0000n1", { id: "n1" }]]),
+    run: {
+      ...base,
+      bases: { as: origin, rs: origin },
+      multiInstance: true,
+      parameters: {
+        ...base.parameters,
+        connectionSetup: "mint-first",
+        routes: {
+          ...ROUTES,
+          instanceDisconnect: { method: "DELETE", url: "{rs}/api/connections/{instanceId}", as: "owner" },
+          ingest: { method: "POST", url: "{rs}/api/ingest/{stream}", as: "owner", body: "{records}" },
+        },
+      },
+    },
+    sourceAlias: "fixture",
+    sourceId: SOURCE,
+  });
+  assert.ok(control);
+  for (const _attempt of [1, 2]) {
+    assert.equal((await control.disconnectOwnerInstance("c-1")).status, 200);
+    assert.equal(connected, false);
+    await control.restore();
+    assert.equal(connected, true);
+  }
+  const cycle = [
+    "POST /api/owner-token Bearer boot",
+    "DELETE /api/connections/c-1 Bearer minted",
+    "POST /api/owner-token Bearer boot",
+    "PUT /api/connections/c-1 Bearer minted",
+    "POST /api/ingest/notes Bearer minted",
+  ];
+  assert.deepEqual(seen, [...cycle, ...cycle]);
 });

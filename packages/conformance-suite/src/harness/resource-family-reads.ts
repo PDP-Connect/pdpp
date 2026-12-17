@@ -44,17 +44,24 @@ export interface ResourceKitParts {
 }
 
 /** Build the context for Core reads on a target configured over HTTP. */
-export function resourceFamilyFromReads(
+export async function resourceFamilyFromReads(
   routes: ResourceRoutes,
-  ownerCredential?: ControlObservationsV1["identities"]["ownerCredential"],
+  ownerCredential?: () => Promise<string | undefined>,
   kit?: ResourceKitParts
-): ResourcesFamily {
-  const family: ResourcesFamily = {
+): Promise<ResourcesFamily> {
+  const initialToken = await ownerCredential?.();
+  const beforeCase = async (): Promise<void> => {
+    await kit?.beforeCase?.();
+    const token = await ownerCredential?.();
+    if (token) family.ownerToken = token;
+    else delete family.ownerToken;
+  };
+  const family: ResourcesFamily & { ownerToken?: string } = {
     ...resourceReadEndpoints(routes),
     kind: "resources",
     limits: [],
     ...(kit?.controls && { controls: kit.controls }),
-    ...(kit?.beforeCase && { beforeCase: kit.beforeCase }),
+    ...((kit?.beforeCase || ownerCredential) && { beforeCase }),
     ...(kit?.declarationControls?.publishTimeRevision && { publishTimeRevision: kit.declarationControls.publishTimeRevision }),
     ...(kit?.declarationControls?.withdrawStream && { withdrawStream: kit.declarationControls.withdrawStream }),
     ...(kit?.submitRecord && { submitRecord: kit.submitRecord }),
@@ -62,14 +69,14 @@ export function resourceFamilyFromReads(
     // the store as it found it, so the same family serves as the isolated one.
     ...(kit?.beforeCase && {
       openRecordReads: async () => {
-        await kit.beforeCase?.();
+        await beforeCase();
         return { family, close: () => kit.beforeCase?.() ?? Promise.resolve() };
       },
     }),
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
     ...(kit?.disconnectOwnerInstance && { disconnectOwnerInstance: kit.disconnectOwnerInstance }),
-    ...(ownerCredential && { ownerToken: ownerCredential }),
+    ...(initialToken && { ownerToken: initialToken }),
     get fixture(): ResourcesFamily["fixture"] {
       if (kit) {
         return kit.fixture();

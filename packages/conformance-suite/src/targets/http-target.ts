@@ -388,9 +388,9 @@ export class HttpTargetAdapter implements TargetAdapter {
       }
       this.families = {
         ...this.families,
-        resources: resourceFamilyFromReads(
+        resources: await resourceFamilyFromReads(
           { resource: this.baseUrl.replace(/\/$/u, ""), queryBase },
-          await this.ownerReadToken(),
+          () => this.ownerReadToken(),
           kit &&
             seeded && {
               ...(seeded.controls && { controls: seeded.controls }),
@@ -602,6 +602,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const cast = await seedResourceCast({ queryBase, run: kit, session, extra: legacySeedExtra() });
       const { instances, records, streams } = cast.fixture.cast;
       const store = kitResourceControls({
+        freshOwnerReader: cast.freshOwnerReader,
         queryBase,
         run: kit,
         session,
@@ -620,9 +621,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       // The older record fixtures (sparse record, single instance, reference, instants, field refusal, blobs, owner order) are
       // built from the seed just made, with the suite's own grants and store control.
       const sourceAlias = kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId;
-      // The credential the seed read the cast back with; the seed stopped already when the kit gave none.
-      const ownerToken = cast.ownerReader;
-      const declaredField = declaredFieldControl({ ownerToken, queryBase, run: kit, seeded: cast, session, sourceAlias });
+      const declaredField = declaredFieldControl({ ownerToken: cast.freshOwnerReader, queryBase, run: kit, seeded: cast, session, sourceAlias });
       const legacy = legacyFixtures({
         declaredField,
         grant: async (selection) => {
@@ -631,7 +630,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId });
         },
         multiInstance: kit.multiInstance,
-        ownerToken,
+        ownerToken: cast.freshOwnerReader,
         ownerScope: () => scopes?.current().scope,
         queryBase,
         seeded: cast,

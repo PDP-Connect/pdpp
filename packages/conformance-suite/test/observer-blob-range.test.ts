@@ -32,6 +32,20 @@ describe("the suite's ranged blob read", () => {
     assert.notEqual(receipt?.known.observerSha256, receipt?.full.observerSha256, "each leg has an observer of its own");
   });
 
+  it("names the seeded instance on both Core blob reads", async () => {
+    const { receipt } = await observe("blob-requires-instance");
+    assert.equal(receipt?.full.status, 200);
+    assert.equal(receipt?.range.status, 206);
+  });
+
+  it("defaults to the seeded instance when a blob read supplies no query", async () => {
+    const { receipt } = await observe("blob-requires-instance", (base) => ({
+      blobRead: { url: `${base.queryBase}/blobs/${base.fixture.blobs[0]?.id}`, token: "owner-full" },
+    }));
+    assert.equal(receipt?.full.status, 200);
+    assert.equal(receipt?.range.status, 206);
+  });
+
   it("fails a 206 whose bytes are not the range of the seeded bytes", async () => {
     assert.equal((await observe("range-wrong-bytes")).outcome.outcome, "fail");
   });

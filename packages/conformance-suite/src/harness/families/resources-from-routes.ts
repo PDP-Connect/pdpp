@@ -23,9 +23,18 @@ const object = (value: unknown): Json =>
 const accepted = (status: number) => status >= 200 && status < 300;
 
 /** The declaration the seed sent: the source, and each stream's description as the suite wrote it. */
-export interface SentDeclaration {
+export interface SentDeclaration<Stream extends { readonly name: string } = { readonly name: string }> {
   readonly source: { readonly id: string; readonly name: string; readonly version?: string };
-  readonly streams: readonly { readonly name: string }[];
+  readonly streams: readonly Stream[];
+}
+
+/** A distinct version for each edit and restore of the same seeded declaration. */
+export function freshDeclarationVersions() {
+  let counter = 0;
+  return <Stream extends { readonly name: string }>(sent: SentDeclaration<Stream>) => ({
+    ...sent,
+    source: { ...sent.source, version: `${sent.source.version ?? "1"}.${(counter += 1)}` },
+  });
 }
 
 export interface DeclarationControls {
@@ -66,7 +75,8 @@ export function revisedDeclaration(declaration: SentDeclaration, primary: string
 export function declarationControlsFromRoutes(options: {
   readonly declaration: SentDeclaration;
   readonly ownerReadScope: Readonly<Record<string, string>>;
-  readonly ownerToken: string;
+  readonly ownerToken: () => Promise<string>;
+  readonly freshDeclaration?: ReturnType<typeof freshDeclarationVersions>;
   readonly primary: string;
   readonly queryBase: string;
   readonly run: KitRun;
@@ -75,13 +85,9 @@ export function declarationControlsFromRoutes(options: {
   /** The view the owner's reads name, and the stream that publishes it. */
   readonly view?: { readonly id: string; readonly stream: string };
 }): DeclarationControls {
-  const { declaration, ownerReadScope, ownerToken, primary, queryBase, run, session, sourceAlias, view } = options;
+  const { declaration, freshDeclaration: fresh = freshDeclarationVersions(), ownerReadScope, ownerToken, primary, queryBase, run, session, sourceAlias, view } = options;
   const { declarationSubmit, declarationWithdraw, viewChange } = run.parameters.routes ?? {};
   const context = routeContext(run, session);
-  // flip:res. A product that keeps the current revision when it is sent a version it already holds ignores a second submission
-  // under one version, so each submission of this function is under a version of its own.
-  let counter = 0;
-  const fresh = (sent: SentDeclaration): SentDeclaration => ({ ...sent, source: { ...sent.source, version: `${sent.source.version ?? "1"}.${(counter += 1)}` } });
   const valuesFor = (sent: SentDeclaration) => ({
     ...baseValues(run),
     source: sent.source.id,
@@ -94,7 +100,7 @@ export function declarationControlsFromRoutes(options: {
   const writesStreams = (route: { readonly body?: unknown }) => JSON.stringify(route.body ?? null).includes('"$each":"streams"');
   let changed = false;
 
-  const ownerRead = (path: string) => request(queryBase, `${queryBase}${path}`, { token: ownerToken, query: { ...ownerReadScope } });
+  const ownerRead = async (path: string) => request(queryBase, `${queryBase}${path}`, { token: await ownerToken(), query: { ...ownerReadScope } });
 
   async function submit(sent: SentDeclaration): Promise<void> {
     if (!declarationSubmit) {

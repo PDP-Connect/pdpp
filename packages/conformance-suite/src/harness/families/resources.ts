@@ -659,9 +659,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
   /**
-   * Put the store back to the seeded fixture before a case runs. A target whose store outlives one case supplies
-   * it so each case starts from the fixture. A case that explicitly abandons an expired attempt can use this
-   * boundary before a new attempt, never between the grants, writes and reads of a single attempt.
+   * Restore the seeded fixture and refresh expiring owner credentials before a case runs. A case that abandons
+   * an expired attempt can use this boundary before starting a new one.
    */
   readonly beforeCase?: () => Promise<void>;
   /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */

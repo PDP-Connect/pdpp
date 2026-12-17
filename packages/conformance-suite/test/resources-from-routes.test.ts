@@ -100,7 +100,7 @@ function controlsOf(peer: Stand, origin: string, routes: Parameters<typeof kit>[
   return declarationControlsFromRoutes({
     declaration,
     ownerReadScope: {},
-    ownerToken: peer.ownerToken as string,
+    ownerToken: () => Promise.resolve(peer.ownerToken as string),
     primary,
     queryBase: peer.queryBase,
     run: kit(origin, routes),
@@ -241,7 +241,11 @@ test("without a viewChange route the record keeps its reason", async () => {
 });
 
 /** A product whose Core reads follow a declared flag: the roster lists the stream only while it is declared. */
-async function declaredProduct(driver: "applies" | "acknowledges-only", declarationFirst: boolean) {
+async function declaredProduct(
+  driver: "applies" | "acknowledges-only",
+  declarationFirst: boolean,
+  currentOwner?: () => string
+) {
   const stream = "proof_items";
   let declared = true;
   let restored = 0;
@@ -264,6 +268,10 @@ async function declaredProduct(driver: "applies" | "acknowledges-only", declarat
       return;
     }
     if (url.pathname === "/v1/streams") {
+      if (currentOwner && incoming.headers.authorization !== `Bearer ${currentOwner()}`) {
+        send(401, { error: "invalid_token" });
+        return;
+      }
       send(200, { object: "list", has_more: false, data: declared ? [{ name: stream }] : [] });
     } else if (url.searchParams.has("expand[]") && !(declarationFirst && !declared)) {
       send(400, { error: { code: "invalid_request", message: "expand is not accepted", request_id: String(Math.random()) } });
@@ -282,7 +290,7 @@ async function declaredProduct(driver: "applies" | "acknowledges-only", declarat
   const built = declarationControlsFromRoutes({
     declaration: { source: { id: "https://fixture.invalid/source", name: "n" }, streams: [{ name: stream }] },
     ownerReadScope: {},
-    ownerToken: "owner",
+    ownerToken: () => Promise.resolve(currentOwner?.() ?? "owner"),
     primary: stream,
     queryBase: `${origin}/v1`,
     run,
@@ -295,6 +303,18 @@ async function declaredProduct(driver: "applies" | "acknowledges-only", declarat
   } as unknown as ResourcesFamily;
   return { family, restored: () => restored, close: () => new Promise((resolve) => server.close(resolve)) };
 }
+
+test("reads the roster after withdrawal with the current owner credential", async () => {
+  let current = "owner";
+  const product = await declaredProduct("applies", false, () => current);
+  try {
+    assert.deepEqual(await product.family.withdrawStream?.("proof_items", true), []);
+    current = "renewed-owner";
+    assert.deepEqual(await product.family.withdrawStream?.("proof_items", false), ["proof_items"]);
+  } finally {
+    await product.close();
+  }
+});
 
 async function withdrawal(driver: "applies" | "acknowledges-only", declarationFirst: boolean) {
   const product = await declaredProduct(driver, declarationFirst);

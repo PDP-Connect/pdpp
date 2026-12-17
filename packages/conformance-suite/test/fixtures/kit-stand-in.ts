@@ -36,6 +36,14 @@ export interface StandIn {
     declarationStatus?: number;
     ingestStatus?: number;
     blobStatus?: number;
+    /** Require the stored instance handle for blob reads, as Core §8 requires. */
+    blobRequiresInstance?: boolean;
+    /** Like Core's detail route, reject the source selector that is valid on lists. */
+    detailRequiresCoreQuery?: boolean;
+    /** Reject a declaration whose version is already in use for different content. */
+    rejectDeclarationEquivocation?: boolean;
+    /** The only live token minted for source-wide reads. */
+    sourceReadToken?: string;
     /** The owner read of a stream answers this status instead of the list. */
     listStatus?: number;
     /** The detail read of one record answers this status instead of the record or "not found". */
@@ -113,6 +121,7 @@ export interface StandIn {
   };
   /** The instance ids the owner registered, in order. */
   readonly registered: string[];
+  readonly declarations: readonly StandInDeclaration[];
   /** The body of each request pushed to the product, as received. */
   readonly pushes: string[];
   /** The body of each sign-in the product received. */
@@ -129,6 +138,11 @@ const html = (response: ServerResponse, status: number, body: string, headers: R
 
 const json = (response: ServerResponse, status: number, body: unknown) =>
   response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+
+interface StandInDeclaration {
+  readonly source?: { readonly version?: string };
+  readonly streams?: readonly { name: string; properties: Record<string, unknown> }[];
+}
 
 interface Row {
   readonly id: string;
@@ -164,6 +178,7 @@ export async function lookalike() {
 
 export async function standIn(options: { readonly port?: number } = {}): Promise<StandIn> {
   const stored: Row[] = [];
+  const declarationsByVersion = new Map<string, string>();
   const handles: Record<string, string> = { "inst-a": "cin_a", "inst-b": "cin_b" };
   const state = {
     dropped: new Set<string>(),
@@ -175,7 +190,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
     listQueries: [] as URLSearchParams[],
     logins: [] as string[],
     /** Every declaration the product was sent, oldest first. */
-    declarations: [] as { streams?: { name: string; properties: Record<string, unknown> }[] }[],
+    declarations: [] as StandInDeclaration[],
     pushes: [] as string[],
     registered: [] as string[],
     redirects: [] as string[],
@@ -217,7 +232,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         if (state.flags.mintStatus) return json(response, state.flags.mintStatus, { error: "nope" });
         const asked = JSON.parse(body || "{}") as { instance_id?: string };
         if (state.flags.scopedTokenIsFull) return json(response, 200, { access_token: OWNER_TOKEN });
-        if (state.flags.readsNeedSourceToken && asked.instance_id === undefined) return json(response, 200, { access_token: "source:all" });
+        if (state.flags.readsNeedSourceToken && asked.instance_id === undefined) return json(response, 200, { access_token: state.flags.sourceReadToken ?? "source:all" });
         return json(response, 200, { access_token: state.flags.unusableScopedToken ? "bad" : `scoped:${handleFor(Object.entries(handles).find(([, h]) => h === asked.instance_id)?.[0] ?? null)}` });
       }
       if (path === "/par") {
@@ -228,7 +243,14 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
       }
       if (path === "/connectors") {
         if (!signedIn) return json(response, 401, {});
-        state.declarations.push(JSON.parse(body || "{}") as { streams?: { name: string; properties: Record<string, unknown> }[] });
+        const declaration = JSON.parse(body || "{}") as StandInDeclaration;
+        const version = declaration.source?.version;
+        if (state.flags.rejectDeclarationEquivocation && version !== undefined) {
+          const previous = declarationsByVersion.get(version);
+          if (previous !== undefined && previous !== body) return json(response, 400, { error: "declaration_equivocation" });
+          declarationsByVersion.set(version, body);
+        }
+        state.declarations.push(declaration);
         return json(response, state.flags.declarationStatus ?? 201, {});
       }
       if (path.startsWith("/ingest/")) {
@@ -274,13 +296,22 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
       }
       const blobRead = /^\/v1\/blobs\/blob-for-(.+)$/u.exec(path);
       if (blobRead) {
-        const sent = state.blobs.get(decodeURIComponent(blobRead[1] ?? ""));
+        const key = decodeURIComponent(blobRead[1] ?? "");
+        const instance = url.searchParams.get("instance_id");
+        if (state.flags.blobRequiresInstance && !stored.some(({ data, handle }) =>
+          handle === instance && Object.values(data).some((value) => typeof value === "object" && value !== null && "blob_id" in value && value.blob_id === `blob-for-${key}`)
+        )) {
+          return json(response, 400, { error: "invalid_request" });
+        }
+        const sent = state.blobs.get(key);
         return sent
           ? response.writeHead(200, { "content-type": state.flags.blobType ?? sent.type }).end(state.flags.blobServedFor?.key === decodeURIComponent(blobRead[1] ?? "") ? state.flags.blobServedFor.bytes : (state.flags.blobServed ?? sent.bytes))
           : json(response, 404, {});
       }
       const metadata = /^\/v1\/streams\/([^/]+)$/u.exec(path);
-      if (metadata && request.headers.authorization === `Bearer ${OWNER_TOKEN}`) {
+      const sourceReadBearer = `Bearer ${state.flags.sourceReadToken ?? "source:all"}`;
+      const ownerReadBearer = state.flags.readsNeedSourceToken ? sourceReadBearer : `Bearer ${OWNER_TOKEN}`;
+      if (metadata && request.headers.authorization === ownerReadBearer) {
         const name = decodeURIComponent(metadata[1] ?? "");
         const declared = state.declarations.at(-1)?.streams?.find((stream) => stream.name === name);
         return declared ? json(response, 200, { object: "stream_metadata", name, schema: { properties: declared.properties } }) : json(response, 404, {});
@@ -302,8 +333,11 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         }
         const bearer = String(request.headers.authorization ?? "");
         if (bearer === "Bearer bad") return json(response, 401, {});
-        if (state.flags.readsNeedSourceToken && bearer === `Bearer ${OWNER_TOKEN}`) return json(response, 401, { error: "authentication_error" });
-        if (state.flags.readsNeedSourceToken && bearer === "Bearer source:all") {
+        if (state.flags.detailRequiresCoreQuery && [...url.searchParams.keys()].some((name) => name !== "instance_id")) return json(response, 400, { error: "invalid_request" });
+        if (state.flags.readsNeedSourceToken && !bearer.startsWith("Bearer scoped:") && bearer !== sourceReadBearer) {
+          return json(response, 401, { error: "authentication_error" });
+        }
+        if (state.flags.readsNeedSourceToken && bearer === sourceReadBearer) {
           const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && (!state.flags.multi || candidate.handle === handle));
           return row ? json(response, 200, { id, data: row.data, object: "record", instance_id: row.handle }) : json(response, 404, {});
         }
@@ -320,10 +354,9 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
           : json(response, 404, {});
       }
       if (path.startsWith("/v1/streams/") && path.endsWith("/records")) {
-        const ownerToken = state.flags.readsNeedSourceToken ? "Bearer source:all" : `Bearer ${OWNER_TOKEN}`;
         // A credential minted for one connection reads that connection's records.
         const scoped = String(request.headers.authorization ?? "").startsWith("Bearer scoped:") ? String(request.headers.authorization).slice("Bearer scoped:".length) : null;
-        const allowed = request.headers.authorization === ownerToken || scoped !== null || (state.flags.clientReads && request.headers.authorization === "Bearer client-token");
+        const allowed = request.headers.authorization === ownerReadBearer || scoped !== null || (state.flags.clientReads && request.headers.authorization === "Bearer client-token");
         if (!allowed) return json(response, 401, {});
         state.listQueries.push(url.searchParams);
         if (state.flags.listStatus) return json(response, state.flags.listStatus, { error: "broken" });

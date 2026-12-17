@@ -13,13 +13,18 @@ import { stop } from "../case-stop.ts";
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceCast, ResourceStreamFixture, ResourcesFamily } from "../families/resources.ts";
+import {
+  type DeclarationControls,
+  declarationControlsFromRoutes,
+  freshDeclarationVersions,
+  type SentDeclaration,
+} from "../families/resources-from-routes.ts";
 import { request, requestBytes } from "../http.ts";
 import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
 import { mintedOwner } from "./minted-owner.ts";
-import { type DeclarationControls, declarationControlsFromRoutes } from "../families/resources-from-routes.ts";
 import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
 
 type Fixture = ResourcesFamily["fixture"];
@@ -52,7 +57,9 @@ export interface SeededResources {
   readonly fixture: Fixture;
   readonly readback: SeedReadback;
   /** The declaration the seed sent, as the suite wrote it: the streams a later revision starts from. */
-  readonly declaration: { readonly source: { readonly id: string; readonly name: string }; readonly streams: readonly StreamDescriptor[] };
+  readonly declaration: SentDeclaration<StreamDescriptor>;
+  /** One version sequence for all controls that revise the source seeded here. */
+  readonly freshDeclaration: ReturnType<typeof freshDeclarationVersions>;
   /** The blobs of `extra.blobs` the product took and served back as uploaded, each named by the product's own blob id. */
   readonly extraBlobs: readonly {
     readonly blobId: string;
@@ -70,8 +77,6 @@ export interface SeededResources {
   readonly originals: ReadonlyMap<string, Record<string, unknown>>;
   /** What the product needs on an owner-token read, expanded from the kit's `ownerReadScope`. */
   readonly ownerReadScope: Readonly<Record<string, string>>;
-  /** The credential the seed read the cast back with: minted for the source where the kit mints, else the owner's own. */
-  readonly ownerReader: string;
   /** The same credential as of now: minted again once the last one is old enough to expire. */
   readonly freshOwnerReader: () => Promise<string>;
 }
@@ -372,7 +377,8 @@ export async function seedResourceCast(options: {
 
   const scope = ownerReadScopeOf(run, sourceId, sourceAlias);
   // The credential the cast is read back with, and that cases read the owner's records with.
-  const reader = minted ? await minted.reader() : ownerToken;
+  const freshOwnerReader = minted ? () => minted.reader() : () => Promise.resolve(context.credentials.owner ?? ownerToken);
+  const reader = await freshOwnerReader();
   const readBack = new Map<string, readonly Record<string, unknown>[]>();
   for (const stream of streams) {
     // biome-ignore lint/performance/noAwaitInLoops: one stream's read, then the next.
@@ -444,7 +450,10 @@ export async function seedResourceCast(options: {
   const readback = { present, missing, altered };
   if (storedBlob && blobbed && present.has(itemKey("first", blobbed.stream, blobbed.id))) {
     // The kit's upload route named the blob; the product is asked for the bytes under that name before any case relies on it.
-    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(storedBlob.id)}`, { token: reader, query: scope });
+    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(storedBlob.id)}`, {
+      token: reader,
+      query: { ...scope, instance_id: handle },
+    });
     const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     const held =
       fetched.status === 200 &&
@@ -472,10 +481,12 @@ export async function seedResourceCast(options: {
     }
     if (confirmed.length > 0) authorized[stream.name] = confirmed;
   }
+  const freshDeclaration = freshDeclarationVersions();
   const declarationControls = declarationControlsFromRoutes({
     declaration: caseValues.declaration,
+    freshDeclaration,
     ownerReadScope: scope,
-    ownerToken: reader,
+    ownerToken: freshOwnerReader,
     primary: seeded.cast.streams.primary,
     queryBase,
     run,
@@ -516,13 +527,17 @@ export async function seedResourceCast(options: {
   const extraBlobs: SeededResources["extraBlobs"][number][] = [];
   for (const { reference: _reference, ...blob } of uploadedExtra) {
     if (!present.has(itemKey(roleOf(blob.instanceId), blob.stream, blob.recordId))) continue;
-    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(blob.blobId)}`, { token: reader, query: scope });
+    const instanceId = handleOf.get(roleOf(blob.instanceId)) as string;
+    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(blob.blobId)}`, {
+      token: reader,
+      query: { ...scope, instance_id: instanceId },
+    });
     const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (fetched.status === 200 && createHash("sha256").update(fetched.body).digest("hex") === blob.sha256 && mediaType === blob.contentType.toLowerCase()) {
-      extraBlobs.push({ ...blob, instanceId: handleOf.get(roleOf(blob.instanceId)) as string });
+      extraBlobs.push({ ...blob, instanceId });
     }
   }
-  return { declaration: caseValues.declaration, declarationControls, extraBlobs, fixture, readback, handle, originals, ownerReadScope: scope, ownerReader: reader, freshOwnerReader: minted ? () => minted.reader() : () => Promise.resolve(ownerToken) };
+  return { declaration: caseValues.declaration, declarationControls, extraBlobs, fixture, freshDeclaration, freshOwnerReader, readback, handle, originals, ownerReadScope: scope };
 }
 
 /**

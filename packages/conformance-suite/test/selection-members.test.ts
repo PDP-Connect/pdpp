@@ -156,6 +156,7 @@ it("seeds selection through the complete declaration document route", async () =
   let legacyCalls = 0;
   let ingested = 0;
   const instances: unknown[] = [];
+  let compoundKey: unknown;
   const server = createServer((request, response) => {
     response.setHeader("content-type", "application/json");
     if (request.url === "/api/legacy") {
@@ -183,7 +184,9 @@ it("seeds selection through the complete declaration document route", async () =
       request.setEncoding("utf8");
       request.on("data", (chunk) => { body += chunk; });
       request.on("end", () => {
-        instances.push(JSON.parse(body).instance);
+        const sent = JSON.parse(body);
+        instances.push(sent.instance);
+        if (sent.stream === "fixture_editions") compoundKey = sent.records[0]?.key;
         ingested++;
         response.writeHead(201).end("{}");
       });
@@ -199,7 +202,7 @@ it("seeds selection through the complete declaration document route", async () =
     const run = runFor(origin, {
       declarationSubmit: { method: "POST", url: "{as}/api/legacy", as: "none", body: {} },
       declarationDocumentSubmit: { method: "POST", url: "{as}/api/document", as: "none", body: { document: "{document}" } },
-      ingest: { method: "POST", url: "{rs}/api/ingest", as: "none", body: { records: "{records}", instance: "{instanceId}" } },
+      ingest: { method: "POST", url: "{rs}/api/ingest", as: "none", body: { records: "{records}", instance: "{instanceId}", stream: "{stream}" } },
     });
     const seeded = await seedSelectionSource({
       queryBase: `${origin}/v1`,
@@ -211,6 +214,8 @@ it("seeds selection through the complete declaration document route", async () =
     // A kit whose ingest route carries the instance gets one name for every stream of the source.
     assert.deepEqual(instances, streams.map(() => "suite-selection-connection"));
     assert.equal(seeded.instanceId, "fixture-instance");
+    // Core §4: fixture_editions declares ["id", "edition"].
+    assert.deepEqual(compoundKey, ["Catalogue A", "Second"]);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

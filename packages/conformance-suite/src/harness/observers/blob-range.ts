@@ -56,7 +56,7 @@ export async function observeBlobRange(ctx: ObserverContext, run: string): Promi
     JSON.stringify({ queryBase: ctx.queryBase, instance: blob.instanceId, blob: blob.id, bytes: sha256(bytes) })
   );
   const url = ctx.blobRead?.url ?? `${ctx.queryBase}/blobs/${encodeURIComponent(blob.id)}`;
-  const query = ctx.blobRead?.query ?? ctx.ownerReadScope;
+  const query = ctx.blobRead?.query ?? { ...ctx.ownerReadScope, instance_id: blob.instanceId };
   const read = async (leg: "full" | "range") => {
     const reply = await requestBytes(ctx.queryBase, url, {
       token,

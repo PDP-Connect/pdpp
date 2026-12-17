@@ -63,12 +63,12 @@ async function built(product: StandIn, run: KitRun, options: { scopes?: boolean;
         outside: [{ boundary: "connection" as const, id: "n6", token: `scoped:${second}` }],
       }
     : undefined;
-  const declaredField = declaredFieldControl({ ownerToken: OWNER_TOKEN, queryBase, run, seeded, session, sourceAlias: "fixture-source" });
+  const declaredField = declaredFieldControl({ ownerToken: seeded.freshOwnerReader, queryBase, run, seeded, session, sourceAlias: "fixture-source" });
   const fixtures = legacyFixtures({
     declaredField,
     grant: grantFor(options.fanInRefused),
     multiInstance: run.multiInstance,
-    ownerToken: OWNER_TOKEN,
+    ownerToken: seeded.freshOwnerReader,
     ownerScope: () => scope,
     queryBase,
     seeded,
@@ -328,6 +328,21 @@ describe("exact instant list fixture", () => {
 });
 
 describe("field refusal fixture", () => {
+  it("stages, restores, and stages again without reusing a declaration version", async () => {
+    await withProduct((product) => (product.flags.rejectDeclarationEquivocation = true), async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      const fixture = await fixtures.fieldRefusalFixture?.();
+      assert.ok(fixture);
+      assert.equal((await fixture.stageSchema(false))?.includes(fixture.deniedFields[0]), false);
+      await fixtures.restore();
+      assert.equal((await fixture.stageSchema(true))?.includes(fixture.deniedFields[0]), true);
+      await fixtures.restore();
+      const versions = product.declarations.map(({ source }) => source?.version);
+      assert.equal(versions.length, 5);
+      assert.equal(new Set(versions).size, versions.length);
+    });
+  });
+
   it("names a grant over one generated field, and a declaration change that read back shows only the first denied field moving", async () => {
     await withProduct(() => undefined, async (product) => {
       const { fixtures } = await built(product, runFor(product.origin));
@@ -366,6 +381,29 @@ describe("field refusal fixture", () => {
 });
 
 describe("blob fixture", () => {
+  it("reads the cast and extra blobs under their stored handles, including the second instance", async () => {
+    await withProduct((product) => {
+      product.flags.multi = true;
+      product.flags.blobRequiresInstance = true;
+    }, async (product) => {
+      const run = twoInstanceRun(product);
+      const extra = legacySeedExtra();
+      const secondId = "second-blob";
+      const seeded = await seedResourceCast({
+        queryBase: `${product.origin}/v1`,
+        run,
+        session: { cookie: "session=ok", origin: product.origin },
+        extra: {
+          ...extra,
+          rows: [...extra.rows, { instance: "second", stream: "legacy_blobs", id: secondId, data: { id: secondId, at: "2026-03-01T00:00:00Z", blob_ref: {} } }],
+          blobs: [...(extra.blobs ?? []), { instance: "second", stream: "legacy_blobs", id: secondId, field: "blob_ref", contentType: "text/plain", text: "second instance blob" }],
+        },
+      });
+      assert.equal(seeded.fixture.blobs[0]?.instanceId, "cin_a");
+      assert.equal(seeded.extraBlobs.find(({ recordId }) => recordId === secondId)?.instanceId, "cin_b");
+    });
+  });
+
   it("names the granted blob with its digest, one outside the grant, one outside the projection, one outside the window", async () => {
     await withProduct(() => undefined, async (product) => {
       const { fixtures } = await built(product, runFor(product.origin));

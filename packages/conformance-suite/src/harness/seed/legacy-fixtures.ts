@@ -30,8 +30,8 @@ type Role = "first" | "second";
 export interface LegacyFixtureInput {
   /** Whether the product keeps two instances of the suite's source. */
   readonly multiInstance: boolean;
-  /** The owner credential the seed read the cast back with. */
-  readonly ownerToken: string;
+  /** The current credential for the owner's reads of the source. */
+  readonly ownerToken: () => Promise<string>;
   readonly queryBase: string;
   readonly seeded: Pick<SeededResources, "extraBlobs" | "fixture" | "originals" | "ownerReadScope" | "readback">;
   /** Change one declared field of one stream, from `declaredFieldControl`. Without it no fixture needs a changed declaration. */
@@ -126,11 +126,11 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
       sync: {
         hiddenField: "title",
         write: async (field) => {
-          const before = await ownerRead(ownerToken, primary, id, "first");
+          const before = await ownerRead(await ownerToken(), primary, id, "first");
           if (!before) return null;
           edits += 1;
           await write({ kind: "patch", stream: primary, instanceId: first, id, data: { [field]: `${String(before[field])}-edit-${edits}` } });
-          const after = await ownerRead(ownerToken, primary, id, "first");
+          const after = await ownerRead(await ownerToken(), primary, id, "first");
           return after ? { before: before[field], after: after[field] } : null;
         },
       },
@@ -149,7 +149,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     const record = single();
     if (!record) return null;
     // A product that keeps one instance reads the owner's own credential; one that keeps two needs one limited to the first.
-    const token = multiInstance ? input.ownerScope?.()?.insideToken : ownerToken;
+    const token = multiInstance ? input.ownerScope?.()?.insideToken : await ownerToken();
     if (!token) return null;
     // The suite reads with that very credential, naming no instance, before a case relies on it: it reaches this record
     // and not the second instance's, so the scope is observed, not assumed.

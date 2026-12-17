@@ -10,6 +10,7 @@
 import type { PdppResponse } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import { mintedOwner } from "../seed/minted-owner.ts";
 import { routeRefusal } from "../seed/record-writes.ts";
 import type { ResourcesFamily } from "./resources.ts";
 
@@ -35,11 +36,14 @@ export function ownerInstanceControl(options: {
   const { ingest, instanceDisconnect, instanceRegister } = run.parameters.routes ?? {};
   if (!(instanceDisconnect && instanceRegister && ingest && run.multiInstance)) return undefined;
   const context = routeContext(run, session);
-  const valuesFor = (instanceId: string) => ({ ...baseValues(run), source: sourceId, sourceAlias, instance: instanceId, instanceId });
+  const values = { ...baseValues(run), source: sourceId, sourceAlias };
+  const valuesFor = (instanceId: string) => ({ ...values, instance: instanceId, instanceId });
+  const minted = mintedOwner(run, context, values);
   const ended = new Set<string>();
 
   const disconnectOwnerInstance = async (instanceId: string): Promise<PdppResponse> => {
-    const sent = await callRoute(instanceDisconnect, valuesFor(instanceId), context);
+    const owner = minted ? await minted.mintOnlyWriter(instanceId) : context;
+    const sent = await callRoute(instanceDisconnect, valuesFor(instanceId), owner);
     // Marked even when the product refused: a restore of a connection that is still there answers 409, which is allowed.
     ended.add(instanceId);
     return sent.reply;
@@ -47,10 +51,12 @@ export function ownerInstanceControl(options: {
 
   const restore = async (): Promise<void> => {
     for (const instanceId of [...ended]) {
-      // biome-ignore lint/performance/noAwaitInLoops: one connection at a time, in the order it was ended.
-      const registered = await callRoute(instanceRegister, valuesFor(instanceId), context);
-      if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
-        throw routeRefusal("instanceRegister", "instance registration route", registered.reply, instanceRegister.as !== "none");
+      const writer = minted ? await minted.registerWriter(instanceId) : context;
+      if (!minted) {
+        const registered = await callRoute(instanceRegister, valuesFor(instanceId), context);
+        if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
+          throw routeRefusal("instanceRegister", "instance registration route", registered.reply, instanceRegister.as !== "none");
+        }
       }
       const byStream = new Map<string, { id: string; key: string; emittedAt: string; data: Record<string, unknown> }[]>();
       for (const [key, data] of originals) {
@@ -59,8 +65,7 @@ export function ownerInstanceControl(options: {
         byStream.set(stream, [...(byStream.get(stream) ?? []), { id, key: id, emittedAt: EMITTED, data }]);
       }
       for (const [stream, records] of byStream) {
-        // biome-ignore lint/performance/noAwaitInLoops: one stream's records, then the next.
-        const sent = await callRoute(ingest, { ...valuesFor(instanceId), stream, records }, context);
+        const sent = await callRoute(ingest, { ...valuesFor(instanceId), stream, records }, writer);
         if (!accepted(sent.reply.status)) {
           throw routeRefusal("ingest", `ingest route (stream ${stream}, after the connection was put back)`, sent.reply, ingest.as !== "none");
         }

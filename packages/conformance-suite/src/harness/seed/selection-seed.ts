@@ -128,7 +128,7 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
 }
 
 /** One record per stream, with every declared field filled: the owner then holds the source's one instance. */
-function recordFor(stream: Stream): { readonly data: Record<string, unknown>; readonly id: string } {
+function recordFor(stream: Stream): { readonly data: Record<string, unknown>; readonly id: string; readonly key: string | string[] } {
   const data = Object.fromEntries(
     Object.entries(stream.properties).map(([field, schema]) => {
       const format = object(schema).format;
@@ -138,8 +138,11 @@ function recordFor(stream: Stream): { readonly data: Record<string, unknown>; re
       return [field, format === "date" ? DATE : format === "date-time" ? DATE_TIME : `synthetic ${field}`];
     })
   );
-  const id = stream.primaryKey.length > 1 ? stream.primaryKey.map((field) => String(data[field])).join("/") : String(data[stream.primaryKey[0] ?? "id"] ?? "fixture-1");
-  return { id, data };
+  const key = stream.primaryKey.length > 1
+    ? stream.primaryKey.map((field) => String(data[field]))
+    : String(data[stream.primaryKey[0] ?? "id"] ?? "fixture-1");
+  const id = typeof key === "string" ? key : JSON.stringify(key);
+  return { id, key, data };
 }
 
 export async function seedSelectionSource(options: {
@@ -217,8 +220,7 @@ export async function seedSelectionSource(options: {
   const { renew: _renew, ...unrenewed } = context;
   const writer: RouteContext = { ...(owner === ownerToken ? context : unrenewed), credentials: { ...context.credentials, owner } };
   for (const stream of streams) {
-    const { id, data } = recordFor(stream);
-    const row = { id, key: id, emittedAt: DATE_TIME, data };
+    const row = { ...recordFor(stream), emittedAt: DATE_TIME };
     const sent = await callRoute(ingest, { ...values, ...connection, stream: stream.name, records: [row] }, writer);
     if (!accepted(sent.reply.status)) {
       throw new ProductAnswer("authorization.seed", {

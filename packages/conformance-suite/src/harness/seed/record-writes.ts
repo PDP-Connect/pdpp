@@ -59,6 +59,7 @@ export interface KitResourceControls {
 const recordKey = (instance: string, stream: string, id: string) => `${instance}\u0000${stream}\u0000${id}`;
 
 export function kitResourceControls(options: {
+  readonly freshOwnerReader?: () => Promise<string>;
   readonly queryBase: string;
   readonly run: KitRun;
   readonly session?: RouteContext["session"];
@@ -93,22 +94,25 @@ export function kitResourceControls(options: {
   // A product whose own owner credential reads and writes no records: each connection's records are written, and the
   // source's records read, under credentials it mints (minted-owner.ts), as the seed wrote them.
   const minted = mintedOwner(run, context, values);
+  const readMintedOwner = minted && (options.freshOwnerReader ?? minted.reader);
   const writerFor = (instanceId: string): Promise<RouteContext> => (minted ? minted.writer(instanceId) : Promise.resolve(context));
-  // A product that keeps one instance of the source is read without naming it; one that keeps two is read by handle.
-  const instanceQuery = (instanceId: string) => ({ ...scope, ...(run.multiInstance && { instance_id: instanceId }) });
   // A reply is for the record asked about only when it names that record, and, where the product keeps two instances,
   // that instance. A product that ignores the instance in the query would otherwise show another instance's copy.
   const isRecord = (row: Record<string, unknown>, id: string, instanceId: string) =>
     row.id === id && (!run.multiInstance || row.instance_id === instanceId);
   const ownerRequest = async (url: string, query: Readonly<Record<string, string>>): Promise<PdppResponse> => {
-    if (minted) return request(queryBase, url, { token: await minted.reader(), query });
+    if (readMintedOwner) return request(queryBase, url, { token: await readMintedOwner(), query });
     if (context.credentials.owner === undefined) await context.renew?.("owner");
     const ask = () => request(queryBase, url, { token: context.credentials.owner ?? "", query });
     const reply = await ask();
     return reply.status === 401 && context.renew && (await context.renew("owner")) ? ask() : reply;
   };
+  // Core detail reads accept the instance selector. Source selectors are for lists.
   const readDetail = (stream: string, id: string, instanceId: string) =>
-    ownerRequest(`${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, instanceQuery(instanceId));
+    ownerRequest(
+      `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`,
+      run.multiInstance ? { instance_id: instanceId } : {}
+    );
   // A product that cannot answer a detail read for one test record (a server error, or another record's data) has not
   // said the record is absent or present. The suite then reads the stream's list, which names every record by its key, to learn what the
   // product holds. The product's failed detail read stays the product's answer for any case that reads that record.

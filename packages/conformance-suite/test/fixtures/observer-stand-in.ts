@@ -21,6 +21,7 @@ export type Fault =
   | "no-accept-ranges"
   /** Both the whole read and the range read return the same corrupted blob. */
   | "blob-corrupt"
+  | "blob-requires-instance"
   /** Tokens carry the store revision, so a change outside the scope moves them. */
   | "revision-token"
   /** A filtered read of an absent record looks the record up first. */
@@ -89,6 +90,9 @@ export async function observerStandIn(fault: Fault = "clean"): Promise<ObserverS
     const notFound = () => json(404, { error: { type: "not_found_error", code: "not_found" } });
     const blob = /^\/v1\/blobs\/(?<id>[^/]+)$/u.exec(url.pathname)?.groups?.id;
     if (blob) {
+      if (fault === "blob-requires-instance" && url.searchParams.get("instance_id") !== DEFAULT_NAMES.instances.first) {
+        return response.writeHead(400).end();
+      }
       if (bearer !== OWNER || blob !== BLOB.id) {
         return notFound();
       }

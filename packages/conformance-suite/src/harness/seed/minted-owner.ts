@@ -7,11 +7,10 @@
 // connection, and read under one minted for the whole source. Minted credentials expire, so each is minted again once
 // it is older than FRESH_MS. A kit without those routes gets none: the owner's own credential reads and writes.
 
-import { kitFault, callRoute, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
+import { kitFault, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
 import type { KitRun } from "../kit/kit-config.ts";
-import { mappedText } from "../kit/reply-reading.ts";
 import { ProductAnswer } from "../product-answer.ts";
-import { sourceCredential } from "./source-connection.ts";
+import { mintSourceCredential, type SourceCredential, sourceCredential } from "./source-connection.ts";
 
 /** Minted again after this long: well inside the shortest owner credential lifetime seen (15 minutes). */
 const FRESH_MS = 8 * 60 * 1000;
@@ -26,6 +25,10 @@ export interface MintedOwner {
   instanceReader(instance: string): Promise<string>;
   /** The route context that writes one connection's records: the owner's context with that connection's credential. */
   writer(instance: string): Promise<RouteContext>;
+  /** A credential to end an existing connection, without registering it first. */
+  mintOnlyWriter(instance: string): Promise<RouteContext>;
+  /** Register the connection again, even when a write credential was minted for it earlier. */
+  registerWriter(instance: string): Promise<RouteContext>;
 }
 
 function refusal(step: "mint" | "register", status: number, body: unknown, method: string, url: string): Error {
@@ -58,26 +61,25 @@ export function mintedOwner(run: KitRun, context: RouteContext, values: Template
   // A mint route that names the connection without `?` mints only per connection: reads stay under the owner's own.
   const template = JSON.stringify(ownerTokenMint);
   const perConnectionOnly = /\{instance(Id)?\}/u.test(template);
-  const own = context.credentials.owner ?? "";
-  const instanceToken = (instance: string) =>
-    fresh(instance, async () => {
-      const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...values, instance, instanceId: instance }, context, run.parameters.connectionSetup);
-      if ("refused" in credential) {
-        const { step, status, body, method, url } = credential.refused;
-        throw refusal(step, status, body, method, url);
-      }
-      return credential.token;
-    });
+  const instanceValues = (instance: string) => ({ ...values, instance, instanceId: instance });
+  const tokenOf = async (answer: Promise<SourceCredential>) => {
+    const credential = await answer;
+    if ("refused" in credential) {
+      const { step, status, body, method, url } = credential.refused;
+      throw refusal(step, status, body, method, url);
+    }
+    return credential.token;
+  };
+  const register = (instance: string) =>
+    tokenOf(sourceCredential({ instanceRegister, ownerTokenMint }, instanceValues(instance), context, run.parameters.connectionSetup));
+  const instanceToken = (instance: string) => fresh(instance, () => register(instance));
+  const writerWith = (owner: string): RouteContext => ({ ...unrenewed, credentials: { ...context.credentials, owner } });
   return {
     reader: () =>
-      perConnectionOnly ? Promise.resolve(own) : fresh("\u0000source", async () => {
-        const minted = await callRoute(ownerTokenMint, values, context);
-        if (minted.reply.status < 200 || minted.reply.status >= 300) {
-          throw refusal("mint", minted.reply.status, minted.reply.json, ownerTokenMint.method, minted.url);
-        }
-        return mappedText(minted.returned, "token", "ownerTokenMint");
-      }),
+      perConnectionOnly ? Promise.resolve(context.credentials.owner ?? "") : fresh("\u0000source", () => tokenOf(mintSourceCredential(ownerTokenMint, values, context))),
     instanceReader: instanceToken,
-    writer: async (instance) => ({ ...unrenewed, credentials: { ...context.credentials, owner: await instanceToken(instance) } }),
+    writer: async (instance) => writerWith(await instanceToken(instance)),
+    mintOnlyWriter: async (instance) => writerWith(await tokenOf(mintSourceCredential(ownerTokenMint, instanceValues(instance), context))),
+    registerWriter: async (instance) => writerWith(await register(instance)),
   };
 }
