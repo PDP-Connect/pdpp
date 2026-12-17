@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "7.4-3",
+    "status": "ready",
+    "reason": "Unsigned draft about subject identifiers newly assigned by this Personal Server.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1429,
+    "coreText": "The identifier MUST NOT be reversible by clients: a client cannot derive the internal identifier, or another client's identifier, from it.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "packages/core/src/pdpp/auth-state.ts:913-925,928-948; packages/core/src/pdpp-http/pdpp-auth.ts:1713-1719; packages/core/src/pdpp/store.test.ts:147-173,175-230,232-247.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.4-3"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The Personal Server makes new pairwise subject assignments by keyed derivation from the subject and client in its store (packages/core/src/pdpp/auth-state.ts:1030-1042,1045-1065; packages/core/src/pdpp-http/pdpp-auth.ts:1797-1803). Existing rows are reused rather than changing their assigned identifier. The store unit tests cover stability, differing inputs, and keeping a pre-existing value (packages/core/src/pdpp/store.test.ts:147-173,175-230,232-247). This does not attest identifiers outside the named issuance path, cross-deployment uniqueness, or a measured exchange.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

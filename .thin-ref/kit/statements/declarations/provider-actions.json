@@ -1,0 +1,15 @@
+{
+  "feature": "provider-actions",
+  "whatItIs": "Apps can ask the server to perform actions at the original data provider, not only read data.",
+  "answer": "Vana's Personal Server does not offer provider-actions on this deployment",
+  "evidence": "`packages/core/src/pdpp-http/pdpp-records.ts:1485-1555,1830,1990,2176,2390` mounts data reads and owner/ingest operations, not an application provider-action bridge. This says nothing about operations outside the declared PDPP surface.",
+  "core": "1975-1985: action permission is separate; an action-only receipt is optional.",
+  "tests": [
+    "family:8.2-1/a-data-grant-alone-does-not-authorize-a-provider-action",
+    "legacy:RS-27/action-only-receipt",
+    "legacy:RS-27/disclosure-failure-order",
+    "legacy:RS-27/independent-read-and-action-rights"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

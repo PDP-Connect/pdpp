@@ -1,0 +1,40 @@
+{
+  "_slot": {
+    "recordId": "S12-predicate-based-grant-scoping-4",
+    "status": "needs-draft",
+    "reason": "No reviewed or second-read draft is worded for record S12-predicate-based-grant-scoping-4; drafts exist only for suite cases under other ids. A draft row says the duty may be measurable.",
+    "evidenceMethod": "signed-statement",
+    "role": "source-declaration",
+    "level": null,
+    "coreLine": 2890,
+    "coreText": "Stream names MUST NOT encode predicate logic or synthesize per-request subsets; derived streams MUST be statically declared in the SourceDeclaration.",
+    "sourceDraft": null,
+    "reviewState": "none",
+    "candidateDrafts": [
+      {
+        "source": "lead/stmt-batch-1210c-drafts.jsonl",
+        "case": "S12-4-m",
+        "reviewState": "none: outcome \"observable\", not drafted",
+        "relation": "row says an owner GET /v1/streams/:stream shows the declared views, so a measurement may decide it"
+      }
+    ],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    }
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "S12-predicate-based-grant-scoping-4"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": null,
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

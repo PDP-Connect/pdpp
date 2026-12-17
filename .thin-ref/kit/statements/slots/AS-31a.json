@@ -1,0 +1,33 @@
+{
+  "_slot": {
+    "recordId": "AS-31a",
+    "status": "ready",
+    "reason": "Rewritten 12-14 from code; independent second read agreed after one correction.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 2547,
+    "coreText": "Resolves purpose and retention only from the current request or recipient-authorized standing terms, and retains the evidence identifying those terms with the consent evidence.",
+    "sourceDraft": "n-separated (claude) at kit lane/conf-kitbatch-1211 b2275dfde, trimmed from the 72ebbc164 draft",
+    "reviewState": "trimmed draft from product code at PS ff62d4414; every claim carries a file:line; second read pending (Muse, queued via n-dispatch). | 12-14 independent read: DISAGREE with the first wording ('taken from the current request' ignored the owner-condition path). 12-14 rewrite by the conf-sign-run agent from commitments.ts:83-148 and the route wiring: the claim now names the owner-condition path, the recipient-authority test, the refusal, and that no standing terms are wired in this deployment (bootstrap.ts:274-389 has no standingTermsFor). Every line cited was read on the kit worktree at ef703c2fb (packages tree 06230dda98cc). Second read 12-14 by an independent Dalan read job (conf-sign-reread-as31a-1214, Muse, read-only, at kit 0a0441062f): 8 of 9 claims AGREE; the one DISAGREE (the review builder does not always call resolveCommitments; approval.ts and issuance.ts resolve first) is corrected in the text above.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    }
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-31a"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "Purpose and retention are resolved before the owner approves, from the current request. resolveCommitments (packages/core/src/pdpp/commitments.ts:83) starts from request.purpose_code and request.retention (commitments.ts:94-95), with the evidence id urn:pdpp:recipient-terms:selection-request at the declaration's version (commitments.ts:42, 90-93). It runs before a review or a grant exists: the approval path resolves it first and hands the result to the review builder (packages/core/src/pdpp/approval.ts:592-609), the issuance path resolves it first and returns the refusal before it derives the review or builds the grant (packages/core/src/pdpp/issuance.ts:255-270, 292, 320), and the review builder resolves it itself only when its caller supplied none (packages/core/src/pdpp/review.ts:510, 675-686). The owner's approval can attach a purpose condition or a retention condition (packages/core/src/pdpp-http/pdpp-auth.ts:1604,1764; parseOwnerConditions at pdpp-auth.ts:3493-3507). A condition replaces the request's term only when the recipient's own authority covers it: a purpose that equals the request's or is listed in the recipient's standing terms accepted_purpose_codes (commitments.ts:109-114), and a retention that equals the request's retention or matches one in the standing terms' accepted_retention (commitments.ts:124-132). A condition the recipient's authority does not cover is refused with recipient_terms_unsupported, and no review or grant follows (commitments.ts:114, 132; issuance.ts:263-270). When a covered condition differs from the request, the retained evidence becomes the standing terms' id and version (commitments.ts:117-121, 135-139, 160-165); otherwise it stays the request's own terms. Standing terms come only from the optional route dependency standingTermsFor (pdpp-auth.ts:231,1605-1607,1765-1767). The server's production dependency object, createPdppAuthDeps's return value, sets none (packages/server/src/pdpp/bootstrap.ts:274-389); only the unit tests of the routes do. So in this deployment a condition is covered only when it restates the request's own term, and purpose and retention are the current request's. The issued grant's consent record retains the identifying evidence as recipient_terms (issuance.ts:410), beside the review_digest of the final review the owner approved (issuance.ts:393). Line numbers may have moved in later builds; the file and function names identify the code. The suite case measured that the retained record names a terms id and version and binds the requested purpose and retention; this statement covers only that those terms are the current request's, or standing terms the recipient authorized.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

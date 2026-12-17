@@ -1,0 +1,20 @@
+{
+  "feature": "separated-topology",
+  "whatItIs": "The authorization server and the data server run as separate services that check tokens with each other.",
+  "answer": "Vana's Personal Server does not offer separated-topology on this deployment: the authorization server and the resource server run in one process and the resource server resolves each token in that process. An experimental replica wiring that checks tokens at a remote issuer is not part of the assessed deployment",
+  "evidence": "`packages/server/src/pdpp/records-bootstrap.ts:691-697` fixes the issuer to the same deployment (\"Co-located: this server is its own authorization server\") and `:796-810` resolves each bearer in process (`pdppAuth.tokens.resolveToken`); the resource server makes no introspection request in this wiring. The separate Account consent broker is not a separated AS/RS. Excluded from this answer: `packages/server/src/pdpp/replica-authorization.ts:179-193,250-259` lets a replica resource server validate tokens by POSTing to a configured remote issuer's introspection endpoint; that file labels it \"explicit experimental host wiring, not ordinary bootstrap wiring\" (186) and a harness-only credential (183). The conformance target does not run it; the declaration is false for a deployment that does.",
+  "core": "1953-1961, 1991, 2006, 2014, 2534, 2581, 2603, 2686, 2730: the separated introspection rules (authenticated introspection, enforce only from the answer, instance bindings, a late introspection answer, the RS's one authenticated lookup per request) apply only to that arrangement.",
+  "tests": [
+    "legacy:RS-3/ordinary-uncached-read-uses-only-authenticated-introspection",
+    "legacy:RS-24/separated-instance-binding-faults-fail-closed",
+    "family:8.3-17a/separated-reads-need-introspected-bindings",
+    "family:D1a-7/shared-pre-revocation-answer-expires-before-read-or-signed-blob",
+    "family:8.L2006b/rs-enforces-the-grant-context-from-the-answer",
+    "family:8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection",
+    "family:AS-18a/token-family-separated-introspection-authenticates-the-rs",
+    "family:RS-3a/separated-reads-use-the-authenticated-answer-once",
+    "legacy:RS-30/separated-sparse-read-takes-the-floor-only-from-the-introspected-grant"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}
