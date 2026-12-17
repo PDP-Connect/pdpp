@@ -64,6 +64,8 @@ export const ITEM_CORE_LINES: Readonly<Record<string, readonly number[]>> = {
 /** What the suite can observe of the product while it runs. */
 export interface ProbeWorld {
   readonly addresses: { readonly as?: string; readonly rs?: string };
+  /** If the shared client-grant fixture stopped, keep its typed reason for the probes that need it. */
+  readonly clientGrantStop?: CaseStop;
   /** Values the run arranged before the probes: a stream with records, the token response of a grant it made. */
   readonly arrangement?: {
     readonly blobFetchUrl?: string;
@@ -292,6 +294,9 @@ async function sendProbe(
   world: ProbeWorld,
   meta: { coreLine: number; items: [string, ...string[]]; pics: string; productRef: string }
 ): Promise<Sent> {
+  if (world.clientGrantStop && (spec.needs === "token-response" || (spec.needs !== "procedure" && spec.credential === "client"))) {
+    throw world.clientGrantStop;
+  }
   const url = filled(spec, world);
   if (url === undefined) {
     const why = `the run arranged nothing this request needs (${spec.needs})`;

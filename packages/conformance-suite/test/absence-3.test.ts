@@ -86,7 +86,7 @@ describe("the suite's own absence probes", () => {
 
   it("records a shared grant setup stop and still runs independent probes", async () => {
     const standIn = product();
-    const stream = { name: "notes", fields: ["title"] };
+    const stream = { name: "notes", fields: ["title"], instanceIds: [] as string[] };
     const procedures = declProcedures({
       addresses: standIn.addresses,
       queryBase: "https://rs.test/v1",
@@ -116,6 +116,24 @@ describe("the suite's own absence probes", () => {
     assert.equal(independent.length, 2);
     assert.ok(independent.every(({ kind }) => kind === "request"));
     assert.ok(decision.inapplicable.length > 0);
+  });
+
+  it("preserves the typed stop when the shared grant could not supply its captured token response", async () => {
+    const world = {
+      addresses: {},
+      arrangement: { stream: "notes" },
+      clientGrantStop: kitFault("pages", "owner approval task could not open review."),
+      async send(): Promise<never> {
+        assert.fail("a stopped setup must not send a request");
+      },
+    };
+    const decision = await decideAbsence(
+      declaration({ "refresh-tokens": { answer: false, source: SOURCE } }, ["authorization-server"]),
+      { world, readRepoFile: read }
+    );
+    assert.equal(decision.inapplicable.length, 0);
+    assert.equal(decision.rows[0]?.kind, "unsent");
+    assert.match(decision.notRun[0] ?? "", /refresh-tokens.*control:kit\.pages.*owner approval task/u);
   });
 
   it("sends the request with a credential kind, never a value", async () => {
