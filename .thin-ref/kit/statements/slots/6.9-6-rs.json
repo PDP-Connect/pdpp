@@ -1,0 +1,42 @@
+{
+  "_slot": {
+    "recordId": "6.9-6-rs",
+    "status": "ready",
+    "reason": "Drafted from product code for record 6.9-6-rs; every claim carries a file:line; second read pending.",
+    "evidenceMethod": "signed-statement",
+    "role": "resource-server",
+    "level": null,
+    "coreLine": 1164,
+    "coreText": "An operator of an AS or RS MUST NOT use owner data that it holds in that role for AI training, except under a training grant issued to it as a client.",
+    "sourceDraft": "n-statements (claude builder, 12-11 22:4xZ) from product code at kit d78f91e62 / integration e1f97721a (packages tree d27da581b95c)",
+    "reviewState": "12-14 homework (signing agent, Tim's standing authorization): read at PS 0c65c4bfc. docs/pdpp-operator-policy.md exists and states this policy (lines 10-24; :50-52 says code cannot enforce it). SUPPORTED_PROCESSING_PERMISSIONS is empty (packages/core/src/pdpp/public-validation.ts:60-69), enforced for requested grants at :429-435, advertised empty at packages/core/src/pdpp-http/pdpp-auth.ts:647-650. A search of packages and apps finds no model-training, fine-tuning or distillation path; the only model call is chat inference through the relay (packages/core/src/derivatives/inference.ts:1-32). The relay provider's own handling of prompts was not checked and the statement now excludes it.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "filledAt": "21:17Z",
+    "statementGroup": [
+      "6.9-6",
+      "6.9-6-rs",
+      "AS-38",
+      "RS-29b"
+    ],
+    "operatorQuestion": "Answered 12-14: the signer (Tim Nunamaker, Open Data Labs, for the Vana Foundation deployment) preauthorized signing; the statement is limited to the operator's own use and excludes the inference relay provider.",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.9-6-rs"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The operator of this Personal Server deployment does not use owner data it holds, in the authorization-server role or the resource-server role, for AI training, except under a training grant issued to it as a client. This covers the operator's own use of data held on behalf of owners; it does not cover use by a client that holds a grant (Core 1164, 2554, 2608). Not covered: what the provider behind the Vana inference relay does with the prompts it receives from derivative compute (packages/core/src/derivatives/inference.ts:1-32); that call is inference by the operator, not training by it, and the relay provider's own use is outside this statement. This statement is the operator's written policy (docs/pdpp-operator-policy.md:10-24); code cannot enforce it. The build supports no processing permission, so no grant it issues can carry an AI training permission (packages/core/src/pdpp/public-validation.ts:60-69, 429-435; packages/core/src/pdpp-http/pdpp-auth.ts:707-710).",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

@@ -1,0 +1,203 @@
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "personal-server",
+    "pins": {
+      "suite": "ac8c4de7b87c5ed834287a2d1c8e730ea67802c1",
+      "product": "05d57c8d6238e2ac7442d62b0a3da6037ab0f79e",
+      "components": {
+        "account": "d6fad556e5dc695048dd17226dada0f7b1083a5b"
+      }
+    }
+  },
+  "instance": {
+    "kind": "throwaway"
+  },
+  "launcher": {
+    "command": [
+      "./launch"
+    ],
+    "verbs": [
+      "up",
+      "down",
+      "release"
+    ],
+    "envNames": [
+      "OWNER_TOKEN",
+      "OPERATOR_TOKEN",
+      "CONFIDENTIAL_CLIENT_SECRET",
+      "OWNER_ADDRESS"
+    ]
+  },
+  "configurations": {
+    "builds": [
+      "durable",
+      "confidentialClient"
+    ]
+  },
+  "listeners": [
+    "HTTP",
+    "APP",
+    "ACCOUNT_DB",
+    "GATEWAY"
+  ],
+  "addresses": {
+    "authorizationServer": "{listener.HTTP}/pdpp/v1",
+    "resourceServer": "{listener.HTTP}",
+    "app": "{listener.APP}",
+    "health": "{rs}/.well-known/oauth-protected-resource",
+    "consentEntry": "{app}/pdpp/authorize?client_id={clientId}&request_uri={requestUri}"
+  },
+  "peers": {
+    "needs": [
+      "client"
+    ]
+  },
+  "identities": {
+    "owner": {
+      "credential": "${OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      }
+    },
+    "operator": {
+      "credential": "${OPERATOR_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      }
+    },
+    "ownerNarrow": {
+      "credential": "mint",
+      "presentation": {
+        "kind": "bearer"
+      }
+    },
+    "ownerForeign": {
+      "credential": "mint",
+      "presentation": {
+        "kind": "bearer"
+      }
+    }
+  },
+  "clients": [
+    {
+      "name": "client",
+      "type": "public",
+      "registration": "preregistered",
+      "clientId": "music_recommendations"
+    },
+    {
+      "name": "client2",
+      "type": "public",
+      "registration": "preregistered",
+      "clientId": "music_recommendations_other"
+    }
+  ],
+  "authorizationEntry": {
+    "flow": "pushed-authorization-request",
+    "pkce": true
+  },
+  "routes": {
+    "declarationSubmit": {
+      "method": "POST",
+      "url": "{rs}/pdpp/declarations",
+      "as": "operator",
+      "body": "{declaration}"
+    },
+    "ingest": {
+      "method": "POST",
+      "url": "{rs}/v1/streams/{stream}/records/ingest?method={sourceAlias}&binding_generation=1",
+      "as": "owner",
+      "body": {
+        "$each": "records",
+        "as": "record",
+        "body": {
+          "instance": "{instance}",
+          "key": "{record.key}",
+          "emitted_at": "{record.emittedAt}",
+          "data": "{record.data}"
+        }
+      }
+    },
+    "ingestDelete": {
+      "method": "POST",
+      "url": "{rs}/v1/streams/{stream}/records/ingest?method={sourceAlias}&binding_generation=1",
+      "as": "owner",
+      "body": {
+        "$each": "records",
+        "as": "record",
+        "body": {
+          "instance": "{instance}",
+          "key": "{record.key}",
+          "emitted_at": "{record.emittedAt}",
+          "op": "delete"
+        }
+      }
+    },
+    "ownerGrants": {
+      "method": "GET",
+      "url": "{as}/grants",
+      "as": "owner",
+      "returns": {
+        "grantIds": "$.grants[*].grant_id"
+      }
+    },
+    "grantEnd": {
+      "method": "POST",
+      "url": "{as}/owner/grants/end",
+      "as": "owner",
+      "body": {
+        "action": "revoke",
+        "grant_ids": [
+          "{grantId}"
+        ],
+        "disposition": "keep"
+      }
+    },
+    "grantErase": {
+      "method": "POST",
+      "url": "{as}/owner/grants/erasure",
+      "as": "owner",
+      "body": {
+        "grant_id": "{grantId}",
+        "advance": "{advance}"
+      }
+    },
+    "pushedRequest": {
+      "as": "none",
+      "method": "POST",
+      "url": "{app}/api/pdpp/par",
+      "body": {
+        "client_id": "{clientId}",
+        "redirect_uri": "{redirectUri}",
+        "state": "{state}",
+        "response_type": "{responseType}",
+        "requests": [
+          {
+            "source_id": "{authorizationDetails.0.source.id}",
+            "code_challenge": "{codeChallenge}",
+            "code_challenge_method": "{codeChallengeMethod}",
+            "authorization_details": "{authorizationDetails}"
+          }
+        ]
+      }
+    },
+    "ownerTokenMint": {
+      "method": "POST",
+      "url": "{as}/owner/token",
+      "as": "owner",
+      "body": {
+        "source_id": "{sourceAlias}",
+        "instance_id": "{instance}"
+      },
+      "returns": {
+        "token": "$.access_token"
+      }
+    }
+  },
+  "timings": {
+    "startSeconds": 600
+  }
+}

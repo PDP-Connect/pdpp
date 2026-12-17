@@ -1,0 +1,34 @@
+{
+  "_slot": {
+    "recordId": "RS-2a",
+    "status": "ready",
+    "reason": "Second read agreed; measurement sentences removed.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": null,
+    "coreLine": 2580,
+    "coreText": "Enforces grant constraints on every client request: stream membership, explicit instance handles, frozen `time_constraint`, `fields` allowlist, `required_fields`, frozen `sort_field`, and `resources` filter.",
+    "sourceDraft": "n-reads (claude builder, 12-11 23:5xZ) from product code at the kit lane head (packages tree as pinned by conformance/suite.env); completed by n-stmtcheck (claude builder, 12-12 02:3xZ) from product code at kit lane aa19a8c61",
+    "reviewState": "12-14 independent second read (Dalan read job conf-sign-reread-rs-2a-1214, Muse, read-only, at kit 0a0441062f): 22 claims AGREE; the two claims about a 12 December throwaway-server measurement could not be checked from code, so the text drops them and states the refusals from code.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "RS-2a"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "For a client token, record list and sync (packages/core/src/api/pdpp-records-list.ts:540-551), single record (packages/core/src/pdpp-http/pdpp-records.ts:1618-1635), stream metadata (pdpp-records.ts:1466-1472), and a blob's referencing record (packages/core/src/pdpp-http/pdpp-blobs.ts:326-349) resolve the applicable stream scope from the token's grant (packages/core/src/storage/pdpp-records/enforcement.ts:104-142). The local stream list also calls resolveReadScope for each granted stream (pdpp-records.ts:1321-1336). The legacy stream list does not: it keeps only named grant streams, queries only their granted instances, and summarizes counts and dates only over rows allowed by the grant's resources and frozen time_constraint (pdpp-records.ts:1383-1408, 2631-2661, 2683-2713). It returns summaries, not record data, so fields, required_fields and record sort_field do not apply to that response (pdpp-records.ts:1426-1436). The legacy listing does not repeat resolveReadScope's grant_invalid checks for empty fields or instance_ids or an untyped locked time_constraint (enforcement.ts:114-142). Those shapes are not issued through the product's routes: authorization refuses a stream with empty fields or empty instance_ids (packages/core/src/pdpp/public-validation.ts:261-270, 282-287), and for a Core data-access detail a time_range bound that does not parse as the stream's declared date or date-time type fails selection validation (packages/core/src/pdpp/selection.ts:554-575, 162-188; packages/core/src/pdpp/time.ts:40-48), which marks the authorization session ineligible (packages/core/src/pdpp-http/pdpp-auth.ts:1429-1450,1472-1474) so review and approval answer 403 access_denied (pdpp-auth.ts:1555-1556,1709-1710,3334-3341). Core requires that type match for every Core data-access detail (Core \"Time range bounds\", spec line 1202), and the product resolves both Core detail types, https://pdpp.dev/data-access and its candidate alias, under these locked rules (packages/core/src/pdpp/types.ts:611-615; selection.ts:642-648). Only the separate draft type https://pdpp.dev/data-access/0.2, which Core v0.1.0 does not define, checks bounds with the legacy parser that reads a full date as midnight UTC (selection.ts:563-564; time.ts:171-175). At approval a locked grant's window is checked again against the declared type (packages/core/src/pdpp/resolve.ts:470-492), so the frozen time_constraint always carries that type (resolve.ts:381-392). The route refuses authorization_details with empty fields or empty instance_ids with 400 invalid_authorization_details (packages/core/src/pdpp-http/pdpp-auth.ts:1339-1349), and a declaration whose consent_time_field has no date or date-time type is refused at declaration submission with 400 invalid_document (packages/core/src/pdpp/declaration.ts:1046-1061; packages/server/src/routes/pdpp-declarations.ts:83-96). This statement rests on code, not on a measurement. If an untyped constraint reaches the summary, the shared filter excludes invalid or out-of-range rows and evaluates valid values using legacy date-time rules; it does not reject an otherwise matching row solely for a missing type (enforcement.ts:251-271; packages/core/src/pdpp/time.ts:203-256). Issuance, refresh and introspection reject unsupported persisted shapes and invalid required_fields (packages/core/src/pdpp/tokens.ts:107-127). Frozen time_constraint: the read filter uses the grant's own constraint for local list/sync (pdpp-records-list.ts:240-244, 272-280), legacy list/sync (pdpp-records.ts:887-896,926-934), single-record reads (pdpp-records.ts:1683-1710, 1733-1750), the blob's referencing record (pdpp-blobs.ts:336-349), and both stream-list summary paths (pdpp-records.ts:1334-1356, 1399-1408, 2631-2661, 2689-2693). Stream metadata serves no record data (pdpp-records.ts:1507-1528). required_fields: for a locked grant the frozen floor is checked for uniqueness and membership in fields (enforcement.ts:170-189). The resolver uses the granted fields when none are requested, or requested fields plus the applicable floor (enforcement.ts:220-243); the record projections consume that resolved scope (pdpp-records.ts:905-912, 944-951, 1707-1713, 1752-1761; pdpp-records-list.ts:712-721). Sync eligibility uses the grant's fields, not the request's (pdpp-records.ts:861-885; pdpp-records-list.ts:683-697). Frozen sort_field: a client record list uses the grant's frozen sort_field when present, otherwise instance and key order; the order is passed to both stores (pdpp-records-list.ts:632-650, 683-697, 754-762; pdpp-records.ts:918-924). Stream metadata shows the granted fields and frozen sort_field when present (pdpp-records.ts:1509-1525). This statement covers only the frozen time_constraint, required_fields and frozen sort_field where each applies; stream membership, the instance handle, the fields allowlist and the resources filter are outside it.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

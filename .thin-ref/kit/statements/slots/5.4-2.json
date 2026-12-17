@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "5.4-2",
+    "status": "ready",
+    "reason": "Unsigned review-model draft with a pinned unit test and display boundary.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 815,
+    "coreText": "If absent, the AS SHOULD display `streams[].description` or fall back to the stream name.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "Pinned code: packages/core/src/pdpp/review.ts:454-470,566-588. Override test: packages/core/src/pdpp/review-consent-display.test.ts:172-180.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.4-2"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "For a retained stream, the review model supplies its name and includes a label and description where available. A deployment-supplied description takes precedence where present (packages/core/src/pdpp/review.ts:454-470,566-588; override unit test packages/core/src/pdpp/review-consent-display.test.ts:172-180). This describes fields supplied to the review model, not what a browser actually displays.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

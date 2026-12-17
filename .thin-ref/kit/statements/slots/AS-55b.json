@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "AS-55b",
+    "status": "ready",
+    "reason": "No reviewed or second-read draft is worded for record AS-55b; drafts exist only for suite cases under other ids.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 2571,
+    "coreText": "Reports an unobserved supported path as UNVERIFIED rather than passed.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "second read conf-stmt-second-read-1210a (muse): AGREE; Broker and unresolved timing recorded UNVERIFIED, not passed. packages/server/src/routes/pdpp-auth-privacy.md:49-55,71-86",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-55b"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "In our documented Personal Server privacy tests, we record unobserved broker behavior and insufficiently resolved timing evidence as UNVERIFIED, rather than passing those observations.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

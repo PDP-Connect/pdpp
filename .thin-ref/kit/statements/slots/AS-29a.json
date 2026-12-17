@@ -1,0 +1,33 @@
+{
+  "_slot": {
+    "recordId": "AS-29a",
+    "status": "ready",
+    "reason": "Statement drafted from product code at the kit head with a file:line for each claim. The product test it names (d3f89dd0b, from fix/batch-1211-subject-handle) is in integration/pdpp-conformance-fixes at 67b989a95 and in the kit lane, so the build the statement is signed for contains it; the block on that landing is lifted. Suite: lane/conf-c-nsubject3-suite-1211.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2545,
+    "coreText": "Gives each client pairwise identifiers: `subject.id`, `grantors[].id`, instance handles, and any ID Token `sub` differ between clients for the same subject, grantor, or instance.",
+    "sourceDraft": "n-subject3 (sonnet) at kit lane/conf-kitbatch-1211 846935e05",
+    "reviewState": "draft from product code at the kit lane head; every claim carries a file:line in the statement; second read pending. Statement part only: the suite's case measures the client arm and keeps it as an observed pass. | 12-14 re-cited against the lane tip by an independent reader (conf14-muse-recite-1214a, read-only); corrected sentences applied where the lane changed what the cited code does. | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-07-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    }
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-29a"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "The part of Core 2545 the suite did not measure is grantors[].id and the ID Token sub. The Personal Server issues neither: its token response carries access_token, token_type, expires_in, an optional refresh_token, grant_id and authorization_details, and no ID Token (packages/core/src/pdpp/tokens.ts:442-455); no `id_token`, `openid` or `grantors` appears in non-test code in packages/core/src or packages/server/src in the assessed build (the only occurrence is a test's unknown token_type_hint value, packages/core/src/pdpp/wp6-held-data-lifecycle.test.ts:322); ordinary consent opens for the authenticated owner subject with no grantor set (packages/core/src/pdpp-http/pdpp-auth.ts:1329-1475, as the representative-approval declaration row states). The identifiers it does issue, subject.id and instance handles, are derived per client as stated for 7.4-2b: Every newly assigned identifier a client holds is an HMAC-SHA256 over a domain tag and the length-prefixed internal subject id, client id and, for an instance handle, instance id; an identifier already stored before derivation existed is kept as stored, keyed by a 32-byte key the store loads or creates in a file beside the database (packages/core/src/pdpp/auth-state.ts:1030-1042; key file: packages/core/src/pdpp/store.ts:45 and :100-109); the product test 'derives a different subject id and instance handle when only the subject, the instance or the issuer changes' (packages/core/src/pdpp/store.test.ts). The suite case observed both clients' grants, which differed, and the OpenID Connect token responses of both clients, which carried no id_token. This statement does not claim anything about a deployment that adds representative approval or an ID Token.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

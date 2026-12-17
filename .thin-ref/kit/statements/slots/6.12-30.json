@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "6.12-30",
+    "status": "ready",
+    "reason": "Drafted from product code for record 6.12-30; every claim carries a file:line; second read pending.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1236,
+    "coreText": "The AS MUST prevent systematic differences in processing time from revealing that state.",
+    "sourceDraft": "n-statements (claude builder, 12-11 22:4xZ) from product code at kit d78f91e62 / integration e1f97721a (packages tree d27da581b95c)",
+    "reviewState": "draft; second read pending (earlier second read conf-stmt-second-read-1210a: AGREE on the in-process limit). packages/core/src/pdpp-http/pdpp-auth.ts:1330-1388; packages/server/src/routes/pdpp-auth-privacy.test.ts:326-433; packages/server/src/routes/pdpp-auth-privacy.md:41-86. Timing evidence is in-process only, stated in the statement. | 12-14 re-cited against the lane tip by an independent reader (conf14-muse-recite-1214a, read-only); corrected sentences applied where the lane changed what the cited code does. | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-04-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "filledAt": "21:17Z",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-30"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "For requests that differ only in protected owner state, the Personal Server's authorization route does the same owner-dependent work whichever state holds: it computes every owner-dependent check (declaration held, instance ceiling, token coverage, selection validity) on every request, records an authorization attempt (request digest and owner scope) unconditionally, before it opens the session, and records the outcome as a flag inside the session (packages/core/src/pdpp-http/pdpp-auth.ts:1401-1475). Its own test timed five protected-state variants in process, round-robin, 150 samples each after 30 warm-up rounds, for POST /pdpp/v1/authorize with and without owner authentication and for authorize followed by deny, and requires every variant's median within max(0.02 ms, 15% of the baseline median, 3 pooled median absolute deviations) of the baseline; a run too noisy to resolve that bound is reported UNVERIFIED, not passed (packages/server/src/routes/pdpp-auth-privacy.test.ts:326-433; method and limits packages/server/src/routes/pdpp-auth-privacy.md:41-86). This statement covers the Personal Server process only. It does not cover the consent broker (Vana Account), the network, TLS, or database-cache effects, and a difference below the bound (tens of microseconds) is not claimed to be zero.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

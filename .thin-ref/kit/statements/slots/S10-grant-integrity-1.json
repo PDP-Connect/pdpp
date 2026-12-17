@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "S10-grant-integrity-1",
+    "status": "ready",
+    "reason": "Rewritten from the exhaustive persisted-grant reader sweep; every claim carries a file:line at ff62d4414; second read pending.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 2749,
+    "coreText": "Implementations MUST treat grants as tamper-sensitive.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "packages/core/src/pdpp/issuance.ts:223-248,292-320; packages/core/src/pdpp/auth-state.ts:288-303; packages/core/src/pdpp/tokens.ts:111-123; packages/core/src/pdpp/types.ts:667-679; packages/core/src/pdpp/persisted-reader-fail-closed.test.ts:305-332. | rewritten 12-12 after second read disagreed (paths not shown exhaustive): from the Muse sweep of every persisted-grant reader nstmt-s10-grant-readers-1212b (seal check at every reader; lifecycle, recovery and chain registration skip the shape check, named as not covered; lead ruled not a Core 2749 gap); citations at ff62d4414; needs one more read | 12-12 n-stmtcheck: after conf-reread-s10-1212: every other pdpp_grants read listed, unsealed consent evidence read added to not covered; pending second read | 12-14 signing agent read at PS 0c65c4bfc (auth-state.ts, tokens.ts and types.ts unchanged since ff62d4414): every pdpp_grants SELECT outside tests is auth-state.ts:594, 678, 1097, 1321, 1686, 1701, 1770 and lifecycle-store.ts:755, 798; verifiedGrantFromRow (auth-state.ts:345-365) seals and binds the row, getGrant/listAllGrants/listGrantsForSubject drop failures (1646-1649, 1693-1705, 1777-1781), owner accessors show a placeholder (1651-1663, 1756-1765), the seal is written in the insert transaction (1209-1246), startup scan counts failures (675-700). The claims and the 'not covered' list match the code; second read by the signing agent: AGREE. | 12-14 final re-cite at lane tip 69afbc34e by an independent read-only Muse job (conf23-recite-final-01-1214); each moved range checked by its quoted first and last line.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "S10-grant-integrity-1"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "Every read of a stored grant in the Personal Server goes through one seal check: the stored grant document's SHA-256 must equal the seal written in the same transaction as the grant (packages/core/src/pdpp/auth-state.ts:1358-1399), the document's grant_id must equal the row's, and a document that names a client must name the row's client; otherwise the check yields no grant (auth-state.ts:339-376). getGrant, listAllGrants and listGrantsForSubject drop a grant that fails it (auth-state.ts:1888-1891, 1894-1901, 1972-1976). The owner accessors show a failing grant only as a placeholder built from the row's own columns, with no document content, so the owner can still end it (auth-state.ts:317-336, 1846-1859, 1951-1960). The other queries that read pdpp_grants outside tests do not read a grant document as a grant: the lifecycle queries join on the row's client_id and read no document (packages/core/src/pdpp/lifecycle-store.ts:753-757, 796-800); the startup scan of active grants applies the same seal check and counts the grants that fail it (auth-state.ts:792-821); listAllGrants reads only grant ids and loads each through getGrant (auth-state.ts:1895-1900); two reads take only the consent evidence column (auth-state.ts:1211-1217, 1513-1528); and the seal migration reads grant documents to seal them (auth-state.ts:686-703). So a grant document altered after issuance, or one with no seal, is never read as a grant. In addition, code redemption, refresh and token resolution refuse a grant whose document fails the supported-shape check or whose consent evidence and bindings cannot be read (packages/core/src/pdpp/tokens.ts:107-132; packages/core/src/pdpp/types.ts:667-679; auth-state.ts:1211-1240), and issuance checks the consent review against the approved digest before it builds a grant (packages/core/src/pdpp/issuance.ts:292-315). Not covered: the client lifecycle and recovery operations and the chain registration use a sealed grant without that shape and bindings check (packages/core/src/pdpp/lifecycle.ts:1022-1029; packages/server/src/pdpp/chain-grants.ts:515-521, 971-972), a store upgraded from before seals existed gets seals for its existing grants without validation (auth-state.ts:686-703), and the consent evidence column is outside the seal, so getConsentEvidence returns it without a seal check (auth-state.ts:1513-1528). This statement does not claim tamper-proof storage: a party that can write both a grant and its seal can change the grant.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

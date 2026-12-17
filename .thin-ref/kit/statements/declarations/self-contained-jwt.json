@@ -1,0 +1,13 @@
+{
+  "feature": "self-contained-jwt",
+  "whatItIs": "Access tokens are signed documents (for example JWTs) that the data server can accept without looking them up at the authorization server.",
+  "answer": "Vana's Personal Server does not offer self-contained-jwt on this deployment: every token it issues is an opaque random string checked against stored state on each request",
+  "evidence": "Every token is minted by `newOpaqueToken` (`packages/core/src/pdpp/auth-state.ts:412-414`, a prefix plus 32 random bytes in hex): access tokens `pdpp_at` (`packages/core/src/pdpp/tokens.ts:396`), refresh tokens `pdpp_rt` (438), owner tokens `pdpp_ot` (670) and lifecycle tokens `pdpp_lt` (`packages/core/src/pdpp/lifecycle.ts:2535`); these are the only token issuers. `resolveToken` (`tokens.ts:464-`) takes the presented string to a stored row (`getAccessToken`, `auth-state.ts:2285-2287`, by the string's SHA-256) and reads the grant's current state on every call, so revocation is read from the store, never from the token. No non-test source under packages/core/src or packages/server/src contains `jwt`, `jws` or `jose`, and none signs or decodes an access token. The replica manifest signature (`packages/core/src/replication/transport.ts:425`) signs a replica manifest, not a token.",
+  "core": "2018, 2730: self-contained JWTs are allowed as an optimization but MUST NOT be the sole revocation mechanism; the duty binds a deployment whose tokens are self-contained.",
+  "tests": [
+    "legacy:RS-3/signed-token-refused-after-revocation-before-expiry",
+    "family:8.L2018c/separated-jwt-read-honors-introspection-revocation"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}
