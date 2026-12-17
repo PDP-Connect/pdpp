@@ -470,10 +470,14 @@ export class HttpTargetAdapter implements TargetAdapter {
     const { fixture } = options.seeded;
     const stream = fixture.streams.find(({ name }) => name === fixture.cast.streams.primary);
     let grant: Awaited<ReturnType<ResourceKitParts["grant"]>> | undefined;
+    let clientGrantStop: CaseStop | undefined;
     if (probed && stream) {
       try {
         grant = await options.grant([{ name: stream.name, fields: stream.fields, instanceIds: [fixture.cast.instances.first] }]);
       } catch (error) {
+        if (error instanceof CaseStop && error.outcome.outcome === "not-run") {
+          clientGrantStop = error;
+        }
         process.stderr.write(`absence probes: no grant for the client credential: ${error instanceof Error ? error.message : String(error)}\n`);
       }
     }
@@ -500,6 +504,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       : undefined;
     const world = probeWorldFor({
       addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
+      ...(clientGrantStop && { clientGrantStop }),
       ...(grant && { grant }),
       ...(ownerRead && { ownerToken: ownerRead }),
       ...(procedures && { procedures }),

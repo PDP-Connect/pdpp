@@ -47,3 +47,18 @@ test("a run of those cases gives every record its own verdict, never the missing
     assert.notEqual(result.outcome, "error", JSON.stringify(result));
   }
 });
+
+
+test("decommission without an owner review control reports why it could not run", async () => {
+  const testCase = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P9-decommission-distinguishes-four-disposition-stages")
+  );
+  assert.ok(testCase);
+  const context = makeContext(lifecycleTarget(() => ({ ownerReview: undefined }) as never), []);
+
+  const result = await runCase(testCase, context);
+
+  assert.equal(result.outcome, "not-run");
+  assert.equal(result.byRecord?.["AS-46b"]?.outcome, "not-run");
+  assert.equal(result.reason?.code, "control:lifecycleDeployment.open.ownerReview");
+});

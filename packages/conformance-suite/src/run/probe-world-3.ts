@@ -15,6 +15,7 @@ export interface ProbeWorldInput {
   readonly addresses: { readonly as?: string; readonly rs?: string };
   /** The grant the suite obtained for the probes' client credential, with the token response it captured. */
   readonly grant?: ResourceGrant;
+  readonly clientGrantStop?: NonNullable<ProbeWorld["clientGrantStop"]>;
   readonly ownerToken?: string;
   /** A seeded stream with records the grant may read. */
   readonly stream?: string;
@@ -33,6 +34,7 @@ export function probeWorldFor(input: ProbeWorldInput): ProbeWorld {
   const issued = grant?.issuanceCapture;
   const world: ProbeWorld = {
     addresses,
+    ...(input.clientGrantStop && { clientGrantStop: input.clientGrantStop }),
     arrangement: {
       ...(stream !== undefined && { stream }),
       ...(issued && { tokenResponse: answerOf(issued) }),

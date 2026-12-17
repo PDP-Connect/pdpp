@@ -24,6 +24,7 @@ import type {
   RequestedAbsenceProbe,
 } from "../harness/absence-probes.ts";
 import { judgeAbsenceProbe } from "../harness/absence-probes.ts";
+import { CaseStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { CoreCondition, RequirementRecord } from "../requirements/catalog.ts";
 import { type DeclaredInapplicability, inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
@@ -63,6 +64,8 @@ export const ITEM_CORE_LINES: Readonly<Record<string, readonly number[]>> = {
 /** What the suite can observe of the product while it runs. */
 export interface ProbeWorld {
   readonly addresses: { readonly as?: string; readonly rs?: string };
+  /** If the shared client-grant fixture stopped, keep its typed reason for the probes that need it. */
+  readonly clientGrantStop?: CaseStop;
   /** Values the run arranged before the probes: a stream with records, the token response of a grant it made. */
   readonly arrangement?: {
     readonly blobFetchUrl?: string;
@@ -291,6 +294,9 @@ async function sendProbe(
   world: ProbeWorld,
   meta: { coreLine: number; items: [string, ...string[]]; pics: string; productRef: string }
 ): Promise<Sent> {
+  if (world.clientGrantStop && (spec.needs === "token-response" || (spec.needs !== "procedure" && spec.credential === "client"))) {
+    throw world.clientGrantStop;
+  }
   const url = filled(spec, world);
   if (url === undefined) {
     const why = `the run arranged nothing this request needs (${spec.needs})`;
@@ -364,7 +370,17 @@ export async function decideAbsence(declaration: Json, input: AbsenceInput): Pro
     const coreLine = ITEM_CORE_LINES[item]?.[0] ?? 0;
     const sent: Sent[] = [];
     for (const spec of probes) {
-      sent.push(await sendProbe(spec, input.world, meta(spec, coreLine)));
+      const probeMeta = meta(spec, coreLine);
+      try {
+        sent.push(await sendProbe(spec, input.world, probeMeta));
+      } catch (error) {
+        // Probes run before the case runner, so contain a missing control at the probe that uses it.
+        if (!(error instanceof CaseStop)) throw error;
+        const stopped = stopOutcomeOf(error);
+        if (stopped.outcome !== "not-run") throw error;
+        const why = `${stopped.reason.code}: ${stopped.reason.text}`;
+        sent.push({ state: "unobserved", detail: why, row: { kind: "unsent", label: spec.label, why, ...probeMeta } });
+      }
     }
     rows.push(...sent.map(({ row }) => row));
     const failed = sent.filter(({ state }) => state === "failed");
