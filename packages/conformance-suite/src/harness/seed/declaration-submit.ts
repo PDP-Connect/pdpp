@@ -12,6 +12,7 @@
 
 import type { DeclarationOutcome, SourceDeclarationSubmission } from "../adapter.ts";
 import { stop } from "../case-stop.ts";
+import { ProductAnswer } from "../product-answer.ts";
 import { sentRequestOf } from "../journey/api-approval.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
@@ -117,12 +118,22 @@ export function declarationDocumentMember(input: {
   const route = run.parameters.routes?.declarationDocumentSubmit;
   if (route === undefined) return undefined;
   return async (document) => {
-    const sent = await callRoute(route, { ...baseValues(run), document }, routeContext(run, await input.session?.()));
+    const session = route.as === "owner" ? await input.session?.() : undefined;
+    const sent = await callRoute(route, { ...baseValues(run), document }, routeContext(run, session));
     const { status, json } = sent.reply;
     const body = plainObject(json);
     const errorCode = text(body.error) ?? text(plainObject(body.error).code);
+    const accepted = status >= 200 && status < 300;
+    const version = text(sent.returned.declarationVersion);
+    const source = text(sent.returned.declarationSource);
+    const digest = text(sent.returned.declarationDigest);
+    const decoded = accepted && errorCode === undefined &&
+      version !== undefined && version === document.declaration_version &&
+      source !== undefined && source === plainObject(document.source).id &&
+      digest !== undefined && /^[0-9a-f]{64}$/u.test(digest);
     return {
-      accepted: status >= 200 && status < 300,
+      accepted,
+      ...(decoded && { decisionSource: "decoded-admission" as const, retainedDigest: digest }),
       status,
       body: json,
       request: sentRequestOf(sent),
@@ -130,3 +141,30 @@ export function declarationDocumentMember(input: {
     };
   };
 }
+
+
+/** Only a decoded acceptance or a declaration-specific refusal classifies a document. */
+export async function admitDeclarationDocument(
+  submit: NonNullable<ReturnType<typeof declarationDocumentMember>>,
+  document: unknown,
+  protectedResource?: string
+): Promise<"accepted" | "rejected" | "violation"> {
+  if (protectedResource !== undefined) {
+    throw stop.control("declarations.protected-resource", "A protected-resource binding input on declaration admission");
+  }
+  const outcome = await submit(plainObject(document));
+  if (outcome?.decisionSource === "decoded-admission") return "accepted";
+  const refusal = plainObject(outcome?.body);
+  if (outcome?.status === 400 && outcome.errorCode !== undefined && DECLARATION_REFUSALS.has(outcome.errorCode) &&
+      text(refusal.error_description) !== undefined) return "rejected";
+  throw new ProductAnswer("declarations.admit", {
+    status: outcome?.status ?? 0,
+    body: outcome?.body,
+    ...(outcome?.request && { request: outcome.request }),
+  });
+}
+
+const DECLARATION_REFUSALS = new Set([
+  "insecure_scheme", "private_address", "too_many_redirects", "too_large", "fetch_failed", "invalid_document",
+  "digest_mismatch", "source_id_mismatch", "untrusted_source", "declaration_equivocation", "unsupported_version",
+]);

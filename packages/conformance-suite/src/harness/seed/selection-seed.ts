@@ -34,6 +34,7 @@ function object(value: unknown): Record<string, unknown> {
 export interface SeededSelection {
   /** The product's own handle for the owner's one instance of the source. */
   readonly instanceId: string;
+  readonly readStream?: (name: string) => Promise<Record<string, unknown> | undefined>;
   /** The Core declaration document the suite built: its own copy, the input for the requests it builds, never the product's answer. */
   readonly declaration: Readonly<Record<string, unknown>>;
   readonly sourceId: string;
@@ -54,7 +55,7 @@ interface Stream {
 /** Stream descriptors shared by the kit bootstrap and the authorization seed. */
 function kitSelectionStreams(): Stream[] {
   const { cursorOnly, fieldFloor } = DECLARATION_SELECTION_FIXTURE;
-  const { fieldsOnly, nullableTime } = KIT_SELECTION_FIXTURE;
+  const { emptyFloor, fieldsOnly, nullableTime } = KIT_SELECTION_FIXTURE;
   const strings = (fields: readonly string[]) => Object.fromEntries(fields.map((field) => [field, { type: "string" }]));
   const extra = (
     name: string,
@@ -64,6 +65,7 @@ function kitSelectionStreams(): Stream[] {
   ): Stream => ({ name, primaryKey, required, properties, views: [], completeSchema: true });
   return [
     extra(fieldFloor.stream, fieldFloor.primaryKey, fieldFloor.required, strings([...fieldFloor.required, fieldFloor.removable])),
+    extra(emptyFloor.stream, ["id"], [], strings(["id", emptyFloor.field])),
     { ...extra(fieldsOnly.stream, ["id"], ["id"], strings(["id", fieldsOnly.field])), resourceSelection: false },
     {
       ...extra(nullableTime.stream, ["id"], ["id"], {
@@ -249,5 +251,14 @@ export async function seedSelectionSource(options: {
         : "The suite's authorization fixture records are stored under more than one instance"
     );
   }
-  return { instanceId, declaration: document, sourceId };
+  return {
+    instanceId,
+    declaration: document,
+    sourceId,
+    readStream: async (name) => {
+      const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(name)}`, { token: owner, query: scope });
+      const metadata = object(reply.json);
+      return reply.status === 200 && metadata.object === "stream_metadata" && metadata.name === name ? metadata : undefined;
+    },
+  };
 }

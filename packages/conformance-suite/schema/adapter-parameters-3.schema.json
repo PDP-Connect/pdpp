@@ -2452,7 +2452,9 @@
               "appKey",
               "session",
               "grants",
-              "declarationVersion"
+              "declarationVersion",
+              "declarationSource",
+              "declarationDigest"
             ]
           },
           "additionalProperties": {

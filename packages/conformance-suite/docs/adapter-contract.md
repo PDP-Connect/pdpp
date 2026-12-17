@@ -466,7 +466,9 @@ a source.
 
 `declarationDocumentSubmit` sends one Core declaration document exactly as a case wrote it, unknown members and invalid
 values included: its whole body is `{document}` and a kit may not rebuild it (the suite refuses any other body). The
-admission cases that judge a product's answer to a document member use it. A kit may point it at the same URL as
+admission cases that judge a product's answer to a document member use it. Map the product's retained revision as
+`returns.declarationSource`, `returns.declarationVersion` and `returns.declarationDigest` (SHA-256) to observe an acceptance.
+A kit may point it at the same URL as
 `declarationSubmit` when the product takes Core documents there.
 
 For the admission cases, `declarationSubmit` also offers a case's candidate declaration, with the case's version and presets in
@@ -634,7 +636,7 @@ Route names are a closed list. A route has `method`, `url` (starting with `{as}`
 no backslash), `as` (whose credential the suite sends), an optional JSON `body` template, `headers`, and `returns`:
 plain paths (`$`, `.name`, `[n]`, and `[*]` only as the last step) for at most these keys: `grantId`, `grantIds`,
 `clientId`, `clientSecret`, `connectionId`, `authorizeUrl`, `appKey`, `session` (R5), `grants` (`ownerGrants`, section
-6.8) and `declarationVersion` (`declarationSubmit`, section 4.4). The flow routes read the names of section 6.8. The suite sets authentication
+6.8), `declarationVersion`, `declarationSource` and `declarationDigest` (section 4.4). The flow routes read the names of section 6.8. The suite sets authentication
 itself; a kit header may not be `Host`, `Authorization`, `Cookie`, `Content-Length` or `Transfer-Encoding`, and no
 value may hold CR or LF. Each name allows only these actors and methods (`owner` means the owning actor the case uses):
 

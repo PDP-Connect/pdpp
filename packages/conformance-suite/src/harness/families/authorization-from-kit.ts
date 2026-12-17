@@ -14,9 +14,12 @@ import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
 import type { KitRun } from "../kit/kit-config.ts";
+import { plainObject } from "../kit/reply-reading.ts";
+import { KIT_SELECTION_FIXTURE } from "../selection-fixture.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
+import { admitDeclarationDocument, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
-import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
+import type { AuthorizationControls, AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -146,6 +149,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       },
     };
   };
+  const submitDeclaration = parts.run && declarationDocumentMember({
+    run: parts.run,
+    session: () => journey.signedInOwner(),
+  });
+  const seeded = parts.selection && "seeded" in parts.selection ? parts.selection.seeded : undefined;
   return {
     kind: "authorization",
     limits: [
@@ -155,22 +163,23 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
     metadataUrl: parts.metadataUrl,
-    ...(parts.selection && "seeded" in parts.selection && {
-      // The declaration as a test input only: the suite's own copy, which names the presets and views. It is not something the
-      // product served back and never stands in for `declarations.read`.
+    ...((seeded || submitDeclaration) && {
       declarations: {
-        admit: () => {
-          throw stop.control("declarations.admit", "A route that submits a declaration document to the product's own admission");
+        admit: (document: unknown, protectedResource?: string) => {
+          if (!submitDeclaration) {
+            throw stop.control("declarations.admit", "A route that submits a declaration document to the product's own admission");
+          }
+          return admitDeclarationDocument(submitDeclaration, document, protectedResource);
         },
-        input: (sourceId: string, revision: string) =>
-          Promise.resolve(
-            parts.selection && "seeded" in parts.selection && sourceId === parts.selection.seeded.sourceId &&
-              revision === parts.selection.seeded.declaration.declaration_version
-              ? parts.selection.seeded.declaration
-              : null
-          ),
+        ...(submitDeclaration && { submit: submitDeclaration }),
+        ...(seeded && {
+          // The publisher's input for building a request. Only the product can supply a retained read.
+          input: (sourceId: string, revision: string) =>
+            Promise.resolve(sourceId === seeded.sourceId && revision === seeded.declaration.declaration_version ? seeded.declaration : null),
+        }),
       },
     }),
+    ...(seeded?.readStream && { controls: selectionDeclarationControls(seeded.readStream) }),
     request,
     review,
     // The representative sessions are kit actors the suite may send the decision as: the grantor has authority over the
@@ -187,6 +196,42 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         missing: "A client-reachable authorization entry: the product's advertised authorization_endpoint serves no client request, so the suite played the step on the kit's authorizeRequest route",
       },
     }),
+  };
+}
+
+/** Fixture controls report the source shape from the authenticated Core read, not the submitted document. */
+export function selectionDeclarationControls(read: NonNullable<SeededSelection["readStream"]>): Pick<
+  AuthorizationControls, "declareEmptyRequiredFloor" | "declareFieldsOnlySelection" | "declareNullableConsentTime"
+> {
+  const { emptyFloor, fieldsOnly, nullableTime } = KIT_SELECTION_FIXTURE;
+  const property = (metadata: Record<string, unknown> | undefined, field: string) =>
+    plainObject(plainObject(plainObject(metadata?.schema).properties)[field]);
+  return {
+    async declareEmptyRequiredFloor() {
+      const metadata = await read(emptyFloor.stream);
+      const required = plainObject(metadata?.schema).required;
+      if (Array.isArray(required) && required.length === 0 && property(metadata, emptyFloor.field).type === "string") {
+        return emptyFloor;
+      }
+      throw stop.fixture("empty-required-floor", "Owner stream metadata with an empty required field list and the selectable fixture field");
+    },
+    async declareFieldsOnlySelection() {
+      const metadata = await read(fieldsOnly.stream);
+      const selection = plainObject(metadata?.selection);
+      if (selection.fields === true && selection.resources === false && property(metadata, fieldsOnly.field).type === "string") {
+        return fieldsOnly;
+      }
+      throw stop.fixture("fields-only-selection", "Owner stream metadata showing the fixture supports field selection only");
+    },
+    async declareNullableConsentTime() {
+      const metadata = await read(nullableTime.stream);
+      const { type, format } = property(metadata, nullableTime.field);
+      return metadata?.consent_time_field === nullableTime.field &&
+        Array.isArray(type) && type.length === 2 && type.includes("string") && type.includes("null") &&
+        (format === "date" || format === "date-time")
+        ? { ...nullableTime, schema: { type, format } }
+        : null;
+    },
   };
 }
 

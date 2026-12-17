@@ -52,6 +52,7 @@ export const DECLARATION_SELECTION_FIXTURE = {
 
 /** Stable kit stream names for the controls with no ordinary fixture stream. */
 export const KIT_SELECTION_FIXTURE = {
+  emptyFloor: { stream: "fixture_empty_floor", field: SELECTION_FIXTURE.minimum },
   fieldsOnly: { stream: "fixture_fields_only", field: "title" },
   nullableTime: { stream: "fixture_nullable_time", field: "reported_day" },
 } as const;
