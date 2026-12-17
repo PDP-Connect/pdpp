@@ -104,7 +104,7 @@ const CASE_VALUES = new Set([
 // Round 5 (CONTRACT-ROUND5 sections 1.10, 2 and 3): the flow routes' and controls' values.
 const ROUND5_VALUES = new Set([
   "clientId", "redirectUri", "state", "codeChallenge", "codeChallengeMethod", "responseType", "authorizationDetails",
-  "authorizationDetailsJson", "sessionId", "decision", "reviewDigest?", "code", "codeVerifier", "instanceId", "requestUri",
+  "authorizationDetailsJson", "sessionId", "decision", "reviewDigest?", "code", "codeVerifier", "instanceId", "instanceId?", "requestUri",
   "view", "fields", "version",
   // The api-approval owner's choices and the grant version a case asks for (journey/api-approval-members.ts, -review.ts).
   // Both forms: the value check reads a name with its "?", the position check without it (so "reviewDigest" too).

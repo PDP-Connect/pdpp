@@ -708,7 +708,7 @@ percent-encoded.
 | `{view}`, `{fields}` | the view and fields a `viewChange` sets |
 | `{clientId}`, `{redirectUri}`, `{state}`, `{codeChallenge}`, `{codeChallengeMethod}`, `{responseType}`, `{authorizationDetails}`, `{authorizationDetailsJson}`, `{authorizationDetails.<path>}`, `{request.<name>}` | the client's authorization request (flow routes, K-b) |
 | `{sessionId}`, `{decision}`, `{reviewDigest?}`, `{ownerChoices?}`, `{ownerChoicesJson?}`, `{ownerExpiresAt?}`, `{ownerLanguage?}`, `{grantVersion?}` | the owner's review and decision in the `api-approval` flow (section 6.8) |
-| `{code}`, `{codeVerifier}`, `{instanceId}`, `{requestUri}` | the code exchange, the instance a mint or registration names, the pushed request's reference |
+| `{code}`, `{codeVerifier}`, `{instanceId}`, `{requestUri}` | the code exchange, the instance a mint or registration names (`{instanceId?}` in a mint: left out when the suite asks for a credential over the whole source), the pushed request's reference |
 
 For the route-only client **session** executor, the granted-read and ungranted-read smoke cases use the
 authorization server advertised by the resource peer's protected-resource metadata. In these cases
