@@ -289,6 +289,17 @@ describe("the token family for a product whose owner approves by its own routes"
       await assert.rejects(tokens.approve?.(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url) ?? Promise.resolve(), (error: unknown) => error instanceof Error && error.name === "ProductAnswer");
     }));
 
+  it("asks for the grant under the source id the product knows, from the kit's aliases", () =>
+    withFamily({}, {}, async (_family, live, journey, run) => {
+      const known = "https://registry.example/connectors/notes";
+      const aliased = { ...run, parameters: { ...run.parameters, sourceAliases: { [SOURCE]: known } } };
+      const fixture = { fields: ["id"], sourceId: SOURCE, stream: "notes" };
+      const tokens = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture, queryBase: `${live.origin}/v1`, run: aliased });
+      assert.equal((tokens.ordinaryDetail as { source: { id: string } }).source.id, known);
+      const plain = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture, queryBase: `${live.origin}/v1`, run });
+      assert.equal((plain.ordinaryDetail as { source: { id: string } }).source.id, SOURCE);
+    }));
+
   it("keeps today's expiry stop when the kit names no review address", () =>
     withFamily({}, { reviewEntry: null }, async (_family, live, journey, run) => {
       const tokens = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture: { fields: ["id"], sourceId: SOURCE, stream: "notes" }, queryBase: `${live.origin}/v1`, run });

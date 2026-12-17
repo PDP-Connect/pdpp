@@ -104,7 +104,8 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     metadataUrl: parts.metadataUrl,
     ordinaryDetail: {
       type: DATA_ACCESS,
-      source: { id: fixture.sourceId },
+      // The grant names the source as the product knows it (the kit's `sourceAliases`), as the authorization journey does.
+      source: { id: parts.run?.parameters.sourceAliases?.[fixture.sourceId] ?? fixture.sourceId },
       purpose_code: PURPOSE_EXPORT,
       access_mode: "continuous",
       streams: [{ name: fixture.stream, fields: [...fixture.fields] }],
