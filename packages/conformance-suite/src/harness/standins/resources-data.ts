@@ -65,8 +65,12 @@ export interface ResourceData {
 }
 
 /** The stand-in's declaration, records, blob and the cast the cases read, under the given names. */
-export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SOURCE_ID): ResourceData {
-  const ref = (stream: string, id: string) => ({ source_id: sourceId, stream, record_id: id });
+export function resourceData(
+  names: ResourceNames = DEFAULT_NAMES,
+  sourceId = SOURCE_ID,
+  referenceSourceId = sourceId,
+): ResourceData {
+  const ref = (stream: string, id: string) => ({ source_id: referenceSourceId, stream, record_id: id });
   const { instances, records, streams, titles } = names;
   const both = [instances.first, instances.second];
   const blob = {

@@ -51,6 +51,7 @@ import { type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
 import { type ResourceKitParts, resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
@@ -599,7 +600,8 @@ export class HttpTargetAdapter implements TargetAdapter {
     try {
       this.journey ??= AuthorizationJourney.open(kit);
       const session = await (await this.journey).ownerSession();
-      const cast = await seedResourceCast({ queryBase, run: kit, session, extra: legacySeedExtra() });
+      const referenceSourceId = kit.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE;
+      const cast = await seedResourceCast({ queryBase, run: kit, session, extra: legacySeedExtra(referenceSourceId) });
       const { instances, records, streams } = cast.fixture.cast;
       const store = kitResourceControls({
         freshOwnerReader: cast.freshOwnerReader,

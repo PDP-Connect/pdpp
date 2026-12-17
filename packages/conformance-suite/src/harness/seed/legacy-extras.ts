@@ -77,8 +77,8 @@ export const KEY_ROWS = [
 ] as const;
 
 /** What `seedResourceCast({ extra })` is given for the fixtures in `legacy-fixtures.ts`. */
-export function legacySeedExtra(): SeedExtra {
-  const target = { source_id: DEFAULT_SOURCE, stream: DEFAULT_NAMES.streams.related, record_id: REFERENCE_TARGET };
+export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
+  const target = { source_id: referenceSourceId, stream: DEFAULT_NAMES.streams.related, record_id: REFERENCE_TARGET };
   return {
     streams: [
       { name: LEGACY_STREAMS.ownerOrder, fields: ["id", "current", "previous"], cursorField: "current", requiredFields: ["id"] },

@@ -234,6 +234,7 @@ export async function seedResourceCast(options: {
     throw stop.control("identities.owner", "An owner credential, to read the seeded records back");
   }
   const sourceId = DEFAULT_SOURCE;
+  const sourceAlias = sourceAliases[sourceId] ?? sourceId;
   // The kit's handle for the cast source's connection (`connectionAliases`), for a product that names its connections itself;
   // else the suite's own.
   const first = connectionOf(run, sourceId, DEFAULT_NAMES.instances.first);
@@ -244,7 +245,7 @@ export async function seedResourceCast(options: {
   if (second === undefined) {
     throw stop.control("seed", "The launcher values the kit's connection handle for the cast source's second connection names (parameters.connectionAliases)");
   }
-  const planned = resourceData({ ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first, second } }, sourceId);
+  const planned = resourceData({ ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first, second } }, sourceId, sourceAlias);
   const roleOf = (instance: string): Role => (instance === first ? "first" : "second");
   // A target's own streams and rows go in beside the cast; a second instance's rows go in only where the product keeps two.
   const extraRecords: ClientFixtureRecord[] = (extra?.rows ?? [])
@@ -264,7 +265,6 @@ export async function seedResourceCast(options: {
   };
   const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, planned.declared, planned.cast.streams.primary);
   // The product's own name for the source in its routes (`parameters.sourceAliases`).
-  const sourceAlias = sourceAliases[sourceId] ?? sourceId;
   const caseValues = {
     ...baseValues(run),
     source: sourceId,
@@ -446,7 +446,7 @@ export async function seedResourceCast(options: {
   }
 
   const names = { ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first: handle, second: handleOf.get("second") ?? second } };
-  const seeded = resourceData(names, sourceId);
+  const seeded = resourceData(names, sourceId, sourceAlias);
   const readback = { present, missing, altered };
   // Which of the suite's records the product did not hold as written, for the run's own log (record names only, no data).
   if (missing.size + altered.size > 0) process.stderr.write(`seed read-back: missing ${[...missing].join(", ") || "none"}; altered ${[...altered].join(", ") || "none"}\n`);
