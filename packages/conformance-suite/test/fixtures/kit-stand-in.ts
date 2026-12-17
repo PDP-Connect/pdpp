@@ -92,6 +92,8 @@ export interface StandIn {
     unusableScopedToken?: boolean;
     /** The blob route takes only a credential minted for one instance (the owner's own credential is refused, 401). */
     blobNeedsMintedToken?: boolean;
+    /** The registration route takes only this connection id, the product's own form for it, and answers 400 to any other. */
+    onlyConnection?: string;
     /** A second instance must be registered through `PUT /instances/{id}` before its records are taken. */
     registerRequired?: boolean;
     /** A second registration of an instance already registered answers 409. */
@@ -201,6 +203,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
       if (registerMatch && request.method === "PUT") {
         if (state.flags.registerStatus) return json(response, state.flags.registerStatus, { error: "nope" });
         const known = decodeURIComponent(registerMatch[1] ?? "");
+        if (state.flags.onlyConnection !== undefined && known !== state.flags.onlyConnection) return json(response, 400, { error: "connection_id_invalid" });
         if (state.flags.registerConflictsWhenKnown && state.registered.includes(known)) return json(response, 409, { error: "exists" });
         state.registered.push(known);
         return json(response, 200, {});

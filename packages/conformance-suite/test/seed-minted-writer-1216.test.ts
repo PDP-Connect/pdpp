@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { DEFAULT_SOURCE } from "../src/harness/client-selection.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
 import { parametersFor, runFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
 
@@ -52,6 +53,28 @@ describe("seeding under a credential minted for the connection", () => {
       assert.deepEqual([...seeded.readback.missing].filter((key) => key.startsWith("first/")), []);
       assert.ok(seeded.readback.present.size > 0);
       assert.ok(product.registered.length > 0, "the connection was registered by the mint step");
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("registers the connection under the kit's handle for the cast source, the product's own form for it", async () => {
+    const product = await standIn();
+    product.flags.blobNeedsMintedToken = true;
+    product.flags.onlyConnection = "notes:0xowner";
+    try {
+      const base = mintingRun(product);
+      const run: KitRun = {
+        ...base,
+        secrets: { ...base.secrets, OWNER_ADDRESS: "0xowner" },
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: the kit's own placeholder, filled from the launcher values.
+        parameters: { ...base.parameters, connectionAliases: { [DEFAULT_SOURCE]: "notes:${OWNER_ADDRESS}" } },
+      };
+      const seeded = await seed(product, run);
+      assert.deepEqual(product.registered, ["notes:0xowner"]);
+      assert.ok(product.blobs.size > 0, "the blob was taken");
+      assert.deepEqual([...seeded.readback.missing].filter((key) => key.startsWith("first/")), []);
+      assert.ok(seeded.readback.present.size > 0);
     } finally {
       await product.close();
     }

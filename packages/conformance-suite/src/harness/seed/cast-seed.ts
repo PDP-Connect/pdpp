@@ -14,7 +14,7 @@ import type { ClientFixtureRecord } from "../client-resources.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { ResourceCast, ResourceStreamFixture, ResourcesFamily } from "../families/resources.ts";
 import { request, requestBytes } from "../http.ts";
-import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
@@ -225,8 +225,13 @@ export async function seedResourceCast(options: {
     throw stop.control("identities.owner", "An owner credential, to read the seeded records back");
   }
   const sourceId = DEFAULT_SOURCE;
-  const planned = resourceData(DEFAULT_NAMES, sourceId);
-  const first = DEFAULT_NAMES.instances.first;
+  // The kit's handle for the cast source's connection (`connectionAliases`), for a product that names its connections itself;
+  // else the suite's own.
+  const first = connectionOf(run, sourceId, DEFAULT_NAMES.instances.first);
+  if (first === undefined) {
+    throw stop.control("seed", "The launcher values the kit's connection handle for the cast source names (parameters.connectionAliases)");
+  }
+  const planned = resourceData({ ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first } }, sourceId);
   const second = DEFAULT_NAMES.instances.second;
   const roleOf = (instance: string): Role => (instance === first ? "first" : "second");
   // A target's own streams and rows go in beside the cast; a second instance's rows go in only where the product keeps two.
