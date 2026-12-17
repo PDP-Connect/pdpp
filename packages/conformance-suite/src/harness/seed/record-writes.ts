@@ -14,7 +14,7 @@ import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import { type PdppResponse, request } from "../http.ts";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
-import { ProductAnswer } from "../product-answer.ts";
+import { ProductAnswer, registeredCode } from "../product-answer.ts";
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -39,7 +39,8 @@ export function holds(sent: unknown, got: unknown): boolean {
 export function routeRefusal(member: string, what: string, reply: PdppResponse, credentialSent = true): CaseStop | ProductAnswer {
   // A route that sends no credential cannot have had one refused: its 401 or 403 is the product's answer.
   if (credentialSent && (reply.status === 401 || reply.status === 403)) {
-    return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${reply.status}), so the product was not asked the question.`);
+    const code = registeredCode(reply.json);
+    return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${reply.status}${code ? ` ${code}` : ""}), so the product was not asked the question.`);
   }
   return new ProductAnswer(member, { status: reply.status, exchange: reply.evidence });
 }

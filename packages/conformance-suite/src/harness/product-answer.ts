@@ -24,7 +24,7 @@ export const validProductMember = (member: string): boolean =>
 /** A registered error code has the shape of an OAuth or PDPP code. Anything else is prose and is never reported. */
 const REGISTERED_ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/u;
 
-function registeredCode(body: unknown): string | undefined {
+export function registeredCode(body: unknown): string | undefined {
   if (typeof body !== "object" || body === null || !("error" in body)) {
     return;
   }
