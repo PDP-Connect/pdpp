@@ -7,7 +7,12 @@
       "method": "POST",
       "url": "{rs}/pdpp/declarations",
       "as": "operator",
-      "body": "{document}"
+      "body": "{document}",
+      "returns": {
+        "declarationSource": "$.source_id",
+        "declarationVersion": "$.version",
+        "declarationDigest": "$.digest"
+      }
     }
   }
 }

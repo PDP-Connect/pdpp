@@ -283,6 +283,35 @@
       }
     },
     {
+      "name": "fixture_empty_floor",
+      "semantics": "mutable_state",
+      "description": "fixture_empty_floor",
+      "display": {
+        "label": "fixture_empty_floor"
+      },
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "primary_key": [
+        "id"
+      ],
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": []
+      }
+    },
+    {
       "name": "fixture_fields_only",
       "semantics": "mutable_state",
       "description": "fixture_fields_only",
