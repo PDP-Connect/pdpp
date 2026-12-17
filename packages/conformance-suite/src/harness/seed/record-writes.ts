@@ -23,6 +23,13 @@ function object(value: unknown): Record<string, unknown> {
 
 const accepted = (status: number) => status >= 200 && status < 300;
 
+/** The producer's counts, selected from its response by the kit's ingest route. */
+export function recordReceipt(returned: Readonly<Record<string, unknown>>) {
+  const count = (value: unknown) =>
+    Array.isArray(value) ? value.length : typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  return { accepted: count(returned.recordsAccepted), rejected: count(returned.recordsRejected), unchanged: count(returned.recordsUnchanged) };
+}
+
 /** Every member the suite sent is held as sent. A product may add members of its own (a blob reference's `fetch_url`). */
 export function holds(sent: unknown, got: unknown): boolean {
   if (typeof sent === "object" && sent !== null && !Array.isArray(sent)) {
@@ -202,17 +209,22 @@ export function kitResourceControls(options: {
     }
     const id = typeof record.data.id === "string" ? record.data.id : String(record.key);
     touched.set(recordKey(instanceId, record.stream, id), { stream: record.stream, id, instanceId });
+    const row = { id, key: record.key, emittedAt: record.emitted_at, ...(record.op && { op: record.op }), data: record.data };
     const sent = await callRoute(
       ingest,
       {
         ...values,
         stream: record.stream,
+        instance: instanceId,
         instanceId,
-        records: [{ id, key: record.key, emittedAt: record.emitted_at, ...(record.op && { op: record.op }), data: record.data }],
+        record: row,
+        records: [row],
       },
       await writerFor(instanceId)
     );
-    return sent.reply;
+    const counts = recordReceipt(sent.returned);
+    if (counts.accepted === undefined || counts.rejected === undefined) return sent.reply;
+    return { ...sent.reply, json: { ...object(sent.reply.json), records_accepted: counts.accepted, records_rejected: counts.rejected } };
   };
 
   /** A case that changed a record leaves the store as it found it, so the next case starts from the seeded cast. */

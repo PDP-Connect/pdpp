@@ -78,6 +78,15 @@ describe("route template filling", () => {
     );
   });
 
+  it("accepts a singleton record loop when the surrounding record is that same item", () => {
+    const record = { key: "literal%2Fkey", emittedAt: "2026-03-01T00:00:00Z" };
+    const template = { $each: "records", as: "record", body: { key: "{record.key}", emitted_at: "{record.emittedAt}" } };
+    assert.deepEqual(expandTemplate(template, { record, records: [record] }, {}), [
+      { key: "literal%2Fkey", emitted_at: "2026-03-01T00:00:00Z" },
+    ]);
+    assert.throws(() => expandTemplate(template, { record, records: [record, { key: "another" }] }, {}), CaseStop);
+  });
+
   it("percent-encodes case values in an address but not the product's own base addresses", () => {
     const address = expandAddress("{rs}/v1/{stream}?c={source}", { rs: "http://x:1", stream: "a b", source: "https://s/p?q" }, {});
     assert.equal(address, "http://x:1/v1/a%20b?c=https%3A%2F%2Fs%2Fp%3Fq");

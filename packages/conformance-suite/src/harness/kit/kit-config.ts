@@ -9,6 +9,7 @@ import type { PageTask } from "../browser/owner-pages.ts";
 import type { OwnerSigner } from "../browser/owner-signer.ts";
 import type { OwnerViewDeclaration } from "../owner-view-decoder.ts";
 import type { SeedExtra } from "../seed/cast-seed.ts";
+import type { RecordOperatorBinding } from "../seed/record-operator.ts";
 import { checkRouteRules } from "./route-rules.ts";
 import { type Actor, callRoute, kitFault, type RouteContext, type RouteTemplate } from "./route-template.ts";
 
@@ -121,7 +122,11 @@ export interface KitParameters {
   readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;
   /** Streams and rows the product needs beside the suite's cast; written through `ingest` and read back, never a verdict. */
   /** `foreign`: one record of another source the owner holds, written with that source's own credential (flip:res). */
-  readonly seed?: { readonly extra?: SeedExtra; readonly foreign?: { readonly stream: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> } };
+  readonly seed?: {
+    readonly extra?: SeedExtra;
+    readonly foreign?: { readonly stream: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> };
+    readonly recordOperator?: RecordOperatorBinding;
+  };
   readonly sourceAliases?: Readonly<Record<string, string>>;
   /**
    * The product's handle for the connection the suite writes for a suite source; `${NAME}` names a launcher value. A

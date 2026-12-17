@@ -118,10 +118,12 @@ function repeat(
 ) {
   const source = (record.$each ?? record.$lines) as string;
   const name = typeof record.as === "string" ? record.as : "item";
-  if (!LOOP_NAME.test(name) || Object.hasOwn(values, name)) {
+  const list = lookup(values, source);
+  // Per-record routes supply two views of the same record for single-object and batch envelopes.
+  const sameRecord = name === "record" && source === "records" && Array.isArray(list) && list.length === 1 && list[0] === values.record;
+  if (!LOOP_NAME.test(name) || (Object.hasOwn(values, name) && !sameRecord)) {
     throw kitFault("template", `route template repeats with the name "${name}", which is not a free name (it is one the suite supplies or is not a plain word).`);
   }
-  const list = lookup(values, source);
   if (!Array.isArray(list)) {
     throw kitFault("template", `route template repeats over {${source}}, which is not a list.`);
   }
