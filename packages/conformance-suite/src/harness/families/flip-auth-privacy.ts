@@ -149,7 +149,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   events.push({ kind: "owner-authenticated" });
   const explained = explanationOf(opened.outcome);
   if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
-  const ended = await owner.decideOpenReview("deny", opened.arrivedBefore);
+  const ended = await owner.decideOpenReview("deny", opened);
   events.push({ kind: "owner-interaction-completed" });
   if (ended.arrival === undefined) return { events, receipt };
   const callback = callbackOf(ended.arrival, client.redirectUri, state);

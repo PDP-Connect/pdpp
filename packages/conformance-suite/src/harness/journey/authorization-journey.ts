@@ -40,6 +40,12 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+/** A review `openReview` left open for the owner's decision, and how many redirects had come back before it. */
+export interface OpenedReview {
+  readonly outcome: OwnerOutcome;
+  readonly arrivedBefore: number;
+}
+
 export class AuthorizationJourney {
   private browser: HeadlessBrowser | undefined;
   private queue: Promise<unknown> = Promise.resolve();
@@ -242,7 +248,7 @@ export class AuthorizationJourney {
    * Take the owner to a request the suite already sent (the product's own reply named where the owner goes next):
    * sign in and open the product's review page, then stop before any decision. One owner at a time.
    */
-  openReview(location: string): Promise<{ readonly outcome: OwnerOutcome; readonly arrivedBefore: number }> {
+  openReview(location: string): Promise<OpenedReview> {
     const next = this.queue.then(async () => {
       const arrivedBefore = this.arrivalLog.length;
       const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", arrivedBefore);
@@ -252,10 +258,24 @@ export class AuthorizationJourney {
     return next;
   }
 
-  /** Decide on the page `openReview` stopped at. The product's redirect to the client is what the suite's listener received. */
-  decideOpenReview(decision: OwnerDecision, arrivedBefore: number): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
+  /**
+   * Decide on the page `openReview` stopped at. The product's redirect to the client is what the suite's listener received.
+   * The owner has one tab: when another request's review was opened on it since, the owner goes back to this request's
+   * review page first, so the decision and the redirect that answers it belong to this request.
+   */
+  decideOpenReview(decision: OwnerDecision, opened: OpenedReview): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
     const next = this.queue.then(async () => {
-      const outcome = await this.playOwnerOn(undefined, decision, arrivedBefore);
+      const reviewUrl = opened.outcome.kind === "awaiting-decision" ? opened.outcome.url : undefined;
+      const page = await this.ownerPage();
+      let here = "";
+      try {
+        here = await page.url();
+      } catch {
+        // A page that cannot say where it is is treated as elsewhere: the owner goes back to the review.
+      }
+      // Redirects that came back since the review was opened answered other requests, not this one.
+      const arrivedBefore = this.arrivalLog.length;
+      const outcome = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, arrivedBefore);
       return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.arrivalLog.at(-1) as URLSearchParams }) };
     });
     this.queue = next.catch(() => undefined);

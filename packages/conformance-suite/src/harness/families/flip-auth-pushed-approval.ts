@@ -40,7 +40,7 @@ export interface PushedOwner {
   authorizationEndpoint(): string;
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
   openReview(location: string): Promise<{ readonly outcome: OwnerOutcome; readonly arrivedBefore: number }>;
-  decideOpenReview(decision: OwnerDecision, arrivedBefore: number): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }>;
+  decideOpenReview(decision: OwnerDecision, opened: { readonly outcome: OwnerOutcome; readonly arrivedBefore: number }): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }>;
   lastArrival(): URLSearchParams | undefined;
   shownRefusal(): Promise<Record<string, unknown> | undefined>;
   /**
@@ -196,7 +196,7 @@ export async function stageByPush(selection: readonly ResourceStreamSelection[],
       }
       return arrived(new URL(location).searchParams, decision);
     }
-    const played = await owner.decideOpenReview(decision, opened.arrivedBefore);
+    const played = await owner.decideOpenReview(decision, opened);
     if (played.arrival === undefined) {
       return notReviewed(owner, played.outcome);
     }
