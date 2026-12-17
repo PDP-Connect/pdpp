@@ -429,7 +429,8 @@ export class AuthorizationJourney {
         type: DATA_ACCESS,
         purpose_code: PURPOSE_EXPORT,
         access_mode: "continuous",
-        source: { id: options.sourceId },
+        // The product knows the source by the kit's alias for the suite's fixture source, so the request names that.
+        source: { id: run.parameters.sourceAliases?.[options.sourceId] ?? options.sourceId },
         streams: selection.map((stream) => ({
           name: stream.name,
           fields: stream.fields,

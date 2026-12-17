@@ -50,7 +50,8 @@ describe("a grant for a product that takes the request by push", () => {
       assert.equal(grant.token, "client-token");
       assert.equal(product.pushes.length, 1);
       const pushed = JSON.parse(product.pushes[0] as string) as { authorization_details: { source: { id: string }; streams: { name: string }[] }[] };
-      assert.equal(pushed.authorization_details[0]?.source.id, SOURCE, "the product was sent the case's request");
+      // The product knows the source by the kit's alias; a product asked for an id it does not hold answers 404.
+      assert.equal(pushed.authorization_details[0]?.source.id, "fixture-source", "the product was sent the case's request, under its own id");
       assert.equal(pushed.authorization_details[0]?.streams[0]?.name, "notes");
       assert.equal(product.redirects.length, 1, "the owner decided on the product's consent page");
     } finally {
