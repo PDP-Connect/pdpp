@@ -448,6 +448,8 @@ export async function seedResourceCast(options: {
   const names = { ...DEFAULT_NAMES, instances: { ...DEFAULT_NAMES.instances, first: handle, second: handleOf.get("second") ?? second } };
   const seeded = resourceData(names, sourceId);
   const readback = { present, missing, altered };
+  // Which of the suite's records the product did not hold as written, for the run's own log (record names only, no data).
+  if (missing.size + altered.size > 0) process.stderr.write(`seed read-back: missing ${[...missing].join(", ") || "none"}; altered ${[...altered].join(", ") || "none"}\n`);
   if (storedBlob && blobbed && present.has(itemKey("first", blobbed.stream, blobbed.id))) {
     // The kit's upload route named the blob; the product is asked for the bytes under that name before any case relies on it.
     const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(storedBlob.id)}`, {
