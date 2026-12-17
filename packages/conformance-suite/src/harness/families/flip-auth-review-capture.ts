@@ -26,7 +26,17 @@ const listOf = (words: string | undefined, prefix: string): string[] | undefined
 /** Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
  * to look for. An uncaptured field stays unread even when the artifact states it. */
 export async function readOpenReview(run: KitRun, owner: PushedOwner, outcome: Extract<OwnerOutcome, { kind: "awaiting-decision" }>) {
-  const regions = outcome.ran.findLast(({ task }) => task === "show")?.captured;
+  // The display may redirect while loading. Its named regions belong to the page the task began on, not
+  // to another page that happened to be open when the owner runner stopped. The full captured address
+  // binds the regions to this review even if two reviews share a pathname.
+  const last = outcome.ran.at(-1);
+  const [before, after] = outcome.captures.slice(-2);
+  const regions =
+    last?.task === "show" &&
+    before?.task === "show" && before.phase === "before" && before.url === outcome.url &&
+    after?.task === "show" && after.phase === "after" && after.url === outcome.url
+      ? last.captured
+      : undefined;
   const get = (key: string) => {
     const region = regions?.[key];
     return region?.found ? text(region.text) : undefined;
