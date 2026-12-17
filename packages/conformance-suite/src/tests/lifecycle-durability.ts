@@ -2304,8 +2304,11 @@ const decommissionStages = lifecycleCase(
   "P9. Decommission distinguishes offered, recorded, sent and receipt-reported stages and warns for each unreceived instruction.",
   "adapter-observed",
   forRecord("AS-46b", async (fixture, query) => {
-    if (!(fixture.ownerReview && fixture.recover)) {
-      return suiteError("No decommission review and lifecycle recovery controls.");
+    if (!fixture.ownerReview) {
+      return notRun(reason.control("lifecycleDeployment.open.ownerReview", "No decommission presentation probe."));
+    }
+    if (!fixture.recover) {
+      return notRun(reason.control("lifecycleDeployment.open.recover", "No lifecycle token recovery control."));
     }
     await startOnRealClock(fixture);
     const offered = await fixture.issue({});

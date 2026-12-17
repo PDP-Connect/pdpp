@@ -3,7 +3,7 @@
 
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
-import { decidingRun } from "../harness/case-exchanges.ts";
+import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
@@ -18,7 +18,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
-import type { CaseScope } from "../report/result.ts";
+import type { CaseScope, Evidence } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
 import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
@@ -567,23 +567,28 @@ function requestShape(
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
         control ??= typeof valid === "function" ? await valid(fixture) : await validateControl(fixture, valid);
       }
-      const verdicts: CaseVerdict[] = [];
+      const judged: { readonly value: CaseVerdict; readonly exchanges: readonly Evidence[] }[] = [];
       for (const variation of variants) {
-        // The exchanges of the request and of the owner's decision on it are the ones the verdict rests on.
-        verdicts.push(
-          // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
-          await decidingRun(async () => {
-            const observation = await observeVariation(fixture, variation);
-            return await variantVerdict(observation, variation, fixture, control, adapter.selectionCapabilitiesArePublic === true);
+        // Keep each variant's exchanges for the records it judges, even when the overall case is undecided.
+        // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
+        const observation = await withExchangeLog(() =>
+          decidingRun(async () => {
+            const observed = await observeVariation(fixture, variation);
+            return await variantVerdict(observed, variation, fixture, control, adapter.selectionCapabilitiesArePublic === true);
           })
         );
+        judged.push(observation);
       }
-      const overall = combine(verdicts.length > 0 ? verdicts : [control ?? pass()]);
+      const overall = combine(judged.length > 0 ? judged.map(({ value }) => value) : [control ?? pass()]);
       if (!records) {
         return overall;
       }
       const byRecord = Object.fromEntries(
-        Object.entries(records).map(([id, indexes]) => [id, combine(indexes.flatMap((index) => verdicts[index] ?? []))])
+        Object.entries(records).map(([id, indexes]) => {
+          const observations = indexes.flatMap((index) => judged[index] ?? []);
+          const verdict = combine(observations.map(({ value }) => value));
+          return [id, verdict.outcome === "pass" ? pass(observations.flatMap(({ exchanges }) => exchanges)) : verdict];
+        })
       );
       return { ...overall, byRecord };
     },
