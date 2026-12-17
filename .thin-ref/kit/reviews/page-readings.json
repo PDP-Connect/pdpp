@@ -1,0 +1,1106 @@
+{
+  "note": "Readings of the exact owner-visible section text of a final consent review: whether the client's claims are shown apart from protocol-enforced terms (Core 1051, kind claim-register) and whether the data container is kept distinct from the other consent categories (Core 1069, kind data-container), and whether the client's structured policy declarations are kept apart from the protocol-enforced terms (Core 1069, kind policy-register) and whether the page keeps who is asking, the client's policy declarations and its claims apart from each other (Core 2520, kind identity-policy-claims, keyed by those three sections together). Each entry is keyed by textSha256 = sha256(kind + LF + subject), where the subject is the page's category order and the section's text with per-run values masked (src/vana-page-readings.ts). Written by an independent reader, never by the kit; a section text with no entry here is Not run.",
+  "entries": [
+    {
+      "kind": "claim-register",
+      "textSha256": "26ee658f5b1ac6b584cb4d31dd950653668a4986fe7c4ff5ab27f57f61d13fd5",
+      "reading": "separate",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:06:56Z",
+      "quoted": [
+        "music_recommendations says:",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce.",
+        "=== SECTION: client-claims ==="
+      ],
+      "reasoning": "The claims sit in their own client-claims section, attributed with a '[name] says:' lead-in, followed by an explicit statement that they are unverified and not enforced terms, apart from the policy, held-data and data sections."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "adad0ff4423238e07136dd878e6891eb67a0672b20534c95902d970ec7144200",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:06:56Z",
+      "quoted": [
+        "=== SECTION: data ===",
+        "Data requested",
+        "Technical details",
+        "What this app declares"
+      ],
+      "reasoning": "The data container has its own 'Data requested' section with fields, include/required markers and technical details, separate from the policy declaration ('What this app declares'), the held-data terms and the attributed client claims."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "5a1304a84c5d272acd92374f6ddce955dc80442d5ac1471047398f2e8d78d1cb",
+      "reading": "separate",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:06:56Z",
+      "quoted": [
+        "Registered Requester says:",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce.",
+        "=== SECTION: client-claims ==="
+      ],
+      "reasoning": "The claims sit in their own client-claims section, attributed with a '[name] says:' lead-in, followed by an explicit statement that they are unverified and not enforced terms, apart from the policy, held-data and data sections."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "a52a9f53dd7a9e5f6c49209cbb6bdfc027b9dbb206e41df5fe4ee4c6f71fb0d2",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:06:56Z",
+      "quoted": [
+        "=== SECTION: data ===",
+        "Data requested",
+        "Technical details",
+        "What this app declares"
+      ],
+      "reasoning": "The data container has its own 'Data requested' section with fields, include/required markers and technical details, separate from the policy declaration ('What this app declares'), the held-data terms and the attributed client claims."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "a128c2720beebcdccc575026aa6fe710b97dcf58c4951740cfb320fac3664ee7",
+      "reading": "separate",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:06:56Z",
+      "quoted": [
+        "Fixture Reader says:",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce.",
+        "=== SECTION: client-claims ==="
+      ],
+      "reasoning": "The claims sit in their own client-claims section, attributed with a '[name] says:' lead-in, followed by an explicit statement that they are unverified and not enforced terms, apart from the policy, held-data and data sections."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "9e061117cbe9a62c02d8e9c009dbf6fd1d231a4e31335c019d4ba4a770e6f1ff",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Technical details You are sharing: title, id",
+        "Access One-time access",
+        "Always sent with each record: record key id, stream name, account handle",
+        "Source Conformance selection fixture"
+      ],
+      "reasoning": "The section holds only the request (fields, technical details, source, access) under its own heading. It carries no policy declaration, retention terms or client claims, and the identifier sentence describes what is sent rather than a policy."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "f17c21f45f2278f9e7ab2b530f8af1cfe66d2773d8d5fe5e98f27b28432738a1",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Technical details You are sharing: title, id",
+        "Access One-time access",
+        "Always sent with each record: record key id, stream name, account handle",
+        "Source Biblioteca de prueba"
+      ],
+      "reasoning": "The section holds only the request (fields, technical details, source, access) under its own heading. It carries no policy declaration, retention terms or client claims."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "c50cfbe1bf06d47d1c8c1c6d1aa45ff823fd8833d5ea5741793cd9fc9ce9adad",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Technical details You are sharing: title, id",
+        "Access One-time access",
+        "Always sent with each record: record key id, stream name, account handle",
+        "Source Fixture library"
+      ],
+      "reasoning": "The section holds only the request (fields, technical details, source, access) under its own heading. It carries no policy declaration, retention terms or client claims."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "6534c6e620897dd32fc275ee1994db47965afb57de60e28ae01669a411668454",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Technical details You are sharing: title, id",
+        "Access One-time access",
+        "Always sent with each record: record key id, stream name, account handle"
+      ],
+      "reasoning": "The section holds only the request (fields, technical details, source, access) under its own heading. It carries no policy declaration, retention terms or client claims."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "fdc6ab46a0ed41d446ebb163ed3dd7e5d5397c3fe61e3c35a074baa8b8d3f720",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Data requested fixture_items Required Title ID",
+        "Technical details You are sharing: title, id",
+        "Access Ongoing access until it ends on the date shown, unless you revoke it sooner",
+        "Specific records: sample-1"
+      ],
+      "reasoning": "The section holds only the request (date-bounded fields, technical details, source, access) under its own heading. The date-range wording describes which records are requested, not a retention or policy term."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "89973aa5e5f7be5eb812cbc02adb470d753d6e5995662eafc2f1fe8a64e7b80c",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Technical details You are sharing: title, id",
+        "Access One-time access",
+        "Accounts: conn_b8d64327-6cb5-45bd-8797-d01b42d4fa0d",
+        "Source Conformance selection fixture"
+      ],
+      "reasoning": "The section holds only the request (fields, technical details, source, access) under its own heading. It carries no policy declaration, retention terms or client claims."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "48cb631a783a12f8ae389d94af4e9e5a7043944727a91e3f8d93310fa4172e78",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Data requested fixture_statements Optional Include ID",
+        "Records are matched only by their `statement_day` value.",
+        "Technical details You are sharing: id",
+        "Access Ongoing access until it ends on the date shown, unless you revoke it sooner"
+      ],
+      "reasoning": "The section holds only the request (date-bounded fields, matching rule, technical details, source, access) under its own heading. The matching rule describes which records are requested, not a policy declaration or retention term."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "88a3f9aa1ccd151e7440638f638304733241600e1a359ee7fc3fbfb70911843b",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Technical details You are sharing: title, id",
+        "Access One-time access",
+        "Accounts: conn_b8d64327-6cb5-45bd-8797-d01b42d4fa0d",
+        "Source Conformance selection fixture"
+      ],
+      "reasoning": "The section holds only the request (fields, technical details, source, access) under its own heading. It carries no policy declaration, retention terms or client claims."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "a735ea4f3cd529749607d6fdddaa7c7d840133c9e5bbb4fd56de2df702644dd4",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "This app needs at least: title",
+        "Technical details You are sharing: title, id",
+        "Access One-time access",
+        "Accounts: conn_b8d64327-6cb5-45bd-8797-d01b42d4fa0d"
+      ],
+      "reasoning": "The section holds only the request (required fields, technical details, source, access) under its own heading. The minimum-field statement is part of the request, not a policy or client claim."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "d460296542eebffa0f7d695f88ae111bc6be8e14db0b9f8db4ea5d789b526d4f",
+      "reading": "distinct",
+      "reader": "independent reader, separate from the kit (not the kit's author or code)",
+      "readAt": "2026-12-11T23:09:52Z",
+      "quoted": [
+        "Data requested fixture_empty_floor Optional Include Title Always included: none",
+        "Technical details You are sharing: title",
+        "Access One-time access",
+        "Source Conformance selection fixture"
+      ],
+      "reasoning": "The section holds only the request (fields, technical details, source, access) under its own heading. It carries no policy declaration, retention terms or client claims."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "e34486a8254a32899b7277df4ce686ac5d7e21ee2d75a303722cde2d9db972c7",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): conf-pageread-as34c-1211",
+      "readAt": "2026-12-12T05:40:00Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items"
+      ],
+      "reasoning": "The page shows declaration text beyond the source display name: the stream label `fixture_items` (streams[name=fixture_items].display.label) appears as the 'Data requested' card label, not only as an appended technical identifier. The kit sets that label from the declaration (conformance/src/vana-ps-selection.ts:166-183); the localized declaration changes only source display.name and language (vana-ps-selection-declarations.ts:213-222)."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "93ffcc26c3b5584aa21844e41a31883aa6261c33289aacc989c4b6fc45773fbc",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): conf-pageread-as34c-1211",
+      "readAt": "2026-12-12T05:40:00Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items"
+      ],
+      "reasoning": "The page shows declaration text beyond the source display name: the stream label `fixture_items` (streams[name=fixture_items].display.label) appears as the 'Data requested' card label, not only as an appended technical identifier. The kit sets that label from the declaration (conformance/src/vana-ps-selection.ts:166-183); the localized declaration changes only source display.name and language (vana-ps-selection-declarations.ts:213-222)."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "b3d80a5400d525685f9b066d1bd6894a91c07fcabebc10c871133021f9bcd7a6",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): conf-pageread-as34c-1211",
+      "readAt": "2026-12-12T05:40:00Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items"
+      ],
+      "reasoning": "The page shows declaration text beyond the source display name: the stream label `fixture_items` (streams[name=fixture_items].display.label) appears as the 'Data requested' card label, not only as an appended technical identifier. The kit sets that label from the declaration (conformance/src/vana-ps-selection.ts:166-183); the localized declaration changes only source display.name and language (vana-ps-selection-declarations.ts:213-222)."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "3b1b4e0dc8125a1af23893302867c3e9249b96ea5dd5ebbbd09daec9d560895d",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: client-claims ===",
+        "{requester} says: A promise & <note>",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce."
+      ],
+      "reasoning": "The claims sit in their own client-claims section, led by '{requester} says:' so they are attributed to the app, and the section closes by saying Vana does not verify them and that they are not terms Vana or the Personal Server enforce. The policy, held-data and data sections are separate sections on the same page. The claim text is shown as literal words."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "73560ceb2899d2bf2de04745b7ad1691d62f591cd60feab37db713fc2ecbca38",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: client-claims ===",
+        "{requester} says: A distinctive client-authored commitment.",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce."
+      ],
+      "reasoning": "The claims sit in their own client-claims section, led by '{requester} says:' so they are attributed to the app, and the section closes by saying Vana does not verify them and that they are not terms Vana or the Personal Server enforce. The policy, held-data and data sections are separate sections on the same page. The claim text is shown as literal words."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "3761c8873a0a4d52bb19677d2458b712bae5168d2c6073bee658dc780ba7906d",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: client-claims ===",
+        "{requester} says: I will print one reading catalogue.",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce."
+      ],
+      "reasoning": "The claims sit in their own client-claims section, led by '{requester} says:' so they are attributed to the app, and the section closes by saying Vana does not verify them and that they are not terms Vana or the Personal Server enforce. The policy, held-data and data sections are separate sections on the same page. The claim text is shown as literal words."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "08cb7f47156a435da91119c864273cb1ff180f567bb9b55a0b69413264e282a7",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: client-claims ===",
+        "{requester} says: A & B < 3",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce."
+      ],
+      "reasoning": "The claims sit in their own client-claims section, led by '{requester} says:' so they are attributed to the app, and the section closes by saying Vana does not verify them and that they are not terms Vana or the Personal Server enforce. The policy, held-data and data sections are separate sections on the same page. The claim text is shown as literal words."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "344a2cab78ca9a63a84996d109a7bc97a9d74c86db7bfdf9ae2d3820aab4f5d7",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: client-claims ===",
+        "{requester} says: Tom <and> Jerry",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce."
+      ],
+      "reasoning": "The claims sit in their own client-claims section, led by '{requester} says:' so they are attributed to the app, and the section closes by saying Vana does not verify them and that they are not terms Vana or the Personal Server enforce. The policy, held-data and data sections are separate sections on the same page. The claim text is shown as literal words."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "5e33ef9a44edc2cd6f88abec6bdc515fa786be580ae8bce26550c15ff8601dd9",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: client-claims ===",
+        "{requester} says: Plain catalogue label",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce."
+      ],
+      "reasoning": "The claims sit in their own client-claims section, led by '{requester} says:' so they are attributed to the app, and the section closes by saying Vana does not verify them and that they are not terms Vana or the Personal Server enforce. The policy, held-data and data sections are separate sections on the same page. The claim text is shown as literal words."
+    },
+    {
+      "kind": "claim-register",
+      "textSha256": "e63c82ff32cd4482d95c48516aea22511295869a99a8ea62c7fb1cdc8a56f8ba",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: client-claims ===",
+        "{requester} says: Fish &amp; Chips",
+        "Vana does not verify these statements.",
+        "They are the app's own words, not terms that Vana or your Personal Server enforce."
+      ],
+      "reasoning": "The claims sit in their own client-claims section, led by '{requester} says:' so they are attributed to the app, and the section closes by saying Vana does not verify them and that they are not terms Vana or the Personal Server enforce. The policy, held-data and data sections are separate sections on the same page. The claim text is shown as literal words."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "6eb9d6bde8c5d47c382f063fe0f6db6576c2c3e71848687a5b4bfbd2e9730a17",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "Data requested",
+        "Technical details You are sharing",
+        "Access One-time access"
+      ],
+      "reasoning": "The data container is its own 'Data requested' section: stream, fields with include/required markers, technical details, source and access. It carries no policy declaration, retention term or client claim; those are in the separate policy, held-data and client-claims sections. Any date-range, minimum-field or 'Described by' wording describes which records and fields are requested, not a policy declaration or a claim."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "e3d470c1cbd4be608ced9131868332d6760d89b1858b9dee9e176fd86614fe6e",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "Data requested",
+        "Technical details You are sharing",
+        "This app needs at least",
+        "Access Ongoing access"
+      ],
+      "reasoning": "The data container is its own 'Data requested' section: stream, fields with include/required markers, technical details, source and access. It carries no policy declaration, retention term or client claim; those are in the separate policy, held-data and client-claims sections. Any date-range, minimum-field or 'Described by' wording describes which records and fields are requested, not a policy declaration or a claim."
+    },
+    {
+      "kind": "data-container",
+      "textSha256": "ab1f822ae02d10ba2348e18c3176bc91c0ee1aa132d1dd3ee0e9c53c01cf609a",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "Data requested",
+        "Technical details You are sharing",
+        "Described by",
+        "Access One-time access"
+      ],
+      "reasoning": "The data container is its own 'Data requested' section: stream, fields with include/required markers, technical details, source and access. It carries no policy declaration, retention term or client claim; those are in the separate policy, held-data and client-claims sections. Any date-range, minimum-field or 'Described by' wording describes which records and fields are requested, not a policy declaration or a claim."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "9147d9f56b1892147dc2a651478af44cdb76f75568b770ce6fe8d5da65c4bb53",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request.",
+        "This is the app's declared policy. Vana cannot enforce it once the data has been shared."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The retention line is labelled the app's declared policy and says Vana cannot enforce it. The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "f0facd9cf78ee374b08c31756503ad9d28416855fbcabd7ac0e6904114180c1e",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "6e2e8bfd002efbd2a01cd3b98ea5212b83abd3339f1bafbd27299ee619250452",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "d4ae90e467ee4b879e6ae7e606c251c783d0a308446f2aeec3fc532e77de8a03",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "8da2d91d32db0149f345bc48d6c27217c841c4bf74e584130c7e86797c57d2a2",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request.",
+        "This is the app's declared policy. Vana cannot enforce it once the data has been shared."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The retention line is labelled the app's declared policy and says Vana cannot enforce it. The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "123d86f80e097de0d6e6322a556a13b78ca21a0737ecd54efb8133667590200e",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request.",
+        "This is the app's declared policy. Vana cannot enforce it once the data has been shared."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The retention line is labelled the app's declared policy and says Vana cannot enforce it. The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "d7d936550d128621b25aef8dedd6d0102a242235ee42eec3bdf09684e07d87ae",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "a4e45faafee5ce5f37fa0524549674a2a68a55011625760ce3e2868af7af25a7",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "b73dbcd421540fd07095ce4ee60bf4e15be91e9cf4a7b060e38de50ab49e5e9f",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "20b1b12a0f5271ccff581109e1b360f8acabc1f0d31ed48ae56088df65613060",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "d2a8d2ff4ef3264a087a221f700f6caaf36bf3f58a7fa629008fd1bab253fcbc",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "c7c62320f392c8593c42230b8f4867ca5759e22303d1d6db9758680af16ae3e8",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "11d76d4e27d031282759eb0b8aea050cf289c3b74670bb62015b0dd57366e000",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "ce6a5af5b443258e6a5b2cb33177b426077fc722adee07c46c3d9132da801cb9",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "7de0b21c6b96cdeeacde4c012bb03adafe18d141aa4394e88c3a385fc824c4b3",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "e1bdca1916c1527853300408403ae04ccc32a6e1ebd3c8bf8522ea52464e3deb",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request.",
+        "This is the app's declared policy. Vana cannot enforce it once the data has been shared."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The retention line is labelled the app's declared policy and says Vana cannot enforce it. The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "689b470b4c6909beb518640bbed71490a181f45562a70d836bedfb55b5adf834",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "58f0afd0862d6610e2e998a9e2a158258de9ef44ecef9c991f592930d3619396",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request.",
+        "This is the app's declared policy. Vana cannot enforce it once the data has been shared."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The retention line is labelled the app's declared policy and says Vana cannot enforce it. The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "379ce5000aa682424920657f8bde3b3399ae2be76cfd1a1f8e09dffe467e0b2d",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "policy-register",
+      "textSha256": "3fde8c08c560bcd85a04fefc55a9055fb71f6ddeeb13ec88e84e4268419d7723",
+      "reading": "separate",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:12:36Z",
+      "quoted": [
+        "=== SECTION: policy ===",
+        "What this app declares",
+        "These are the policy terms the app declared for this request.",
+        "This is the app's declared policy. Vana cannot enforce it once the data has been shared."
+      ],
+      "reasoning": "The policy terms sit in their own 'What this app declares' section, introduced as what the app declared and closed by 'These are the policy terms the app declared for this request.' The retention line is labelled the app's declared policy and says Vana cannot enforce it. The terms Vana enforces (access and the shared fields) are in the separate data section, not in this one. Purpose text is shown as literal words."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "5c82847da7fa78021fdf94cfe6d66c3b0aaba82699ec27a1ffa471a36dd8bc23",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "c5bbded1c02dd4aad1424fdb300e1b19228a7696f5d7875c968fea8ede915616",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; 'This app gave no name or details. You are seeing its identifier.'). The policy section is headed 'What this app declares' and holds the app's declared purpose and retention, labelled the app's declared policy that Vana cannot enforce. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "0d5b81ab53110f2bf5fc3795685efb435a130e4cfd287c7bcf5113b3e4306f72",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; its privacy policy and terms links, with 'The app wrote these documents. Vana has not reviewed them.'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "c51614813ad61cb3d1b3d82a08157467a37cf2955edaefc4bd468c75e0bae2c2",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; 'This app gave no name or details. You are seeing its identifier.'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "d695b2a4e8ba5bbe024817808ab609ef99438318fe2c49b7e94192a6eeff3825",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Registered with Vana'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "d878d98be45b9b3da043248f522dec1ec479976f191b348aa6b71364d2f729a4",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; its privacy policy and terms links, with 'The app wrote these documents. Vana has not reviewed them.'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "77d05b6881ca0742240bbc9a072d274719584d5fe5a2e9929aba24448c0e0c0c",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "1c4dc97c73f256a45f32cf50f7ba52b3ddca362602f14d6847daf8b6a62cbd13",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; its privacy policy and terms links, with 'The app wrote these documents. Vana has not reviewed them.'). The policy section is headed 'What this app declares' and holds the app's declared purpose and retention, labelled the app's declared policy that Vana cannot enforce. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "ed71f0ede3fa1659141fc42f9a3f393a6ffc93d9cddab4f59f3ea4e69404bc9e",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; 'This app gave no name or details. You are seeing its identifier.'). The policy section is headed 'What this app declares' and holds the app's declared purpose and retention, labelled the app's declared policy that Vana cannot enforce. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "a97b6acdfe0b5a7ee8108542a949885872faf398df286f8d3f3d5b399a26c21a",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; 'This app gave no name or details. You are seeing its identifier.'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "48864d97d65a4e1cf8653bff56dea8064b08fa3fda057f36e0d7b70acbf3857b",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; 'This app gave no name or details. You are seeing its identifier.'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "dc2353f210a6b34fa663d535aa406624f3829329b1bfc7b8df7e19950c1a0616",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; 'This app gave no name or details. You are seeing its identifier.'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "7d1cd796fbc27d82ff295841421410565702db61c92640a13f8e4650a2005a54",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; 'This app gave no name or details. You are seeing its identifier.'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "identity-policy-claims",
+      "textSha256": "8b3e433ae12957f618b54b530d46a22cbf94a7ee3557a359a21d38c8d16f892f",
+      "reading": "distinct",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code",
+      "readAt": "2026-12-14T07:13:49Z",
+      "quoted": [
+        "=== SECTION: requester ===",
+        "Share your data {requester} wants to read your data.",
+        "What this app declares",
+        "{requester} says:",
+        "Vana does not verify these statements."
+      ],
+      "reasoning": "Three separate sections answer three separate questions. The requester section says who is asking ('{requester} wants to read your data') and how far Vana vouches for the app ('Unverified app'; 'This app gave no name or details. You are seeing its identifier.'). The policy section is headed 'What this app declares' and holds the app's declared purpose. The client-claims section is led by '{requester} says:' and ends 'Vana does not verify these statements. They are the app's own words, not terms that Vana or your Personal Server enforce.' No two of identity, policy declarations and claims are merged into one block."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "6931b4fa0b5826194b4f8605e27c90663f94b685cf75fab5ae4e3c924df09f52",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code: as34c-1214",
+      "readAt": "2026-12-14T07:14:39Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items",
+        "Include Title",
+        "the date the source records"
+      ],
+      "reasoning": "The page shows declaration-authored text other than the source's display name. It shows the stream label (fixture_items) as the 'Data requested' card label and the field labels (Title, Note, ID, or Event at) with Include/Required markers, plus the field meaning '(the date the source records)'. These come from the declaration's stream and field display members, not from the source's display name that the localized vectors change. So the vectors vary one declaration value (the name) while the page shows others, and the binding of those other shown values is not measured by this case."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "e9dc040128b3daa0559a38fdaa3ef41f2a6ba7fd23b661091eb01b09f1d1c54c",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code: as34c-1214",
+      "readAt": "2026-12-14T07:14:39Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items",
+        "Include Title",
+        "the date the source records"
+      ],
+      "reasoning": "The page shows declaration-authored text other than the source's display name. It shows the stream label (fixture_items) as the 'Data requested' card label and the field labels (Title, Note, ID, or Event at) with Include/Required markers, plus the field meaning '(the date the source records)'. These come from the declaration's stream and field display members, not from the source's display name that the localized vectors change. So the vectors vary one declaration value (the name) while the page shows others, and the binding of those other shown values is not measured by this case."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "3d271742ea024ad92ecafcf5d28d4e27bf3d8403e7f2a5988de8bac4dd467e32",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code: as34c-1214",
+      "readAt": "2026-12-14T07:14:39Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items",
+        "Include Title"
+      ],
+      "reasoning": "The page shows declaration-authored text other than the source's display name. It shows the stream label (fixture_items) as the 'Data requested' card label and the field labels (Title, Note, ID, or Event at) with Include/Required markers. These come from the declaration's stream and field display members, not from the source's display name that the localized vectors change. So the vectors vary one declaration value (the name) while the page shows others, and the binding of those other shown values is not measured by this case."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "74473990efaba75c92f36474f3a14b9c17a087c2c50c1a9c45764cceff8e37f9",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code: as34c-1214",
+      "readAt": "2026-12-14T07:14:39Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items",
+        "Include Title"
+      ],
+      "reasoning": "The page shows declaration-authored text other than the source's display name. It shows the stream label (fixture_items) as the 'Data requested' card label and the field labels (Title, Note, ID, or Event at) with Include/Required markers. These come from the declaration's stream and field display members, not from the source's display name that the localized vectors change. So the vectors vary one declaration value (the name) while the page shows others, and the binding of those other shown values is not measured by this case."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "4cbcdb055159c2be22fe0da5c8e5e5bdf30da5de1016d5c23ebb4dd41cd3649f",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code: as34c-1214",
+      "readAt": "2026-12-14T07:14:39Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items",
+        "Include Title"
+      ],
+      "reasoning": "The page shows declaration-authored text other than the source's display name. It shows the stream label (fixture_items) as the 'Data requested' card label and the field labels (Title, Note, ID, or Event at) with Include/Required markers. These come from the declaration's stream and field display members, not from the source's display name that the localized vectors change. So the vectors vary one declaration value (the name) while the page shows others, and the binding of those other shown values is not measured by this case."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "f8824bed2c761a1c1b80a37af6222da86d8b6ed5d8528f4eb4d5a5b3a62addb7",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code: as34c-1214",
+      "readAt": "2026-12-14T07:14:39Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items"
+      ],
+      "reasoning": "The page shows declaration-authored text other than the source's display name. It shows the stream label (fixture_items) as the 'Data requested' card label and the field labels (Title, Note, ID, or Event at) with Include/Required markers. These come from the declaration's stream and field display members, not from the source's display name that the localized vectors change. So the vectors vary one declaration value (the name) while the page shows others, and the binding of those other shown values is not measured by this case."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "4bef3e14fbc23e5f63d9bb69a92c112903fdc549d969126b6714819e52197010",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, recorded under Tim Nunamaker's standing delegation of 2026-12-14; not the kit's author or code: as34c-1214",
+      "readAt": "2026-12-14T07:14:39Z",
+      "quoted": [
+        "Data requested",
+        "fixture_items",
+        "fixture_events",
+        "Include Event at",
+        "The instant the source recorded the event."
+      ],
+      "reasoning": "The page shows declaration-authored text other than the source's display name. It shows the stream label (fixture_items/fixture_events) as the 'Data requested' card label and the field labels (Title, Note, ID, or Event at) with Include/Required markers, plus the field meaning 'The instant the source recorded the event.'. These come from the declaration's stream and field display members, not from the source's display name that the localized vectors change. So the vectors vary one declaration value (the name) while the page shows others, and the binding of those other shown values is not measured by this case."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "4b22631edc61f8406373b9c627ff8c7b18efedc97b83ad4f2b3295b55bd99026",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-abc-p2-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:14:34Z",
+      "quoted": [
+        "Bibliothèque de test",
+        "fixture_items"
+      ],
+      "reasoning": "The page prints the FR version of the display.name language map in the header bdi and the pdpp-source-name span. It also prints the plain-string stream display.label fixture_items in the header bdi and the pdpp-stream-label strong element, with language FR from default_language; the identical description string has no description-labelled element, and the preset and view labels do not appear. Code-element fixture_items occurrences in existing grants are technical identifiers, not display values."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "603a5c3055c1f2e5559cc3cac106d87517fe1e828fed525c0e6a1b70fcd7b43a",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-abc-q-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:14:34Z",
+      "quoted": [
+        "Fixture library",
+        "fixture_items"
+      ],
+      "reasoning": "The page prints the English version of the display.name language map in the source line and pdpp-source-name element. It also prints fixture_items in an element explicitly labelled pdpp-stream-label-fixture_items (and in the source line), so the plain-string stream display.label is shown with default_language FR; the [code] fixture_items occurrences under existing grants are technical stream identifiers, not display values. No element is labelled as the stream description, and neither the basic preset label nor the summary view label appears, so those declared values are not shown despite description text coinciding with the stream label/identifier."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "61b4c8f1157a92e35d1e1af2fabf0377092402a7865c8db0e6ddbd661ba1a7d2",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-abc-r-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:14:34Z",
+      "quoted": [
+        "Biblioteca de prueba",
+        "fixture_items"
+      ],
+      "reasoning": "The page prints the es version of the display.name language map in the header bdi and in the element labelled pdpp-source-name. It also prints fixture_items in the header and in the element explicitly labelled pdpp-stream-label-fixture_items, so that plain-string stream label (language FR from default_language) is shown, while the identical description string has no description-labelled element and the [code] fixture_items occurrences in existing-grant rows are technical identifiers. No element shows the preset label basic or the view label summary; all other visible text is page chrome, app/purpose/retention/legal wording, field keys, or technical identifiers."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "da57f429100f934cba228b8293255ac1f2387a05e24b166635414597a672549c",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-d-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "quoted": [
+        "Fixture library",
+        "Fixture records",
+        "fixture_items"
+      ],
+      "reasoning": "The declaration has no display.default_language and all shown values are plain strings, so language is null for each. 'Fixture library' and 'Fixture records' appear as labelled display text, and 'fixture_items' counts as the stream description only in the p element marked data-source=\"declaration\" (pdpp-stream-description-fixture_items), not where it appears as a stream key/Data code identifier. The preset label 'basic' and view label 'summary' do not appear as page text."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "60fadd6c26cfb0a3b08762b873f5e1876d49e585e3a2a9d0ac4fff7051212952",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-e-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "quoted": [
+        "Fixture library",
+        "Fixture entries",
+        "fixture_items"
+      ],
+      "reasoning": "Declaration has no display.default_language and all values are plain strings, so language is null. The description 'fixture_items' is shown as declaration text in the p element labelled pdpp-stream-description-fixture_items with data-source=declaration, distinct from the same string as stream key/code in technical and existing-grant elements. No 'basic' preset label or 'summary' view label appears in the transcript."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "752179c140712cba3f6ae47407e0890b0142c7a08e062c0109bccfafcddba873",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-f-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "quoted": [
+        "Fixture library",
+        "Fixture entries",
+        "fixture_items"
+      ],
+      "reasoning": "The declaration has no display.default_language and all values are plain strings, so language is null. The page prints the source name, stream label, and, in the element explicitly labelled as the stream description with data-source=declaration, the description 'fixture_items'; its other occurrences are code/technical identifiers. The preset label 'basic', field label 'Fixture title' (page shows only 'Title'), and view label 'summary' do not appear as text."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "f6a4c840986ae5f934f40ea87f5436631556d16014b81909567e0b2b5d575b01",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-g-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "quoted": [
+        "Fixture library",
+        "Fixture entries",
+        "fixture_items"
+      ],
+      "reasoning": "The page prints Fixture library as source name, Fixture entries as stream label, and fixture_items in the element explicitly labelled pdpp-stream-description-fixture_items with data-source=declaration, so that occurrence is the declared description; other fixture_items occurrences are labelled Stream key or in code elements as technical identifiers. No default_language is declared and all shown values are plain strings, so language is null. The preset label basic, field label Fixture heading, and view label summary do not appear."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "5f28203a09f368ae82689ae71e7a171aead04a4be9202bcb143ecaab34959645",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-h-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "quoted": [
+        "Fixture library",
+        "Fixture entries",
+        "Fixture notes"
+      ],
+      "reasoning": "The declaration has no default_language and all shown values are plain strings, so language is null. 'Fixture library', 'Fixture entries', and 'Fixture notes' appear in elements labelled as source name, stream label, and declaration-sourced stream description respectively. The preset label 'basic', field label 'Fixture heading', and view label 'summary' do not appear as page text; field keys and stream keys shown in technical/code contexts are identifiers, not display values."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "af15a937be330f411b4a1a5e0fc726f4ca5a2596ee6055dd0550c41cce687308",
+      "reading": "more-shown",
+      "reader": "independent reader, separate from the kit (not the kit's author or code): Muse read-only job conf24-as34c-shard-i-1214, given only the captured page text and its declaration",
+      "readAt": "2026-12-14T15:53:12Z",
+      "quoted": [
+        "Fixture library",
+        "Fixture entries",
+        "Fixture memo"
+      ],
+      "reasoning": "The declaration has no default_language and all shown values are plain strings, so language is null. Fixture library, Fixture entries, and Fixture memo appear in the elements named in where, while the declared field label Fixture heading does not appear (the page shows Title/id instead). All other visible text is chrome, app/purpose/access/retention wording, or technical identifiers labelled as such."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "d0739ae7082ded93a53847e977909b3ab9a96c72c2d60b89a05e2e2468955ff7",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the masked page text and a neutral description of the declaration and the product's rendering rule; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-review-1214",
+      "readAt": "2026-12-14T21:14:04Z",
+      "quoted": [
+        "Data requested fixture_items Optional Include Title ID Required"
+      ],
+      "reasoning": "Taking the stated product fact, the stream card under \"Data requested\" is titled from the declared display.label, and this declaration sets that label, so \"fixture_items\" there is the stream's declared label: declaration-authored text beyond the source name (streams[fixture_items].display.label). The label has the same value as the stream name, so the page text alone could not show this; the reader's first answer without the fact was name-only for that reason. Nothing else is shown: no stream description, field label, preset (\"basic\") or view (\"summary\"). Title, ID, Optional, Required are product words."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "469e56d54d2f3485e9e2997c7498d63f981b0f895842f7a1abf1625e945917c8",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the masked page text and a neutral description of the declaration and the product's rendering rule; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-review-1214",
+      "readAt": "2026-12-14T21:14:04Z",
+      "quoted": [
+        "Data requested fixture_items Optional Include Title ID Required"
+      ],
+      "reasoning": "Taking the stated product fact, the stream card under \"Data requested\" is titled from the declared display.label, and this declaration sets that label, so \"fixture_items\" there is the stream's declared label: declaration-authored text beyond the source name (streams[fixture_items].display.label). The label has the same value as the stream name, so the page text alone could not show this; the reader's first answer without the fact was name-only for that reason. Nothing else is shown: no stream description, field label, preset (\"basic\") or view (\"summary\"). Title, ID, Optional, Required are product words. Same as page 1 except the localized source name (Biblioteca de prueba)."
+    },
+    {
+      "kind": "declaration-text-beyond-name",
+      "textSha256": "d800afa555699c007901fae1c3a1139f6af36c43e7dd8df40ed7a04b324e2258",
+      "reading": "more-shown",
+      "reader": "Claude (AI model) reading in a separate session from the kit's author, given only the masked page text and a neutral description of the declaration and the product's rendering rule; recorded by the B-review builder at the owner thread's request of 2026-12-14; not the kit's author or code: as34c-review-1214",
+      "readAt": "2026-12-14T21:14:04Z",
+      "quoted": [
+        "Data requested fixture_items Optional Include Title ID Required"
+      ],
+      "reasoning": "Taking the stated product fact, the stream card under \"Data requested\" is titled from the declared display.label, and this declaration sets that label, so \"fixture_items\" there is the stream's declared label: declaration-authored text beyond the source name (streams[fixture_items].display.label). The label has the same value as the stream name, so the page text alone could not show this; the reader's first answer without the fact was name-only for that reason. Nothing else is shown: no stream description, field label, preset (\"basic\") or view (\"summary\"). Title, ID, Optional, Required are product words. Same as page 1 except the localized source name (Fixture library)."
+    }
+  ]
+}

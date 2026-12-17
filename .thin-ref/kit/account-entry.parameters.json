@@ -1,0 +1,28 @@
+{
+  "authorizationEntry": { "flow": "pushed-authorization-request" },
+  "addresses": {
+    "consentEntry": "{app}/pdpp/authorize?client_id={clientId}&request_uri={requestUri}",
+    "signIn": "{app}/login"
+  },
+  "routes": {
+    "pushedRequest": {
+      "as": "none",
+      "method": "POST",
+      "url": "{app}/api/pdpp/par",
+      "body": {
+        "client_id": "{clientId}",
+        "redirect_uri": "{redirectUri}",
+        "state": "{state}",
+        "response_type": "{responseType}",
+        "requests": [
+          {
+            "source_id": "{authorizationDetails.0.source.id}",
+            "code_challenge": "{codeChallenge}",
+            "code_challenge_method": "{codeChallengeMethod}",
+            "authorization_details": "{authorizationDetails}"
+          }
+        ]
+      }
+    }
+  }
+}

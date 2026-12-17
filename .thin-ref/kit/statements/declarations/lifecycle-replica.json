@@ -1,0 +1,12 @@
+{
+  "feature": "lifecycle-replica",
+  "whatItIs": "The server keeps a second copy of its authorization history that can answer grant lifecycle queries on its own.",
+  "answer": "Vana's Personal Server does not offer lifecycle-replica on this deployment",
+  "evidence": "`packages/server/src/pdpp/replica-authorization.ts:175-190` states the one replica read path: it keeps no positive cache and imports no credential, grant, token or revocation state with its records, and asks the one configured issuer on every read. `docs/pdpp-durability-statement.md` 'Other limits' says the opt-in replica read path asks a remote issuer to introspect and that the history is the local store alone. `packages/core/src/pdpp/history.ts:379-421` shows the history is one database checked against one anchor file. The authorization server metadata (`packages/core/src/pdpp-http/pdpp-auth.ts`) names no replica or failover endpoint. A restored store is a different case: the restore rules are measured, not declared.",
+  "core": "1820 binds a replica or restored store only where the deployment has a replica of the history; D1 (2685) states the same duty. This declaration covers the replica half only.",
+  "tests": [
+    "legacy:AS-44/D1-4-stale-replica-returns-authoritative-instruction-or-unavailable"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

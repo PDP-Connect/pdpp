@@ -1,0 +1,15 @@
+{
+  "feature": "evidence-profiles",
+  "whatItIs": "Data responses carry separate proofs (for example, signatures) about where the data came from.",
+  "answer": "Vana's Personal Server does not offer evidence-profiles on this deployment: it delivers no evidence item for any record and defines no evidence-type binding",
+  "evidence": "`packages/core/src/api/pdpp-records-list.ts:137-179` (`servedRecordJson`) builds every served record: identity, `data`, owner-only `emitted_at` and preview labels, or a deletion marker; it has no `evidence` member, and it is the only place under packages/ that builds an `object: \"record\"` (line 146). The list body is built at 664-703 from those records plus paging members, and `sealBody` (583-592) adds only sealed cursors. A record reference is not a proof deployment.",
+  "core": "416,443,457,459-466: evidence is optional; an RS implementing no type delivers none, so a composed binding (443), a per-record decision to deliver an item (457) and an item it cannot check (466) do not arise.",
+  "tests": [
+    "legacy:4.7-3/proof-covers-refs",
+    "family:4.7-8a/pinned-profile-evidence-conditions",
+    "family:4.7-29b/profile-evidence-items-have-no-verification-marker",
+    "legacy:RS-28/evidence-disclosure-is-stable-across-hidden-only-change"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

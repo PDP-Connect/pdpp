@@ -1,0 +1,344 @@
+{
+  "protocol_version": "0.1.0",
+  "source": {
+    "kind": "connector",
+    "id": "https://registry.pdpp.dev/connectors/conformance-notes"
+  },
+  "declaration_version": "2026-12-04",
+  "publisher": {
+    "id": "https://pdpp.dev/conformance-suite"
+  },
+  "display": {
+    "name": "Conformance notes"
+  },
+  "streams": [
+    {
+      "name": "notes",
+      "description": "Seeded notes for the resource cases.",
+      "display": {
+        "label": "notes"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "blob_ref": {
+            "type": "object"
+          },
+          "folder": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "cursor_field": "created_at",
+      "consent_time_field": "created_at",
+      "selection": {
+        "fields": true,
+        "resources": true
+      },
+      "query": {
+        "range_filters": {
+          "created_at": [
+            "gte",
+            "gt",
+            "lt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "folders",
+      "description": "Seeded folders for the resource cases.",
+      "display": {
+        "label": "folders"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "selection": {
+        "fields": true,
+        "resources": false
+      }
+    },
+    {
+      "name": "tags",
+      "description": "Seeded tags for the resource cases.",
+      "display": {
+        "label": "tags"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "selection": {
+        "fields": true,
+        "resources": false
+      }
+    },
+    {
+      "name": "moments",
+      "description": "Seeded moments for the resource cases.",
+      "display": {
+        "label": "moments"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "consent_time_field": "at",
+      "selection": {
+        "fields": true,
+        "resources": false
+      },
+      "query": {
+        "range_filters": {
+          "at": [
+            "gte",
+            "gt",
+            "lte",
+            "lt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "days",
+      "description": "Seeded days for the resource cases.",
+      "display": {
+        "label": "days"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "consent_time_field": "day",
+      "selection": {
+        "fields": true,
+        "resources": false
+      },
+      "query": {
+        "range_filters": {
+          "day": [
+            "gte",
+            "gt",
+            "lte",
+            "lt"
+          ]
+        }
+      }
+    },
+    {
+      "semantics": "mutable_state",
+      "primary_key": [
+        "id"
+      ],
+      "selection": {
+        "fields": true,
+        "resources": false
+      },
+      "name": "expansion_parents",
+      "description": "Parents whose children the owner can expand (second configuration for owner expansion).",
+      "display": {
+        "label": "expansion_parents"
+      },
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "query": {
+        "expand": [
+          {
+            "name": "children",
+            "default_limit": 10,
+            "max_limit": 20
+          },
+          {
+            "name": "single"
+          }
+        ]
+      },
+      "relationships": [
+        {
+          "name": "children",
+          "stream": "expansion_children",
+          "foreign_key": "parent",
+          "cardinality": "has_many"
+        },
+        {
+          "name": "single",
+          "stream": "expansion_children",
+          "foreign_key": "single_parent",
+          "cardinality": "has_one"
+        },
+        {
+          "name": "structural",
+          "stream": "expansion_children",
+          "foreign_key": "parent",
+          "cardinality": "has_many"
+        }
+      ]
+    },
+    {
+      "semantics": "mutable_state",
+      "primary_key": [
+        "id"
+      ],
+      "selection": {
+        "fields": true,
+        "resources": false
+      },
+      "name": "expansion_children",
+      "description": "Children of the expansion parents.",
+      "display": {
+        "label": "expansion_children"
+      },
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "single_parent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "title",
+      "fields": [
+        "title"
+      ]
+    },
+    {
+      "name": "titles",
+      "fields": [
+        "id",
+        "title"
+      ]
+    }
+  ],
+  "extensions": {}
+}
