@@ -61,7 +61,7 @@ export interface PushStageOptions {
 }
 
 /** The session the owner's page opened, by the kit's `reviewEntry` address: the newest address the page fetched, then its location. */
-async function sessionOfPage(run: KitRun, owner: PushedOwner, location: string): Promise<string | undefined> {
+export async function sessionOfPage(run: KitRun, owner: PushedOwner, location: string): Promise<string | undefined> {
   const fetched = [...((await owner.pageAddresses?.()) ?? [])].reverse();
   for (const address of [...fetched, location]) {
     const found = sessionOfLocation(run, address, location);

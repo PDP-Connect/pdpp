@@ -8,13 +8,12 @@
 // RFC 9126 section 2.2 lets the product check the request when it is pushed. A product may also accept the push and
 // refuse the request only when the owner's page opens it. So an accepted push is opened on the consent page as the owner,
 // and a refusal the product gives there (an error redirect to the client, or an OAuth error the page shows) is the
-// answer the case reads. Otherwise the answer is the push reply itself. No owner decision is ever taken here.
-//
-// The fixture's `choose` (the owner's narrowing on the page) is not offered: the page tasks for it belong to the owner's
-// page, and a case that needs it keeps its reason.
+// answer the case reads. Otherwise the answer is the push reply itself. Fixture submissions can continue the open
+// review through an ordinary approval. A submission by itself never takes a decision.
 
 import { createHash, randomBytes } from "node:crypto";
 import type { SelectionOutcome, SelectionRequest } from "../adapter.ts";
+import { stop } from "../case-stop.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
@@ -22,6 +21,7 @@ import type { SelectionFixture, SelectionSubmission } from "../selection-fixture
 import { sentRequestOf } from "../journey/api-approval.ts";
 import { selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
+import { grantOfToken, readOpenReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -38,18 +38,19 @@ const outcomeOf = (sent: RouteReply): SelectionOutcome => {
 export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const { run } = parts;
   const pushedRequest = run.parameters.routes?.pushedRequest;
+  const tokenExchange = run.parameters.routes?.tokenExchange;
   const entry = run.parameters.addresses?.consentEntry;
   if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || pushedRequest === undefined) return undefined;
 
   /** Push one request as the client; then, when the product took it, open it on the owner's page for any refusal there. */
-  const send = async (details: readonly unknown[], clientId?: string): Promise<SelectionOutcome> => {
+  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1]): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const client = owner.client();
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(12).toString("base64url");
     const values = {
       ...baseValues(run),
-      clientId: clientId ?? client.id,
+      clientId: options?.clientId ?? client.id,
       redirectUri: client.redirectUri,
       state,
       responseType: "code",
@@ -57,11 +58,13 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       codeChallengeMethod: "S256",
       authorizationDetails: details,
       authorizationDetailsJson: JSON.stringify(details),
+      ...(options?.clientDisplay && { "request.client_display": options.clientDisplay }),
     };
     const sent = await callRoute(pushedRequest, values, routeContext(run));
     const pushed = outcomeOf(sent);
     const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
-    if (requestUri === undefined || entry === undefined) return pushed;
+    const submission = { outcome: pushed, ...(pushed.request && { sent: pushed.request }) };
+    if (requestUri === undefined || entry === undefined) return submission;
     const start = declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address");
     const opened = await owner.openReview(start);
     if (opened.outcome.kind === "returned") {
@@ -69,27 +72,56 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const error = arrival?.get("error") ?? undefined;
       if (arrival?.get("state") === state && error !== undefined) {
         const description = arrival.get("error_description") ?? undefined;
-        return { status: 302, body: { error, ...(description && { error_description: description }) }, errorCode: error };
+        return { ...submission, outcome: { status: 302, body: { error, ...(description && { error_description: description }) }, errorCode: error } };
       }
     }
-    if (opened.outcome.kind === "stuck") {
+    if (opened.outcome.kind !== "returned") {
       const refusal = await owner.shownRefusal();
       const errorCode = text(refusal?.error);
-      if (refusal !== undefined && errorCode !== undefined) return { status: 400, body: refusal, errorCode };
+      if (refusal !== undefined && errorCode !== undefined) return { ...submission, outcome: { status: 400, body: refusal, errorCode } };
     }
-    return pushed;
+    const outcome = opened.outcome;
+    if (outcome.kind !== "awaiting-decision" || !outcome.ran.some(({ task }) => task === "show") || tokenExchange === undefined) return submission;
+    return {
+      ...submission,
+      choose: async (selection) => {
+        if (selection !== undefined) return null;
+        const review = await readOpenReview(run, owner, outcome);
+        return {
+          review: {
+            shown: review.terms,
+            ...(review.artifact && { artifact: review.artifact }),
+            approve: async () => {
+              const decided = await owner.decideOpenReview("approve", opened);
+              const callback = decided.arrival;
+              if (callback?.get("state") !== state) {
+                throw stop.control("owner-review", "The product's response to this owner review, with the client's state");
+              }
+              const error = callback.get("error");
+              const code = callback.get("code");
+              if (code === null || error !== null) {
+                return { outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }) } };
+              }
+              const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
+              const outcome = outcomeOf(exchanged);
+              const grant = grantOfToken(outcome.status, outcome.body);
+              return { outcome, ...(grant && { issuance: [{ phase: "approved" as const, grant }] }) };
+            },
+          },
+        };
+      },
+    };
   };
 
   return {
-    submitSelection: async (wanted: SelectionRequest) => send([selectionDetail(wanted, await parts.sourceId())]),
+    submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, await parts.sourceId())])).outcome,
     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
-      send([selectionDetail(wanted, await parts.sourceId(), { max_duration: maxDuration, on_expiry: "delete" })]),
+      (await send([selectionDetail(wanted, await parts.sourceId(), { max_duration: maxDuration, on_expiry: "delete" })])).outcome,
     selectionFixture: async (): Promise<SelectionFixture | null> => {
       const seeded = await parts.selectionSource();
       if (seeded === undefined) return null;
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
-        const outcome = await send(details, options?.clientId);
-        return { outcome, ...(outcome.request && { sent: outcome.request }) };
+        return send(details, options);
       };
       return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit };
     },
