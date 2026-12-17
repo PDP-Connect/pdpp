@@ -11,6 +11,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AbsenceProbeAnswer } from "../src/harness/absence-probes.ts";
+import { kitFault } from "../src/harness/kit/route-template.ts";
+import { declProcedures } from "../src/run/flip-decl-procedures.ts";
 import { PROBE_ITEMS } from "../src/run/intake-3.ts";
 import { type ProbeWorld, PROBES_WRITTEN, decideAbsence, notRunReason } from "../src/run/absence-3.ts";
 
@@ -80,6 +82,40 @@ describe("the suite's own absence probes", () => {
     assert.ok(decision.inapplicable.every((entry) => entry.evidence.some((e) => e.origin === "product-capture" && e.observation.includes("200"))));
     assert.ok(world.sent.length >= 2, "the suite sent its own requests");
     assert.ok(decision.rows.every((row) => row.kind === "request"));
+  });
+
+  it("records a shared grant setup stop and still runs independent probes", async () => {
+    const standIn = product();
+    const stream = { name: "notes", fields: ["title"] };
+    const procedures = declProcedures({
+      addresses: standIn.addresses,
+      queryBase: "https://rs.test/v1",
+      send: standIn.send,
+      sourceId: "https://source.test/notes",
+      stream,
+      grantSelection: [stream],
+      async grant() {
+        throw kitFault("pages", "owner approval task could not open review.");
+      },
+    });
+    const decision = await decideAbsence(
+      declaration(
+        {
+          "multi-grant-credentials": { answer: false, source: SOURCE },
+          "freshness-metadata": { answer: false, source: SOURCE },
+        },
+        ["authorization-server", "resource-server"]
+      ),
+      { world: { ...standIn, procedures }, readRepoFile: read }
+    );
+    const [blocked, ...independent] = decision.rows;
+    assert.equal(blocked?.kind, "unsent");
+    assert.match(blocked?.kind === "unsent" ? blocked.why : "", /control:kit\.pages.*owner approval task/u);
+    assert.equal(decision.notRun.length, 1);
+    assert.match(decision.notRun[0] ?? "", /multi-grant-credentials.*owner approval task/u);
+    assert.equal(independent.length, 2);
+    assert.ok(independent.every(({ kind }) => kind === "request"));
+    assert.ok(decision.inapplicable.length > 0);
   });
 
   it("sends the request with a credential kind, never a value", async () => {

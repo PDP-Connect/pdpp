@@ -24,6 +24,7 @@ import type {
   RequestedAbsenceProbe,
 } from "../harness/absence-probes.ts";
 import { judgeAbsenceProbe } from "../harness/absence-probes.ts";
+import { CaseStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { CoreCondition, RequirementRecord } from "../requirements/catalog.ts";
 import { type DeclaredInapplicability, inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
@@ -364,7 +365,17 @@ export async function decideAbsence(declaration: Json, input: AbsenceInput): Pro
     const coreLine = ITEM_CORE_LINES[item]?.[0] ?? 0;
     const sent: Sent[] = [];
     for (const spec of probes) {
-      sent.push(await sendProbe(spec, input.world, meta(spec, coreLine)));
+      const probeMeta = meta(spec, coreLine);
+      try {
+        sent.push(await sendProbe(spec, input.world, probeMeta));
+      } catch (error) {
+        // Probes run before the case runner, so contain a missing control at the probe that uses it.
+        if (!(error instanceof CaseStop)) throw error;
+        const stopped = stopOutcomeOf(error);
+        if (stopped.outcome !== "not-run") throw error;
+        const why = `${stopped.reason.code}: ${stopped.reason.text}`;
+        sent.push({ state: "unobserved", detail: why, row: { kind: "unsent", label: spec.label, why, ...probeMeta } });
+      }
     }
     rows.push(...sent.map(({ row }) => row));
     const failed = sent.filter(({ state }) => state === "failed");
