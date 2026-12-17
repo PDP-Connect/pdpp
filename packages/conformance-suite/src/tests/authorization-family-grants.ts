@@ -3492,13 +3492,18 @@ export const AUTHORIZATION_GRANT_CASES = [
     const output = control.review.shown;
     const { artifact } = control.review;
     const stale = await stage(family, detail);
-    const wrongRevision = await decidingRun(() => stale.finish(`stale-${stale.review.revision}`));
+    // A review played on the product's own pages carries no revision ("") and its finish sends none back: the suite cannot
+    // send a stale revision, so an approval there is an ordinary approval and says nothing about staleness. It is not sent.
+    const noRevision = stale.review.revision === "";
+    const wrongRevision = noRevision ? undefined : await decidingRun(() => stale.finish(`stale-${stale.review.revision}`));
     const source = "Final review, retained artifact, revision mutation, eligibility change and issued grant";
     const retained = await control.review.retained();
-    const staleError = await answeredError(wrongRevision.response);
+    const staleError = wrongRevision === undefined ? undefined : await answeredError(wrongRevision.response);
     // A redirect to the client's callback that carries an OAuth error is the protocol decision itself (RFC 6749 Section
     // 4.1.2.1), so it is read before the redirect status is taken for a missing answer.
-    const revisionRefused = wrongRevision.code
+    const revisionRefused = wrongRevision === undefined
+      ? lacks("A review revision the suite can send back stale (the review was played on the product's own pages, which carry none)")
+      : wrongRevision.code
       ? held(false, "The stale approval issued a code")
       : wrongRevision.query?.get("error")
         ? held(true, "The stale approval ended in an OAuth error without issuing a code")
