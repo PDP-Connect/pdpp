@@ -430,7 +430,12 @@ export class HttpTargetAdapter implements TargetAdapter {
               queryBase,
               ...endGrantOf(kit),
               run: kit,
-              fixture: { sourceId: seeded.fixture.sourceId, stream: primary.name, fields: primary.fields },
+              fixture: {
+                sourceId: seeded.fixture.sourceId,
+                stream: primary.name,
+                fields: primary.fields,
+                ...(kit.multiInstance && { instanceId: seeded.fixture.cast.instances.first }),
+              },
             }),
           };
         }

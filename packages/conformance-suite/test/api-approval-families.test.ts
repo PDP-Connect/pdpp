@@ -300,6 +300,16 @@ describe("the token family for a product whose owner approves by its own routes"
       assert.equal((plain.ordinaryDetail as { source: { id: string } }).source.id, SOURCE);
     }));
 
+  it("names the one instance the grant asks for when the product holds more than one, so the owner is not asked to pick", () =>
+    withFamily({}, {}, async (_family, live, journey, run) => {
+      const fixture = { fields: ["id"], sourceId: SOURCE, stream: "notes" };
+      const streamOf = (detail: unknown) => (detail as { streams: Record<string, unknown>[] }).streams[0];
+      const named = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture: { ...fixture, instanceId: "conn_first" }, queryBase: `${live.origin}/v1`, run });
+      assert.deepEqual(streamOf(named.ordinaryDetail)?.instance_ids, ["conn_first"]);
+      const single = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture, queryBase: `${live.origin}/v1`, run });
+      assert.equal(streamOf(single.ordinaryDetail)?.instance_ids, undefined);
+    }));
+
   it("keeps today's expiry stop when the kit names no review address", () =>
     withFamily({}, { reviewEntry: null }, async (_family, live, journey, run) => {
       const tokens = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture: { fields: ["id"], sourceId: SOURCE, stream: "notes" }, queryBase: `${live.origin}/v1`, run });

@@ -26,7 +26,11 @@ export interface KitTokensParts {
   readonly metadataUrl: string;
   readonly entryFlow?: "authorization-code" | "pushed-authorization-request" | "device";
   /** The source and the stream, with the fields, the suite seeded and may ask a grant for. */
-  readonly fixture: { readonly fields: readonly string[]; readonly sourceId: string; readonly stream: string };
+  /**
+   * `instanceId`: the one instance the grant asks for, named when the product holds more than one. A request that names
+   * none leaves the owner to pick among the connected instances, a page the token cases have no task for.
+   */
+  readonly fixture: { readonly fields: readonly string[]; readonly sourceId: string; readonly stream: string; readonly instanceId?: string };
   readonly queryBase: string;
   /** The owner's ending of one grant, when the product declares a route for it. */
   readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
@@ -108,7 +112,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       source: { id: parts.run?.parameters.sourceAliases?.[fixture.sourceId] ?? fixture.sourceId },
       purpose_code: PURPOSE_EXPORT,
       access_mode: "continuous",
-      streams: [{ name: fixture.stream, fields: [...fixture.fields] }],
+      streams: [{ name: fixture.stream, fields: [...fixture.fields], ...(fixture.instanceId !== undefined && { instance_ids: [fixture.instanceId] }) }],
     },
     read: (token) =>
       fetch(`${queryBase}/streams/${encodeURIComponent(fixture.stream)}/records?limit=1`, {
