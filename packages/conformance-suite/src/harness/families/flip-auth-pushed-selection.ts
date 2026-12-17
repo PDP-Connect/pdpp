@@ -18,7 +18,7 @@ import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/k
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import type { SelectionFixture, SelectionSubmission } from "../selection-fixture.ts";
-import { sentRequestOf } from "../journey/api-approval.ts";
+import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { grantOfToken, readOpenReview } from "./flip-auth-review-capture.ts";
@@ -114,9 +114,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   };
 
   return {
-    submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, await parts.sourceId())])).outcome,
+    submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()))])).outcome,
     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
-      (await send([selectionDetail(wanted, await parts.sourceId(), { max_duration: maxDuration, on_expiry: "delete" })])).outcome,
+      (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()), { max_duration: maxDuration, on_expiry: "delete" })])).outcome,
     selectionFixture: async (): Promise<SelectionFixture | null> => {
       const seeded = await parts.selectionSource();
       if (seeded === undefined) return null;

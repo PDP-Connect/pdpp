@@ -20,6 +20,7 @@ import { stop } from "../case-stop.ts";
 import type { TargetAdapter } from "../adapter.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute } from "../kit/route-template.ts";
+import { productSourceId } from "../journey/api-approval.ts";
 import { DOCUMENT_HOST_ENV, documentHostStateFile, type DocumentHost, SharedDocumentHost } from "../../run/flip-hosted-document-host.ts";
 
 type Json = Record<string, unknown>;
@@ -114,7 +115,7 @@ export function hostedClientMembers(parts: HostedMemberParts): Pick<TargetAdapte
     const details = [
       {
         type: "https://pdpp.dev/data-access",
-        source: { id: await parts.sourceId() },
+        source: { id: productSourceId(parts.run, await parts.sourceId()) },
         purpose_code: terms.purposeCode,
         access_mode: "continuous",
         streams: [{ name: terms.stream.name, fields: [...terms.stream.fields] }],

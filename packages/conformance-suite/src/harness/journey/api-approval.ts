@@ -44,14 +44,23 @@ const sameSet = (left: readonly string[], right: readonly string[]) => left.leng
  * streams (an added stream is a difference, as is a dropped or repeated one), the source, and, where the review lists
  * them, each stream's fields, resources and time range. The reply's own values are read; the kit only says where.
  */
+/**
+ * The source id a request the suite sends straight to the product names (a pushed request, a client's own request): the
+ * product's own id for the suite's seeded source (the kit's `sourceAliases`), as the authorization journey sends it. A
+ * request sent through a kit route template keeps the suite's id; the template sends `{sourceAlias}` itself.
+ */
+export function productSourceId(run: KitRun, sourceId: string): string {
+  return run.parameters.sourceAliases?.[sourceId] ?? sourceId;
+}
+
 export function reviewDifference(
   reviewed: readonly Record<string, unknown>[],
   reviewedSource: string,
   selection: readonly ResourceStreamSelection[],
   sourceId: string
 ): { readonly differs?: string; readonly unreadable?: string } {
-  // The source is judged against the id the suite asked for. The kit's alias says what to send, so it cannot also say what
-  // the review may call the source: a kit could then match any source it likes.
+  // The source is judged against the id the request named. On the route flow that is the suite's id (the kit's alias says
+  // what its templates send); a pushed request has no template, so it names the product's own id (productSourceId).
   if (reviewedSource !== sourceId) return { differs: "the source" };
   if (!sameSet(reviewed.map(({ name }) => String(name)), selection.map(({ name }) => name))) return { differs: "the set of streams" };
   for (const asked of selection) {

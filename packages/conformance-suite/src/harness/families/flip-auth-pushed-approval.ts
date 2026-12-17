@@ -25,7 +25,7 @@ import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-readin
 import { callRoute, kitFault, type RouteReply } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
-import { type ApiDecision, type ApiRequestTerms, type ApiStage, redeemCode, requestDetails, reviewDifference } from "../journey/api-approval.ts";
+import { type ApiDecision, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, requestDetails, reviewDifference } from "../journey/api-approval.ts";
 import { sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { grantedHandles } from "../journey/authorization-journey.ts";
 import { pushedStartUrl } from "../journey/pushed-request.ts";
@@ -103,7 +103,8 @@ export async function stageByPush(selection: readonly ResourceStreamSelection[],
   const client = owner.client();
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(12).toString("base64url");
-  const details = requestDetails(selection, sourceId, options.terms);
+  const sourceAlias = productSourceId(run, sourceId);
+  const details = requestDetails(selection, sourceAlias, options.terms);
   const codeChallenge = createHash("sha256").update(verifier).digest("base64url");
   const base = {
     ...options.values,
@@ -112,7 +113,7 @@ export async function stageByPush(selection: readonly ResourceStreamSelection[],
     redirectUri: client.redirectUri,
     state,
     sourceId,
-    sourceAlias: run.parameters.sourceAliases?.[sourceId] ?? sourceId,
+    sourceAlias,
     responseType: "code",
     authorizationDetails: details,
     authorizationDetailsJson: JSON.stringify(details),
@@ -149,7 +150,7 @@ export async function stageByPush(selection: readonly ResourceStreamSelection[],
   if (reviewed === undefined || reviewedSource === undefined) {
     throw kitFault("returns", "mapping for route reviewRead found no non-empty list of named streams, or no source, in the product's well-formed reply. Fix the JSON paths; the suite does not guess.");
   }
-  const { differs, unreadable } = reviewDifference(reviewed, reviewedSource, options.shows ?? selection, sourceId);
+  const { differs, unreadable } = reviewDifference(reviewed, reviewedSource, options.shows ?? selection, sourceAlias);
   if (unreadable !== undefined) {
     throw stop.control("owner-review", `a review that shows ${unreadable}, as the request names it`);
   }
