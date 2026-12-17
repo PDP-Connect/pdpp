@@ -1,0 +1,88 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { OwnerOutcome } from "../browser/owner-pages.ts";
+import { DATA_ACCESS } from "../client-selection.ts";
+import { reviewTermsOf } from "../journey/api-approval-review.ts";
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { plainObject, text } from "../kit/reply-reading.ts";
+import { callRoute } from "../kit/route-template.ts";
+import type { SelectionReviewTerms } from "../selection-fixture.ts";
+import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
+
+function retentionOf(words: string | undefined): SelectionReviewTerms["retention"] {
+  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))(?:$|\s)/iu.exec(words ?? "");
+  if (!match?.[1] || !match[2]) return undefined;
+  const amount = /^(\d+) ([dmy])/iu.exec(match[2]);
+  return {
+    max_duration: amount ? `P${amount[1]}${amount[2]?.toUpperCase()}` : match[2].toUpperCase(),
+    on_expiry: match[1].toLowerCase() === "deleted" ? "delete" : "anonymize",
+  };
+}
+
+const listOf = (words: string | undefined, prefix: string): string[] | undefined =>
+  words?.startsWith(prefix) ? words.slice(prefix.length).split(",").map((item) => item.trim()).filter(Boolean) : undefined;
+
+/** Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
+ * to look for. An uncaptured field stays unread even when the artifact states it. */
+export async function readOpenReview(run: KitRun, owner: PushedOwner, outcome: Extract<OwnerOutcome, { kind: "awaiting-decision" }>) {
+  const regions = outcome.ran.findLast(({ task }) => task === "show")?.captured;
+  const get = (key: string) => {
+    const region = regions?.[key];
+    return region?.found ? text(region.text) : undefined;
+  };
+  const sessionId = await sessionOfPage(run, owner, outcome.url);
+  const route = run.parameters.routes?.reviewRead;
+  const context = routeContext(run, sessionId !== undefined && route !== undefined ? await owner.ownerSession() : undefined);
+  const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId }, context) : undefined;
+  const returned = read?.reply.status === 200 ? read.returned : {};
+  const artifact = reviewTermsOf(returned);
+  const purposeCode = get("purposeCode");
+  const purpose = get("purposeDescription");
+  const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
+  const access = get("accessMode")?.toLowerCase();
+  const accessMode = access === "continuous" || /^ongoing access\b/u.test(access ?? "") ? "continuous"
+    : access === "single_use" || /^one-time access\b/u.test(access ?? "") ? "single_use" : undefined;
+  const expiry = get("expiresAt");
+  const expiresAt = expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry) ? expiry : undefined;
+  const retention = retentionOf(get("retention"));
+  const requesterLabel = get("requesterLabel");
+  const streams = artifact?.streams.map(({ name }) => {
+    const fields = listOf(get(`stream.${name}.fields`), "Fields:");
+    const instanceIds = listOf(get(`stream.${name}.instances`), "Accounts:");
+    const required = listOf(get(`stream.${name}.requiredFields`), "This app needs at least:");
+    const resources = listOf(get(`stream.${name}.resources`), "Specific records:");
+    if (!fields || !instanceIds) return undefined;
+    return {
+      name, fields, instance_ids: instanceIds,
+      ...(required && { required_fields: required }),
+      ...(resources && { resources }),
+    };
+  });
+  const allStreams = streams?.every((row) => row !== undefined) ? streams : undefined;
+  const terms: SelectionReviewTerms = {
+    ...(purposeCode && { purposeCode }),
+    ...(purposeDescription && purposeDescription !== purposeCode && { purposeDescription }),
+    ...(retention !== undefined && { retention }),
+    ...(expiresAt !== undefined && { expiresAt }),
+    ...(requesterLabel && { requesterLabel }),
+    ...(allStreams && { streams: allStreams }),
+  };
+  return {
+    artifact,
+    terms,
+    shown: reviewTermsOf({ ...terms, accessMode }),
+    revision: text(returned.reviewDigest),
+    sessionId,
+    context,
+  };
+}
+
+/** An issued grant ID is read only from a successful Core token response. */
+export function grantOfToken(status: number, body: unknown): Record<string, unknown> | undefined {
+  const token = plainObject(body);
+  const details = token.authorization_details;
+  if (status !== 200 || !text(token.access_token) || !Array.isArray(details) || details.length !== 1) return undefined;
+  const detail = plainObject(details[0]);
+  return detail.type === DATA_ACCESS && Object.keys(plainObject(detail.grant)).length > 0 ? plainObject(detail.grant) : undefined;
+}
