@@ -15,6 +15,7 @@ import { type PdppResponse, request } from "../http.ts";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer, registeredCode } from "../product-answer.ts";
+import { mintedOwner } from "./minted-owner.ts";
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -89,6 +90,10 @@ export function kitResourceControls(options: {
     sourceAlias: sourceAliases[DEFAULT_SOURCE] ?? DEFAULT_SOURCE,
   };
   const scope = ownerReadScopeOf(run, DEFAULT_SOURCE, values.sourceAlias);
+  // A product whose own owner credential reads and writes no records: each connection's records are written, and the
+  // source's records read, under credentials it mints (minted-owner.ts), as the seed wrote them.
+  const minted = mintedOwner(run, context, values);
+  const writerFor = (instanceId: string): Promise<RouteContext> => (minted ? minted.writer(instanceId) : Promise.resolve(context));
   // A product that keeps one instance of the source is read without naming it; one that keeps two is read by handle.
   const instanceQuery = (instanceId: string) => ({ ...scope, ...(run.multiInstance && { instance_id: instanceId }) });
   // A reply is for the record asked about only when it names that record, and, where the product keeps two instances,
@@ -96,6 +101,7 @@ export function kitResourceControls(options: {
   const isRecord = (row: Record<string, unknown>, id: string, instanceId: string) =>
     row.id === id && (!run.multiInstance || row.instance_id === instanceId);
   const ownerRequest = async (url: string, query: Readonly<Record<string, string>>): Promise<PdppResponse> => {
+    if (minted) return request(queryBase, url, { token: await minted.reader(), query });
     if (context.credentials.owner === undefined) await context.renew?.("owner");
     const ask = () => request(queryBase, url, { token: context.credentials.owner ?? "", query });
     const reply = await ask();
@@ -152,7 +158,7 @@ export function kitResourceControls(options: {
       }
       // Adapter contract /3 section 6: the suite calls ingestDelete once per record, with that record in scope.
       const record = { id: change.id, key: change.id, emittedAt: EMITTED };
-      const sent = await callRoute(ingestDelete, { ...caseValues, record, records: [record] }, context);
+      const sent = await callRoute(ingestDelete, { ...caseValues, record, records: [record] }, await writerFor(change.instanceId));
       if (!accepted(sent.reply.status)) {
         throw routeRefusal("ingestDelete", "record removal route", sent.reply, ingestDelete.as !== "none");
       }
@@ -173,7 +179,7 @@ export function kitResourceControls(options: {
     const sent = await callRoute(
       ingest,
       { ...caseValues, records: [{ id: change.id, key: change.id, emittedAt: EMITTED, data }] },
-      context
+      await writerFor(change.instanceId)
     );
     if (!accepted(sent.reply.status)) {
       throw routeRefusal("ingest", "ingest route", sent.reply, ingest.as !== "none");
@@ -199,7 +205,7 @@ export function kitResourceControls(options: {
         instanceId,
         records: [{ id, key: record.key, emittedAt: record.emitted_at, ...(record.op && { op: record.op }), data: record.data }],
       },
-      context
+      await writerFor(instanceId)
     );
     return sent.reply;
   };

@@ -18,7 +18,7 @@ import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, 
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
-import { sourceCredential } from "./source-connection.ts";
+import { mintedOwner } from "./minted-owner.ts";
 import { type DeclarationControls, declarationControlsFromRoutes } from "../families/resources-from-routes.ts";
 import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
 
@@ -70,6 +70,10 @@ export interface SeededResources {
   readonly originals: ReadonlyMap<string, Record<string, unknown>>;
   /** What the product needs on an owner-token read, expanded from the kit's `ownerReadScope`. */
   readonly ownerReadScope: Readonly<Record<string, string>>;
+  /** The credential the seed read the cast back with: minted for the source where the kit mints, else the owner's own. */
+  readonly ownerReader: string;
+  /** The same credential as of now: minted again once the last one is old enough to expire. */
+  readonly freshOwnerReader: () => Promise<string>;
 }
 
 /**
@@ -271,31 +275,12 @@ export async function seedResourceCast(options: {
   if (!accepted(declared.reply.status)) {
     throw routeRefusal("declarationSubmit", "declaration route", declared.reply, declare.as !== "none");
   }
-  // A product whose owner credential is limited to one source and connection (the kit declares a registration and a mint,
-  // as for the authorization fixture's source): each instance is registered and gets its own minted credential, which
-  // writes that instance's blobs and records. The owner's own credential still reads them back.
-  const { instanceRegister, ownerTokenMint } = routes;
-  const mintsPerInstance = Boolean(instanceRegister && ownerTokenMint);
-  const writers = new Map<string, RouteContext>();
-  const writerFor = async (instance: string): Promise<RouteContext> => {
-    if (!(instanceRegister && ownerTokenMint)) return context;
-    const kept = writers.get(instance);
-    if (kept) return kept;
-    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...caseValues, instance, instanceId: instance }, context, run.parameters.connectionSetup);
-    if ("refused" in credential) {
-      const { status, body, method, url } = credential.refused;
-      const what = credential.refused.step === "mint" ? "owner credential mint route" : "instance registration route";
-      if (status === 401 || status === 403) {
-        throw kitFault("identities", `credential or session was refused by the ${what} (HTTP ${status}), so the product was not asked the question.`);
-      }
-      throw new ProductAnswer("seed", { status, body, request: { method, url } });
-    }
-    // A minted credential gets no renew: a 401 on it must not re-sign the owner and retry with the same minted token.
-    const { renew: _renew, ...unrenewed } = context;
-    const writer: RouteContext = { ...unrenewed, credentials: { ...context.credentials, owner: credential.token } };
-    writers.set(instance, writer);
-    return writer;
-  };
+  // A product whose own owner credential reads and writes no records (the kit declares a registration and a mint): each
+  // instance is registered and written under a credential minted for it, and the cast is read back under one minted for
+  // the whole source (minted-owner.ts). Otherwise the owner's own credential writes and reads.
+  const minted = mintedOwner(run, context, caseValues);
+  const mintsPerInstance = minted !== undefined;
+  const writerFor = (instance: string): Promise<RouteContext> => (minted ? minted.writer(instance) : Promise.resolve(context));
   // The suite's blob goes up first, because the product names it: the record that refers to it carries that name.
   const blob = planned.blob;
   const upload = routes.blobUpload;
@@ -386,10 +371,12 @@ export async function seedResourceCast(options: {
   }
 
   const scope = ownerReadScopeOf(run, sourceId, sourceAlias);
+  // The credential the cast is read back with, and that cases read the owner's records with.
+  const reader = minted ? await minted.reader() : ownerToken;
   const readBack = new Map<string, readonly Record<string, unknown>[]>();
   for (const stream of streams) {
     // biome-ignore lint/performance/noAwaitInLoops: one stream's read, then the next.
-    readBack.set(stream.name, await listStream(queryBase, ownerToken, stream.name, scope));
+    readBack.set(stream.name, await listStream(queryBase, reader, stream.name, scope));
   }
   const handles = [
     ...new Set(
@@ -457,7 +444,7 @@ export async function seedResourceCast(options: {
   const readback = { present, missing, altered };
   if (storedBlob && blobbed && present.has(itemKey("first", blobbed.stream, blobbed.id))) {
     // The kit's upload route named the blob; the product is asked for the bytes under that name before any case relies on it.
-    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(storedBlob.id)}`, { token: ownerToken, query: scope });
+    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(storedBlob.id)}`, { token: reader, query: scope });
     const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     const held =
       fetched.status === 200 &&
@@ -476,7 +463,7 @@ export async function seedResourceCast(options: {
     for (const handle of shown) {
       if (!roleOfHandle.has(handle)) continue;
       // biome-ignore lint/performance/noAwaitInLoops: one instance's read, then the next.
-      const rows = run.multiInstance ? await listStream(queryBase, ownerToken, stream.name, { ...scope, instance_id: handle }) : (readBack.get(stream.name) ?? []);
+      const rows = run.multiInstance ? await listStream(queryBase, reader, stream.name, { ...scope, instance_id: handle }) : (readBack.get(stream.name) ?? []);
       if (rows.length > 0 && rows.every((row) => row.instance_id === handle)) confirmed.push(handle);
     }
     if (confirmed.length > 0) authorized[stream.name] = confirmed;
@@ -484,7 +471,7 @@ export async function seedResourceCast(options: {
   const declarationControls = declarationControlsFromRoutes({
     declaration: caseValues.declaration,
     ownerReadScope: scope,
-    ownerToken,
+    ownerToken: reader,
     primary: seeded.cast.streams.primary,
     queryBase,
     run,
@@ -525,13 +512,13 @@ export async function seedResourceCast(options: {
   const extraBlobs: SeededResources["extraBlobs"][number][] = [];
   for (const { reference: _reference, ...blob } of uploadedExtra) {
     if (!present.has(itemKey(roleOf(blob.instanceId), blob.stream, blob.recordId))) continue;
-    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(blob.blobId)}`, { token: ownerToken, query: scope });
+    const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(blob.blobId)}`, { token: reader, query: scope });
     const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (fetched.status === 200 && createHash("sha256").update(fetched.body).digest("hex") === blob.sha256 && mediaType === blob.contentType.toLowerCase()) {
       extraBlobs.push({ ...blob, instanceId: handleOf.get(roleOf(blob.instanceId)) as string });
     }
   }
-  return { declaration: caseValues.declaration, declarationControls, extraBlobs, fixture, readback, handle, originals, ownerReadScope: scope };
+  return { declaration: caseValues.declaration, declarationControls, extraBlobs, fixture, readback, handle, originals, ownerReadScope: scope, ownerReader: reader, freshOwnerReader: minted ? () => minted.reader() : () => Promise.resolve(ownerToken) };
 }
 
 /**

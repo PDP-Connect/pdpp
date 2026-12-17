@@ -14,6 +14,7 @@ import { AuthorizationJourney } from "../src/harness/journey/authorization-journ
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { DEFAULT_SOURCE } from "../src/harness/client-selection.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
+import { kitResourceControls } from "../src/harness/seed/record-writes.ts";
 import { parametersFor, runFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
 
 function mintingRun(product: StandIn, multiInstance = false): KitRun {
@@ -92,6 +93,36 @@ describe("seeding under a credential minted for the connection", () => {
       assert.deepEqual([...product.registered].sort(), ["cin_a", "cin_b"]);
       assert.deepEqual([...seeded.readback.missing], []);
       assert.ok(seeded.readback.present.size > 0);
+    } finally {
+      await product.close();
+    }
+  });
+  it("reads the cast back, and lets cases write and read it, under a credential minted for the whole source", async () => {
+    const product = await standIn();
+    product.flags.blobNeedsMintedToken = true;
+    product.flags.readsNeedSourceToken = true;
+    try {
+      const base = mintingRun(product);
+      const run: KitRun = {
+        ...base,
+        parameters: {
+          ...base.parameters,
+          routes: { ...base.parameters.routes, ownerTokenMint: { method: "POST", url: "{as}/owner-token", as: "owner", body: { source_id: "{sourceAlias}", instance_id: "{instanceId?}" }, returns: { token: "$.access_token" } } },
+        },
+      };
+      const journey = await AuthorizationJourney.open(run);
+      try {
+        const session = await journey.ownerSession();
+        const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run, session });
+        assert.deepEqual([...seeded.readback.missing].filter((key) => key.startsWith("first/")), []);
+        assert.ok(seeded.readback.present.size > 0);
+        assert.equal(seeded.ownerReader, "source:all");
+        const store = kitResourceControls({ queryBase: `${product.origin}/v1`, run, session, originals: seeded.originals });
+        const { instances, records, streams } = seeded.fixture.cast;
+        await store?.controls.write?.({ kind: "patch", stream: streams.primary, id: records.shared, instanceId: instances.first, data: { title: "changed" } });
+      } finally {
+        await journey.close();
+      }
     } finally {
       await product.close();
     }

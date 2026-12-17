@@ -390,7 +390,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...this.families,
         resources: resourceFamilyFromReads(
           { resource: this.baseUrl.replace(/\/$/u, ""), queryBase },
-          this.config.ownerToken,
+          await this.ownerReadToken(),
           kit &&
             seeded && {
               ...(seeded.controls && { controls: seeded.controls }),
@@ -477,6 +477,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       }
     }
     const origin = new URL(options.queryBase).origin;
+    const ownerRead = await this.ownerReadToken();
     // flip:decl the multi-request probes (run/flip-decl-procedures.ts), built when a probe of an answered-false item needs one.
     const kitRun = this.config.kit;
     const session = probed && kitRun ? await this.openJourney(kitRun).then((journey) => journey.ownerSession()).catch(() => undefined) : undefined;
@@ -488,7 +489,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             ...(session && { session }),
             grant: options.grant,
             grantSelection: [{ name: stream.name, fields: stream.fields, instanceIds: [fixture.cast.instances.first] }],
-            ...(this.config.ownerToken && { ownerToken: this.config.ownerToken }),
+            ...(ownerRead && { ownerToken: ownerRead }),
             queryBase: options.queryBase,
             ...(this.members.submitSelection && { select: this.members.submitSelection }),
             send,
@@ -499,7 +500,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     const world = probeWorldFor({
       addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
       ...(grant && { grant }),
-      ...(this.config.ownerToken && { ownerToken: this.config.ownerToken }),
+      ...(ownerRead && { ownerToken: ownerRead }),
       ...(procedures && { procedures }),
       ...(stream && { stream: stream.name }),
     });
@@ -566,12 +567,13 @@ export class HttpTargetAdapter implements TargetAdapter {
     readonly grant: ResourceKitParts["grant"];
   }) {
     const { queryBase, seeded, grant } = options;
+    const ownerRead = await this.ownerReadToken();
     try {
       const { notes, receipts } = await observerReceipts({
         queryBase,
         fixture: seeded.fixture,
         grant,
-        ...(this.config.ownerToken && { ownerToken: this.config.ownerToken }),
+        ...(ownerRead && { ownerToken: ownerRead }),
         ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
         ...(seeded.controls?.write && { write: seeded.controls.write }),
         ...(this.config.contractInventory && { contractInventory: this.config.contractInventory }),
@@ -619,7 +621,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       // built from the seed just made, with the suite's own grants and store control.
       const sourceAlias = kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId;
       // The credential the seed read the cast back with; the seed stopped already when the kit gave none.
-      const ownerToken = routeContext(kit, session).credentials.owner ?? "";
+      const ownerToken = cast.ownerReader;
       const declaredField = declaredFieldControl({ ownerToken, queryBase, run: kit, seeded: cast, session, sourceAlias });
       const legacy = legacyFixtures({
         declaredField,
@@ -768,7 +770,17 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   async ownerToken(): Promise<string | null> {
-    return this.config.ownerToken ?? null;
+    return (await this.ownerReadToken()) ?? null;
+  }
+
+  /**
+   * The credential the owner's record reads go under: where the kit mints owner credentials per source, one minted for
+   * the cast's source by the seed (minted again once it could have expired); otherwise the owner's own.
+   */
+  private async ownerReadToken(): Promise<string | undefined> {
+    const seeded = await this.seeding;
+    const fresh = seeded && !seeded.error && "freshOwnerReader" in seeded ? seeded.freshOwnerReader : undefined;
+    return fresh ? await fresh() : this.config.ownerToken;
   }
 
   async foreignSubjectOwnerToken(): Promise<string | null> {

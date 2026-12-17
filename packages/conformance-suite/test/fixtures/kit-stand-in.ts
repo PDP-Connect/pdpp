@@ -92,6 +92,8 @@ export interface StandIn {
     unusableScopedToken?: boolean;
     /** The blob route takes only a credential minted for one instance (the owner's own credential is refused, 401). */
     blobNeedsMintedToken?: boolean;
+    /** The owner's own token reads no records (401); a token minted for the whole source (no instance) reads them all. */
+    readsNeedSourceToken?: boolean;
     /** The consent page writes part of its review only once it has loaded (a script fills it in). */
     consentLate?: boolean;
     /** The registration route takes only these connection ids, the product's own form for them, and answers 400 to any other. */
@@ -215,6 +217,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         if (state.flags.mintStatus) return json(response, state.flags.mintStatus, { error: "nope" });
         const asked = JSON.parse(body || "{}") as { instance_id?: string };
         if (state.flags.scopedTokenIsFull) return json(response, 200, { access_token: OWNER_TOKEN });
+        if (state.flags.readsNeedSourceToken && asked.instance_id === undefined) return json(response, 200, { access_token: "source:all" });
         return json(response, 200, { access_token: state.flags.unusableScopedToken ? "bad" : `scoped:${handleFor(Object.entries(handles).find(([, h]) => h === asked.instance_id)?.[0] ?? null)}` });
       }
       if (path === "/par") {
@@ -299,6 +302,11 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         }
         const bearer = String(request.headers.authorization ?? "");
         if (bearer === "Bearer bad") return json(response, 401, {});
+        if (state.flags.readsNeedSourceToken && bearer === `Bearer ${OWNER_TOKEN}`) return json(response, 401, { error: "authentication_error" });
+        if (state.flags.readsNeedSourceToken && bearer === "Bearer source:all") {
+          const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && (!state.flags.multi || candidate.handle === handle));
+          return row ? json(response, 200, { id, data: row.data, object: "record", instance_id: row.handle }) : json(response, 404, {});
+        }
         if (bearer.startsWith("Bearer scoped:")) {
           if (state.flags.detailAnswersOther) return json(response, 200, { id: "someone-else", data: { id: "someone-else" }, object: "record" });
           const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && candidate.handle === bearer.slice("Bearer scoped:".length));
@@ -312,7 +320,8 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
           : json(response, 404, {});
       }
       if (path.startsWith("/v1/streams/") && path.endsWith("/records")) {
-        const allowed = request.headers.authorization === `Bearer ${OWNER_TOKEN}` || (state.flags.clientReads && request.headers.authorization === "Bearer client-token");
+        const ownerToken = state.flags.readsNeedSourceToken ? "Bearer source:all" : `Bearer ${OWNER_TOKEN}`;
+        const allowed = request.headers.authorization === ownerToken || (state.flags.clientReads && request.headers.authorization === "Bearer client-token");
         if (!allowed) return json(response, 401, {});
         state.listQueries.push(url.searchParams);
         if (state.flags.listStatus) return json(response, state.flags.listStatus, { error: "broken" });

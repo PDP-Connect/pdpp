@@ -1,0 +1,81 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Owner credentials a product mints per source and connection, for a product whose own owner credential is proof of
+// the owner only and reads or writes no records (the kit declares `ownerTokenMint` and `instanceRegister`, adapter
+// contract section 6.3). The suite's records of one source are then written under a credential minted for their
+// connection, and read under one minted for the whole source. Minted credentials expire, so each is minted again once
+// it is older than FRESH_MS. A kit without those routes gets none: the owner's own credential reads and writes.
+
+import { kitFault, callRoute, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
+import type { KitRun } from "../kit/kit-config.ts";
+import { mappedText } from "../kit/reply-reading.ts";
+import { ProductAnswer } from "../product-answer.ts";
+import { sourceCredential } from "./source-connection.ts";
+
+/** Minted again after this long: well inside the shortest owner credential lifetime seen (15 minutes). */
+const FRESH_MS = 8 * 60 * 1000;
+
+export interface MintedOwner {
+  /**
+   * A credential minted for the whole source, which reads every connection of it, where the kit's mint route can leave
+   * the connection out (`{instanceId?}`); otherwise the owner's own credential.
+   */
+  reader(): Promise<string>;
+  /** The route context that writes one connection's records: the owner's context with that connection's credential. */
+  writer(instance: string): Promise<RouteContext>;
+}
+
+function refusal(step: "mint" | "register", status: number, body: unknown, method: string, url: string): Error {
+  const what = step === "mint" ? "owner credential mint route" : "instance registration route";
+  if (status === 401 || status === 403) {
+    return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${status}), so the product was not asked the question.`);
+  }
+  return new ProductAnswer("seed", { status, body, request: { method, url } });
+}
+
+/**
+ * Undefined when the kit declares no mint and registration routes. `values` are the source's case values (`source`,
+ * `sourceAlias` and the base values); a connection's handle is added per writer.
+ */
+export function mintedOwner(run: KitRun, context: RouteContext, values: TemplateValues, now: () => number = Date.now): MintedOwner | undefined {
+  const { instanceRegister, ownerTokenMint } = run.parameters.routes ?? {};
+  if (!(instanceRegister && ownerTokenMint)) return undefined;
+  // A minted credential gets no renew: a 401 on it must not re-sign the owner and retry with the same minted token.
+  const { renew: _renew, ...unrenewed } = context;
+  const kept = new Map<string, { readonly at: number; readonly value: Promise<string> }>();
+  const fresh = (key: string, mint: () => Promise<string>): Promise<string> => {
+    const held = kept.get(key);
+    if (held && now() - held.at < FRESH_MS) return held.value;
+    const value = mint();
+    kept.set(key, { at: now(), value });
+    // A failed mint is not kept: the next caller asks again.
+    value.catch(() => kept.delete(key));
+    return value;
+  };
+  // A mint route that names the connection without `?` mints only per connection: reads stay under the owner's own.
+  const template = JSON.stringify(ownerTokenMint);
+  const perConnectionOnly = /\{instance(Id)?\}/u.test(template);
+  const own = context.credentials.owner ?? "";
+  return {
+    reader: () =>
+      perConnectionOnly ? Promise.resolve(own) : fresh("\u0000source", async () => {
+        const minted = await callRoute(ownerTokenMint, values, context);
+        if (minted.reply.status < 200 || minted.reply.status >= 300) {
+          throw refusal("mint", minted.reply.status, minted.reply.json, ownerTokenMint.method, minted.url);
+        }
+        return mappedText(minted.returned, "token", "ownerTokenMint");
+      }),
+    writer: async (instance) => {
+      const token = await fresh(instance, async () => {
+        const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, { ...values, instance, instanceId: instance }, context, run.parameters.connectionSetup);
+        if ("refused" in credential) {
+          const { step, status, body, method, url } = credential.refused;
+          throw refusal(step, status, body, method, url);
+        }
+        return credential.token;
+      });
+      return { ...unrenewed, credentials: { ...context.credentials, owner: token } };
+    },
+  };
+}
