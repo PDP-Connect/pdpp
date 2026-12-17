@@ -29,6 +29,7 @@ import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../k
 import { sentRequestOf } from "../journey/api-approval.ts";
 import { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { selectionDescriptors } from "../seed/selection-seed.ts";
+import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 
@@ -182,7 +183,7 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
           sourceAlias: ineligibleRun.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id,
           streams: streams.map((stream) => ({ ...stream, views: stream.views.length > 0 ? stream.views : undefined })),
           presets,
-          declaration: { source: { id: SELECTION_SOURCE.id, name: "Conformance selection fixture" }, streams },
+          declaration: { source: { id: SELECTION_SOURCE.id, name: "Conformance selection fixture", version: SELECTION_FIXTURE.revision }, streams },
           document,
         },
         routeContext(ineligibleRun)
