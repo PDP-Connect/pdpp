@@ -1,0 +1,54 @@
+{
+  "protocol_version": "0.1.0",
+  "source": {
+    "kind": "connector",
+    "id": "https://pdpp-conformance.invalid/source/blobhttp"
+  },
+  "declaration_version": "blobhttp-boot",
+  "publisher": {
+    "id": "https://pdpp.dev/conformance-suite"
+  },
+  "display": {
+    "name": "Conformance field-refusal fixture"
+  },
+  "streams": [
+    {
+      "name": "field_refusal",
+      "description": "One record with a granted field and two ungranted fixture fields.",
+      "display": {
+        "label": "field_refusal"
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "pdpp_fixture_granted_field": {
+            "type": "string"
+          },
+          "pdpp_fixture_denied_alpha": {
+            "type": "string"
+          },
+          "pdpp_fixture_denied_beta": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "primary_key": [
+        "id"
+      ],
+      "selection": {
+        "fields": true,
+        "resources": false
+      }
+    }
+  ],
+  "extensions": {}
+}

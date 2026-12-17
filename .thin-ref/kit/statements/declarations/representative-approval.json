@@ -1,0 +1,20 @@
+{
+  "feature": "representative-approval",
+  "whatItIs": "Someone can approve access on behalf of another person (for example, a parent or guardian).",
+  "answer": "Vana's Personal Server does not offer representative-approval on this deployment",
+  "evidence": "`packages/core/src/pdpp-http/pdpp-auth.ts:1329-1475` opens ordinary consent (session opened at 1452-1475) for the authenticated owner subject, recording an authorization attempt (request digest and owner scope). It neither builds a grantor set nor passes one into that session. The `Grant` record the server issues has no `grantors` member (`packages/core/src/pdpp/types.ts:269-294`), and no non-test source under packages/core/src or packages/server/src contains the word `grantors` (a search of the code). This describes Personal Server's measured route, not an Account-only capability.",
+  "core": "1443-1453: a server without representative approval issues no grantors; the authorization/display duties apply when supported.",
+  "tests": [
+    "family:7-1390-10/authorization-family-representative-grantor-ids-are-pairwise",
+    "family:AS-23a/authorization-family-same-revision-representative-approval",
+    "legacy:AS-23/approval-surface-states-the-subject-and-capacity",
+    "legacy:AS-23/artifact-and-retained-evidence-bind-each-grantor-and-capacity",
+    "legacy:AS-23/authority-is-verified-before-subject-information-and-approval",
+    "legacy:AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
+    "legacy:AS-23/grantor-identity-never-becomes-the-subject",
+    "legacy:AS-23/unauthorized-grantor-sees-no-subject-information-and-cannot-approve",
+    "legacy:AS-52/representative-authority-precedes-private-review"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

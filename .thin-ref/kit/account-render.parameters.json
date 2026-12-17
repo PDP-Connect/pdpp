@@ -1,0 +1,23 @@
+{
+  "images": "img",
+  "monogram": "[data-testid=\"pdpp-requester-monogram\"]",
+  "sinks": [
+    { "name": "requester-name", "selector": "[data-testid=\"pdpp-requester-name\"]" },
+    { "name": "source-name", "selector": "[data-testid=\"pdpp-source-name\"]" },
+    {
+      "name": "stream-label",
+      "selector": "[data-testid^=\"pdpp-stream-label-\"]",
+      "each": true,
+      "suffixFrom": { "attribute": "data-testid", "dropPrefix": "pdpp-stream-label-" }
+    },
+    {
+      "name": "purpose",
+      "selector": "[data-testid=\"pdpp-purpose\"]",
+      "without": [
+        { "selector": "[data-testid=\"pdpp-purpose-code\"]", "wrapper": true },
+        { "selector": "[data-testid=\"pdpp-purpose-unregistered\"]" }
+      ]
+    },
+    { "name": "claim", "selector": "[data-testid=\"pdpp-claims-list\"] li", "each": true }
+  ]
+}

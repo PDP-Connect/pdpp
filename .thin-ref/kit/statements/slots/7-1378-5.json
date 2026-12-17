@@ -1,0 +1,35 @@
+{
+  "_slot": {
+    "recordId": "7-1378-5",
+    "status": "ready",
+    "reason": "Unsigned storage-scoped revision with the pinned pairwise storage test.",
+    "evidenceMethod": "signed-statement",
+    "role": "authorization-server",
+    "level": null,
+    "coreLine": 1378,
+    "coreText": "The `subject.id` is an opaque string, unique within the issuing AS's namespace.",
+    "sourceDraft": "dalan conf-stmt-draft-1210a (dot) at kit 0cb1c44de",
+    "reviewState": "packages/core/src/pdpp/auth-state.ts:272-283,937-969; packages/core/src/pdpp-http/pdpp-auth.ts:1715-1719; packages/core/src/pdpp/store.test.ts:147-157,232-246.",
+    "candidateDrafts": [],
+    "note": "Set status to ready and fill statement only from a reviewed draft. sign.mts signs nothing else.",
+    "filledBy": {
+      "signer": "sign.mts --signer (Tim's chosen signer name; never preset)",
+      "issuedAt": "sign.mts at signing time",
+      "expiresAt": "sign.mts --days after issuedAt",
+      "subjectSha256": "sign.mts: subjectSha256({party,artifactSha256,configSha256}) from --party-id, --artifact, --config-sha256",
+      "signature": "sign.mts --key: Ed25519 over statementPayload, base64"
+    },
+    "verdict": "DRAFT",
+    "filledAt": "21:17Z"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7-1378-5"
+  ],
+  "signer": "<FILLED_BY sign.mts --signer>",
+  "statement": "For the owner and receiving client, the Personal Server looks up and reuses the assigned pairwise subject identifier. The store keys the row by subject and client and also constrains the identifier to be unique within the store (packages/core/src/pdpp/auth-state.ts:283-294,1054-1086; packages/core/src/pdpp-http/pdpp-auth.ts:1799-1803). Store tests compare clients and preserve an existing assignment at packages/core/src/pdpp/store.test.ts:147-157,232-246. This describes assignments within this store, not global identity or a general proof of non-reversibility.",
+  "issuedAt": "<FILLED_BY sign.mts>",
+  "expiresAt": "<FILLED_BY sign.mts>",
+  "subjectSha256": "<FILLED_BY sign.mts>",
+  "signature": "<FILLED_BY sign.mts>"
+}

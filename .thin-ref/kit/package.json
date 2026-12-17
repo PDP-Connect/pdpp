@@ -1,0 +1,6 @@
+{
+  "name": "data-connect-conformance",
+  "private": true,
+  "description": "The Personal Server's PDPP conformance kit: the version 3 kit (v3/), its launchers, statement signing and reports. Runs a pinned revision of the PDPP conformance suite (suite.env).",
+  "type": "module"
+}

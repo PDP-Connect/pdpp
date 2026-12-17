@@ -1,0 +1,12 @@
+{
+  "clients": [
+    { "name": "client", "type": "public", "registration": "metadata-document" },
+    { "name": "client2", "type": "public", "registration": "metadata-document" }
+  ],
+  "hostedClients": {
+    "offer": {
+      "purposeCode": "https://pdpp.dev/purpose/personalization",
+      "stream": { "name": "top_artists", "fields": ["id", "name", "genres", "source_updated_at"] }
+    }
+  }
+}

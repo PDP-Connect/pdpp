@@ -1,0 +1,155 @@
+{
+  "identities": {
+    "owner": {
+      "credential": "${OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      }
+    },
+    "operator": {
+      "credential": "${OPERATOR_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      }
+    }
+  },
+  "routes": {
+    "grantConsent": {
+      "method": "GET",
+      "url": "{as}/pdpp/v1/owner/grants/consent?grant_id={grantId}",
+      "as": "owner"
+    },
+    "securityEnd": {
+      "method": "POST",
+      "url": "{as}/pdpp/security-endings",
+      "as": "operator",
+      "body": {
+        "grant_ids": [
+          "{grantId}"
+        ],
+        "reason": "{reason}"
+      }
+    }
+  },
+  "ownerLifecycleView": [
+    {
+      "url": "{as}/pdpp/v1/grants",
+      "grants": {
+        "path": "grants",
+        "facts": {
+          "grantId": "grant_id",
+          "readState": "lifecycle.read_state",
+          "reason": {
+            "path": "lifecycle.ending.reason",
+            "optional": true
+          },
+          "reasonDetail": {
+            "path": "lifecycle.ending.detail",
+            "optional": true
+          },
+          "stage": {
+            "path": "lifecycle.erasure.latest_stage",
+            "optional": true
+          },
+          "instructionId": {
+            "path": "lifecycle.erasure.instruction_id",
+            "optional": true
+          },
+          "acceptedAt": {
+            "path": "lifecycle.erasure.stages.requested_at",
+            "optional": true
+          },
+          "effectiveAt": {
+            "path": "lifecycle.erasure.effective_at",
+            "optional": true
+          },
+          "firstReturnedAt": {
+            "path": "lifecycle.erasure.stages.sent_at",
+            "optional": true
+          },
+          "receiptRecordedAt": {
+            "path": "lifecycle.erasure.stages.receipt_reported.recorded_at",
+            "optional": true
+          },
+          "completionReportedAt": {
+            "path": "lifecycle.erasure.stages.completion_reported.reported_at",
+            "optional": true
+          },
+          "completionRecordedAt": {
+            "path": "lifecycle.erasure.stages.completion_reported.recorded_at",
+            "optional": true
+          },
+          "receipt": {
+            "path": "lifecycle.erasure.stages.receipt_reported.reported_at",
+            "optional": true
+          },
+          "deletionDate": {
+            "path": "lifecycle.erasure.deletion_due_by",
+            "optional": true
+          },
+          "processingStopsBy": {
+            "path": "lifecycle.erasure.stop_use_by",
+            "optional": true
+          },
+          "exceptions": {
+            "path": "lifecycle.erasure.stages.exceptions",
+            "optional": true
+          }
+        }
+      }
+    },
+    {
+      "url": "{as}/pdpp/v1/owner/grants/affected",
+      "grants": {
+        "path": "grants",
+        "facts": {
+          "grantId": "grant_id",
+          "choices": "options",
+          "selected": "preselected",
+          "readState": "read_state",
+          "effect": {
+            "path": "effect",
+            "map": {
+              "end": "end-grant",
+              "record": "record-disposition"
+            }
+          },
+          "delete": "options.delete",
+          "keep.purpose": "purpose_code",
+          "keep.ordinarySurvivingUse": "options.keep.surviving_use",
+          "keep.retention": "options.keep.retention_limit"
+        }
+      }
+    },
+    {
+      "url": "{as}/pdpp/v1/owner/decommission",
+      "grants": {
+        "path": "grants",
+        "facts": {
+          "grantId": "grant_id",
+          "readState": "read_state",
+          "stage": "stage",
+          "choices": "options",
+          "selected": "preselected",
+          "deliveryWarning": {
+            "path": "warning",
+            "optional": true
+          }
+        }
+      }
+    },
+    {
+      "url": "{as}/pdpp/v1/owner/grants/end",
+      "top": {
+        "complete": "result.complete"
+      },
+      "grants": {
+        "path": "result.grants",
+        "facts": {
+          "grantId": "grant_id",
+          "stage": "state"
+        }
+      }
+    }
+  ]
+}

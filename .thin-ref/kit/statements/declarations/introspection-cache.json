@@ -1,0 +1,18 @@
+{
+  "feature": "introspection-cache",
+  "whatItIs": "The data server keeps a cache of token-check answers.",
+  "answer": "Vana's Personal Server does not offer introspection-cache on this deployment",
+  "evidence": "`packages/core/src/pdpp-http/pdpp-records.ts:1047` resolves the bearer token in the same process on every request (`deps.auth.resolveToken`), and `packages/server/src/pdpp/replica-authorization.ts:179-186,250-259` states that the one place a read authority could be remote keeps no positive cache and sends each introspection with `cache: \"no-store\"`. No route holds an introspection answer for reuse, so there is no cache lifetime to restart and no cached positive result to outlive a revocation. This is a reading of the code, not a measurement; the measured RS-3 cache cases cannot run because there is nothing to hold or age.",
+  "core": "1819: a resource server MAY authorize a read using an introspection result cached under Section 8; the lifetime and no-restart rules bind an RS that does.",
+  "tests": [
+    "legacy:RS-3/D1a-restored-cache-keeps-original-lifetime",
+    "legacy:RS-3/D1a-restored-cache-honors-original-read-deadline",
+    "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-records",
+    "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob",
+    "legacy:RS-3/D1a-late-introspection-past-token-expiry-records",
+    "legacy:RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
+    "family:D1a-6/restore-keeps-cached-introspection-limits"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}
