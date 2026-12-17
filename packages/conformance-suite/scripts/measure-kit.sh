@@ -89,7 +89,8 @@ for item in "${settings[@]}"; do
   export "$name=$value"
 done
 config=$kw/conformance/v3/parameters.base.json
-node -e 'const fs=require("node:fs");const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,"utf8"));if(typeof d.product!=="string")process.exit(65);d.product=process.argv[2];fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n")' "$config" "$KIT_REF"
+# The product pin a kit names (adapter contract: subject.pins.product) is set to the commit measured.
+node -e 'const fs=require("node:fs");const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,"utf8"));const pins=d.subject&&d.subject.pins;if(!pins||typeof pins.product!=="string")process.exit(65);pins.product=process.argv[2];fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n")' "$config" "$KIT_REF"
 doc=$(dirname "$PDPP_SUITE_CACHE")/doctunnel/host.json
 [[ ! -f $doc ]] || export PDPP_RUN_DOCUMENT_HOST=$doc
 cd "$sw/packages/conformance-suite"
