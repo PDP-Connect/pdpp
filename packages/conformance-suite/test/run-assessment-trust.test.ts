@@ -68,6 +68,24 @@ test("an assessment the suite could have written is accepted, with the checks li
   assert.deepEqual(result.checks.map((line) => line.split(":")[0]), ["schema", "digest", "origin"]);
 });
 
+test("a run that selected cases may leave untouched records without a row, and its other rows are still checked", async () => {
+  const partial = (doc: Doc) => checkAssessment(doc, { exit: 2, revision, partial: true });
+  const fewer = valid((doc) => {
+    doc.records.splice(1);
+    doc.counts = countRecords(doc.records);
+  });
+  const accepted = await partial(fewer);
+  assert.ok("rows" in accepted, "a partial assessment with only the touched records is accepted");
+  assert.equal(accepted.rows.length, 1);
+  const twice = valid((doc) => {
+    doc.records.splice(1);
+    doc.records.push(doc.records[0]);
+    doc.counts = countRecords(doc.records);
+  });
+  const refused = await partial(twice);
+  assert.ok("problems" in refused && /appears twice/u.test(refused.problems.join(" | ")), "rows of a partial assessment are checked as strictly");
+});
+
 test("origin: a record the suite does not have, a record twice, a record missing, or a record with other wording is refused", async () => {
   await refusedFor(
     valid((doc) => {

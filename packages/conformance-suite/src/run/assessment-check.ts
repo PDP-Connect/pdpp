@@ -35,6 +35,12 @@ export interface AssessmentExpectations {
   /** The exit of the command line that wrote the file. */
   readonly exit: number;
   readonly revision: SuiteRevision;
+  /**
+   * The run measured only the cases it selected (a partial run, as each shard of a sharded run is). Its assessment then
+   * has rows only for the records those cases touch; a record with no row is not measured by this run, never passed.
+   * Every row it does have is checked as strictly as in a full run.
+   */
+  readonly partial?: boolean;
 }
 
 export interface Checked {
@@ -98,9 +104,11 @@ export async function checkAssessment(raw: unknown, expect: AssessmentExpectatio
       problems.push(`the record ${row.record.role} ${row.record.id} is not worded as in this suite's catalogue`);
     }
   }
-  for (const [key, own] of catalogue) {
-    if (!seen.has(key)) {
-      problems.push(`the catalogue record ${own.role} ${own.id} has no row`);
+  if (!expect.partial) {
+    for (const [key, own] of catalogue) {
+      if (!seen.has(key)) {
+        problems.push(`the catalogue record ${own.role} ${own.id} has no row`);
+      }
     }
   }
   const known = await suiteCaseIds();

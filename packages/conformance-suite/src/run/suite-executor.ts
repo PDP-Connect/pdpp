@@ -165,7 +165,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         return { exit: 70, rows: [], notes, failed: reason };
       }
       // The file is a claim until it is checked against what the suite itself holds (see assessment-check.ts).
-      const checked = await checkAssessment(parsed, { exit: code, revision: readSuiteRevision() });
+      const checked = await checkAssessment(parsed, { exit: code, revision: readSuiteRevision(), partial: context.select.length > 0 });
       if ("problems" in checked) {
         const reason = `the assessment was refused, so nothing in it is reported as measured: ${checked.problems.join("; ")}`;
         notes.push(reason);
