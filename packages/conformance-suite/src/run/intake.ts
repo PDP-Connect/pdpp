@@ -18,6 +18,7 @@ const SCHEMAS = new URL("../../schema/", import.meta.url);
 export interface Parameters {
   readonly addresses: Readonly<Record<string, string>>;
   readonly contract: string;
+  readonly clients?: readonly { readonly callbackHost?: string }[];
   readonly instance: { readonly kind: string };
   readonly launcher?: { readonly command: readonly string[]; readonly verbs: readonly string[] };
   readonly listeners?: readonly string[];

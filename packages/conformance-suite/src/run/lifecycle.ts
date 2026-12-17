@@ -518,7 +518,12 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       }
       peerEnv = pendingPeers?.env ?? {};
       pendingPeers = undefined;
+      const clientCallbackPort = foreground && parameters.clients?.some((client) => client.callbackHost)
+        ? await freePort()
+        : undefined;
+      if (clientCallbackPort) options.portChosen?.(clientCallbackPort);
       const env: Record<string, string> = {
+        ...(clientCallbackPort && { PDPP_CLIENT_CALLBACK_PORT: String(clientCallbackPort) }),
         PDPP_RUN_ID: runId,
         // Opaque: the launcher is never told which case runs. One value per instance (a limit stated in docs/run-command.md).
         PDPP_CASE_NONCE: randomBytes(8).toString("hex"),
@@ -662,7 +667,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     if (missing.length > 0) {
       throw new Refusal(`The health address ${parameters.addresses.health} still has ${missing.join(", ")}. Name those listeners in \`listeners\`.`);
     }
-    const values: Values = { ...output, ...suiteValues };
+    const callbackPort = entry.env.PDPP_CLIENT_CALLBACK_PORT;
+    const values: Values = { ...output, ...suiteValues, ...(callbackPort && { clientCallbackPort: Number(callbackPort) }) };
     await ready(health, Object.values(urls), began + startMs);
     // Read by the executor's child only. It is in the private folder, not in the state folder the product can write.
     const contextFile = join(fenceDir, `context-${n}.json`);

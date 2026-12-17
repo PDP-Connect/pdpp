@@ -20,8 +20,8 @@ import { ownerPageInputs, presentOwnerSession } from "../browser/flip-pages-owne
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
-import { request } from "../http.ts";
-import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
+import { type PdppResponse, request } from "../http.ts";
+import { baseValues, declaredOrigins, type KitClient, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { approveByApi } from "./api-approval.ts";
@@ -46,38 +46,49 @@ export interface OpenedReview {
   readonly arrivedBefore: number;
 }
 
+type ClientName = KitClient["name"];
+type Registration = {
+  readonly id: string;
+  readonly redirectUri: string;
+  readonly secret?: string;
+  readonly registeredName?: string;
+};
+
 export class AuthorizationJourney {
   private browser: HeadlessBrowser | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly arrivals: Map<string, URLSearchParams>;
   /** Every arrival at the suite's callback, in order: a case that cannot know the request's state reads the newest. */
-  private readonly arrivalLog: URLSearchParams[];
+  private readonly arrivalLog: URL[];
   private signedIn: Promise<{ readonly cookie: string; readonly origin: string } | undefined> | undefined;
   private readonly listener: Server;
   private readonly run: KitRun;
-  private readonly clientId: string;
+  private readonly registrations: ReadonlyMap<ClientName, Registration>;
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
+  private readonly introspectionUrl: string | undefined;
   private readonly discoveryUrl: string;
   // flip:hosted
   private readonly hosted: HostedClients | undefined;
 
   private constructor(init: {
-    arrivalLog: URLSearchParams[];
+    arrivalLog: URL[];
     arrivals: Map<string, URLSearchParams>;
     authorizeUrl: string;
     discoveryUrl: string;
-    clientId: string;
+    registrations: ReadonlyMap<ClientName, Registration>;
     listener: Server;
     run: KitRun;
     tokenUrl: string;
+    introspectionUrl: string | undefined;
     hosted?: HostedClients | undefined;
   }) {
     this.run = init.run;
     this.arrivals = init.arrivals;
     this.arrivalLog = init.arrivalLog;
     this.discoveryUrl = init.discoveryUrl;
-    this.clientId = init.clientId;
+    this.registrations = init.registrations;
+    this.introspectionUrl = init.introspectionUrl;
     this.listener = init.listener;
     this.authorizeUrl = init.authorizeUrl;
     this.tokenUrl = init.tokenUrl;
@@ -88,7 +99,7 @@ export class AuthorizationJourney {
   static async open(run: KitRun): Promise<AuthorizationJourney> {
     validateKit(run);
     const arrivals = new Map<string, URLSearchParams>();
-    const arrivalLog: URLSearchParams[] = [];
+    const arrivalLog: URL[] = [];
     const authorizationServer = run.bases.as;
     const { routes = {}, clients = [], authorizationEntry } = run.parameters;
     const byApi = authorizationEntry?.flow === "api-approval";
@@ -98,22 +109,31 @@ export class AuthorizationJourney {
     if (authorizationEntry !== undefined && authorizationEntry.flow !== "authorization-code" && authorizationEntry.flow !== "pushed-authorization-request" && !byApi) {
       throw stop.control("owner-review", `An authorization entry the suite can start (${authorizationEntry.flow} is not built yet)`);
     }
+    if (clients.some(({ callbackHost }) => callbackHost) && run.clientCallbackPort === undefined) {
+      throw stop.control("clients.callback", "A callback port allocated to the suite before the client registrations are installed");
+    }
     const listener = createServer((incoming, outgoing) => {
-      const url = new URL(incoming.url ?? "/", "http://127.0.0.1");
-      const state = url.searchParams.get("state");
-      if (state !== null) {
-        arrivals.set(state, url.searchParams);
+      const port = (listener.address() as AddressInfo).port;
+      const host = incoming.headers.host;
+      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
+        outgoing.writeHead(400).end();
+        return;
       }
+      const url = new URL(`http://${host}${incoming.url ?? "/"}`);
       if (url.pathname === "/callback") {
-        arrivalLog.push(url.searchParams);
+        const state = url.searchParams.get("state");
+        if (state !== null) arrivals.set(state, url.searchParams);
+        arrivalLog.push(url);
       }
       outgoing.writeHead(200, { "content-type": "text/plain" }).end("Conformance suite client: authorization received.");
     });
     await new Promise<void>((resolve, reject) => {
       listener.once("error", reject);
-      listener.listen(0, "127.0.0.1", resolve);
+      listener.listen(run.clientCallbackPort ?? 0, "127.0.0.1", resolve);
     });
-    const origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+    const port = (listener.address() as AddressInfo).port;
+    const origin = `http://127.0.0.1:${port}`;
+    let hosted: HostedClients | undefined;
     try {
       const origins = declaredOrigins(run);
       // Adapter contract /3 section 1.6: discovery is read at the RFC 8414 well-known path under the issuer; a kit names
@@ -122,6 +142,7 @@ export class AuthorizationJourney {
       // A product whose owner approves by its own routes names its endpoints in those routes, not in a metadata document.
       let authorizeUrl = "";
       let tokenUrl = "";
+      let introspectionUrl: string | undefined;
       // The suite reads the well-known metadata in every flow. In the page flow it must be there. A product that approves
       // by its own routes need not publish it: when it answers no document, no metadata was observed and nothing below
       // pretends it was (rule K-d). A document it does publish is judged as in the page flow, the endpoints then optional.
@@ -131,6 +152,7 @@ export class AuthorizationJourney {
         const document = object(metadata.json);
         authorizeUrl = text(document.authorization_endpoint) ?? "";
         tokenUrl = text(document.token_endpoint) ?? "";
+        if (run.parameters.introspectionAuth === "owner") introspectionUrl = text(document.introspection_endpoint);
         if (metadata.status !== 200 || (!byApi && !(authorizeUrl && tokenUrl))) {
           throw new ProductAnswer("authorizationServerMetadata", { status: metadata.status });
         }
@@ -139,34 +161,45 @@ export class AuthorizationJourney {
         if (authorizeUrl) declaredEndpoint(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
         if (tokenUrl) declaredEndpoint(tokenUrl, origins, "token endpoint named by the product's discovery document");
       }
-      const client = clients.find(({ name }) => name === "client");
-      let clientId = client?.clientId;
-      if (client?.registration === "route") {
-        const register = routes.clientRegister;
-        if (!register) {
-          throw stop.control("clients.client", "The route that registers the suite's client app");
+      hosted = await registerMetadataClients(run, `${origin}/callback`);
+      const registrations = new Map<ClientName, Registration>();
+      for (const client of clients) {
+        const clientOrigin = client.callbackHost === undefined ? origin : `http://${client.callbackHost}:${port}`;
+        const redirectUri = `${clientOrigin}/callback`;
+        let id = client.clientId;
+        let secret = secretOf(client.secret, run.secrets);
+        if (client.registration === "route") {
+          const register = routes.clientRegister;
+          if (!register) throw stop.control(`clients.${client.name}`, "The route that registers the suite's client app");
+          const registered = await callRoute(register, {
+            ...baseValues(run),
+            client: { name: client.name === "client" ? "Conformance suite client" : `Conformance suite ${client.name}`, redirectUri },
+            peer: { client: clientOrigin },
+          }, routeContext(run));
+          if (registered.reply.status < 200 || registered.reply.status >= 300) {
+            throw new ProductAnswer("clientRegister", { status: registered.reply.status, body: registered.reply.json });
+          }
+          id = text(registered.returned.clientId);
+          if (client.type === "confidential") secret = text(registered.returned.clientSecret);
+        } else if (client.registration === "metadata-document") {
+          id = hosted?.byName.get(client.name)?.clientId;
         }
-        const registered = await callRoute(
-          register,
-          // The redirect address is the one client() hands every later request, so the registration and the flow agree.
-          { ...baseValues(run), client: { name: "Conformance suite client", redirectUri: `${origin}/callback` }, peer: { client: origin } },
-          routeContext(run)
-        );
-        if (registered.reply.status < 200 || registered.reply.status >= 300) {
-          throw new ProductAnswer("clientRegister", { status: registered.reply.status, body: registered.reply.json });
+        if (id === undefined || (client.type === "confidential" && secret === undefined)) continue;
+        if ([...registrations.values()].some((entry) => entry.id === id)) {
+          throw kitFault("clients", "client registrations must resolve to distinct client IDs.");
         }
-        clientId = text(registered.returned.clientId);
+        registrations.set(client.name, {
+          id,
+          redirectUri,
+          ...(client.type === "confidential" && secret !== undefined && { secret }),
+          ...(client.registeredName && { registeredName: client.registeredName }),
+        });
       }
-      // flip:hosted: a client registered by a metadata document is the document's own address, published on the run's host.
-      const hosted = await registerMetadataClients(run, `${origin}/callback`);
-      clientId = hosted?.byName.get("client")?.clientId ?? clientId;
-      if (clientId === undefined) {
-        await hosted?.close();
-        throw stop.control("clients.client", "A registered client id for the suite's client app");
-      }
-      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, hosted, discoveryUrl: observed ? discovery : "", listener, run, tokenUrl });
+      if (!registrations.has("client")) throw stop.control("clients.client", "A registered client id for the suite's client app");
+      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, registrations, hosted, discoveryUrl: observed ? discovery : "", listener, run, tokenUrl, introspectionUrl });
     } catch (error) {
       listener.close();
+      await hosted?.close();
       throw error;
     }
   }
@@ -239,9 +272,46 @@ export class AuthorizationJourney {
     return this.ownerSession();
   }
 
-  /** The client the suite registered, and the address on its own listener that the product sends the owner back to. */
+  /** The primary client and its callback address. */
   client(): { readonly id: string; readonly redirectUri: string } {
-    return { id: this.clientId, redirectUri: `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}/callback` };
+    return this.namedClient("client") as NonNullable<ReturnType<AuthorizationJourney["namedClient"]>>;
+  }
+
+  namedClient(name: ClientName): Omit<Registration, "secret"> | undefined {
+    const entry = this.registrations.get(name);
+    if (!entry) return undefined;
+    const { secret: _secret, ...client } = entry;
+    return client;
+  }
+
+  tokenClient(confidential: boolean) {
+    const name = confidential ? "confidential" : "client";
+    const client = this.namedClient(name);
+    if (!client) return undefined;
+    const secret = this.registrations.get(name)?.secret;
+    if (!secret) return { ...client, authentication: "public" as const };
+    // OAuth Basic encodes both components using the form encoding before base64.
+    const encode = (value: string) => new URLSearchParams({ value }).toString().slice("value=".length);
+    return { ...client, authentication: "confidential" as const, headers: {
+      authorization: `Basic ${Buffer.from(`${encode(client.id)}:${encode(secret)}`).toString("base64")}`,
+    } };
+  }
+
+  hasOwnerIntrospection(): boolean {
+    return this.introspectionUrl !== undefined;
+  }
+
+  async introspect(token: string, credential: () => Promise<string | undefined>): Promise<PdppResponse> {
+    if (this.introspectionUrl === undefined) throw stop.control("introspection", "An introspection endpoint advertised by the authorization server");
+    const endpoint = declaredEndpoint(this.introspectionUrl, declaredOrigins(this.run), "introspection endpoint named by the product's discovery document");
+    const owner = await credential();
+    if (!owner) throw stop.control("introspection", "A credential the authorization server accepts for token introspection");
+    return request(endpoint, "", {
+      method: "POST",
+      token: owner,
+      headers: { "content-type": FORM },
+      body: new URLSearchParams({ token }).toString(),
+    });
   }
 
   /**
@@ -276,7 +346,7 @@ export class AuthorizationJourney {
       // Redirects that came back since the review was opened answered other requests, not this one.
       const arrivedBefore = this.arrivalLog.length;
       const outcome = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, arrivedBefore);
-      return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.arrivalLog.at(-1) as URLSearchParams }) };
+      return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.lastArrival() as URLSearchParams }) };
     });
     this.queue = next.catch(() => undefined);
     return next;
@@ -303,7 +373,11 @@ export class AuthorizationJourney {
 
   /** What the product last sent the owner back to the client with, as the suite's listener received it. */
   lastArrival(): URLSearchParams | undefined {
-    return this.arrivalLog.at(-1);
+    return this.arrivalLog.at(-1)?.searchParams;
+  }
+
+  lastCallback(): string | undefined {
+    return this.arrivalLog.at(-1)?.href;
   }
 
   /**
@@ -410,12 +484,12 @@ export class AuthorizationJourney {
     options: { readonly decision?: OwnerDecision; readonly sourceId: string }
   ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | { readonly kind: "refused"; readonly error: string; readonly description?: string }> {
     const { run } = this;
-    const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
+    const { id, redirectUri } = this.client();
     if (run.parameters.authorizationEntry?.flow === "api-approval") {
       return approveByApi(selection, {
-        clientId: this.clientId,
+        clientId: id,
         decision: options.decision ?? "approve",
-        redirectUri: `${origin}/callback`,
+        redirectUri,
         run,
         session: await this.ownerSession(),
         sourceId: options.sourceId,
@@ -444,8 +518,8 @@ export class AuthorizationJourney {
     // the case set. `validateKit` already refused a kit that names a reserved parameter.
     const parameters = new URLSearchParams({
       ...run.parameters.authorizationEntry?.parameters,
-      client_id: this.clientId,
-      redirect_uri: `${origin}/callback`,
+      client_id: id,
+      redirect_uri: redirectUri,
       response_type: "code",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
@@ -461,9 +535,9 @@ export class AuthorizationJourney {
         ? await pushedStartUrl({
             authorizeUrl: this.authorizeUrl,
             authorizationDetails: details,
-            clientId: this.clientId,
+            clientId: id,
             codeChallenge: parameters.get("code_challenge") ?? "",
-            redirectUri: `${origin}/callback`,
+            redirectUri,
             run,
             state,
           })
@@ -509,12 +583,12 @@ export class AuthorizationJourney {
     }
     const issued = await request(this.tokenUrl, "", {
       method: "POST",
-      headers: { "content-type": FORM },
+      headers: { "content-type": FORM, ...this.tokenClient(false)?.headers },
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code,
-        redirect_uri: `${origin}/callback`,
-        client_id: this.clientId,
+        redirect_uri: redirectUri,
+        client_id: id,
         code_verifier: verifier,
       }).toString(),
     });

@@ -88,7 +88,9 @@ export interface KitIdentity {
 
 export interface KitClient {
   readonly clientId?: string;
-  readonly name: "client" | "client2";
+  readonly name: "client" | "client2" | "confidential" | "identityBare" | "identityNamed" | "identityTrusted";
+  readonly callbackHost?: "127.0.0.1" | "localhost";
+  readonly registeredName?: string;
   readonly redirectUris?: readonly string[];
   readonly registration: "preregistered" | "route" | "metadata-document";
   readonly secret?: string;
@@ -134,6 +136,8 @@ export interface KitParameters {
 
 /** The parameters, the product's own base addresses, and the private values (`${NAME}` by name) of one run. */
 export interface KitRun {
+  /** A loopback callback port allocated by the suite before the product starts. */
+  readonly clientCallbackPort?: number;
   /** `as`, `rs`: the product's own discovery bases, as the launcher reported them. */
   readonly bases: Readonly<Record<string, string>>;
   /** Whether the product stores more than one instance of a source (declaration item `multi-instance`). */

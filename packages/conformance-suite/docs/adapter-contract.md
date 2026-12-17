@@ -445,7 +445,10 @@ one credential reference.
 
 ### 4.3 `clients`
 
-`clients` lists `client` and, where Core asks for a second client, `client2`, once each, each public or confidential,
+`clients` names each registration once. Use `client` for the primary client, `client2` for a second client, and `confidential` for cases that require client authentication.
+`identityBare`, `identityNamed` and `identityTrusted` select fixture clients with no registered name, a registered name, or a registered name and positive trust signal. The last two give the expected `registeredName` for comparison with the product's review.
+A throwaway kit may specify `callbackHost` (`127.0.0.1` or `localhost`) to register an exact `http://<host>:$PDPP_CLIENT_CALLBACK_PORT/callback` URI at launch. The suite allocates that port before `up` and serves the callback itself.
+Each client is public or confidential,
 registered `preregistered` (a fixed `clientId`, and a `secret` reference for a confidential client), by the
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
 returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7). `clientTrust` marks a
