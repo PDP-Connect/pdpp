@@ -59,6 +59,16 @@ describe("route template filling", () => {
     assert.throws(() => expandTemplate({ $each: "rows", as: "a.b", body: "x" }, values, {}), refused);
   });
 
+  it("lets a repeat bind the name of the one item the suite already has in scope, as ingestDelete supplies its record", () => {
+    const record = { key: "a" };
+    assert.deepEqual(expandTemplate({ $each: "records", as: "record", body: { key: "{record.key}" } }, { record, records: [record] }, {}), [{ key: "a" }]);
+    const other = { key: "z" };
+    assert.throws(
+      () => expandTemplate({ $each: "records", as: "record", body: "x" }, { record: other, records: [record] }, {}),
+      (error: unknown) => error instanceof CaseStop && /not a free name/u.test(JSON.stringify(error.outcome))
+    );
+  });
+
   it("fills a credential once and never reads the filled text as a placeholder, and encodes it in an address", () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     assert.equal(expandTemplate("t=${S}", { as: "http://real" }, { S: "{as}" }), "t={as}");

@@ -118,12 +118,15 @@ function repeat(
 ) {
   const source = (record.$each ?? record.$lines) as string;
   const name = typeof record.as === "string" ? record.as : "item";
-  if (!LOOP_NAME.test(name) || Object.hasOwn(values, name)) {
-    throw kitFault("template", `route template repeats with the name "${name}", which is not a free name (it is one the suite supplies or is not a plain word).`);
-  }
   const list = lookup(values, source);
   if (!Array.isArray(list)) {
     throw kitFault("template", `route template repeats over {${source}}, which is not a list.`);
+  }
+  // The suite may already have one item of the list in scope under the loop's name (ingestDelete runs once per record,
+  // with `{record}` and `{records}` both supplied): looping binds the same item again, so the name still means one thing.
+  const sameItem = Object.hasOwn(values, name) && list.includes(values[name]);
+  if (!LOOP_NAME.test(name) || (Object.hasOwn(values, name) && !sameItem)) {
+    throw kitFault("template", `route template repeats with the name "${name}", which is not a free name (it is one the suite supplies or is not a plain word).`);
   }
   return list.map((item) => walk(record.body, { ...values, [name]: item }, secrets, dropped, `${path}[]`));
 }
