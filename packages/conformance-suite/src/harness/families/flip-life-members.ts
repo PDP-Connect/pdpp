@@ -336,6 +336,17 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }
   };
 
+  // The owner's narrowing is the owner ending the wider grant and approving a new request for fewer fields through the same
+  // ordinary issuance: the product's answers say whether the old grant reads as ended and the new one as bound to the fewer fields.
+  const cast = castStream();
+  const ownerNarrow: NonNullable<ProductLifecycleMembers["ownerNarrow"]> = async (grantId, fields, disposition) => {
+    const ended = await ownerEnd([grantId], { [grantId]: disposition });
+    return ended.acknowledged ? await issue({ fields }) : null;
+  };
+  const narrowing = cast.fields.length >= 2 && (grantEnd || grantErase)
+    ? { narrowingFixture: { wider: [...cast.fields], narrower: cast.fields.slice(0, -1) }, ownerNarrow }
+    : {};
+
   const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, grantOfToken, confidentialClientAuthorization);
 
   return {
@@ -346,6 +357,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     ...(grantEnd || grantErase ? { issue } : {}),
     ...(grantEnd || grantErase ? { ownerEnd } : {}),
     ...(grantErase ? { ownerErase } : {}),
+    ...narrowing,
     ...(lifecycleHistory ? { readRestoreHistory } : {}),
     ...(lifecycleReestablish ? { reestablishHistory, restoreAuthoritativeHistory } : {}),
   };

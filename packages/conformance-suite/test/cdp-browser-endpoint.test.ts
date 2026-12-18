@@ -17,3 +17,13 @@ test("a file the browser is still writing is not an address yet", () => {
     assert.equal(devToolsEndpoint(partial), undefined, JSON.stringify(partial));
   }
 });
+
+test("the owner's browser states no language, so a page cannot take the machine's for the owner's", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { NO_LANGUAGE_SCRIPT } = await import("../src/harness/browser/cdp-browser.ts");
+  class Navigator {}
+  const navigator = new Navigator();
+  Object.defineProperty(Navigator.prototype, "languages", { configurable: true, get: () => ["en-US"] });
+  runInNewContext(NO_LANGUAGE_SCRIPT, { Navigator });
+  assert.equal((navigator as unknown as { languages: readonly string[] }).languages.length, 0);
+});

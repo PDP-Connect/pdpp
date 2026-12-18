@@ -93,6 +93,30 @@ export interface RefusedAuthorization {
   readonly ran?: readonly RanTask[];
 }
 
+/**
+ * Bind the suite's client listener. A kit that names a listener `CALLBACK` gave the product that port before it started, so
+ * the product could register `http://127.0.0.1:<port>/callback` as a redirect URI of the clients it holds (a redirect URI
+ * is matched exactly). A second listener of the same run, or a port someone else took, binds any free port.
+ */
+export async function listenOnCallbackPort(listener: Server, callback: string | undefined): Promise<void> {
+  const named = callback === undefined ? 0 : Number(new URL(callback).port);
+  const bind = (port: number) =>
+    new Promise<void>((resolve, reject) => {
+      const failed = (error: Error) => reject(error);
+      listener.once("error", failed);
+      listener.listen(port, "127.0.0.1", () => {
+        listener.off("error", failed);
+        resolve();
+      });
+    });
+  try {
+    await bind(Number.isInteger(named) ? named : 0);
+  } catch (error) {
+    if (named === 0 || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    await bind(0);
+  }
+}
+
 export class AuthorizationJourney {
   private browser: HeadlessBrowser | undefined;
   private queue: Promise<unknown> = Promise.resolve();
@@ -156,10 +180,7 @@ export class AuthorizationJourney {
       }
       outgoing.writeHead(200, { "content-type": "text/plain" }).end("Conformance suite client: authorization received.");
     });
-    await new Promise<void>((resolve, reject) => {
-      listener.once("error", reject);
-      listener.listen(0, "127.0.0.1", resolve);
-    });
+    await listenOnCallbackPort(listener, run.bases.callback);
     const origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
     try {
       const origins = declaredOrigins(run);
