@@ -69,6 +69,18 @@ const BY_DESCRIPTOR: RouteTemplate = {
   body: { source: { id: "{source}" }, streams: { $each: "streams", as: "stream", body: { name: "{stream.name}", properties: "{stream.properties}" } } },
 };
 
+/** Writes the streams by descriptor and the version in its own member, as a kit whose product wants its own document form does. */
+const WITH_VERSION: RouteTemplate = {
+  method: "POST",
+  url: "{as}/admin/manifests",
+  as: "operator",
+  body: {
+    source: { id: "{source}", version: "{declaration.source.version}" },
+    streams: { $each: "streams", as: "stream", body: { name: "{stream.name}", properties: "{stream.properties}", cursorField: "{stream.cursorField?}", primaryKey: "{stream.primaryKey}" } },
+  },
+  returns: { declarationVersion: "$.admitted.version" },
+};
+
 function runFor(origin: string, route: RouteTemplate | null = WHOLE): KitRun {
   return {
     bases: { as: origin, rs: origin },
@@ -131,6 +143,20 @@ describe("a candidate declaration offered on the kit's declaration route", () =>
         assert.match(error.message, /stream\.cursorField/u);
         return true;
       });
+      assert.equal(live.seen.documents.length, 0);
+    }));
+
+  it("takes the version from its own member of the declaration, so a route that writes streams by descriptor still carries it", () =>
+    withProduct({}, async (origin, live) => {
+      const outcome = await declarationSubmitMember({ run: runFor(origin, WITH_VERSION) })?.(VALID);
+      assert.equal(outcome?.decisionSource, "decoded-admission");
+      assert.equal((live.seen.documents[0] as { source: { version: string } }).source.version, "7");
+    }));
+
+  it("broken twin: presets that no member of the route carries still stop the case, naming them", () =>
+    withProduct({}, async (origin, live) => {
+      const withPresets = { ...VALID, selectionPresets: [{ name: "all", streams: ["notes"] }] } as SourceDeclarationSubmission;
+      await assert.rejects(declarationSubmitMember({ run: runFor(origin, WITH_VERSION) })?.(withPresets) ?? Promise.resolve(), (error: unknown) => error instanceof CaseStop && /presets/u.test(error.message));
       assert.equal(live.seen.documents.length, 0);
     }));
 

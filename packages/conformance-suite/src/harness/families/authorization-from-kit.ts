@@ -251,6 +251,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
     ...(declarations !== undefined && { declarations }),
+    // Whose state the acceptance of the fixture source's declaration is, as the product states it (parameters.declarationAcceptance).
+    ...(parts.run?.parameters.declarationAcceptance && { declarationAcceptance: parts.run.parameters.declarationAcceptance }),
     request,
     review,
     // The representative sessions are kit actors the suite may send the decision as: the grantor has authority over the

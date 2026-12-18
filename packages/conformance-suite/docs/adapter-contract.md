@@ -469,8 +469,22 @@ values included: its whole body is `{document}` and a kit may not rebuild it (th
 admission cases that judge a product's answer to a document member use it. A kit may point it at the same URL as
 `declarationSubmit` when the product takes Core documents there.
 
+`declarationDocumentSubmit` may map `returns.declarationVersion` (the version the product's reply names) and `returns.retainedDigest`
+(the digest of the bytes the product first accepted for that version). A reply that names the version the document carried is
+the product's decoded admission, as for `declarationSubmit`; the digest lets the equivocation case tell a retained revision from
+a replaced one when the product serves no readback. The cases that ask only whether a document was admitted (closed enums,
+view membership, consent-time fields) are answered over this route: a 2xx is `accepted`, a 4xx the product wrote as a refusal
+with its own error code is `rejected`, and any other answer (a refused credential, a 5xx, a throttle) says nothing about the
+document. `declarationWithdraw` may map `returns.streams`, the stream names the product says its declaration retains after the
+change; the suite uses that list for the withdrawn-stream arrangement instead of Core's owner roster, which lists the streams
+that hold records and so still lists a withdrawn stream whose records the product keeps.
+
+`declarationAcceptance` (`{ scope, source }`) says whose state the acceptance of a source's declaration is: `public` (every
+owner) or `owner` (private, per owner, so the check is deferred to the owner's review; Core 1214, 1220, 1222, 2543). The
+product says it; a request that only the declaration makes invalid is judged against it. Without it those records are not run.
+
 For the admission cases, `declarationSubmit` also offers a case's candidate declaration, with the case's version and presets in
-`{declaration}`; a template that writes the streams by descriptor instead carries neither, and such a case is not run.
+`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}`, and a case whose submission sets a member the template does not carry is not run.
 Where the reply names the version the product admitted, the kit maps it as `returns.declarationVersion`; the suite reads
 that as the product's decoded admission decision, and otherwise judges only the status and the reply's error code.
 
@@ -1019,6 +1033,13 @@ commit, or `discovery:<authorization-server|resource-server>#<JSON pointer>`. A 
   issuer, and `separate` when it does; `topology` is required exactly when a server role is claimed;
 - refuses `profiles` that differ, in either direction, from the profiles the discovery documents name;
 - refuses a `client` role with no `client.requestedSelection`.
+
+The topology a kit declares is offered to the applicability rules only with evidence. At setup the suite reads the running
+product's two discovery documents and decides from them whether the servers are one service (the resource server names no
+authorization server but the issuer the authorization server states, on the origin the resource server states for itself) or
+two. When that equals the declared topology the declaration carries these documents as `verified-metadata` evidence, with
+their digest, and a duty Core states only for the other topology is not applicable on it; a disagreement offers no evidence.
+The kit supplies no manifest of its own.
 
 A source shows where the product states its answer. It is not proof: the checks in section 7.1 are (D10).
 

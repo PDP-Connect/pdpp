@@ -34,8 +34,10 @@ const carries = (template: string, name: string) => template.includes(`{${name}}
  */
 export function uncarried(template: string, submission: SourceDeclarationSubmission): string[] {
   if (carries(template, "declaration")) return [];
-  const set = new Set<string>(["declaration (the declaration version)", "stream.properties"]);
-  if (submission.selectionPresets !== undefined) set.add("declaration (the presets)");
+  const set = new Set<string>(["stream.properties"]);
+  // The version and the presets travel in the whole `{declaration}`, or each in its own member of it.
+  if (!carries(template, "declaration.source.version")) set.add("declaration (the declaration version)");
+  if (submission.selectionPresets !== undefined && !carries(template, "declaration.presets")) set.add("declaration (the presets)");
   for (const stream of submission.streams) {
     for (const member of ["cursorField", "consentTimeField", "primaryKey"] as const) {
       if (stream[member] !== undefined && !carries(template, CARRIED_BY[member] as string)) set.add(CARRIED_BY[member] as string);

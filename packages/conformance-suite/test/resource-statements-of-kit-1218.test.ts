@@ -41,4 +41,26 @@ describe("what a kit states about the resource's issuers and token kinds", () =>
     assert.deepEqual(family.authorizationServerInventory, ["https://p.example/pdpp/v1"]);
     assert.deepEqual(family.profileTokenKindProbes, []);
   });
+
+  it("is Core-only when the declaration answers extension-profiles false and lists no profile", async () => {
+    const parts = (declaration: Record<string, unknown> | undefined) => ({
+      ...resourceStatementsOfKit({}, declaration),
+      fixture: () => {
+        throw new Error("not read");
+      },
+      grant: () => {
+        throw new Error("not read");
+      },
+    });
+    const core = await resourceFamilyFromReads({ resource: "https://p.example", queryBase: "https://p.example/v1" }, undefined, parts({ items: { "extension-profiles": { answer: false } } }));
+    const opened = await core.openExtensionDeployment?.("core-only");
+    assert.deepEqual(opened?.installedProfiles, []);
+    assert.equal(opened?.family, core);
+    await assert.rejects(() => core.openExtensionDeployment?.("registered-evidence") ?? Promise.resolve(), { message: /registered evidence profile/u });
+    // Broken twins: a profile listed, an answer true, or no declaration leaves the deployment unopened.
+    for (const declaration of [{ items: { "extension-profiles": { answer: false } }, profiles: ["x"] }, { items: { "extension-profiles": { answer: true } } }, undefined]) {
+      const other = await resourceFamilyFromReads({ resource: "https://p.example", queryBase: "https://p.example/v1" }, undefined, parts(declaration));
+      assert.equal(other.openExtensionDeployment, undefined);
+    }
+  });
 });

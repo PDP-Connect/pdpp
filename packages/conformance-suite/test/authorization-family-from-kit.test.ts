@@ -223,3 +223,13 @@ describe("the product's own declaration admission, over the kit's document route
     assert.equal(family.declarations, undefined);
   });
 });
+
+describe("whose state declaration acceptance is", () => {
+  it("is the product's own statement in its parameters, and absent when the kit states none", () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const run = runFor("http://127.0.0.1:1");
+    const stated = { scope: "owner" as const, source: "The product checks acceptance in the owner's review" };
+    assert.deepEqual(authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run: { ...run, parameters: { ...run.parameters, declarationAcceptance: stated } } }).declarationAcceptance, stated);
+    assert.equal(authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run }).declarationAcceptance, undefined);
+  });
+});
