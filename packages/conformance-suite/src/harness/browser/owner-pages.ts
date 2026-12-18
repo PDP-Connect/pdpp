@@ -189,6 +189,8 @@ interface OwnerRecord {
   readonly captures: readonly PageCapture[];
   /** The origin the browser ended on. */
   readonly finalOrigin: string;
+  /** The path of the page the owner ended on, never its query: the consent session a failed request is read back by. */
+  readonly finalPath?: string;
   readonly ran: readonly RanTask[];
 }
 
@@ -448,11 +450,18 @@ export async function playOwner(options: {
   const captures: PageCapture[] = [];
   const ran = new Map<string, number>();
   const tasksRun: RanTask[] = [];
-  const record = async (): Promise<OwnerRecord> => ({
-    captures,
-    finalOrigin: originOf(await page.url().catch(() => "")),
-    ran: tasksRun,
-  });
+  const pathOf = (url: string) => {
+    try {
+      return new URL(url).pathname;
+    } catch {
+      return undefined;
+    }
+  };
+  const record = async (): Promise<OwnerRecord> => {
+    const url = await page.url().catch(() => "");
+    const finalPath = pathOf(url);
+    return { captures, finalOrigin: originOf(url), ...(finalPath !== undefined && { finalPath }), ran: tasksRun };
+  };
   const stuck = async (url: string, reason: string): Promise<OwnerOutcome> => ({ kind: "stuck", url, reason, ...(await record()) });
   if (startUrl !== undefined) {
     await page.navigate(startUrl);

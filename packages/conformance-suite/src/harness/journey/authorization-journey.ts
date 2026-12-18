@@ -25,6 +25,7 @@ import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, valid
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { approveByApi } from "./api-approval.ts";
+import { reviewRefusalAfterPage } from "./review-refusal.ts";
 import { pushedStartUrl } from "./pushed-request.ts";
 // flip:hosted
 import { type HostedClients, registerMetadataClients } from "../families/flip-hosted-clients.ts";
@@ -592,6 +593,9 @@ export class AuthorizationJourney {
       if (refusal !== undefined) {
         throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
       }
+      // A request the product refused by name that its page could only show generically is read back through the kit's review route.
+      const named = await reviewRefusalAfterPage({ run, selection, pagePath: outcome.finalPath, session: await this.ownerSession() });
+      if (named !== undefined) throw named;
       // Otherwise the kit's page tasks did not take the decision on the product's own pages: an arrangement fault.
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
       throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason} (browser ended on ${outcome.finalOrigin}).`);
