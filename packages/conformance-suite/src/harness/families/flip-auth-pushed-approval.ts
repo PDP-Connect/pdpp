@@ -95,6 +95,11 @@ export function clientByName(
     return { id: held.clientId, redirectUri: owner.client().redirectUri, authorization: held.authorization };
   }
   const other = name === "client2" ? owner.otherClient?.() : undefined;
+  // Any other client the kit registered before the run (parameters.clients, `preregistered`) returns to the suite's one listener, like the confidential one.
+  const registered = other === undefined && name !== "client2" ? run?.parameters.clients?.find((client) => client.name === name && client.registration === "preregistered") : undefined;
+  if (registered?.clientId !== undefined) {
+    return { id: registered.clientId, redirectUri: owner.client().redirectUri };
+  }
   if (other === undefined) {
     throw stop.control("clients.client2", `The suite's second client app (parameters.clients[${name}]), registered so that the owner's browser can be sent back to the suite's listener`);
   }
