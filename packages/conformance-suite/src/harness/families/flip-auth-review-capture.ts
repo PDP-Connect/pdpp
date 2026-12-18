@@ -4,6 +4,7 @@
 import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
+import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteReply } from "../kit/route-template.ts";
@@ -121,10 +122,44 @@ export async function readOpenReview(
     };
   });
   const allStreams = streams?.every((row) => row !== undefined) ? streams : undefined;
-  const terms: SelectionReviewTerms = {
+  // What else the page drew, read from regions the kit names (the suite's names for them; the kit gives the selectors).
+  // A region the page did not draw, on a page that otherwise settled, is an observed absence; a page not read leaves it unread.
+  const shownRegion = (key: string): CapturedRegion | undefined => (regions?.[key]?.found === true ? regions[key] : undefined);
+  const absent = (key: string): boolean => regions?.[key]?.found === false && settled;
+  const monogramText = get("requesterMonogram");
+  const requesterMonogram = monogramText !== undefined ? monogramText : absent("requesterMonogram") ? null : undefined;
+  const nameRegion = shownRegion("declarationLabel");
+  const declarationLabel = nameRegion?.text ? { member: "display.name", language: nameRegion.lang ?? null, text: nameRegion.text } : undefined;
+  const claimItems = shownRegion("claimsList")?.items;
+  const claimsSection = shownRegion("claimsSection");
+  const attributionWords = shownRegion("claimsAttribution")?.text;
+  const treatmentOf = (key: string) => shownRegion(key)?.category ?? "not shown";
+  const clientClaims = claimItems ?? (absent("claimsList") || absent("claimsSection") ? [] : undefined);
+  const claimPresentation =
+    claimItems && claimItems.length > 0
+      ? {
+          claim: claimItems.join("\n"),
+          attributedTo: attributionWords ? attributionWords.replace(/\s*says:?$/u, "") : null,
+          claimTreatment: `client-claims section; unverified=${claimsSection?.data?.unverified === "true"}; attribution heading=${attributionWords !== undefined}; disclaimer=${shownRegion("claimsDisclaimer") !== undefined}`,
+          declarationTreatment: treatmentOf("declarationLabel"),
+          fieldTreatment: treatmentOf("fieldsBlock"),
+          purposeTreatment: treatmentOf("purposeBlock"),
+        }
+      : undefined;
+  const logo = shownRegion("requesterLogo");
+  const clientDisplay = requesterLabel ? { name: requesterLabel, ...(logo?.src && { logo_uri: logo.src }) } : undefined;
+  const statements = run.parameters.disclosure === undefined ? undefined : disclosureStatementsOf(run.parameters.disclosure, regions);
+  const terms: SelectionReviewTerms & { clientClaims?: readonly string[] } = {
+    ...(requesterMonogram !== undefined && { requesterMonogram }),
+    ...(declarationLabel && { declarationLabel }),
+    ...(claimPresentation && { claimPresentation }),
+    ...(clientClaims && { clientClaims }),
+    ...(clientDisplay && { clientDisplay }),
+    ...(statements && onePage && { disclosureStatements: statements }),
     ...(purposeCode && { purposeCode }),
     ...(purposeDescription && purposeDescription !== purposeCode && { purposeDescription }),
-    ...(retention !== undefined && { retention }),
+    // A limit the page states shows the retention terms; a page that states no limit witnesses the absence.
+    ...(retention !== undefined ? { retention } : statements?.some(({ facet }) => facet === "no-retention-limit") ? { retention: null } : {}),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
     ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),

@@ -62,6 +62,11 @@ export function reviewTermsOf(returned: Readonly<Record<string, unknown>>): Auth
     ...(Object.keys(display).length > 0 && { clientDisplay: display }),
     ...(claims && { clientClaims: claims }),
     ...(text(returned.requesterLabel) && { requesterLabel: text(returned.requesterLabel) }),
+    // Read from the page's regions (`readOpenReview`); a reply of the route states none of these.
+    ...(returned.requesterMonogram === null || typeof returned.requesterMonogram === "string" ? { requesterMonogram: returned.requesterMonogram as string | null } : {}),
+    ...(typeof returned.declarationLabel === "object" && returned.declarationLabel !== null ? { declarationLabel: returned.declarationLabel as AuthorizationReviewTerms["declarationLabel"] } : {}),
+    ...(typeof returned.claimPresentation === "object" && returned.claimPresentation !== null ? { claimPresentation: returned.claimPresentation as AuthorizationReviewTerms["claimPresentation"] } : {}),
+    ...(Array.isArray(returned.disclosureStatements) ? { disclosureStatements: returned.disclosureStatements as AuthorizationReviewTerms["disclosureStatements"] } : {}),
     // What the page's trust badge showed (null: no positive indicator); a reply of the route states none.
     ...((returned.positiveTrustIndicator === null || typeof returned.positiveTrustIndicator === "string") && { positiveTrustIndicator: returned.positiveTrustIndicator }),
     ...(text(returned.purposeCode) && { purposeCode: text(returned.purposeCode) }),

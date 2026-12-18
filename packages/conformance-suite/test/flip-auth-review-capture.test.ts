@@ -70,3 +70,44 @@ test("a trust badge that says the requester is unverified is no positive indicat
   assert.equal(await read(undefined, true), undefined);
   assert.equal(await read({ found: false }), undefined);
 });
+
+test("a review reads the monogram, the declaration's name with its language, the claims with their attribution, and the held-data statements the page drew", async () => {
+  const settled = { accessMode: { found: true, text: "Ongoing access" } };
+  const read = async (captured: Record<string, unknown>, parameters = run) =>
+    (await readOpenReview(parameters, owner, withRegions({ ...settled, ...captured } as Record<string, { found: boolean; text?: string }>))).terms as Record<string, unknown>;
+  const drawn = await read({
+    requesterMonogram: { found: true, text: "A" },
+    declarationLabel: { found: true, text: "Reading list", lang: "es", category: "data" },
+    claimsSection: { found: true, text: "", data: { unverified: "true" } },
+    claimsList: { found: true, text: "", items: ["I will print one catalogue."] },
+    claimsAttribution: { found: true, text: "Observed app says:" },
+    claimsDisclaimer: { found: true, text: "Not checked." },
+    purposeBlock: { found: true, text: "", category: "policy" },
+  });
+  assert.equal(drawn.requesterMonogram, "A");
+  assert.deepEqual(drawn.declarationLabel, { member: "display.name", language: "es", text: "Reading list" });
+  assert.deepEqual(drawn.clientClaims, ["I will print one catalogue."]);
+  assert.deepEqual(drawn.claimPresentation, {
+    claim: "I will print one catalogue.",
+    attributedTo: "Observed app",
+    claimTreatment: "client-claims section; unverified=true; attribution heading=true; disclaimer=true",
+    declarationTreatment: "data",
+    fieldTreatment: "not shown",
+    purposeTreatment: "policy",
+  });
+  // A page that settled and drew no monogram and no claims witnesses their absence; a page not read leaves them unread.
+  const none = await read({ requesterMonogram: { found: false }, claimsList: { found: false } });
+  assert.equal(none.requesterMonogram, null);
+  assert.deepEqual(none.clientClaims, []);
+  assert.equal(none.claimPresentation, undefined);
+  const unread = (await readOpenReview(run, owner, capture(prior, current))).terms as Record<string, unknown>;
+  assert.equal(unread.requesterMonogram, undefined);
+  assert.equal(unread.disclosureStatements, undefined);
+  // The held-data regions are split into sentences and tagged by the kit's facet patterns.
+  const withDisclosure = { ...run, parameters: { ...run.parameters, disclosure: { regions: ["heldData"], language: "en", facets: { "deletion-any-time": ["ask for deletion at any time"] } } } } as KitRun;
+  const said = await read({ heldData: { found: true, text: "You can ask for deletion at any time. Something else." } }, withDisclosure);
+  assert.deepEqual(said.disclosureStatements, [
+    { facet: "deletion-any-time", language: "en", text: "You can ask for deletion at any time." },
+    { language: "en", text: "Something else." },
+  ]);
+});

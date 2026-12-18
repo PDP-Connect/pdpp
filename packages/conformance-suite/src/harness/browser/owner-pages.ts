@@ -48,6 +48,13 @@ export interface CapturedRegion {
   readonly src?: string;
   readonly tag?: string;
   readonly text?: string;
+  /** A `render` capture also reads the element's own `data-*` attributes (the page's own markers, such as an unverified flag) and the language the page marks it with. */
+  readonly data?: Readonly<Record<string, string>>;
+  readonly lang?: string;
+  /** The page's own labelled category of the region (the nearest enclosing `data-category`), which says what kind of content the page files it under. */
+  readonly category?: string;
+  /** The text of each list item inside the region, in order. */
+  readonly items?: readonly string[];
 }
 
 /** The tasks that only show the owner something; only they may carry a `capture`. */
@@ -315,7 +322,15 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
   const closed = inner === "" && typeof el.closest === "function" && el.closest("details:not([open])") !== null;
   const text = (${JSON.stringify(mode)} === "content" ? parts.join(" ") : closed ? el.textContent ?? "" : inner).replace(/\\s+/g, " ").trim();
   if (${JSON.stringify(mode)} !== "render") return { found: true, text };
-  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length };
+  const data = {};
+  for (const attribute of Array.from(el.attributes)) if (attribute.name.startsWith("data-") && attribute.name !== "data-testid") data[attribute.name.slice(5)] = attribute.value;
+  const langOwner = el.closest("[lang]");
+  const ownLang = langOwner !== null && langOwner !== document.documentElement ? langOwner.getAttribute("lang") : null;
+  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length, ...(Object.keys(data).length > 0 && { data }), ...(ownLang && { lang: ownLang }) };
+  const category = el.closest("[data-category]");
+  if (category !== null) region.category = category.getAttribute("data-category");
+  const items = Array.from(el.querySelectorAll("li")).map((item) => (item.innerText ?? item.textContent ?? "").replace(/\\s+/g, " ").trim());
+  if (items.length > 0) region.items = items;
   if (el instanceof HTMLImageElement) {
     return { ...region, src: el.currentSrc || el.src, loaded: el.complete && el.naturalWidth > 0, naturalWidth: el.naturalWidth, naturalHeight: el.naturalHeight };
   }
