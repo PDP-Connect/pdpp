@@ -252,7 +252,7 @@ export interface KitParameters {
 
 /** The parameters, the product's own base addresses, and the private values (`${NAME}` by name) of one run. */
 export interface KitRun {
-  /** `as`, `rs`: the product's own discovery bases, as the launcher reported them. */
+  /** `as`, `rs`: the product's own discovery bases, as the launcher reported them. `callback`: the suite's own client listener, when the kit names a listener CALLBACK. */
   readonly bases: Readonly<Record<string, string>>;
   /** Whether the product stores more than one instance of a source (declaration item `multi-instance`). */
   readonly multiInstance: boolean;
@@ -368,7 +368,9 @@ function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string
 /** The origins of the addresses the product declared (`as`, `rs`, `app`, `peer.*`). The suite sends nothing anywhere else. */
 export function declaredOrigins(run: KitRun): ReadonlySet<string> {
   const origins = new Set<string>();
-  for (const base of Object.values(run.bases)) {
+  for (const [name, base] of Object.entries(run.bases)) {
+    // `callback` is the suite's own client listener, not an address the product declared.
+    if (name === "callback") continue;
     try {
       origins.add(new URL(base).origin);
     } catch {

@@ -134,7 +134,7 @@ export interface DeclarationRevisionMembers {
   readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel">;
   /**
    * The selection fixture's own revision hook (Core 1405: the floor an issued grant froze does not change): the fixture stream's
-   * floor gains its removable field, published as version `selection-v2`. The same revision record serves the family's
+   * floor gains its removable field, published as the fixture's `nextRevision`. The same revision record serves the family's
    * controls, so `restore` puts the boot content back before the next case whichever of them changed it.
    */
   readonly selectionHooks: Pick<SelectionFixture, "publishNextDeclaration" | "recipientAuthority">;
@@ -151,7 +151,7 @@ export interface DeclarationRevisionMembers {
 
 const NEXT_FIELD = "next_revision_field";
 /** The version the selection cases name for the revision that changes the floor (Core 1405 case AS-51). */
-const SELECTION_NEXT_VERSION = "selection-v2";
+const SELECTION_NEXT_VERSION = SELECTION_FIXTURE.nextRevision;
 const object = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 

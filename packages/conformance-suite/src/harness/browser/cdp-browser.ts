@@ -20,6 +20,12 @@ const CANDIDATES = ["google-chrome", "google-chrome-stable", "chromium", "chromi
 const START_MS = 60_000;
 const COMMAND_MS = 30_000;
 
+/**
+ * The owner's browser states no language. A page that asks the browser for its language list when the request names none
+ * would otherwise read the machine's own (en-US) as the owner's wish, and hide the declaration's default language.
+ */
+export const NO_LANGUAGE_SCRIPT = "Object.defineProperty(Navigator.prototype, 'languages', { configurable: true, get: () => [] });";
+
 export class BrowserUnavailable extends Error {}
 
 /** The browser program to run: the tester's choice, else the first usual name found on PATH. */
@@ -85,6 +91,7 @@ export class BrowserPage {
     page.session = sessionId;
     await page.send("Page.enable");
     await page.send("Runtime.enable");
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: NO_LANGUAGE_SCRIPT });
     return page;
   }
 
