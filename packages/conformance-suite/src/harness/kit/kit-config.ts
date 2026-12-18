@@ -201,6 +201,21 @@ export interface KitParameters {
    */
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
+  /**
+   * The product's own published record of its authorization-privacy tests (Core 9, AS item 55): the entry points the
+   * deployment supports and, for each, the variants the record says were exercised, its timing method and its limits. The
+   * suite checks the record against the comparisons it observed itself; see `adapter-parameters-3` `privacyRecord`.
+   */
+  readonly privacyRecord?: {
+    readonly supportedEntryPoints: readonly string[];
+    readonly published: readonly {
+      readonly entryPoint: string;
+      readonly timingMethod: string;
+      readonly observationLimits: string;
+      readonly variants: readonly ("declaration-acceptance" | "temporal-capability" | "view-availability")[];
+      readonly status: "exercised" | "unverified";
+    }[];
+  };
   readonly instanceRemoval?: "restorable" | "retires-handle";
   /** The id the product names request-carried recipient terms with, and where it comes from (case AS-45). */
   readonly recipientTerms?: { readonly id: string; readonly source: string };
