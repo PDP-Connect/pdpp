@@ -2783,7 +2783,7 @@
       }
     },
     "captureCommand": {
-      "description": "[\"capture\", region, selector, \"text\" | \"render\"]: a region of a display page the suite captures itself. The selector says where, never what counts.",
+      "description": "[\"capture\", region, selector, \"text\" | \"render\" | \"content\"]: a region of a display page the suite captures itself (`content` includes text the page keeps collapsed). The selector says where, never what counts.",
       "type": "array",
       "minItems": 4,
       "maxItems": 4,
@@ -2803,7 +2803,7 @@
           }
         },
         {
-          "enum": ["text", "render"]
+          "enum": ["text", "render", "content"]
         }
       ],
       "items": false
