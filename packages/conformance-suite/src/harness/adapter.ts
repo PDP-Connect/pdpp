@@ -1360,6 +1360,11 @@ export interface TargetAdapter {
    */
   readonly authorizationServerUrl?: string | undefined;
   /**
+   * The issuer a co-located deployment's kit names (`addresses.authorizationServer`). It is read only to observe the
+   * issuer's metadata document; it makes the deployment no separate AS, so no introspection case uses it.
+   */
+  readonly advertisedIssuer?: string | undefined;
+  /**
    * Base URL of the resource server, e.g. "http://localhost:4000".
    */
   readonly baseUrl: string;

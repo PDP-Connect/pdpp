@@ -1179,6 +1179,10 @@ export class HttpTargetAdapter implements TargetAdapter {
     return fresh ? await fresh() : ((kit && secretOf(kit.parameters.identities?.owner?.credential, kit.secrets)) ?? this.config.ownerToken);
   }
 
+  get advertisedIssuer(): string | undefined {
+    return this.config.kit?.bases.as?.replace(/\/+$/u, "");
+  }
+
   async foreignSubjectOwnerToken(): Promise<string | null> {
     return this.config.foreignSubjectOwnerToken ?? null;
   }
