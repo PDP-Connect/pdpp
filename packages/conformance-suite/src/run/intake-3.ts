@@ -351,8 +351,17 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
   for (const name of references(parameters)) {
     if (!envNames.has(name)) bad.push(`reference \${${name}} is not in envNames (section 6.4)`);
   }
+  // A page repeat's own values (`{name.key}` inside `["each", list, name, commands]`) belong to the repeat, not the case;
+  // contextRefusals checks them against the repeat.
+  const repeatNames = new Set(
+    list(parameters.pages)
+      .flatMap((page) => list(obj(page).commands).map(list))
+      .filter((command) => command[0] === "each")
+      .map((command) => str(command[2]))
+  );
   for (const part of ["routes", "pages", "authorizationEntry", "addresses"]) {
     for (const value of caseNames(parameters[part] ?? {})) {
+      if (part === "pages" && repeatNames.has(value.split(".")[0] ?? "")) continue;
       if (!(CASE_VALUES.has(value) || ROUND5_VALUES.has(value) || value.startsWith("listener.") || value.startsWith("peer.") || value.startsWith("request.") || /^authorizationDetails\.\d+(\.[A-Za-z_][A-Za-z0-9_]*)+$/u.test(value))) {
         bad.push(`unknown case value {${value}} (section 6.3)`);
       }

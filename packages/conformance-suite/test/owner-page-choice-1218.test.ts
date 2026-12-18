@@ -106,6 +106,8 @@ describe("a repeat in a page task", () => {
       }).refusals.join("\n");
     const good = ["each", "decision.dropFields", "f", [["uncheck", "css", "#{f.field}", "if-offered"]]];
     assert.doesNotMatch(refusals("narrow", good), /repeat|selector value/u);
+    // The repeat's own `{f.key}` values are the repeat's, not case values (12-18: the kit's narrow task was refused as `unknown case value {d.stream}`).
+    assert.doesNotMatch(refusals("narrow", good), /unknown case value/u);
     assert.match(refusals("narrow", ["each", "decision.dropFields", "record", [["uncheck", "css", "#{record.field}"]]]), /named record/u);
     assert.match(refusals("approve", good), /repeat over decision.dropFields not allowed in task approve/u);
     assert.match(refusals("narrow", ["each", "decision.dropFields", "f", [["uncheck", "css", "#{g.field}"]]]), /selector value \{g.field\}/u);
