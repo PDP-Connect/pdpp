@@ -232,6 +232,7 @@ export function kitResourceControls(options: {
 
   /** A case that changed a record leaves the store as it found it, so the next case starts from the seeded cast. */
   const restore = async (): Promise<void> => {
+    for (const id of ["n1", "n3"]) for (const inst of storedInstances ?? []) process.stderr.write(`DBG restore-start ${id}@${inst.slice(-6)} ${(await ownerRead("notes", id, inst)).status}\n`);
     for (const entry of removedByCases) {
       const key = recordKey(entry.instanceId, entry.stream, entry.id);
       // biome-ignore lint/performance/noAwaitInLoops: a few records, read in order.
