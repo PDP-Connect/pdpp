@@ -71,6 +71,9 @@ export interface OpenedReview {
   readonly arrivedBefore: number;
 }
 
+/** The page tasks that carry the owner's decision on the review: the plain ones and the ones that take a choice first. */
+const DECISION_TASKS: ReadonlySet<string> = new Set(["approve", "deny", "narrow", "set-expiry", "set-language", "elect-identifier", "approve-as-grantor"]);
+
 /** What one authorization request asks of the owner's pages besides its streams. */
 export interface AuthorizeOptions {
   /** The owner's choice on the review (a deny, or an approval narrowed by `choice`). Approve by default. */
@@ -687,7 +690,7 @@ export class AuthorizationJourney {
    * suite cannot tell the decision on, so the approval is not used. Returns what was missing, or undefined.
    */
   private consentShows(captures: readonly PageCapture[], selection: readonly ResourceStreamSelection[], sourceId: string): string | undefined {
-    const decided = captures.find(({ phase, task }) => phase === "before" && (task === "approve" || task === "deny"));
+    const decided = captures.find(({ phase, task }) => phase === "before" && DECISION_TASKS.has(task));
     if (decided === undefined) {
       return "no capture of the consent page was taken";
     }
