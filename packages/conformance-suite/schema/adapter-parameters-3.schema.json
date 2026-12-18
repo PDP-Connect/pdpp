@@ -2522,6 +2522,10 @@
         "secret": {
           "$ref": "#/$defs/reference"
         },
+        "subject": {
+          "description": "A reference to the actor's internal subject as the product's own introspection names it for the actor's token (`subject_id`). The launcher writes it to the env file; the suite reads it independently of any answer under test, to check that a client's context and records withhold it (Core 7.4, 8.3).",
+          "$ref": "#/$defs/reference"
+        },
         "signIn": {
           "enum": ["route", "page", "signer"]
         },

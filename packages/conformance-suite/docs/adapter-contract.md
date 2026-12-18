@@ -441,7 +441,7 @@ sign-in starts at `addresses.signIn`. `presentation` says how the suite sends th
 cookie (named) or header (named). A product that shows its user a key after sign-in binds `revealKey`, which returns
 `appKey`; the key addresses the product's own routes only (R5). At setup the suite resolves every actor to a Core
 subject and ends the case `error` when two actors resolve to one subject. Intake refuses two actors with one login or
-one credential reference.
+one credential reference. The owner may also carry `subject`, a reference to the owner's internal (storage) subject id, for the cases that check a record or an introspection answer carries the internal subject (AS-9 client context, 7.4-6) and need it independently of the product's own answer.
 
 ### 4.3 `clients`
 

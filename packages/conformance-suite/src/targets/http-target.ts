@@ -893,8 +893,11 @@ export class HttpTargetAdapter implements TargetAdapter {
         withdrawStream: cast.declarationControls.withdrawStream,
         ...(store?.controls.write && { write: store.controls.write }),
       });
+      // The owner's internal subject, as the kit states it: independent of any answer a case judges (Core 7.4-6, 8.3-2b).
+      const internalSubjectId = secretOf(kit.parameters.identities?.owner?.subject, kit.secrets);
       const fixture = {
         ...cast.fixture,
+        ...(internalSubjectId !== undefined && { internalSubjectId }),
         get ownerQuery() {
           const order = legacy.ownerOrder();
           return { ...cast.fixture.ownerQuery, ...scopes?.current(), ...(order && { order }) };
