@@ -773,6 +773,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         ownerScope: () => scopes?.current().scope,
         queryBase,
         seeded: cast,
+        sourceAlias,
         withdrawStream: cast.declarationControls.withdrawStream,
         ...(store?.controls.write && { write: store.controls.write }),
       });

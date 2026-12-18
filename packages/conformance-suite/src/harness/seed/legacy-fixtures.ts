@@ -33,6 +33,8 @@ export interface LegacyFixtureInput {
   /** The current credential for the owner's reads of the source. */
   readonly ownerToken: () => Promise<string>;
   readonly queryBase: string;
+  /** The product's own name for the seeded source (`sourceAliases`): a stored reference names the source by it, so a served reference does too. */
+  readonly sourceAlias?: string | undefined;
   readonly seeded: Pick<SeededResources, "extraBlobs" | "fixture" | "originals" | "ownerReadScope" | "readback">;
   /** Change one declared field of one stream, from `declaredFieldControl`. Without it no fixture needs a changed declaration. */
   readonly declaredField?: DeclaredFieldControl | undefined;
@@ -219,7 +221,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
           return true;
         },
       },
-      target: { sourceId: seeded.fixture.sourceId, stream: related, recordId: REFERENCE_TARGET, instanceId: clientHandle(given, "first") },
+      target: { sourceId: input.sourceAlias ?? seeded.fixture.sourceId, stream: related, recordId: REFERENCE_TARGET, instanceId: clientHandle(given, "first") },
     };
   };
 

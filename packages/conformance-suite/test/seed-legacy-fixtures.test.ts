@@ -46,7 +46,7 @@ const grantFor =
 
 const journeys: AuthorizationJourney[] = [];
 
-async function built(product: StandIn, run: KitRun, options: { scopes?: boolean; fanInRefused?: boolean; fullCredential?: boolean } = {}) {
+async function built(product: StandIn, run: KitRun, options: { sourceAlias?: string; scopes?: boolean; fanInRefused?: boolean; fullCredential?: boolean } = {}) {
   const journey = await AuthorizationJourney.open(run);
   // The owner's session stays open for the whole test: a later declaration change is sent with it.
   journeys.push(journey);
@@ -72,6 +72,7 @@ async function built(product: StandIn, run: KitRun, options: { scopes?: boolean;
     ownerScope: () => scope,
     queryBase,
     seeded,
+    ...(options.sourceAlias && { sourceAlias: options.sourceAlias }),
     withdrawStream: seeded.declarationControls.withdrawStream,
     ...(store && { write: store.controls.write as NonNullable<typeof store.controls.write> }),
   });
@@ -248,6 +249,14 @@ describe("resource reference fixture", () => {
       assert.equal(await fixture.sync?.restoreTarget(), true);
       const back = await request(queryBase, `${queryBase}/streams/folders/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
       assert.equal((back.json as { data: { name: string } }).data.name, "Work");
+    });
+  });
+
+  it("names the target's source the way the product serves it, so a served reference is compared with the product's own name (4.11-1)", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin), { sourceAlias: "fixture-source" });
+      const fixture = await fixtures.resourceReferenceFixture?.();
+      assert.equal(fixture?.target.sourceId, "fixture-source");
     });
   });
 
