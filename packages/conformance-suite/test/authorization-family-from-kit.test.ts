@@ -15,6 +15,7 @@ import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
 import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
@@ -134,6 +135,19 @@ describe("the authorization family built from a product's parameters", () => {
     const callback = new URL(reply?.headers.get("location") ?? "");
     assert.equal(callback.searchParams.get("error"), "access_denied");
     assert.equal(callback.searchParams.get("code"), null);
+  });
+
+  it("sends a pushed request's arrival at the authorization endpoint without the owner's session", async () => {
+    const product = await listener();
+    try {
+      const { journey } = journeyAt(product.origin);
+      const run = { bases: {}, multiInstance: false, secrets: {}, parameters: { authorizationEntry: { flow: "pushed-authorization-request" } } } as unknown as KitRun;
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${product.origin}/m`, run });
+      await family.request(new Request(`${product.origin}/authorize?request_uri=r&client_id=c`));
+      assert.equal(product.seen[0]?.cookie, undefined);
+    } finally {
+      await product.close();
+    }
   });
 
   it("sends the session to an authorization endpoint on another declared origin than the issuer's, where it was opened", async () => {

@@ -180,7 +180,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // owner is signed in (the product's sign-in page set it). A back-channel request (a push, a token request) carries none.
     // The session goes back only to the origin it was opened on, as a browser sends it. That origin and the endpoint are
     // both ones the kit declared, and need not be the issuer's: a product may serve its authorization page elsewhere.
-    if (outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname) {
+    // A pushed request's address is the client's own arrival, made before any owner signs in: what the product answers it
+    // (a redirect to its sign-in page, say) is what a client's browser sees, and it must not depend on who the owner is.
+    // The owner's own browser, which the journey drives, carries the session when the case follows to the review.
+    const clientArrival = parts.run?.parameters.authorizationEntry?.flow === "pushed-authorization-request";
+    if (!clientArrival && outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname) {
       const session = await journey.signedInOwner();
       if (session !== undefined && session.origin === url.origin) {
         const headers = new Headers(outbound.headers);
