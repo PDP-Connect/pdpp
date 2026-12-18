@@ -236,13 +236,51 @@ describe("resource reference fixture", () => {
         restricted: { accessToken: "scoped:cin_b", referringInstanceId: "cin_b" },
         targetInstanceId: "cin_a",
       });
-      assert.deepEqual(fixture.target, { sourceId: fixture.target.sourceId, stream: "folders", recordId: "f2", instanceId: "cin_a" });
+      // The target is read with the grant's own token, so it is named by the client's handle, not the owner's.
+      assert.deepEqual(fixture.target, { sourceId: fixture.target.sourceId, stream: "folders", recordId: "f2", instanceId: "zz-client-a" });
+      assert.deepEqual(fixture.allowed.grant.streams, [
+        { name: "legacy_referrers", fields: ["id", "ref"] },
+        { name: "folders", fields: ["id"] },
+      ]);
       assert.equal(await fixture.sync?.deleteTarget(), true);
       const gone = await request(queryBase, `${queryBase}/streams/folders/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
       assert.equal(gone.status, 404);
       assert.equal(await fixture.sync?.restoreTarget(), true);
       const back = await request(queryBase, `${queryBase}/streams/folders/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
       assert.equal((back.json as { data: { name: string } }).data.name, "Work");
+    });
+  });
+
+  it("the referring stream has a second visible row that sorts first, so the referring row is on the second page of a two-row session", async () => {
+    await withProduct((product) => (product.flags.multi = true), async (product) => {
+      const { queryBase } = await built(product, twoInstanceRun(product), { scopes: true });
+      const listed = await request(queryBase, `${queryBase}/streams/legacy_referrers/records`, { token: OWNER_TOKEN });
+      const rows = (listed.json as { data: { id: string; instance_id: string }[] }).data.filter((row) => row.instance_id === "cin_a").map(({ id }) => id);
+      assert.deepEqual(rows.sort(), ["referrer-1", "referrer-2"]);
+      assert.ok("referrer-2" > "referrer-1", "a default descending key order lists the filler first");
+    });
+  });
+
+  it("a second instance that serves the copied reference redacted still holds the suite's record, so the owner lookup is arranged", async () => {
+    await withProduct((product) => {
+      product.flags.multi = true;
+      product.flags.redactsReferencesInSecond = true;
+    }, async (product) => {
+      const { fixtures, seeded } = await built(product, twoInstanceRun(product), { scopes: true });
+      assert.ok(seeded.readback.present.has("second/legacy_referrers/referrer-1"));
+      assert.equal(seeded.readback.altered.has("second/legacy_referrers/referrer-1"), false);
+      const fixture = await fixtures.resourceReferenceFixture?.();
+      assert.ok(fixture?.ownerLookup);
+    });
+  });
+
+  it("broken twin: a second instance that serves another value for the reference is altered, not held", async () => {
+    await withProduct((product) => {
+      product.flags.multi = true;
+      product.flags.redactsReferencesInSecond = "names-another-stream";
+    }, async (product) => {
+      const { seeded } = await built(product, twoInstanceRun(product), { scopes: true });
+      assert.equal(seeded.readback.present.has("second/legacy_referrers/referrer-1"), false);
     });
   });
 
@@ -265,7 +303,7 @@ describe("resource reference fixture", () => {
   });
 
   it("broken twin: a lost referring record or a lost target is a stop naming it, never a fixture on a record that is not there", async () => {
-    for (const dropped of ["referrer-1", "f2"]) {
+    for (const dropped of ["referrer-1", "referrer-2", "f2"]) {
       await withProduct((product) => {
       product.flags.multi = true;
       product.dropped.add(dropped);
@@ -444,6 +482,44 @@ describe("blob fixture", () => {
     await withProduct((product) => product.dropped.add("blob-main"), async (product) => {
       const { fixtures } = await built(product, runFor(product.origin));
       await assert.rejects(async () => fixtures.blobFixture?.(), stopsNotPresent);
+    });
+  });
+});
+
+describe("the suite's own record writes", () => {
+  it("a record the suite adds carries its own key, so a product that checks the key as a member of the data admits it", async () => {
+    await withProduct((product) => (product.flags.requiresDataId = true), async (product) => {
+      const { queryBase, store, seeded } = await built(product, runFor(product.origin));
+      assert.ok(store);
+      const { first } = seeded.fixture.cast.instances;
+      await store.controls.write?.({ kind: "upsert", stream: "notes", instanceId: first, id: "n7", data: { title: "Seventh", created_at: "2026-04-01T00:00:00Z" } });
+      const read = await request(queryBase, `${queryBase}/streams/notes/records/n7`, { token: OWNER_TOKEN });
+      assert.equal((read.json as { data: { id: string; title: string } }).data.title, "Seventh");
+      assert.equal((read.json as { data: { id: string } }).data.id, "n7");
+    });
+  });
+});
+
+describe("the owner-delete records", () => {
+  it("the suite declares a stream of records only the owner-delete cases touch, each read back as written", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { seeded } = await built(product, runFor(product.origin));
+      const { seededStreamsOf } = await import("../src/harness/seed/cast-seed.ts");
+      const disposable = seededStreamsOf(seeded).find((stream) => stream.name === "legacy_disposable");
+      assert.equal(disposable?.recordCount, 6);
+      assert.deepEqual(disposable?.disposableOwnerRecords?.map(({ id }) => id), ["disp_1", "disp_2", "disp_3", "disp_4", "disp_5", "disp_6"]);
+      assert.ok(disposable?.disposableOwnerRecords?.every(({ instanceId }) => instanceId === seeded.fixture.cast.instances.first));
+      assert.equal(disposable?.consentTimeFieldFormat, "date-time");
+      assert.equal(seededStreamsOf(seeded).find((stream) => stream.name === "notes")?.disposableOwnerRecords, undefined);
+    });
+  });
+
+  it("broken twin: a record the product dropped is not declared disposable", async () => {
+    await withProduct((product) => product.dropped.add("disp_3"), async (product) => {
+      const { seeded } = await built(product, runFor(product.origin));
+      const { seededStreamsOf } = await import("../src/harness/seed/cast-seed.ts");
+      const disposable = seededStreamsOf(seeded).find((stream) => stream.name === "legacy_disposable");
+      assert.equal(disposable?.disposableOwnerRecords?.some(({ id }) => id === "disp_3"), false);
     });
   });
 });

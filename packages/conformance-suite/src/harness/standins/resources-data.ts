@@ -156,8 +156,13 @@ export function resourceData(
   });
   const ownerView = "title";
   const none: DeclaredCapabilities = { query: {}, relationships: [], views: [] };
+  // A stream with a consent-time field declares range filters over it, so a typed range (date or date-time) has a
+  // declaration to be tested against. The primary stream's own declaration follows.
   const declared: Record<string, DeclaredCapabilities> = Object.fromEntries(
-    streamFixtures.map(({ name }) => [name, none])
+    streamFixtures.map(({ name, consentTime }) => [
+      name,
+      consentTime ? { ...none, query: { range_filters: { [consentTime.field]: ["gte", "gt", "lte", "lt"] } } } : none,
+    ])
   );
   declared[streams.primary] = {
     // The primary stream's own list can be asked for by a range over its cursor field, and its folder can be expanded.

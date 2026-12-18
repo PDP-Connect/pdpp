@@ -27,7 +27,14 @@ export const LEGACY_STREAMS = {
   blobs: "legacy_blobs",
   /** A record in a stream the blob grants leave out, with its own blob. */
   blobsOutside: "legacy_blobs_outside",
+  /** Records only the owner-delete cases touch: each is declared disposable, so a case may remove one. */
+  disposable: "legacy_disposable",
 } as const;
+
+/** The streams whose every record the suite declares disposable (`SeededStream.disposableOwnerRecords`). */
+export const DISPOSABLE_STREAMS: ReadonlySet<string> = new Set([LEGACY_STREAMS.disposable]);
+/** The disposable stream's records: enough to delete one and still list, with distinct instants. */
+export const DISPOSABLE_IDS = ["disp_1", "disp_2", "disp_3", "disp_4", "disp_5", "disp_6"] as const;
 
 export const FIELD_REFUSAL = {
   denied: ["pdpp_fixture_denied_a", "pdpp_fixture_denied_b"],
@@ -47,6 +54,11 @@ const PENDING = { blob_id: "pending", mime_type: "text/plain", size_bytes: 1, sh
 /** The record of the cast's related stream the referring records point at. It is held by the first instance only. */
 export const REFERENCE_TARGET = "f2";
 export const REFERRING_ID = "referrer-1";
+/**
+ * A second visible row of the referring stream, held by the first instance only. A client list reads in descending key
+ * order by default (Core 2612), so this larger key takes a one-row first page and leaves the referring row on the second.
+ */
+export const REFERRING_FILLER_ID = "referrer-2";
 
 const HIGH = "2026-06-02T00:00:00Z";
 const TIED = "2026-06-01T00:00:00Z";
@@ -94,6 +106,13 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
         requiredFields: ["id"],
       },
       { name: LEGACY_STREAMS.blobsOutside, fields: ["id", "blob_ref"], requiredFields: ["id"] },
+      {
+        name: LEGACY_STREAMS.disposable,
+        fields: ["id", "label", "at"],
+        cursorField: "at",
+        consentTime: { field: "at", type: "date-time" },
+        requiredFields: ["id"],
+      },
     ],
     blobs: [
       { stream: LEGACY_STREAMS.blobs, instance: "first", id: BLOB_RECORDS.main, field: "blob_ref", contentType: "text/plain", text: "legacy blob: granted\n" },
@@ -102,6 +121,12 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
       { stream: LEGACY_STREAMS.blobsOutside, instance: "first", id: BLOB_RECORDS.outside, field: "blob_ref", contentType: "text/plain", text: "legacy blob: outside the grant\n" },
     ],
     rows: [
+      ...DISPOSABLE_IDS.map((id, at) => ({
+        stream: LEGACY_STREAMS.disposable,
+        instance: "first" as const,
+        id,
+        data: { id, label: `Disposable ${at + 1}`, at: `2026-04-0${at + 1}T00:00:00Z` },
+      })),
       ...ORDER_ROWS.map(([instance, id, data]) => ({ stream: LEGACY_STREAMS.ownerOrder, instance, id, data: { id, ...data } })),
       ...KEY_ROWS.map(([instance, id]) => ({ stream: LEGACY_STREAMS.ownerKeyOrder, instance, id, data: { id, label: id } })),
       {
@@ -123,6 +148,7 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
         data: { id: BLOB_RECORDS.late, at: "2026-09-01T00:00:00Z", blob_ref: PENDING },
       },
       { stream: LEGACY_STREAMS.blobsOutside, instance: "first" as const, id: BLOB_RECORDS.outside, data: { id: BLOB_RECORDS.outside, blob_ref: PENDING } },
+      { stream: LEGACY_STREAMS.referrers, instance: "first" as const, id: REFERRING_FILLER_ID, data: { id: REFERRING_FILLER_ID, label: "Filler record" } },
       // The same record is held by both instances; only the first holds what it points at.
       ...(["first", "second"] as const).map((instance) => ({
         stream: LEGACY_STREAMS.referrers,

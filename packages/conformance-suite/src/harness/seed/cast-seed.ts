@@ -21,8 +21,10 @@ import {
 } from "../families/resources-from-routes.ts";
 import { request, requestBytes } from "../http.ts";
 import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
+import { withSourceViews } from "../kit/source-views.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import { DISPOSABLE_STREAMS } from "./legacy-extras.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
@@ -271,7 +273,7 @@ export async function seedResourceCast(options: {
     sourceAlias,
     streams,
     // flip:res: a version for each submission, so a product that keeps the current revision on a repeated version is not asked twice with one.
-    declaration: { source: { id: sourceId, name: "Conformance suite fixture", version: "1" }, streams },
+    declaration: withSourceViews({ source: { id: sourceId, name: "Conformance suite fixture", version: "1" }, streams }),
   };
 
   // A refusal of a well-formed request is the product's answer (`ProductAnswer`); a credential the product does not
@@ -627,17 +629,40 @@ export function guardCast(
 export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "fixture" | "readback">): SeededStream[] {
   const primary = seeded.fixture.cast.streams.primary;
   const ordered = [...seeded.fixture.streams].sort((a, b) => Number(b.name === primary) - Number(a.name === primary));
-  return ordered.map((stream) => {
+  const heldIn = (name: string) =>
+    [...seeded.readback.present].map((key) => key.split("/") as [Role, string, string]).filter(([, stream]) => stream === name);
+  const cast = ordered.map((stream) => {
     const declared = seeded.declaration.streams.find(({ name }) => name === stream.name);
-    const held = [...seeded.readback.present].filter((key) => key.split("/")[1] === stream.name).length;
     return {
       name: stream.name,
       fields: [...stream.fields],
       primaryKey: [...(declared?.primaryKey ?? ["id"])],
-      recordCount: held,
+      recordCount: heldIn(stream.name).length,
       ...(declared?.cursorField && { cursorField: declared.cursorField }),
       ...(stream.consentTime && { consentTimeField: stream.consentTime.field, consentTimeFieldFormat: stream.consentTime.type }),
       ...(stream.expectedOwnerMetadata && { expectedOwnerMetadata: structuredClone(stream.expectedOwnerMetadata) }),
-    };
+    } satisfies SeededStream;
   });
+  // The streams the suite wrote for the owner-delete cases (legacy-extras.ts): each record it read back as written is
+  // declared disposable, and a stream with none is left out.
+  const disposable = seeded.declaration.streams
+    .filter(({ name }) => DISPOSABLE_STREAMS.has(name) && !cast.some((stream) => stream.name === name))
+    .flatMap((declared): SeededStream[] => {
+      const records = heldIn(declared.name).map(([role, , id]) => ({ id, instanceId: seeded.fixture.cast.instances[role] }));
+      const format = object(object(declared.properties)[declared.consentTimeField ?? ""]).format;
+      return records.length === 0
+        ? []
+        : [
+            {
+              name: declared.name,
+              fields: Object.keys(object(declared.properties)),
+              primaryKey: [...(declared.primaryKey ?? ["id"])],
+              recordCount: records.length,
+              disposableOwnerRecords: records,
+              ...(declared.cursorField && { cursorField: declared.cursorField }),
+              ...(declared.consentTimeField && (format === "date" || format === "date-time") && { consentTimeField: declared.consentTimeField, consentTimeFieldFormat: format }),
+            },
+          ];
+    });
+  return [...cast, ...disposable];
 }
