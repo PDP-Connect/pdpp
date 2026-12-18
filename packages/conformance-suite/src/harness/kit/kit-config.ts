@@ -53,6 +53,8 @@ export const KIT_ROUTE_NAMES = [
   "ownerClientEnd",
   "introspect",
   "ownerOffer",
+  "sourceAcceptance",
+  "instanceList",
   "ownerDecommission",
   "lookupTrace",
   "decommission",
@@ -70,6 +72,9 @@ export const KIT_ROUTE_NAMES = [
   "pushedRequest",
   "reviewRead",
   "reviewDecision",
+  "recoveryRequest",
+  "recoveryReview",
+  "recoveryApprove",
   "tokenExchange",
   "instanceRegister",
   "ownerTokenMint",
@@ -98,7 +103,7 @@ export interface KitIdentity {
 
 export interface KitClient {
   readonly clientId?: string;
-  readonly name: "client" | "client2";
+  readonly name: "client" | "client2" | "confidential";
   readonly redirectUris?: readonly string[];
   readonly registration: "preregistered" | "route" | "metadata-document";
   readonly secret?: string;
@@ -203,6 +208,21 @@ export interface KitRun {
 export const REFERENCE_NAME = "[A-Z][A-Z0-9_]*";
 const REFERENCE = new RegExp(`^\\$\\{(${REFERENCE_NAME})\\}$`, "u");
 
+/**
+ * RFC 6749 section 2.3.1: the `Authorization` header a confidential client sends, both parts form-urlencoded. Undefined
+ * when the kit declares no `confidential` client, or the run holds no secret for it yet (the product that registers it
+ * has not started with it).
+ */
+export function confidentialClientAuthorization(run: KitRun): { readonly clientId: string; readonly authorization: string } | undefined {
+  const client = run.parameters.clients?.find(({ name }) => name === "confidential");
+  const secret = secretOf(client?.secret, run.secrets);
+  if (client?.clientId === undefined || secret === undefined) {
+    return undefined;
+  }
+  const basic = Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(secret)}`).toString("base64");
+  return { clientId: client.clientId, authorization: `Basic ${basic}` };
+}
+
 /** Resolve a credential reference against the run's private values. */
 export function secretOf(reference: string | undefined, secrets: Readonly<Record<string, string>>): string | undefined {
   const name = reference === undefined ? undefined : REFERENCE.exec(reference)?.[1];
@@ -249,6 +269,16 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   return { credentials, origins, secrets: run.secrets, renew, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
 }
 
+/** The mint route asked for the source alone: the members that name one connection are left out, as the token is for the source. */
+export function sourceWideMint(mint: RouteTemplate): RouteTemplate {
+  return {
+    ...mint,
+    ...(mint.body !== null && typeof mint.body === "object" && !Array.isArray(mint.body) && {
+      body: Object.fromEntries(Object.entries(mint.body).filter(([, member]) => !(typeof member === "string" && /^\{instance(Id)?\??\}$/u.test(member)))),
+    }),
+  };
+}
+
 /**
  * `{ownerToken}`: the owner's credential for the source the request names, minted by the kit's `ownerTokenMint` route with
  * the owner's own credential. The source is the one the values name (`sourceAlias`), else the suite's default source. The
@@ -258,12 +288,7 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
 function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string>>, origins: ReadonlySet<string>): RouteContext["mintOwnerToken"] {
   const mint = run.parameters.routes?.ownerTokenMint;
   if (!mint) return undefined;
-  const sourceWide: RouteTemplate = {
-    ...mint,
-    ...(mint.body !== null && typeof mint.body === "object" && !Array.isArray(mint.body) && {
-      body: Object.fromEntries(Object.entries(mint.body).filter(([, member]) => !(typeof member === "string" && /^\{instance(Id)?\??\}$/u.test(member)))),
-    }),
-  };
+  const sourceWide = sourceWideMint(mint);
   const kept = new Map<string, Promise<string>>();
   return (values) => {
     const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : (run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE);

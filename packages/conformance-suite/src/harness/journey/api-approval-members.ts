@@ -10,6 +10,7 @@
 // did before this file. A request the shared steps cannot send as the case asked it (a view, a time window, client claims)
 // gets no grant: the member answers null and the case is not run, rather than judged on a grant it did not ask for.
 
+import { stop } from "../case-stop.ts";
 import type { GrantRequest, IssuedGrant, RefreshableGrant, RefreshRefusal, StagedApproval } from "../adapter.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 import type { ResourceStreamSelection } from "../families/resources.ts";
@@ -17,19 +18,28 @@ import { returnedGrantStreams } from "../grant-readback.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteReply, type RouteTemplate } from "../kit/route-template.ts";
+import { REQUIRED_GRANT_VERSION } from "../grant-schema.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { kitEndGrant } from "../seed/grant-end.ts";
-import { type ApiDecision, type ApiRequestTerms, type ApiStage, sentRequestOf, stageByApi } from "./api-approval.ts";
+import { type ApiDecision, type ApiRequestTerms, type ApiStage, productSourceId, sentRequestOf, stageByApi } from "./api-approval.ts";
 import { grantedHandles } from "./authorization-journey.ts";
 
 /** What the members need from the run: the client the journey registered, the owner's session, the source the suite seeded. */
 export interface ApiApprovalMemberParts {
   readonly run: KitRun;
   /** The client that asks: the kit's `client`, or the one a case names (`GrantRequest.client`). */
-  readonly client: (name?: string) => Promise<{ readonly id: string; readonly redirectUri: string }>;
+  readonly client: (name?: string) => Promise<{ readonly authorization?: string; readonly id: string; readonly redirectUri: string }>;
   readonly session: () => Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
   readonly sourceId: () => Promise<string>;
+  /**
+   * The run's launcher `fault` verb, when the run offers it (adapter contract 6.4): changes the stored record of one grant on
+   * the running instance and brings the product back. Resolved late, because the run says whether it offers the verb only
+   * once it is open.
+   */
+  readonly storedFault?: () => Promise<StoredFaultVerb | undefined>;
 }
+
+export type StoredFaultVerb = (change: string, grantId: string, selector?: string) => Promise<unknown>;
 
 export interface ApiApprovalMembers {
   readonly issueGrant: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
@@ -98,6 +108,8 @@ export function apiApprovalMembers(parts: ApiApprovalMemberParts): ApiApprovalMe
     client: parts.client,
     requestRoute: routes.authorizeRequest,
     tokenExchange: routes.tokenExchange,
+    ...(parts.storedFault && { storedFault: parts.storedFault }),
+    sourceId: parts.sourceId,
     stage: async ({ selection, terms, values, client }) =>
       stageByApi(selection, {
         clientId: client.id,
@@ -117,7 +129,7 @@ export interface StageInput {
   readonly selection: ResourceStreamSelection[];
   readonly terms: ApiRequestTerms;
   readonly values?: Readonly<Record<string, unknown>>;
-  readonly client: { readonly id: string; readonly redirectUri: string };
+  readonly client: Awaited<ReturnType<ApiApprovalMemberParts["client"]>>;
 }
 
 /**
@@ -133,6 +145,10 @@ export function approvalMembersOver(parts: {
   /** The client's token route: the refresh request is sent to its address, as its actor. */
   readonly tokenExchange: RouteTemplate;
   readonly stage: (input: StageInput) => Promise<ApiStage>;
+  /** The launcher's stored-grant fault, for a product that never issues a grant at a version it does not support. */
+  readonly storedFault?: ApiApprovalMemberParts["storedFault"];
+  /** The seeded source: an ending the product refuses under the owner's own credential is sent again under one minted for it. */
+  readonly sourceId?: () => Promise<string>;
 }): ApiApprovalMembers {
   const { run, tokenExchange } = parts;
   const reviews = new Map<string, RouteReply>();
@@ -162,24 +178,29 @@ export function approvalMembersOver(parts: {
   };
 
   /** RFC 6749 section 6: the client's refresh request, sent to the token address the kit names, as the actor it names. */
-  const refreshWith = async (clientId: string, refreshToken: string): Promise<RefreshableGrant | RefreshRefusal | null> => {
+  const refreshWith = async (client: { readonly authorization?: string; readonly id: string }, refreshToken: string): Promise<RefreshableGrant | RefreshRefusal | null> => {
     const refresh: RouteTemplate = {
       as: tokenExchange.as,
       method: "POST",
       url: tokenExchange.url,
+      // A confidential client presents its secret on the refresh as on the code exchange: the suite adds the header (route-template.ts).
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: "grant_type=refresh_token&refresh_token={refreshToken}&client_id={clientId}",
     };
-    const sent = await callRoute(refresh, { ...baseValues(run), clientId: encodeURIComponent(clientId), refreshToken: encodeURIComponent(refreshToken) }, routeContext(run));
+    const sent = await callRoute(
+      refresh,
+      { ...baseValues(run), clientId: encodeURIComponent(client.id), ...(client.authorization !== undefined && { clientAuthorization: client.authorization }), refreshToken: encodeURIComponent(refreshToken) },
+      routeContext(run)
+    );
     const body = plainObject(sent.reply.json);
     if (sent.reply.status >= 400 && sent.reply.status < 500) {
       const errorCode = text(body.error);
       return { refused: true, status: sent.reply.status, ...(errorCode && { errorCode }) };
     }
-    return refreshableOf(clientId, sent, sent.reply.status);
+    return refreshableOf(client, sent, sent.reply.status);
   };
 
-  const refreshableOf = (clientId: string, exchanged: RouteReply, status: number): RefreshableGrant | null => {
+  const refreshableOf = (client: { readonly authorization?: string; readonly id: string }, exchanged: RouteReply, status: number): RefreshableGrant | null => {
     const body = plainObject(exchanged.reply.json);
     const accessToken = text(body.access_token);
     const refreshToken = text(body.refresh_token);
@@ -188,10 +209,17 @@ export function approvalMembersOver(parts: {
     }
     // A token reply with no refresh token: this deployment issues none, and the case is not run.
     if (refreshToken === undefined) return null;
-    return { accessToken, refreshToken, tokenResponseBody: exchanged.reply.json, refresh: (token) => refreshWith(clientId, token) };
+    return { accessToken, refreshToken, tokenResponseBody: exchanged.reply.json, refresh: (token) => refreshWith(client, token) };
   };
 
-  const endGrant = kitEndGrant(run);
+  const endGrant = kitEndGrant(
+    run,
+    parts.sourceId &&
+      (async () => {
+        const source = await (parts.sourceId as () => Promise<string>)();
+        return { source, sourceAlias: productSourceId(run, source) };
+      })
+  );
   return {
     issueGrant: async (wanted) => {
       const decided = await issue(wanted);
@@ -199,7 +227,7 @@ export function approvalMembersOver(parts: {
     },
     issueRefreshableGrant: async (wanted) => {
       const decided = await issue(wanted);
-      return decided === null ? null : refreshableOf((await parts.client(wanted.client)).id, decided.exchanged, decided.exchanged.reply.status);
+      return decided === null ? null : refreshableOf(await parts.client(wanted.client), decided.exchanged, decided.exchanged.reply.status);
     },
     stageApproval: async (wanted) => {
       const staged = await stage(wanted);
@@ -259,13 +287,33 @@ export function approvalMembersOver(parts: {
       return Promise.resolve(read.length > 0 && read.every((row) => row !== undefined) ? (read as { name: string; fields: string[] }[]) : null);
     },
     ...(endGrant && { revokeGrant: (grantId: string) => endGrant(grantId, "keep") }),
-    // Only a product whose request route carries the grant version can be asked for one; the version is the case's.
-    ...(routeCarries(parts.requestRoute, "grantVersion") && {
-      grantWithSchemaVersion: async (version: string, wanted: GrantRequest) => {
-        const decided = await issue(wanted, { grantVersion: version });
-        return decided === null ? null : { accessToken: decided.grant.token, grantId: decided.grant.grantId };
-      },
-    }),
+    // A product whose request route carries the grant version is asked for it. A product that refuses to issue one it does
+    // not support is given an ordinary grant, and the run's launcher then rewrites that grant's stored version, as a
+    // writer of another build would have left it (Core 7.4-2 puts the duty on the RS that enforces it, not on issuance).
+    ...(routeCarries(parts.requestRoute, "grantVersion")
+      ? {
+          grantWithSchemaVersion: async (version: string, wanted: GrantRequest) => {
+            const decided = await issue(wanted, { grantVersion: version });
+            return decided === null ? null : { accessToken: decided.grant.token, grantId: decided.grant.grantId };
+          },
+        }
+      : parts.storedFault && {
+          grantWithSchemaVersion: async (version: string, wanted: GrantRequest) => {
+            const decided = await issue(wanted);
+            if (decided === null) return null;
+            const issued = { accessToken: decided.grant.token, grantId: decided.grant.grantId };
+            if (version === REQUIRED_GRANT_VERSION) return issued;
+            const fault = await parts.storedFault?.();
+            if (!fault) {
+              throw stop.control(
+                "grantWithSchemaVersion",
+                "A launcher `fault` verb that changes the stored record of a grant and brings the product back (contract 6.4), or a request route that carries the grant version"
+              );
+            }
+            await fault("grant-major", issued.grantId, version);
+            return issued;
+          },
+        }),
   };
 }
 

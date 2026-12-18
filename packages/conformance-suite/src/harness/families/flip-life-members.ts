@@ -14,7 +14,7 @@
 import { CaseStop, stop } from "../case-stop.ts";
 import type { GrantRequest, IssuedGrant } from "../adapter.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
@@ -30,6 +30,11 @@ export interface LifecycleRouteParts {
    * server's discovery document, which names the RFC 7009 revocation endpoint. Left out, `read` and `revokeToken` are not built.
    */
   readonly protocol?: { readonly metadataUrl: string; readonly queryBase: string };
+  /**
+   * Make the product hold the kit's `confidential` client: start it again with the `confidentialClient` configuration
+   * (contract section 4.1), once per run, and take its new private values. Left out, a confidential client is not built.
+   */
+  readonly confidentialClient?: () => Promise<void>;
 }
 
 /** Two clocks may differ by this much between the product's `expires_in` and the moment the suite read the reply. */
@@ -124,10 +129,14 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
   const grantOfToken = new Map<string, string>();
 
   const issue: NonNullable<ProductLifecycleMembers["issue"]> = async (options) => {
-    if (options.clientAuthentication === "confidential") {
-      throw stop.control("lifecycleDeployment.issue.identity", "A separately provisioned confidential client in this fixture (parameters.clients)");
+    const confidential = options.clientAuthentication === "confidential";
+    if (confidential) {
+      if (!(parts.confidentialClient && run.parameters.clients?.some(({ name }) => name === "confidential"))) {
+        throw stop.control("lifecycleDeployment.issue.identity", "A separately provisioned confidential client in this fixture (parameters.clients[confidential], and a product that starts with the confidentialClient configuration)");
+      }
+      await parts.confidentialClient();
     }
-    const asking = roster.clientFor(options.client);
+    const asking = confidential ? "confidential" : roster.clientFor(options.client);
     if (asking === undefined) {
       throw stop.control("lifecycleDeployment.issue.identity", "A second separately provisioned client in this fixture (parameters.clients)");
     }
@@ -211,6 +220,16 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       grantId: issued.grantId,
       ...(grant && Object.keys(grant).length > 0 && { issuedGrant: grant }),
       tokenExpiresAt,
+      ...(confidential && {
+        // The client's own authentication at every lifecycle endpoint it calls (Core: confidential clients authenticate).
+        lifecycleAuthentication: async () => {
+          const held = confidentialClientAuthorization(run);
+          if (held === undefined) {
+            throw stop.control("clients.confidential", "The kit's confidential client secret, held after the product started with it");
+          }
+          return { headers: { authorization: held.authorization } };
+        },
+      }),
       ...(issued.tokenRequest && { tokenRequest: issued.tokenRequest }),
       tokenResponseBody: issued.tokenResponseBody,
       ...(Array.isArray(fields) && fields.every((field) => typeof field === "string") && { fields: fields as string[] }),
@@ -292,7 +311,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }
   };
 
-  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken);
+  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, confidentialClientAuthorization);
 
   return {
     ...protocol,
@@ -309,7 +328,12 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
  * read (Core RS, 0.1 pinned) and the client's own RFC 7009 revocation at the endpoint the AS's discovery names. Both are
  * the client's requests, so the reply is the product's; nothing here says what a revocation did.
  */
-function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; readonly queryBase: string }, clientOfToken: ReadonlyMap<string, string>): ProductLifecycleMembers {
+function protocolMembers(
+  run: KitRun,
+  where: { readonly metadataUrl: string; readonly queryBase: string },
+  clientOfToken: ReadonlyMap<string, string>,
+  confidentialHeld: typeof confidentialClientAuthorization
+): ProductLifecycleMembers {
   const stream = castStream().name;
   const read: NonNullable<ProductLifecycleMembers["read"]> = async (accessToken, clientId) => {
     if (clientId !== undefined) {
@@ -319,14 +343,15 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
     return reply.status;
   };
   const revokeToken: NonNullable<ProductLifecycleMembers["revokeToken"]> = async (token, hint, options) => {
-    if (options?.clientAuthentication === "confidential") {
-      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation by a separately provisioned confidential client (parameters.clients)");
+    const held = options?.clientAuthentication === "confidential" ? confidentialHeld(run) : undefined;
+    if (options?.clientAuthentication === "confidential" && held === undefined) {
+      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation by a separately provisioned confidential client (parameters.clients[confidential], once the product holds it)");
     }
     if (options?.disposition !== undefined || options?.reportedAt !== undefined) {
       throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation that carries a keep or delete choice or a reported time: RFC 7009 has neither, and the suite invents no extension");
     }
     try {
-      return (await clientRevocation(run, where.metadataUrl, token, hint, clientOfToken.get(token))).status;
+      return (await clientRevocation(run, where.metadataUrl, token, hint, held?.clientId ?? clientOfToken.get(token), held?.authorization)).status;
     } catch (error) {
       if (error instanceof CaseStop) {
         throw error;
@@ -348,7 +373,8 @@ export async function clientRevocation(
   metadataUrl: string,
   token: string,
   hint: "access_token" | "refresh_token",
-  clientId?: string
+  clientId?: string,
+  authorization?: string
 ): Promise<PdppResponse> {
   const client = clientId === undefined ? run.parameters.clients?.find(({ name }) => name === "client") : { clientId };
   if (client?.clientId === undefined) {
@@ -361,7 +387,7 @@ export async function clientRevocation(
   }
   return await request(endpoint, "", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", ...(authorization !== undefined && { authorization }) },
     body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId }).toString(),
   });
 }

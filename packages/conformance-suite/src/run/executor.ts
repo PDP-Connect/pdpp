@@ -78,6 +78,13 @@ export interface ExecContext {
    */
   readonly clock: (move: "advance" | "set-back", seconds: number) => Promise<"moved" | "not-offered">;
   /**
+   * Version 3 (section 6.4): the launcher's `fault` verb, run while the instance is up. The verb changes the stored record of
+   * one grant (the closed list of changes in `case-channel-client.ts`) and brings the product back, whatever stopping that
+   * takes. The run confirms the health address answers afterwards. "not-offered" when the kit declares no `fault` verb or
+   * the launcher exits 3 for the change; `stdout` is what the verb printed (a JSON object `{before, after}`, optional).
+   */
+  readonly fault: (flags: readonly string[]) => Promise<{ readonly outcome: "done" | "not-offered" | "failed"; readonly stdout: string; readonly message?: string }>;
+  /**
    * Version 3 (section 4.1): start the disposable second instance, with its own listeners, state folder and
    * PDPP_INSTANCE=2; `restoreFrom` (a saveState copy) becomes its state before `up`. The current instance stays current.
    */

@@ -448,7 +448,18 @@ one credential reference.
 `clients` lists `client` and, where Core asks for a second client, `client2`, once each, each public or confidential,
 registered `preregistered` (a fixed `clientId`, and a `secret` reference for a confidential client), by the
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
-returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7). `clientTrust` marks a
+returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7).
+
+A case that needs a client with a secret (the token-family and lifecycle cases that judge client authentication) uses a
+third entry, named `confidential`: `type` `confidential`, `registration` `preregistered`, its `clientId` and a `secret`
+reference. The product holds that client only after the suite starts it with the `confidentialClient` configuration
+(section 4.1), so the reference resolves to a private value the launcher writes to the env file then, and the suite
+reads the file again after the start. The suite makes the grant as that client on the same flow routes as `client`
+(the owner's browser returns to the suite's own listener) and sends the client's `Authorization: Basic` header
+(RFC 6749 section 2.3.1, both parts form-urlencoded) on every client-side request it makes as that client: the code
+exchange, a refresh, a revocation, a lifecycle call. A kit never writes that header on a route (`Authorization` stays
+forbidden in route headers). A kit with no `confidential` entry, or a launcher that does not build the configuration,
+leaves the cases that need it `not-run` on `lifecycleDeployment.issue.identity`. `clientTrust` marks a
 client trusted where Core lets an operator do so. `hostedClients.offer` (a purpose code and one stream with its fields) is the
 request the suite pushes on `pushedRequest` to see whether the product fetches and admits a client metadata document
 the suite publishes; the operator gives the run its document host (`PDPP_RUN_DOCUMENT_HOST`), never the kit.
@@ -484,7 +495,7 @@ owner) or `owner` (private, per owner, so the check is deferred to the owner's r
 product says it; a request that only the declaration makes invalid is judged against it. Without it those records are not run.
 
 For the admission cases, `declarationSubmit` also offers a case's candidate declaration, with the case's version and presets in
-`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}`, and a case whose submission sets a member the template does not carry is not run.
+`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}` (each `{id, name, label, streams: [{name, fields}]}`, Core Section 6), and a case whose submission sets a member the template does not carry is not run.
 Where the reply names the version the product admitted, the kit maps it as `returns.declarationVersion`; the suite reads
 that as the product's decoded admission decision, and otherwise judges only the status and the reply's error code.
 
@@ -714,10 +725,15 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
 | `ownerOffer`, `ownerDecommission` | `owner` | GET |
+| `sourceAcceptance` | `none`, `owner`, `operator` | GET |
+| `instanceList` | `owner` | GET |
 | `lookupTrace` | `operator` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
+| `recoveryRequest` | `none`, `appUser` (K-a) | POST |
+| `recoveryReview` | `owner` | GET, POST |
+| `recoveryApprove` | `owner` | POST, PUT |
 | `reviewDecision` | `owner` | POST, PUT |
 | `instanceRegister` | `owner` | POST, PUT |
 | `ownerTokenMint` | `owner` | POST |
@@ -864,7 +880,7 @@ defines (`client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_c
 ### 6.4 Launcher
 
 `launcher.command` is an argv array; fixed extra arguments are allowed (for example a fault switch on a suite-owned
-broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`; the suite calls
+broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`, `fault`; the suite calls
 `<command> <verb> [options]`. There is no `env` or `reset` verb: the env file replaces the one, and a new state
 directory replaces the other. The suite sets on every verb: `PDPP_STATE_DIR`, `PDPP_ENV_FILE`, `PDPP_CASE_NONCE` (a
 fresh random value per case, for log correlation only), `PDPP_RUN_ID`, `PDPP_LISTEN_<NAME>`, `PDPP_PEER_<KIND>_URL`,
@@ -874,6 +890,22 @@ instance, section 4.1) and `PDPP_OPERATOR_EVENTS`; with a second peer of a kind,
 these names from the environment it gives the product. `up --config <json>` passes the configuration the case needs (section 4.1), the same for
 every case that shares it; with no special need it is the default configuration. Exit codes: 0 done, 3 not offered
 (section 3.2), anything else failed (K4).
+
+`fault --change <name> --grant <grant id> [--selector <value>]` (a test-only control, in the way WebDriver and Web Platform
+Tests let a vendor declare one) changes the stored record of one grant of the running instance, as a writer of another kind or
+version would have left it, and brings the product back on the same state and the same listeners before it exits 0. A product that makes
+its credentials again at each boot says so by writing `$PDPP_ENV_FILE` again (the suite gives this verb the file `up` wrote)
+before it exits: the suite reads the names the kit declared back, and the cases that follow use the new values. The suite never learns a file name or a schema: it names the change and the grant, and it reads the grant id from
+the product's own `introspect` answer (`grant_id`). `<name>` is one of a closed list, in Core's words for what a co-located
+resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind of the grant's access tokens is an absolute URI
+no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
+`floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
+string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
+and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). The verb prints
+one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
+Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
+reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through
+`routes.grantEnd`). A result that rests on it is product-declared, as the stored-state settlement in section 12 says.
 
 `prepare` ends its stdout with one line that names the commits it built: `{"built": {"product": <commit>,
 "components": {<name>: <commit>}}}` (`prepareOutput` in `adapter-io-3`), with every component `subject.pins` lists.
@@ -908,7 +940,9 @@ page has no such control. `["each", list, name, commands]` repeats `commands` on
 supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
 `{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
 the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. Only decision tasks that
-narrow take these lists. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
+narrow take these lists, and `approve` takes two more: `decision.pickInstances` (one item per connected account the owner
+picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
+any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
 cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)
 reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
 (markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the
@@ -997,6 +1031,7 @@ which request parameters the route carried. Besides the request values of sectio
 other parameter of the client's request as `{request.<name>?}` (for example `{request.client_display?}`); a parameter
 the route does not carry was not sent. A request without a value the route requires is not sent, and the case is not
 run. A location the product gives itself is read back to its session through the same `reviewEntry` address.
+`recoveryRequest` is the pushed request of a lifecycle recovery (Core 1804: one `grant-lifecycle` detail naming the grants); a kit whose `pushedRequest` takes both alike omits it. The session of a recovery review is read from the page's location, or an address the page fetched, that matches the `recoveryReview` URL; `recoveryApprove` is the owner's approval by route, and the code it returns is redeemed at `tokenExchange`, the second approval's code as the kit's second client (`client2`).
 
 `returns` names the suite reads on these routes (each a plain path; a name the kit does not map is not observed, never
 filled from the request or a default):
@@ -1007,6 +1042,9 @@ filled from the request or a default):
 | `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
+| `recoveryReview` | parallel lists `grantIds`, `clientIds`, `sourceIds`, `issuedAts`, `purposeDescriptions`, `purposeCodes` (one entry per grant the lifecycle recovery lists, from one path each), `reviewDigest` and `statement` (the review's words on what recovery permits). A review is a row only when its grant has all of grant, client, source, issue date and a purpose |
+| `instanceList` | `instanceIds` (the handles the owner may read for the source, from one path with `[*]`) |
+| `recoveryApprove` | `redirectUri` (the product's own redirect to the client, carrying the code) |
 
 Case values these routes may carry, each only as a whole optional value except `{grantVersion}`:
 
@@ -1998,8 +2036,8 @@ or record store is named in it), so the suite names no product-independent fault
 edits a stopped instance's stored rows, and `storeFault` gains no value for a damaged stored grant, a failed or
 interrupted child-grant write, or a failed pending-action write. In a generic run a case whose premise is such damage is
 `not-run` with the reason "no stored-state fault offered", the same shape as no lifetime control above, and the claim
-stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares; a result
-from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
+stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares (the launcher's `fault` verb, section 6.4, for the closed
+list of stored-grant changes); a result from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
 and `durable` through `up --config` are unchanged.
 
 Settled: a whole declaration document has its own route, `declarationDocumentSubmit` (section 4.4), whose body is the

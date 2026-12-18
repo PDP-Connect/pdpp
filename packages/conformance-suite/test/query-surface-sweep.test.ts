@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Handler, Reply } from "./fixtures/query-surface-loopback.ts";
-import { drive, EXPIRED, TERMINAL } from "./fixtures/query-surface-loopback.ts";
+import { drive, EXPIRED, stream, TERMINAL } from "./fixtures/query-surface-loopback.ts";
 
 describe("RS-7 expired cursor: the live control is a decoded resume page", () => {
   const caseId = "RS-7/expired-sync-cursor-reported-as-gone";
@@ -58,6 +58,16 @@ describe("RS-7 expired cursor: the live control is a decoded resume page", () =>
       faulty.evidence?.slice(0, 2).every(({ response }) => response.status === 200),
       true
     );
+  });
+
+  it("is judged on a target that declares a record fixture even when no seeded stream is mutable-state, and is not a capability skip", async () => {
+    const appendOnly = [stream({ semantics: "append_only" })];
+    const live = () => ({ status: 200, body: TERMINAL });
+    const noFixture = await drive(caseId, live, { streams: appendOnly });
+    assert.match(JSON.stringify(noFixture.reason ?? noFixture), /capability/u, "without a fixture the case stays conditional on the capability");
+    const fixture = await drive(caseId, live, { streams: appendOnly, adapter: { recordOperatorFixture: () => Promise.resolve(null) } });
+    assert.doesNotMatch(JSON.stringify(fixture.reason ?? fixture), /capability/u);
+    assert.match(JSON.stringify(fixture.reason ?? fixture), /seed/u, "it reaches the lost-history path, which asks for the empty instance");
   });
 
   it("fails when the live control is a 200 with a malformed body, though the expired cursor is a 410", async () => {

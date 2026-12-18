@@ -16,6 +16,9 @@ import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
 import { lifecycleMembersFromRoutes } from "../harness/families/flip-life-members.ts";
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerReviewFromKit } from "../harness/families/flip-owner-lifecycle.ts";
+import { recoveryProbeFromKit } from "../harness/families/flip-life-recovery-probe.ts";
+import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
+import { erasureEvidenceFromKit } from "../harness/families/flip-owner-evidence.ts";
 // flip:pages
 import { OwnerPages, ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
 import { withOwnerPages } from "../harness/families/flip-pages-owner-members.ts";
@@ -147,10 +150,14 @@ class LifecycleKitTarget extends HttpTargetAdapter {
   protected override async lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
     const run = this.#kit;
     const reviewed = run && ownerReviewFromKit({ run });
+    const evidence = run && erasureEvidenceFromKit(run);
     const tokens = this.families?.tokens;
     const recovery = tokens && recoveryFromFamily(tokens);
+    // The owner's browser is the run's one authorization journey, opened on first use.
+    const journey = run && (run.parameters.routes?.recoveryReview ? (this.journey ??= AuthorizationJourney.open(run)) : undefined);
+    const probe = run && journey && recoveryProbeFromKit({ run, owner: () => journey });
     const product: ProductLifecycleMembers = run
-      ? { ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...this.protocolWhere(run) }), ...(reviewed && { ownerReview: reviewed }), ...(recovery && { recover: recovery.recover }) }
+      ? { ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...(this.confidentialClient && { confidentialClient: this.confidentialClient }), ...this.protocolWhere(run) }), ...(reviewed && { ownerReview: reviewed }), ...(evidence && { erasureEvidence: evidence }), ...(probe && { recoveryProbe: probe }), ...(recovery && { recover: recovery.recover }) }
       : {};
     // flip:pages
     if (this.#pages === undefined || run === undefined) return product;

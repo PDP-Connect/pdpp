@@ -70,7 +70,7 @@ export function selectionDetail(wanted: SelectionRequest, sourceId: string, rete
 }
 
 /** The owner's narrowing as the review reader takes it: kept streams with their fields and window, every other stream dropped. */
-function choiceOf(selection: OwnerSelection, requested: readonly string[]): AuthorizationOwnerChoice {
+export function choiceOf(selection: OwnerSelection, requested: readonly string[]): AuthorizationOwnerChoice {
   const kept = new Map(selection.streams.map((stream) => [stream.name, stream]));
   return {
     streams: Object.fromEntries(
@@ -118,7 +118,8 @@ export function selectionMembers(parts: SelectionMemberParts) {
     const choose = async (selection?: OwnerSelection) => {
       // A proposed condition or retention has no route to travel on here: that choice was not exercised.
       if (selection?.proposedCondition !== undefined || selection?.proposedRetention !== undefined) return null;
-      const review = await reviewBySession({ run, sessionId, session: await parts.session(), ...(selection && { choice: choiceOf(selection, requested) }) });
+      const named = plainObject(plainObject(details[0]).source).id;
+      const review = await reviewBySession({ run, sessionId, session: await parts.session(), ...(typeof named === "string" && { sourceAlias: named }), ...(selection && { choice: choiceOf(selection, requested) }) });
       if (review.shown === null) return null;
       return {
         review: {

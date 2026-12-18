@@ -351,13 +351,15 @@ export interface ObservedRequest {
   readonly url: string;
 }
 
-const requestObservers = new Set<(event: ObservedRequest) => void>();
+const requestObservers = new Set<(event: ObservedRequest) => void | Promise<void>>();
 
 /**
  * Watch every request the suite makes with `request`, on the wire the suite owns. A peer that records what a product's server
- * asks it uses this to say which of the suite's reads caused which question. Returns the step that stops watching.
+ * asks it uses this to say which of the suite's reads caused which question. Returns the step that stops watching. An observer
+ * may return a promise: `request` waits for it before it returns the answer, so what the observer reads from the product
+ * straight after the answer is in place before the case sees the reply. A rejection is the observer's own and is ignored.
  */
-export function observeRequests(observer: (event: ObservedRequest) => void): () => void {
+export function observeRequests(observer: (event: ObservedRequest) => void | Promise<void>): () => void {
   requestObservers.add(observer);
   return () => {
     requestObservers.delete(observer);
@@ -458,7 +460,9 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   const { url, headers, method, response, routes, body } = await readExchange(baseUrl, path, options);
   const finishedAt = Date.now() / 1000;
   for (const observer of requestObservers) {
-    observer({ method, url: url.href, status: response.status, startedAt, finishedAt, ...(options.token && { bearer: options.token }) });
+    await Promise.resolve(
+      observer({ method, url: url.href, status: response.status, startedAt, finishedAt, ...(options.token && { bearer: options.token }) })
+    ).catch(() => undefined);
   }
   const text = new TextDecoder().decode(body);
 

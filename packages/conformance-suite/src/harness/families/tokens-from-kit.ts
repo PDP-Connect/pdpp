@@ -17,6 +17,7 @@ import { type KitRun, routeContext } from "../kit/kit-config.ts";
 import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
+import { ownerErasureConfirmationFromKit, ownerReceiptViewFromKit } from "./flip-owner-evidence.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -51,6 +52,8 @@ export interface KitTokensParts {
 export function suiteBuildsTokensFamily(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PDPP_CONFORMANCE_SUITE_TOKENS === "suite";
 }
+
+const optional = <N extends string, V>(name: N, value: V | undefined) => (value === undefined ? {} : ({ [name]: value } as { [K in N]: V }));
 
 export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily {
   const { journey, fixture, queryBase } = parts;
@@ -111,6 +114,8 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     ...(parts.ownerControls?.observeOwnerReceiptView && { observeOwnerReceiptView: parts.ownerControls.observeOwnerReceiptView }),
     ...(parts.ownerControls?.ownerIntrospectionScope && { ownerIntrospectionScope: parts.ownerControls.ownerIntrospectionScope }),
     ...(parts.openOwnerLifecycle && { openOwnerLifecycle: parts.openOwnerLifecycle }),
+    // The owner's receipt stage and erasure statements, read from the grant list the kit's decoder describes.
+    ...(parts.run && { ...optional("observeOwnerReceiptView", ownerReceiptViewFromKit(parts.run)), ...optional("observeOwnerErasureConfirmation", ownerErasureConfirmationFromKit(parts.run)) }),
     approve,
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
     introspect:

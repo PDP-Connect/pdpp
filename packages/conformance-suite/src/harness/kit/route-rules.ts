@@ -42,6 +42,10 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // A representative's approval is the grantor's decision on the same route (owner-review.approve-as-grantor); the second
   // owner is the representative session with no authority over this owner's request.
   reviewDecision: { actors: ["owner"], requires: [["sessionId"], ["decision"]], suiteSendsAs: ["grantor", "secondOwner"] },
+  // A lifecycle recovery (Core 1804) is asked for like any pushed request, read like a review and approved like a decision.
+  recoveryRequest: { actors: CLIENT_SIDE, requires: REQUEST_VALUES },
+  recoveryReview: { actors: ["owner"], requires: [["sessionId"]] },
+  recoveryApprove: { actors: ["owner"], requires: [["sessionId"]] },
   tokenExchange: { actors: CLIENT_SIDE, requires: [["code"], ["codeVerifier"]] },
   instanceRegister: { actors: ["owner"], requires: [["instanceId"]] },
   // A product may scope an owner credential by instance or by source (round-5 section 1.8: ownerNarrow, ownerForeign). The
@@ -60,6 +64,10 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   introspect: { actors: ["owner"], requires: [["token"]] },
   // The owner's reads of what a disposition would apply to: one named grant, and a decommission's affected set.
   ownerOffer: { actors: ["owner"], requires: [["grantId"]] },
+  // Whether the product holds an accepted declaration for the source the suite names: any answer but 404 says it does.
+  // The instances the owner may read for a source now: the suite reads them to compare with the entry a signed-out client sees.
+  instanceList: { actors: ["owner"], requires: [["source", "sourceAlias"]] },
+  sourceAcceptance: { actors: ["none", "owner", "operator"], requires: [["source", "sourceAlias"]] },
   ownerDecommission: { actors: ["owner"], requires: [] },
   // Section 6.2: the product's trace of its own lookups for one request, read by the operator (the request id is in the URL).
   lookupTrace: { actors: ["operator"], requires: [["requestId"]] },

@@ -112,13 +112,13 @@ const ROUND5_VALUES = new Set([
   "ownerChoices", "ownerChoicesJson", "ownerExpiresAt", "ownerLanguage", "reviewDigest",
 ]);
 const FLOW_ROUTES = new Set([
-  "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "tokenExchange", "instanceRegister", "ownerTokenMint",
+  "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "recoveryRequest", "recoveryReview", "recoveryApprove", "tokenExchange", "instanceRegister", "ownerTokenMint",
   "viewChange", "instanceDisconnect",
 ]);
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
-  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission", "lookupTrace",
+  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission", "sourceAcceptance", "instanceList", "lookupTrace",
 ]);
 const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
@@ -137,8 +137,10 @@ const SELECTOR_FOR: Readonly<Record<string, readonly string[]>> = {
   "elect-identifier": ["decision.identifier"],
 };
 /** The lists a decision task may repeat over (section 6.5): the owner's choices that name several controls. */
-const EACH_FOR: Readonly<Record<string, readonly string[]>> = {
+export const EACH_FOR: Readonly<Record<string, readonly string[]>> = {
   narrow: ["decision.dropStreams", "decision.keepFields", "decision.dropFields", "decision.timeBounds"],
+  // A request that names no connected account of a stream: the owner picks which to share, then presses Continue once.
+  approve: ["decision.pickInstances", "decision.afterPicks"],
 };
 const TEXT_FOR: Readonly<Record<string, readonly string[]>> = {
   "sign-in": ["actor.login", "actor.secret"],

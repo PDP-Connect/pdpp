@@ -70,7 +70,7 @@ function receiptSays(reply: PdppResponse): "accepted" | "rejected" | undefined {
 }
 
 /** Whether the owner's own Core list of the stream holds the record with every submitted field, read by the suite. */
-async function heldByOwner(family: ResourcesFamily, stream: string, instance: string, record: ReturnType<typeof sample>): Promise<boolean> {
+async function heldByOwner(family: ResourcesFamily, stream: string, instance: string, record: { readonly key: string; readonly data: Record<string, unknown> }): Promise<boolean> {
   const token = family.ownerToken;
   if (token === undefined) return false;
   let cursor: string | undefined;
@@ -100,6 +100,20 @@ async function heldByOwner(family: ResourcesFamily, stream: string, instance: st
     if (cursor === undefined) return false;
   }
   return false;
+}
+
+/**
+ * Whether the producer took an arranged record: the product's own ingest answered success and the owner's Core list holds the
+ * record as written. The receipt's member names are the product's own, so they do not decide it; the read-back does.
+ */
+export async function producerKept(
+  family: ResourcesFamily,
+  stream: string,
+  instance: string,
+  reply: PdppResponse,
+  record: { readonly key: string; readonly data: Record<string, unknown> }
+): Promise<boolean> {
+  return reply.status >= 200 && reply.status < 300 && (await heldByOwner(family, stream, instance, record));
 }
 
 function sample(id: string, fields: Record<string, unknown> = {}) {

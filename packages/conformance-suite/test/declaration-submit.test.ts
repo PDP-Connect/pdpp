@@ -81,6 +81,12 @@ const WITH_VERSION: RouteTemplate = {
   returns: { declarationVersion: "$.admitted.version" },
 };
 
+/** Writes the presets in their own member, as a kit whose product reads `selection_presets` does. */
+const WITH_PRESETS: RouteTemplate = {
+  ...WITH_VERSION,
+  body: { ...(WITH_VERSION.body as Record<string, unknown>), selection_presets: "{declaration.presets?}" },
+};
+
 function runFor(origin: string, route: RouteTemplate | null = WHOLE): KitRun {
   return {
     bases: { as: origin, rs: origin },
@@ -158,6 +164,18 @@ describe("a candidate declaration offered on the kit's declaration route", () =>
       const withPresets = { ...VALID, selectionPresets: [{ name: "all", streams: ["notes"] }] } as SourceDeclarationSubmission;
       await assert.rejects(declarationSubmitMember({ run: runFor(origin, WITH_VERSION) })?.(withPresets) ?? Promise.resolve(), (error: unknown) => error instanceof CaseStop && /presets/u.test(error.message));
       assert.equal(live.seen.documents.length, 0);
+    }));
+
+  it("hands a route that carries them its presets with each stream a member naming the stream (Core Section 6), so a repeated stream is the product's to refuse", () =>
+    withProduct({}, async (origin, live) => {
+      const withPresets = { ...VALID, selectionPresets: [{ name: "twice", streams: ["notes", "notes"] }] } as SourceDeclarationSubmission;
+      await declarationSubmitMember({ run: runFor(origin, WITH_PRESETS) })?.(withPresets);
+      const sent = live.seen.documents[0] as unknown as { selection_presets: { id: string; streams: { name: string }[] }[] };
+      assert.equal(sent.selection_presets[0]?.id, "twice");
+      assert.deepEqual(
+        sent.selection_presets[0]?.streams.map((stream) => stream.name),
+        ["notes", "notes"],
+      );
     }));
 
   it("is not offered when the kit declares no declaration route, on its own or on the generic target", () => {

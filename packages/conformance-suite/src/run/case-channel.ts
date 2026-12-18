@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { CaseChannelAbilities } from "../harness/case-channel-client.ts";
+import { STORED_CHANGES } from "../harness/case-channel-client.ts";
 import type { ExecContext, InstanceView } from "./executor.ts";
 
 /** The variable the executor's child reads the channel's address from. */
@@ -31,7 +32,8 @@ export type ChannelAbilities = CaseChannelAbilities;
 export type ChannelContext = Pick<
   ExecContext,
   "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startSecond" | "stopProduct" | "token"
->;
+> &
+  Partial<Pick<ExecContext, "fault">>;
 
 export interface CaseChannel {
   /** `unix:<path>` or `http://127.0.0.1:<port>`: the value of {@link CASE_CHANNEL_VARIABLE}. */
@@ -75,6 +77,7 @@ export function channelAbilities(context: ChannelContext): ChannelAbilities {
     clock: version3 && (context.parameters.launcher?.verbs.includes("clock") ?? false),
     lifetimes: !version3 || (((context.parameters as { configurations?: { builds?: readonly string[] } }).configurations?.builds ?? []).includes("lifetimes")),
     secondInstance: version3,
+    fault: version3 && (context.parameters.launcher?.verbs.includes("fault") ?? false),
   };
 }
 
@@ -168,6 +171,26 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
         throw new ChannelError(409, "the launcher offers no `clock` verb");
       }
       return {};
+    },
+    fault: async (body) => {
+      const change = body.change;
+      const grant = body.grant;
+      const selector = body.selector;
+      if (typeof change !== "string" || !STORED_CHANGES.has(change) || typeof grant !== "string" || grant === "" || (selector !== undefined && typeof selector !== "string")) {
+        throw new ChannelError(400, `fault takes a change from the closed list (${[...STORED_CHANGES].join(", ")}), a grant id, and optionally a selector`);
+      }
+      if (!context.fault) {
+        throw new ChannelError(409, "this run has no launcher `fault` verb");
+      }
+      const done = await context.fault(["--change", change, "--grant", grant, ...(selector === undefined ? [] : ["--selector", selector])]);
+      if (done.outcome === "not-offered") {
+        throw new ChannelError(409, `the launcher offers no stored-state fault ${change} (no \`fault\` verb, or it exited 3)`);
+      }
+      if (done.outcome === "failed") {
+        throw new ChannelError(409, done.message ?? "the launcher's `fault` failed");
+      }
+      await expectUp("the launcher made a stored-state fault and brought the product back");
+      return { stdout: done.stdout };
     },
     "second-instance": async (body) => {
       const restoreFrom = body.restoreFrom === undefined ? undefined : typeof body.restoreFrom === "string" ? saved.get(body.restoreFrom) : undefined;

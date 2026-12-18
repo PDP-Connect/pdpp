@@ -193,6 +193,18 @@ describe("the version 3 schemas with the round-5 additions", () => {
     refused(parameters);
   });
 
+  it("accept the owner's instance list and a recovery review's parallel lists, and no other names", () => {
+    const parameters = server();
+    parameters.routes.instanceList = { method: "GET", url: "{rs}/connections?source_id={sourceAlias}", as: "owner", returns: { instanceIds: "$.connections[*].connection_id" } };
+    accepted(parameters);
+    parameters.routes.recoveryReview = { method: "GET", url: "{app}/api/recovery/{sessionId}/review", as: "owner", returns: { grantIds: "$.g[*].id", clientIds: "$.g[*].c", sourceIds: "$.g[*].s", issuedAts: "$.g[*].i", purposeDescriptions: "$.g[*].d", purposeCodes: "$.g[*].p", reviewDigest: "$.d", statement: "$.s" } };
+    accepted(parameters);
+    parameters.routes.recoveryReview.returns = { clientIds: "$.g[*].client.client_id" };
+    accepted(parameters);
+    parameters.routes.recoveryReview.returns = { grantIdz: "$.x" };
+    refused(parameters);
+  });
+
   it("accept extra seed streams and rows a product needs, with no credential reference in them", () => {
     const parameters = server();
     parameters.seed = {
