@@ -54,6 +54,8 @@ export const KIT_ROUTE_NAMES = [
   "introspect",
   "ownerOffer",
   "ownerDecommission",
+  "lifecycleHistory",
+  "lifecycleReestablish",
   "decommission",
   "appAuthorize",
   "appSync",
@@ -174,6 +176,8 @@ export interface KitParameters {
    * flow that must put the connection back registers a new one instead, and a flow that can only restore the same handle
    * (the owner ending a connection and the next case reading it) is not offered.
    */
+  /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
+  readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
   readonly instanceRemoval?: "restorable" | "retires-handle";
   /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
   readonly declarationAcceptance?: { readonly scope: "public" | "owner"; readonly source: string };

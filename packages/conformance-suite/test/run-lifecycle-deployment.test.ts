@@ -14,7 +14,7 @@ import type { InstanceView } from "../src/run/executor.ts";
 import { Root } from "../src/run/safe-remove.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 
-const ALL: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: true };
+const ALL: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: true, fault: false };
 
 /** A channel client that records what a member asked the run for. */
 function recordingChannel(): { readonly calls: string[]; readonly channel: CaseChannelClient } {
@@ -37,6 +37,10 @@ function recordingChannel(): { readonly calls: string[]; readonly channel: CaseC
     restoreState: async (handle) => void calls.push(`restore ${handle}`),
     operatorEvents: async () => "",
     moveClock: async (move) => void calls.push(`clock ${JSON.stringify(move)}`),
+    fault: async (name, argument) => {
+      calls.push(`fault ${name}${argument === undefined ? "" : ` ${argument}`}`);
+      return name === "history-devices" ? JSON.stringify({ files: [{ name: "database", device: "64768", read: "st_dev of x" }] }) : "";
+    },
     secondInstance: async () => {
       throw new Error("not used");
     },
@@ -163,4 +167,25 @@ test("in a run the generic target builds its lifecycle deployment from the case 
       }
     }
   }
+});
+
+test("a launcher that offers `fault` gives the run's history loss, database copy and restore, and storage-device read; one that does not leaves them missing", async () => {
+  const { calls, channel } = recordingChannel();
+  const withFault = { ...ALL, fault: true };
+  const deployment = runLifecycleDeployment({ abilities: withFault, adapterId: "t", channel, metadataUrl: "http://as/m", detectedRestorePaths: ["history-loss", "database-only"] });
+  assert.deepEqual(deployment.detectedRestorePaths, ["history-loss", "database-only"]);
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.loseHistory && fixture.captureMain && fixture.restoreMain && fixture.historyStorageDevices);
+  assert.deepEqual(fixture.detectedRestorePaths, ["history-loss", "database-only"]);
+  calls.length = 0;
+  await fixture.loseHistory();
+  const handle = await fixture.captureMain?.();
+  await fixture.restoreMain?.(String(handle));
+  const start = 'start {"durable":true}';
+  assert.deepEqual(calls, ["stop", "fault history-loss", start, "stop", "fault database-copy main-1", start, "stop", "fault database-restore main-1", start]);
+  assert.deepEqual((await fixture.historyStorageDevices?.())?.files.map(({ name, device }) => `${name}:${device}`), ["database:64768"]);
+  const bare = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.equal(bare?.loseHistory, undefined);
+  assert.equal(bare?.captureMain, undefined);
+  assert.equal(bare?.detectedRestorePaths, undefined);
 });

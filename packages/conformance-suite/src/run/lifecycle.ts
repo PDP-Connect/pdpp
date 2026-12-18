@@ -63,7 +63,7 @@ const DEFAULT_VERB_MS = 120_000;
 /** Section 4.8: how far the product's Date header may be from the move the suite asked for. */
 const CLOCK_TOLERANCE_MS = 2000;
 const DEFAULT_PREPARE_MS = 30 * 60_000;
-const ALL_VERBS = ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock"];
+const ALL_VERBS = ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock", "fault"];
 const DEFAULT_WAIT_FLOOR_S = 30;
 const HEALTH_INTERVAL_MIN_MS = 100;
 const HEALTH_INTERVAL_MAX_MS = 5000;
@@ -838,6 +838,16 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
           throw new Refusal(`The launcher's \`clock --${move} ${seconds}\` moved the product's Date header by ${Math.round((after.product - before.product - (after.local - before.local)) / 1000)} s, not ${move === "advance" ? "" : "-"}${seconds} s (section 4.8)`);
         }
         return "moved";
+      },
+      fault: async (name, argument) => {
+        if (!(foreground && verbs.includes("fault"))) {
+          return "not-offered";
+        }
+        const { entry } = live();
+        const flags = [name, ...(argument === undefined ? [] : ["--arg", argument])];
+        const made = await verb("fault", { ...entry.env, PDPP_INSTANCE: "1" }, DEFAULT_VERB_MS, flags, entry.n);
+        refuseUnless(made, "fault", DEFAULT_VERB_MS);
+        return made === undefined || made.status === "not-offered" ? "not-offered" : { stdout: made.stdout };
       },
       startSecond: async ({ configuration, restoreFrom } = {}) => {
         if (!foreground) {

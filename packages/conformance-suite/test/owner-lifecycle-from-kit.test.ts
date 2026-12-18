@@ -130,7 +130,7 @@ describe("the owner lifecycle fixture from a kit", () => {
   it("carries a clock that follows every move the suite made, and the history beside the run's process members", async () => {
     const p = await product({ listing: true, securityEnd: false });
     try {
-      const abilities: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: false };
+      const abilities: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: false, fault: false };
       const channel: CaseChannelClient = {
         abilities: async () => abilities,
         crash: async () => ({ killed: 1 }),
@@ -140,6 +140,7 @@ describe("the owner lifecycle fixture from a kit", () => {
         restoreState: async () => undefined,
         operatorEvents: async () => "",
         moveClock: async () => undefined,
+        fault: async () => "",
         secondInstance: async () => {
           throw new Error("not used");
         },

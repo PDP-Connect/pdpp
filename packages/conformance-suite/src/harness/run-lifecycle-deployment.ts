@@ -10,7 +10,8 @@
 
 import { stop } from "./case-stop.ts";
 import type { CaseChannelAbilities, CaseChannelClient, SecondInstance } from "./case-channel-client.ts";
-import type { DeploymentLifetimes, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
+import type { RestorePath } from "../controls/v1.ts";
+import type { DeploymentLifetimes, HistoryStorageDevices, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
 
 /** Contract section 5: the suite's clock wait cap when the product runs on its real clock. */
 export const REAL_WAIT_CAP_MS = 120_000;
@@ -34,6 +35,8 @@ export interface RunLifecycleOptions {
   /** The health route that reports the product's build; left out when the target does not know it. */
   readonly healthUrl?: string;
   readonly metadataUrl: string;
+  /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
+  readonly detectedRestorePaths?: readonly RestorePath[];
   /** The product's own members for a fixture opened at `time`. */
   readonly product?: (time: number) => Promise<ProductLifecycleMembers>;
 }
@@ -67,9 +70,25 @@ function configurationFor(lifetimes: DeploymentLifetimes | undefined): Record<st
   return { durable: true, ...(lifetimes.accessTokenSeconds !== undefined && { lifetimes: { accessToken: lifetimes.accessTokenSeconds } }) };
 }
 
+/** Section 4.12 `history-devices`: `{"files":[{"name","device","read"}]}`, one entry per file the history is kept in. */
+function parseHistoryDevices(text: string): HistoryStorageDevices {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw stop.control("lifecycleDeployment.open.historyStorageDevices", "The launcher's `fault history-devices` printed JSON; it printed something else");
+  }
+  const files = (value as { files?: unknown } | null)?.files;
+  if (!(Array.isArray(files) && files.length > 0 && files.every((row) => typeof row?.name === "string" && typeof row?.device === "string" && typeof row?.read === "string"))) {
+    throw stop.control("lifecycleDeployment.open.historyStorageDevices", "The launcher's `fault history-devices` printed no file with its name, device and what was read");
+  }
+  return { files: files.map(({ name, device, read }) => ({ name, device, read })) };
+}
+
 export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleDeployment {
   const { abilities, channel } = options;
   return {
+    ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
     adapterId: options.adapterId,
     failureDomains: ["product process", "state folder"],
     operationSurfaces: ["run command: crash, stop, start again, state copy, clock"],
@@ -90,6 +109,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       // The product's clock is the real clock plus what the suite moved it by. Without a clock verb it is the real clock.
       let offsetMs = 0;
       const seconds: SecondInstance[] = [];
+      let copies = 0;
       const restart = async () => await channel.startAgain(configuration);
       const product = (await options.product?.(time)) ?? {};
       const fixture: RunLifecycleFixture = {
@@ -131,6 +151,29 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           await stopOrCrash();
           await restart();
         },
+        ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
+        // Section 4.12: the faults on a stopped instance and the one read of the machine, each through the launcher's `fault` verb.
+        ...(abilities.fault && {
+          loseHistory: async () => {
+            await stopOrCrash();
+            await channel.fault("history-loss");
+            await restart();
+          },
+          captureMain: async () => {
+            await stopOrCrash();
+            copies += 1;
+            const handle = `main-${copies}`;
+            await channel.fault("database-copy", handle);
+            await restart();
+            return handle;
+          },
+          restoreMain: async (handle: string) => {
+            await stopOrCrash();
+            await channel.fault("database-restore", handle);
+            await restart();
+          },
+          historyStorageDevices: async () => parseHistoryDevices(await channel.fault("history-devices")),
+        }),
         wholeStore: {
           capture: async () => {
             await stopOrCrash();

@@ -139,7 +139,7 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {
-            "enum": ["prepare", "up", "down", "release", "clock", "collect"]
+            "enum": ["prepare", "up", "down", "release", "clock", "collect", "fault"]
           }
         },
         "envNames": {
@@ -463,6 +463,12 @@
           "maxContains": 1
         }
       ]
+    },
+    "detectedRestorePaths": {
+      "description": "The restore paths the product's own mechanism detects (Core 1814), named as the `restart` control's `restoreFrom`: `backup`, `stale-replica`, `history-loss`, `database-only`. A restore case judges a path listed here and ends not-applicable on one left out; with no list the case ends not-run naming this input. Declare only what the product's published durability statement says it detects.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["backup", "stale-replica", "history-loss", "database-only"] }
     },
     "instanceRemoval": {
       "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
@@ -1024,6 +1030,20 @@
                 }
               }
             }
+          ]
+        },
+        "lifecycleHistory": {
+          "description": "The owner's read of the authorization history's currency, as the product answers it now (Core 1814 to 1828). The suite reads `current` and `reason` from the body.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["GET"] } } }
+          ]
+        },
+        "lifecycleReestablish": {
+          "description": "The owner's declared recovery of a history the product found not current (the product's re-establish route). Offered only on a throwaway instance: the product ends the grants that were active.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
           ]
         },
         "introspect": {

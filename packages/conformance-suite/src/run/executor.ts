@@ -76,6 +76,12 @@ export interface ExecContext {
    */
   readonly clock: (move: "advance" | "set-back", seconds: number) => Promise<"moved" | "not-offered">;
   /**
+   * Version 3 (section 6.4, `fault`): run the launcher's `fault <name> [--arg <value>]` verb, which makes a test-only fault the
+   * kit offers (section 4.12). Returns the verb's stdout, or "not-offered" when the kit binds no `fault` verb or answers exit 3.
+   * A fault that changes stored state needs the instance stopped; the case channel checks that before it calls this.
+   */
+  readonly fault?: (name: string, argument?: string) => Promise<{ readonly stdout: string } | "not-offered">;
+  /**
    * Version 3 (section 4.1): start the disposable second instance, with its own listeners, state folder and
    * PDPP_INSTANCE=2; `restoreFrom` (a saveState copy) becomes its state before `up`. The current instance stays current.
    */

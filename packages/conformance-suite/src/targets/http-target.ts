@@ -343,6 +343,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       adapterId: this.targetId,
       channel,
       metadataUrl: `${as}/.well-known/oauth-authorization-server`,
+      ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
       product: (time) => this.lifecycleProductMembers(time),
     });
   }

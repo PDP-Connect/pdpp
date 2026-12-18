@@ -61,6 +61,9 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // The owner's reads of what a disposition would apply to: one named grant, and a decommission's affected set.
   ownerOffer: { actors: ["owner"], requires: [["grantId"]] },
   ownerDecommission: { actors: ["owner"], requires: [] },
+  // The owner's read of the history's currency and the owner's re-establishment of it: whole-server owner actions, no grant named.
+  lifecycleHistory: { actors: ["owner"], requires: [] },
+  lifecycleReestablish: { actors: ["owner"], requires: [] },
 };
 
 /** The routes a flow cannot start without. */

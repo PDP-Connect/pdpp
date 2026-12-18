@@ -697,6 +697,8 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
 | `ownerOffer`, `ownerDecommission` | `owner` | GET |
+| `lifecycleHistory` | `owner` | GET |
+| `lifecycleReestablish` | `owner` | POST |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
@@ -719,6 +721,11 @@ the decoded body; a refusal is an answer. A client's own question is not this ro
 `introspection_endpoint` of the product's authorization server metadata, as the client.
 `ownerOffer` is the owner's review of the disposition choice for one grant (`{grantId}`), and `ownerDecommission` the owner's
 review of the grants a decommission would end; each is read through an `ownerLifecycleView` decoder for its own address.
+
+`lifecycleHistory` is the owner's read of whether the authorization history is current (`current`, and a nonempty `reason` when
+it is not); a restore case reads it beside a fail-closed answer so the refusal is tied to the restore. `lifecycleReestablish`
+is the owner's declared recovery of a history found not current; the suite posts it only on the throwaway instance and
+reads the answer. `detectedRestorePaths` (top level) lists the restore paths the product's mechanism detects (Core 1814).
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the

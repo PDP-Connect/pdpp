@@ -21,6 +21,8 @@ export interface CaseChannelAbilities {
   /** The launcher builds the `lifetimes` configuration (version 3); a version 1 or 2 kit restarts with them as before. */
   readonly lifetimes: boolean;
   readonly secondInstance: boolean;
+  /** The launcher offers the `fault` verb (section 6.4): the test-only faults of section 4.12. */
+  readonly fault: boolean;
 }
 
 /** A second instance the run started. Its addresses and credentials are in its private context file. */
@@ -49,6 +51,11 @@ export interface CaseChannelClient {
   readonly operatorEvents: () => Promise<string>;
   /** The launcher's `clock` verb; the run confirms the product's Date header moved by `seconds` (contract 4.8). */
   readonly moveClock: (move: { readonly advance: number } | { readonly setBack: number }) => Promise<void>;
+  /**
+   * The launcher's `fault <name> [--arg v]` (section 4.12). The run checks the instance is stopped for the faults that change
+   * stored state, and answers the verb's stdout; a fault the kit does not offer is a CaseChannelError (status 409).
+   */
+  readonly fault: (name: string, argument?: string) => Promise<string>;
   /** Version 3: the disposable second instance (PDPP_INSTANCE=2), optionally started from a saveState handle. */
   readonly secondInstance: (options?: { readonly configuration?: Readonly<Record<string, unknown>>; readonly restoreFrom?: string }) => Promise<SecondInstance>;
 }
@@ -102,7 +109,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     abilities: async () => {
       const said = await call("abilities");
       const on = (name: keyof CaseChannelAbilities) => said[name] === true;
-      return { crash: on("crash"), startAgain: on("startAgain"), stopProduct: on("stopProduct"), state: on("state"), clock: on("clock"), lifetimes: on("lifetimes"), secondInstance: on("secondInstance") };
+      return { crash: on("crash"), startAgain: on("startAgain"), stopProduct: on("stopProduct"), state: on("state"), clock: on("clock"), lifetimes: on("lifetimes"), secondInstance: on("secondInstance"), fault: on("fault") };
     },
     crash: async () => ({ killed: Number((await call("crash")).killed) }),
     startAgain: async (configuration) => {
@@ -117,6 +124,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     moveClock: async (move) => {
       await call("clock", { ...move });
     },
+    fault: async (name, argument) => String((await call("fault", { name, ...(argument !== undefined && { argument }) })).stdout ?? ""),
     secondInstance: async (options = {}) => {
       const made = await call("second-instance", { ...options });
       const id = String(made.id);
