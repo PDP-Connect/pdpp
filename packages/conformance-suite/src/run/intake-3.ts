@@ -90,7 +90,7 @@ const CASE_VALUES = new Set([
   "source", "sourceAlias", "stream", "streams", "instance", "records", "declaration", "declaration.source.name", "document",
   "record.key", "record.data", "record.emittedAt", "record.op?", "stream.name", "stream.properties", "stream.required",
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
-  "grantId", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
+  "grantId", "grantIds", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
   "decision.language", "decision.identifier", "reason", "ownerToken", "token",
   // flip:res — the product's method for a source, the declaration version the suite sends, and the stream descriptors'
   // declared capabilities (docs/flip-needs/res.md item 1).
