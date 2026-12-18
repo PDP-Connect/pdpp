@@ -24,7 +24,7 @@ import { baseValues, connectionOf, internalSubjectOf, type KitRun, ownerReadScop
 import { withSourceViews } from "../kit/source-views.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
-import { DISPOSABLE_STREAMS, LEGACY_STREAMS } from "./legacy-extras.ts";
+import { DISPOSABLE_STREAMS, DISPOSABLE_VIEW, LEGACY_STREAMS } from "./legacy-extras.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
@@ -36,6 +36,8 @@ export interface StreamDescriptor {
   readonly consentTimeField?: string;
   readonly cursorField?: string;
   readonly name: string;
+  /** How the product holds the stream (Core Section 4). The cast declares every stream it writes as `mutable_state`. */
+  readonly semantics: "append_only" | "mutable_state";
   readonly query?: Readonly<Record<string, unknown>>;
   readonly relationships?: readonly unknown[];
   readonly views?: readonly unknown[];
@@ -175,6 +177,7 @@ function describeStreams(
     );
     return {
       name: stream.name,
+      semantics: "mutable_state",
       properties,
       required: stream.requiredFields,
       primaryKey: primaryKeys[stream.name] ?? ["id"],
@@ -268,7 +271,7 @@ export async function seedResourceCast(options: {
     ...Object.fromEntries(planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))),
     ...Object.fromEntries((extra?.streams ?? []).map(({ cursorField, name }) => [name, cursorField] as const)),
   };
-  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, planned.declared, planned.cast.streams.primary,
+  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, { ...planned.declared, [LEGACY_STREAMS.disposable]: { query: {}, relationships: [], views: [{ ...DISPOSABLE_VIEW, fields: [...DISPOSABLE_VIEW.fields] }] } }, planned.cast.streams.primary,
     Object.fromEntries((extra?.streams ?? []).map(({ name, primaryKey }) => [name, primaryKey] as const)));
   // The product's own name for the source in its routes (`parameters.sourceAliases`).
   const caseValues = {
@@ -666,6 +669,7 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
     return {
       name: stream.name,
       fields: [...stream.fields],
+      ...(declared && { semantics: declared.semantics }),
       primaryKey: [...(declared?.primaryKey ?? ["id"])],
       recordCount: heldIn(stream.name).length,
       ...(declared?.cursorField && { cursorField: declared.cursorField }),
@@ -689,9 +693,16 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
             {
               name: declared.name,
               fields: Object.keys(object(declared.properties)),
+              semantics: declared.semantics,
               primaryKey: [...(declared.primaryKey ?? ["id"])],
               recordCount: records.length,
               disposableOwnerRecords: records,
+              // The suite wrote the declaration, so the fields the owner's schema must name as required are its own.
+              expectedOwnerMetadata: {
+                schemaRequired: [...declared.required],
+                schemaFieldTypes: Object.fromEntries(Object.entries(object(declared.properties)).flatMap(([field, shape]) => typeof object(shape).type === "string" ? [[field, object(shape).type as string]] : [])),
+                ...(declared.views && declared.views.length > 0 && { views: structuredClone(declared.views) }),
+              },
               ...(declared.cursorField && { cursorField: declared.cursorField }),
               ...(declared.consentTimeField && (format === "date" || format === "date-time") && { consentTimeField: declared.consentTimeField, consentTimeFieldFormat: format }),
             },

@@ -110,7 +110,7 @@ export interface KitIdentity {
 
 export interface KitClient {
   readonly clientId?: string;
-  readonly name: "client" | "client2" | "confidential";
+  readonly name: "client" | "client2" | "confidential" | "expiry";
   readonly redirectUris?: readonly string[];
   readonly registration: "preregistered" | "route" | "metadata-document";
   readonly secret?: string;
@@ -154,9 +154,24 @@ export interface KitParameters {
    */
   readonly identityClients?: readonly KitIdentityClient[];
   readonly identities?: Readonly<Partial<Record<KitActorName, KitIdentity>>>;
+  /** `"single"`: the product serves exactly one owner per server, so a second owner is a second server the launcher starts. */
+  readonly ownerSubjects?: "single";
   /** Decoders for owner lifecycle views that are not the built-in shapes; each `url` starts at {as}, {rs} or {app}. */
   readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
+  /**
+   * What the owner's review says about the identifying envelope (Core 4.3-5, 4.3-6), as the product words it. The kit's `show`
+   * task captures `envelopeIdentifiers` (the restricted stream's identifier line) and `envelopeStatement`; each pattern is a regular expression the captured
+   * text must match. The suite asks for `controlStream` (always granted) and `restrictedStream` with only `restrictedField`.
+   */
+  readonly envelopeConsent?: {
+    readonly controlStream: string;
+    readonly controlField: string;
+    readonly identifierPatterns: readonly string[];
+    readonly restrictedField: string;
+    readonly restrictedStream: string;
+    readonly statementPatterns: readonly string[];
+  };
   readonly pages?: readonly PageTask[];
   /**
    * Where the product's reply to one submitted record (the `ingest` route) says what the producer decided: `outcome` and
@@ -203,6 +218,21 @@ export interface KitParameters {
    */
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
+  /**
+   * The product's own published record of its authorization-privacy tests (Core 9, AS item 55): the entry points the
+   * deployment supports and, for each, the variants the record says were exercised, its timing method and its limits. The
+   * suite checks the record against the comparisons it observed itself; see `adapter-parameters-3` `privacyRecord`.
+   */
+  readonly privacyRecord?: {
+    readonly supportedEntryPoints: readonly string[];
+    readonly published: readonly {
+      readonly entryPoint: string;
+      readonly timingMethod: string;
+      readonly observationLimits: string;
+      readonly variants: readonly ("declaration-acceptance" | "temporal-capability" | "view-availability")[];
+      readonly status: "exercised" | "unverified";
+    }[];
+  };
   readonly instanceRemoval?: "restorable" | "retires-handle";
   /**
    * The subject the product holds the owner under, as a `${NAME}` launcher value the launcher computed outside the product (for a

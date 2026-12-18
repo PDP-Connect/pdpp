@@ -26,6 +26,12 @@ export type PageCommand =
    * The repeat is written out before the task runs; it nests no repeat.
    */
   | readonly ["each", string, string, readonly PageCommand[]]
+  /**
+   * `["ensure", by, rowSelector, fieldSelector, value, submitSelector]`: make a row exist on the page. When nothing matches
+   * `rowSelector`, type `value` (one case value, `{source}` or `{sourceAlias}`) into the field and press submit, and repeat
+   * until the row shows or the wait runs out; a press made before the page's script took over only reloads it.
+   */
+  | readonly ["ensure", string, string, string, string, string]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
   | readonly ["capture", string, string, "text" | "render" | "content"];
@@ -345,6 +351,19 @@ async function runCommand(
   if (command[0] === "each") {
     throw new Error("A repeat was not written out before the task ran.");
   }
+  if (command[0] === "ensure") {
+    const [, by, row, field, value, submit] = command;
+    const rowFound = finder(by, fillSelector(row, values));
+    const deadline = Date.now() + 60_000;
+    while (!(await page.evaluate<boolean>(`${rowFound} !== null`))) {
+      if (Date.now() > deadline) throw new Error(`The page did not show ${row} after the owner added it.${await nearbyControls(page, row)}`);
+      // biome-ignore lint/performance/noAwaitInLoops: each press is made only after the row was looked for again.
+      await runCommand(page, ["text", by, field, value], secrets, values, captured);
+      await runCommand(page, ["click", by, submit], secrets, values, captured);
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    return;
+  }
   const [action, by, selector] = command;
   const find = finder(by, fillSelector(selector, values));
   const optional = (action === "check" || action === "uncheck" || action === "click") && command[3] === "if-offered";
@@ -385,6 +404,9 @@ async function runCommand(
     const wanted = action === "check";
     const state = await page.evaluate<{ checked: boolean; disabled: boolean }>(`(() => { const el = ${find}; return { checked: el.checked === true, disabled: el.disabled === true }; })()`);
     if (state.checked !== wanted) {
+      // A control the page does not let the owner change is not one it offers to change: an optional command leaves it, and the
+      // approval then carries what the page keeps (a required field stays ticked).
+      if (state.disabled && optional) return;
       if (state.disabled) {
         throw new Error(`The page keeps ${selector} ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`);
       }

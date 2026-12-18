@@ -58,6 +58,9 @@ export interface ResourceKitParts {
   readonly reviewReceipts?: NonNullable<ResourcesFamily["reviewReceipts"]>;
   /** The run's whole-store copy and restore (run-lifecycle-deployment.ts `channelWholeStore`), when the run offers one. */
   readonly wholeStoreBackup?: ResourcesFamily["wholeStoreBackup"];
+  /** A product that serves one owner per server (the kit's `ownerSubjects`), and the second server the run starts for it. */
+  readonly ownerSubjects?: ResourcesFamily["ownerSubjects"];
+  readonly openOtherOwnerServer?: ResourcesFamily["openOtherOwnerServer"];
   /** The co-located introspection facet the suite built from the kit's `introspect` and `grantEnd` routes and the launcher's `fault` verb (kit/local-introspection.ts). */
   readonly introspection?: ResourcesFamily["introspection"];
   /** flip:res. The owner ending one of their connections through the product's own route (families/flip-res-owner-instance.ts). */
@@ -163,6 +166,8 @@ export async function resourceFamilyFromReads(
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
     ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
     ...(kit?.wholeStoreBackup && { wholeStoreBackup: kit.wholeStoreBackup }),
+    ...(kit?.ownerSubjects && { ownerSubjects: kit.ownerSubjects }),
+    ...(kit?.openOtherOwnerServer && { openOtherOwnerServer: kit.openOtherOwnerServer }),
     ...(kit?.subjectIdForGrant && { subjectIdForGrant: kit.subjectIdForGrant }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
     ...(kit?.coreOnlyDeployment && {

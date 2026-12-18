@@ -61,6 +61,9 @@ const missing = (member: string, text: string) => () => {
   throw stop.control(`lifecycleDeployment.open.${member}`, text);
 };
 
+/** An instant this far before the fixture opened is one a product on its real clock cannot be at. */
+const REAL_START_TOLERANCE_MS = 2000;
+
 /** Section 4.1 `lifetimes` is the only configuration form for a short lifetime; the others have none. */
 function configurationFor(lifetimes: DeploymentLifetimes | undefined): Record<string, unknown> {
   if (!lifetimes) {
@@ -136,6 +139,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           ? stop.control("deployment.configurations.lifetimes", "A launcher that builds the lifetimes configuration this case asks for")
           : noLifetimeControl("the short lifetimes this case asks for cannot be set");
       }
+      const openedAt = Date.now();
       const configuration = configurationFor(lifetimes);
       if (lifetimes && abilities.lifetimes) {
         // The instance starts again with the asked lifetimes, on its own state folder.
@@ -184,6 +188,15 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         }),
         advanceTo: async (at) => {
           const ahead = at - (Date.now() + offsetMs);
+          // A product on its real clock cannot be taken back to an instant before the fixture opened: the case then
+          // starts at now and waits in real time (`lifecycleClock`). Taking the instant as already reached would let
+          // a case keep its fixed instants against a clock that never read them.
+          if (at < openedAt - REAL_START_TOLERANCE_MS) {
+            throw stop.control(
+              "lifecycleDeployment.open.advanceTo",
+              `A clock the suite can move back: the launcher's clock verb only advances, and the product's clock reads now, not ${new Date(at).toISOString()}`,
+            );
+          }
           if (ahead <= 0) {
             return;
           }

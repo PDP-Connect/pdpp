@@ -16,7 +16,7 @@ import type { AuthorizationOwnerChoice } from "../families/authorization.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteContext, type RouteReply } from "../kit/route-template.ts";
-import type { OwnerSelection, SelectionFixture, SelectionSubmission } from "../selection-fixture.ts";
+import { type OwnerSelection, SELECTION_FIXTURE, type SelectionDecision, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
 import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
@@ -34,6 +34,8 @@ export interface SelectionMemberParts {
   /** The suite's seeded selection source (seeded at the fixture's boot revision): the owner's one instance of it. Undefined
    * when it was not seeded. */
   readonly selectionSource: () => Promise<SelectionSourceRead | undefined>;
+  /** The product's own answer to a token question (the kit's `introspect` route), where the kit declares one. */
+  readonly introspectToken?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
 }
 
 /** What the seed of the selection source gives its fixture: the owner's one instance, and the owner's count of one stream's records. */
@@ -42,6 +44,32 @@ export interface SelectionSourceRead {
   readonly countRecords?: NonNullable<SelectionFixture["countRecords"]>;
   /** The members the declared streams give, each present only when the product's own metadata showed it (seed/declaration-facts.ts). */
   readonly declarationFacts?: () => Promise<Partial<SelectionFixture>>;
+  /** The fields each stream of the seeded declaration declares: what an owner who keeps some may clear on the page. */
+  readonly declaredFields?: (stream: string) => readonly string[] | undefined;
+}
+
+/**
+ * The product's own answer to which stored connection each of the client's instance handles names: the token just issued is
+ * put to the product's introspection, which lists its instance bindings. Nothing is mapped by position or by what the
+ * request said; a product that answers no binding gives none.
+ */
+async function instanceBindingsOf(
+  introspect: SelectionMemberParts["introspectToken"],
+  tokenBody: unknown,
+  grant: unknown,
+  clientId: string
+): Promise<NonNullable<SelectionDecision["instanceBindings"]>> {
+  const token = text(plainObject(tokenBody).access_token);
+  const grantId = text(plainObject(grant).grant_id);
+  if (introspect === undefined || token === undefined || grantId === undefined) return [];
+  const asked = await introspect(token).catch(() => undefined);
+  const rows = plainObject(asked?.body).pdpp_instance_bindings;
+  return (Array.isArray(rows) ? rows : []).flatMap((row) => {
+    const { stream, instance_id: handle, rs_instance: stored } = plainObject(row);
+    return typeof stream === "string" && typeof handle === "string" && typeof stored === "string"
+      ? [{ authority: "rs-enforcement" as const, clientHandle: handle, clientId, grantId, ownerInstanceId: stored, sourceId: SELECTION_FIXTURE.source, stream }]
+      : [];
+  });
 }
 
 const outcomeOf = (sent: RouteReply): SelectionOutcome => {
@@ -140,7 +168,8 @@ export function selectionMembers(parts: SelectionMemberParts) {
             const redeemed = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
             const details = plainObject(redeemed.reply.json).authorization_details;
             const grant = (Array.isArray(details) ? details : []).map((detail) => plainObject(detail).grant).find((value) => Object.keys(plainObject(value)).length > 0);
-            return { outcome: outcomeOf(redeemed), ...(grant !== undefined && { issuance: [{ phase: "approved" as const, grant }] }) };
+            const bindings = await instanceBindingsOf(parts.introspectToken, redeemed.reply.json, grant, options?.clientId ?? (await parts.client()).id);
+            return { outcome: outcomeOf(redeemed), ...(grant !== undefined && { issuance: [{ phase: "approved" as const, grant }] }), ...(bindings.length > 0 && { instanceBindings: bindings }) };
           },
         },
       };

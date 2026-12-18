@@ -17,6 +17,7 @@ import { stop } from "../case-stop.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
+import { ownerChoiceValues } from "../journey/api-approval-review.ts";
 import { isUnplayable, type PageChoicePlan, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { eligibilityFromKit } from "./authorization-kit-members.ts";
 import { publicEntryFromKit } from "../journey/public-entry.ts";
@@ -29,7 +30,7 @@ import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
-import { decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -107,6 +108,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return id !== undefined && version !== undefined ? { id, version } : undefined;
   };
 
+  /** The client's callback as the browser arrived at it: its registered address with the query the product sent. */
+  const redirectOf = (registeredUri: string, query: URLSearchParams) => ({ location: `${registeredUri}?${query.toString()}`, registeredUri });
+
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const client = owner.client();
@@ -137,7 +141,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const error = arrival?.get("error") ?? undefined;
       if (arrival?.get("state") === state && error !== undefined) {
         const description = arrival.get("error_description") ?? undefined;
-        return { ...submission, outcome: { status: 302, body: { error, ...(description && { error_description: description }) }, errorCode: error } };
+        return { ...submission, outcome: { status: 302, body: { error, ...(description && { error_description: description }) }, errorCode: error, redirect: redirectOf(values.redirectUri, arrival) } };
       }
     }
     if (opened.outcome.kind !== "returned") {
@@ -153,11 +157,14 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
         // A narrowing the product's own page tasks can play is played on the page with the approval; any other cannot be taken.
         let plan: PageChoicePlan | undefined;
+        // The same choice as the values the decision route carries, for a control the page does not offer.
+        let routeChoice: Readonly<Record<string, unknown>> | undefined;
         if (selection !== undefined && !narrowsNothing(selection, details)) {
           const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
-          const planned = planOwnerPageChoice(choiceOf(selection, requested), pageTasks, () => undefined);
+          const planned = planOwnerPageChoice(choiceOf(selection, requested), pageTasks, (await parts.selectionSource())?.declaredFields ?? (() => undefined));
           if (planned === undefined || isUnplayable(planned)) return null;
           plan = planned;
+          routeChoice = ownerChoiceValues(run, choiceOf(selection, requested));
         }
         const named = plainObject(details[0]).source;
         const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id));
@@ -168,9 +175,11 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             approve: async () => {
               const decided = await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice);
               let callback = decided.arrival;
-              if (callback === undefined && plan === undefined && pageOfferedNoDecision(decided.outcome)) {
-                // The page offered no way to approve: the owner's call goes to the product's decision route, whose answer is the product's.
-                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve");
+              const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
+              if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
+                // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
+                // the product's decision route, whose answer is the product's.
+                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve", pageCannotCarry ? routeChoice : undefined);
                 if (routed !== undefined && routed.arrival === undefined) {
                   const body = plainObject(routed.reply.reply.json);
                   const errorCode = text(body.error);
@@ -184,7 +193,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const error = callback.get("error");
               const code = callback.get("code");
               if (code === null || error !== null) {
-                return { outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }) } };
+                return { outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }), redirect: redirectOf(values.redirectUri, callback) } };
               }
               const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
               const outcome = outcomeOf(exchanged);

@@ -301,6 +301,7 @@ package generates this table from the selection expressions.
 | `launcher.envNames`, `hosted.envNames` | every `${NAME}` is in `launcher.envNames` or `hosted.envNames` | refusal |
 | env file | names in `envNames`, at least one, values non-empty | `error` for the case |
 | `identities` | one login and one credential reference per actor; a `header` presentation names no reserved header; at setup, distinct Core subjects | refusal; at setup, `error`; privilege is not checked (C5) |
+| `ownerSubjects` | `"single"` only: the product serves exactly one owner per server | refusal of any other value |
 | `clients`, `peers.registrations` | one entry per name; redirect URIs and `jwksUri` on `{app}` | refusal |
 | `configurations.builds` | names from the closed list in section 4.1 | refusal; a throwaway server kit that builds no `lifetimes` and binds no `clock` is `incomplete` (no lifetime control) |
 | configuration at run time | the suite observes each value it can (token `exp`, a refused read past the budget, distinct subjects, the peer log, a restart read-back) | `error` for the case |
@@ -364,6 +365,7 @@ not actions: they cannot be listed in `notOffered`, and a kit without them leave
 |---|---|---|---|
 | `deployment` | `up` | launcher verbs, `configurations` | health, discovery documents at Core's well-known paths, each configuration value it can observe |
 | `identities` | `owner`, `secondOwner`, `grantor`, `appUser`, `operator`, `ownerNarrow` (one instance), `ownerForeign` (another source) | `identities` entry; `credential: "mint"` for the two owner-scope actors calls `ownerTokenMint` (K-e) | a Core read with each credential; distinct subjects |
+| `ownerSubjects` | `"single"`: a second owner is a second server. The suite starts the launcher's second instance (`PDPP_INSTANCE=2`, its own listeners, state and owner), seeds it with its own cast, and judges owner isolation across the two servers (8.4-4a, 8.4-4b, RS-12a). No kit code | the second instance's owner token reads its own records and is refused at the first server |
 | `clients` | `client`, `client2`, `trust` | `clients` entry, routes `clientRegister`, `clientTrust` | the authorization endpoint accepts the client |
 | `declare` | `submit`, `withdraw`, `eligibility` | routes `declarationSubmit`, `declarationWithdraw`, `eligibility` | the declaration read back equals the one supplied, or reads as withdrawn |
 | `seed` | `ingest`, `delete`, `upload` | routes `ingest`, `ingestDelete`, `blobUpload` | an owner read equals the records and blobs supplied |
@@ -449,6 +451,12 @@ one credential reference. The owner may also carry `subject`, a reference to the
 registered `preregistered` (a fixed `clientId`, and a `secret` reference for a confidential client), by the
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
 returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7).
+
+A case that waits for a grant to end names a short-lived client, `expiry`: `type` `public`, `registration` `preregistered`,
+and the `clientId` `lifecycle_expiry`, which the product registers with a grant lifetime of a few real seconds (about 20).
+The suite makes the grant as that client on the same flow routes as `client`; the ending the product answers is the
+deadline, and the ending the case asked for is a lower bound. A kit with no `expiry` entry leaves those cases `not-run`
+on `lifecycleDeployment.issue.identity`.
 
 A case that needs a client with a secret (the token-family and lifecycle cases that judge client authentication) uses a
 third entry, named `confidential`: `type` `confidential`, `registration` `preregistered`, its `clientId` and a `secret`
@@ -833,7 +841,7 @@ percent-encoded.
 | `{reason}` | the operator's plain-text reason for a security ending |
 | `{document}` | the exact declaration document a case wrote (section 4.4) |
 | `{version}`, `{declaration.source.version}`, `{sourceMethod}` | the declaration version the suite sends, and the product's method for a source |
-| `{stream.selection?}`, `{stream.query?}`, `{stream.relationships?}`, `{stream.views?}` | a stream descriptor's declared capabilities |
+| `{stream.selection?}`, `{stream.query?}`, `{stream.relationships?}`, `{stream.views?}`, `{stream.semantics}` (`append_only` or `mutable_state`) | a stream descriptor's declared capabilities |
 | `{declaration.presets?}` | the selection presets of a declaration revision the suite sends (Core 1387: a grant issued from a preset keeps its fields when the preset later changes); absent in the seed's own declaration |
 | `{timing}`, `{advance}` | an erasure's timing: the case's word (`now`, `at-end`) or the same choice as a boolean |
 | `{view}`, `{fields}` | the view and fields a `viewChange` sets |
@@ -944,7 +952,7 @@ resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind 
 no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
 `floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
 string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
-and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). The verb prints
+and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). Two more names serve the grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): `grant-read` changes nothing and prints the stored grant's SHA-256 and scope as `before` and `after`, and `grant-widen` rewrites the stored copy of the grant to the comma-separated field list in the selector while the grant's integrity record stays as issued. The verb prints
 one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
 Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
 reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through

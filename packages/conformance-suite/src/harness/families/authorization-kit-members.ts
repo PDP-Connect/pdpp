@@ -24,17 +24,17 @@ const sameSources = (declared: readonly string[], asked: readonly string[]) =>
 
 /**
  * `controls.identityClient`: the client the kit declares in the asked state. The state with no name source and no trust
- * is the suite's own client, which carries no identity. A state the kit declares no client for answers null.
+ * is the kit's declared client for it, else the suite's own client, which carries no identity. A state the kit declares no client for answers null.
  */
 export function identityClientMember(
   declared: readonly KitIdentityClient[] | undefined,
   main: { readonly id: string; readonly redirectUri: string }
 ): NonNullable<AuthorizationControls["identityClient"]> {
   return (state: IdentityState): Promise<IdentityClient | null> => {
-    if (state.sources.length === 0 && !state.trusted) {
+    const entry = declared?.find((client) => client.trusted === state.trusted && sameSources(client.sources, state.sources));
+    if (entry === undefined && state.sources.length === 0 && !state.trusted) {
       return Promise.resolve({ id: main.id, names: {}, redirectUri: main.redirectUri });
     }
-    const entry = declared?.find((client) => client.trusted === state.trusted && sameSources(client.sources, state.sources));
     return Promise.resolve(
       entry === undefined ? null : { id: entry.clientId, names: entry.names ?? {}, redirectUri: entry.redirectUri ?? main.redirectUri }
     );

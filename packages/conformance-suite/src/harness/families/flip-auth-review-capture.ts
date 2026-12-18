@@ -98,6 +98,11 @@ export async function readOpenReview(
           : undefined;
   const retention = retentionOf(get("retention"));
   const requesterLabel = get("requesterLabel");
+  // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
+  // indicator (null); any other text is the positive indicator as written. A page that settled on its terms and has no
+  // badge shows none (null); a page that was not read leaves it unread.
+  const badge = get("trustIndicator");
+  const positiveTrustIndicator = badge !== undefined ? (/^\s*unverified\b/iu.test(badge) ? null : badge) : regions?.trustIndicator?.found === false && settled ? null : undefined;
   const streams = artifact?.streams.map(({ name }) => {
     const fields = listOf(get(`stream.${name}.fields`));
     const instanceIds = listOf(get(`stream.${name}.instances`));
@@ -122,6 +127,7 @@ export async function readOpenReview(
     ...(retention !== undefined && { retention }),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
+    ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
     ...(timeExplanation && { timeExplanation }),
     ...(allStreams && { streams: allStreams }),
   };
@@ -150,6 +156,10 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
 /** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
 export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
 
+/** True when the owner's page has no control for a choice the owner made: a control it does not draw, or one it keeps fixed. */
+export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
+  outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || / does not let the owner change it\.$/u.test(outcome.reason));
+
 /**
  * The owner's decision on the product's own decision route, for a review whose page offered none (a disabled Approve, a
  * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
@@ -159,13 +169,15 @@ export async function decideOnRoute(
   run: KitRun,
   owner: Pick<PushedOwner, "ownerSession">,
   read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
-  decision: "approve" | "deny"
+  decision: "approve" | "deny",
+  /** The case values that carry the owner's choice, for a choice the page does not offer a control for (`ownerChoiceValues`). */
+  choice: Readonly<Record<string, unknown>> = {}
 ): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
   const route = run.parameters.routes?.reviewDecision;
   if (route === undefined || read.sessionId === undefined) return undefined;
   const reply = await callRoute(
     route,
-    { ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+    { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
     routeContext(run, await owner.ownerSession())
   );
   const redirect = text(reply.returned.redirectUri);

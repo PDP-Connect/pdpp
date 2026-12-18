@@ -38,6 +38,8 @@ export const LEGACY_STREAMS = {
 /** The streams whose every record the suite declares disposable (`SeededStream.disposableOwnerRecords`). */
 export const DISPOSABLE_STREAMS: ReadonlySet<string> = new Set([LEGACY_STREAMS.disposable]);
 /** The disposable stream's records: enough to delete one and still list, with distinct instants. */
+/** The one view the disposable stream's declaration publishes: the label, without the note. */
+export const DISPOSABLE_VIEW = { id: "label", label: "Disposable label", fields: ["id", "label"] } as const;
 export const DISPOSABLE_IDS = ["disp_1", "disp_2", "disp_3", "disp_4", "disp_5", "disp_6"] as const;
 
 export const FIELD_REFUSAL = {
@@ -127,7 +129,9 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
       { name: LEGACY_STREAMS.blobsOutside, fields: ["id", "blob_ref"], requiredFields: ["id"] },
       {
         name: LEGACY_STREAMS.disposable,
-        fields: ["id", "label", "at"],
+        // Two writable string fields beside the cursor, and a view of one of them: what the owner sync eligibility rule changes
+        // inside and outside a projection (RS-7).
+        fields: ["id", "label", "note", "at"],
         cursorField: "at",
         consentTime: { field: "at", type: "date-time" },
         requiredFields: ["id"],
@@ -144,7 +148,7 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
         stream: LEGACY_STREAMS.disposable,
         instance: "first" as const,
         id,
-        data: { id, label: `Disposable ${at + 1}`, at: `2026-04-0${at + 1}T00:00:00Z` },
+        data: { id, label: `Disposable ${at + 1}`, note: `Note ${at + 1}`, at: `2026-04-0${at + 1}T00:00:00Z` },
       })),
       ...ORDER_ROWS.map(([instance, id, data]) => ({ stream: LEGACY_STREAMS.ownerOrder, instance, id, data: { id, ...data } })),
       ...KEY_ROWS.map(([instance, id]) => ({ stream: LEGACY_STREAMS.ownerKeyOrder, instance, id, data: { id, label: id } })),

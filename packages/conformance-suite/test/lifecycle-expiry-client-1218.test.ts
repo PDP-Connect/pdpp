@@ -1,0 +1,82 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A case that waits for a grant to end asks for the kit's short-lived client (`lifecycle_expiry`) and for an ending a few
+// seconds ahead. That client's lifetime is fixed when the product starts, so the ending the product answers is the deadline
+// and the ending asked for is not compared. A single-use case that names no token ending reads the product's own lifetimes.
+// Protected risk: the suite refusing the short-lived client's grant because its ending differs from the request (the case
+// then never runs), or accepting a grant on an ordinary client whose ending differs from the request.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import type { GrantRequest, IssuedGrant } from "../src/harness/adapter.ts";
+import { clientByName } from "../src/harness/families/flip-auth-pushed-approval.ts";
+import { lifecycleMembersFromRoutes } from "../src/harness/families/flip-life-members.ts";
+import type { KitClient, KitRun } from "../src/harness/kit/kit-config.ts";
+import { runFor } from "./fixtures/kit-stand-in.ts";
+
+const clients: KitClient[] = [
+  { name: "client", type: "public" as const, registration: "preregistered" as const, clientId: "music_recommendations" },
+  { name: "expiry", type: "public" as const, registration: "preregistered" as const, clientId: "lifecycle_expiry" },
+];
+
+function members(grantEndsInMs: number) {
+  const asked: GrantRequest[] = [];
+  const base = runFor("http://127.0.0.1:1");
+  const run: KitRun = { ...base, parameters: { ...base.parameters, clients, routes: { ...base.parameters.routes, grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" } } } };
+  const built = lifecycleMembersFromRoutes({
+    run,
+    issueGrant: async (wanted): Promise<IssuedGrant> => {
+      asked.push(wanted);
+      const id = wanted.client === "expiry" ? "lifecycle_expiry" : "music_recommendations";
+      return {
+        accessToken: "at",
+        grantId: "grt",
+        streams: [],
+        tokenResponseBody: { access_token: "at", expires_in: 3600, authorization_details: [{ grant: { grant_id: "grt", client: { client_id: id }, expires_at: new Date(Date.now() + grantEndsInMs).toISOString() } }] },
+      };
+    },
+    protocol: { metadataUrl: "http://127.0.0.1:1/.well-known/oauth-authorization-server", queryBase: "http://127.0.0.1:1" },
+  });
+  return { asked, built };
+}
+
+describe("the short-lived client's grant", () => {
+  it("is issued as the registered expiry client, and its answered ending is the deadline", async () => {
+    const { asked, built } = members(21_000);
+    const grant = await built.issue?.({ client: "lifecycle_expiry", expiresAt: Date.now() + 20_000 + 9_000 });
+    assert.deepEqual(asked.map(({ client }) => client), ["expiry"]);
+    assert.ok(grant && grant.expiresAt > Date.now());
+  });
+
+  it("stops when the expiry client's grant is not ahead of its issuance", async () => {
+    const { built } = members(-1_000);
+    await assert.rejects(Promise.resolve(built.issue?.({ client: "lifecycle_expiry", expiresAt: Date.now() + 20_000 })), (error: unknown) => error instanceof CaseStop && /issue\.lifetimes/u.test(JSON.stringify(error.outcome)));
+  });
+
+  it("still stops an ordinary client whose ending differs from the request (broken twin)", async () => {
+    const { built } = members(365 * 86_400_000);
+    await assert.rejects(Promise.resolve(built.issue?.({ expiresAt: Date.now() + 20_000 })), (error: unknown) => error instanceof CaseStop && /issue\.lifetimes/u.test(JSON.stringify(error.outcome)));
+  });
+
+  it("lets a single-use case that names no token ending read the product's own ending", async () => {
+    const { built } = members(365 * 86_400_000);
+    const grant = await built.issue?.({ accessMode: "single_use", expiresAt: Date.UTC(2026, 6, 2) });
+    assert.ok(grant && Number.isFinite(grant.expiresAt));
+  });
+});
+
+describe("a pushed request as a kit client registered before the run", () => {
+  const first = { id: "music_recommendations", redirectUri: "http://127.0.0.1:1/callback" };
+  it("returns to the suite's listener as the named preregistered client", () => {
+    const base = runFor("http://127.0.0.1:1");
+    const run: KitRun = { ...base, parameters: { ...base.parameters, clients } };
+    assert.deepEqual(clientByName({ client: () => first }, "expiry", run), { id: "lifecycle_expiry", redirectUri: first.redirectUri });
+  });
+  it("stops naming a client the kit does not declare (broken twin)", () => {
+    const base = runFor("http://127.0.0.1:1");
+    const run: KitRun = { ...base, parameters: { ...base.parameters, clients } };
+    assert.throws(() => clientByName({ client: () => first }, "nobody", run), CaseStop);
+  });
+});

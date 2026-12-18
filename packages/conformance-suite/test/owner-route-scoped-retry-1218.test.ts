@@ -82,3 +82,23 @@ describe("the owner's narrowing by kind", () => {
     assert.deepEqual(narrowingByKind({}), {});
   });
 });
+
+describe("a refusal the client's callback carried", () => {
+  it("is read as the owner's terminal answer when the outcome names the callback address", async () => {
+    const { reviewOutcome } = await import("../src/tests/selection-request-shape.ts");
+    const outcome = {
+      status: 302,
+      body: { error: "access_denied", state: "s" },
+      errorCode: "access_denied",
+      redirect: { location: "http://127.0.0.1:1/callback?error=access_denied&state=s", registeredUri: "http://127.0.0.1:1/callback" },
+    };
+    const verdict = reviewOutcome({ outcome, issuance: [] } as never, { label: "a request" } as never);
+    assert.equal(verdict.outcome, "pass");
+  });
+  it("stays a gap in the suite's evidence when the outcome names no callback address", async () => {
+    const { reviewOutcome } = await import("../src/tests/selection-request-shape.ts");
+    const outcome = { status: 302, body: { error: "access_denied" }, errorCode: "access_denied" };
+    const verdict = reviewOutcome({ outcome, issuance: [] } as never, { label: "a request" } as never);
+    assert.equal(verdict.outcome, "error");
+  });
+});

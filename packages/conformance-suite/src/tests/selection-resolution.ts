@@ -2073,9 +2073,9 @@ export const SELECTION_RESOLUTION_CASES = [
       // keeps whole milliseconds must still be able to name the window.
       const stream = {
         name: FIXTURE.dateTime,
-        fields: [FIXTURE.minimum],
+        fields: [FIXTURE.instantField],
         time_range: INSTANT_MINIMUM_CEILING,
-        minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
+        minimum: { fields: [FIXTURE.instantField], time_range: ORDINARY_INSTANT_RANGE },
         necessity: "required",
       };
       const request = detail([stream]);
@@ -2100,7 +2100,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const window = object(row?.time_constraint);
       const sameInstant = (issued: unknown, asked: string) => compareConsentTimes(issued, asked, "date-time") === 0;
       const emptyStream = row?.name === stream.name &&
-        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
+        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.instantField]) &&
         window?.field === FIXTURE.instantField &&
         window.type === "date-time" &&
         sameInstant(window.since, ORDINARY_INSTANT_RANGE.since) &&
@@ -2604,7 +2604,7 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const stream = {
         name: FIXTURE.dateTime,
-        fields: [FIXTURE.minimum],
+        fields: [FIXTURE.instantField],
         time_range: INSTANT_MINIMUM_CEILING,
         minimum: { time_range: instantMinimum },
         necessity: "required",
@@ -2665,7 +2665,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "instant-bounds-retain-precision-and-offset",
     "The issued date-time constraint keeps both approved instants at full precision, regardless of offset spelling.",
     async (fixture) => {
-      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum], time_range: INSTANT_RANGE };
+      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE };
       const result = await finish(await select(fixture, detail([stream]), { streams: [{ name: FIXTURE.dateTime }] }), {
         acceptRequired: true,
       });
@@ -2690,7 +2690,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "ordinary-bounds-accept-lowercase-and-actual-leap-second",
     "Ordinary bounds accept lowercase t and z, freeze an actual leap second before midnight, and reject :60 at an invalid UTC day or minute.",
     async (fixture) => {
-      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum] };
+      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.instantField] };
       const request = (since: string) => detail([{ ...stream, time_range: { ...LEAP_SECOND_RANGE, since } }]);
       const result = await finish(await select(fixture, request(LEAP_SECOND_RANGE.since), { streams: [stream] }), {
         acceptRequired: true,

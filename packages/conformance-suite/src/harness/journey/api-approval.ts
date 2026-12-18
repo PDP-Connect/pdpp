@@ -79,7 +79,11 @@ export function reviewDifference(
     // (AS-4, AS-32), so here the review need only show a non-empty list.
     const wildcard = asked.fields.length === 1 && asked.fields[0] === "*";
     if (wildcard && Array.isArray(shown.fields) && shown.fields.length === 0) return { differs: `the fields of ${asked.name}` };
-    if (!wildcard && Array.isArray(shown.fields) && !sameSet(shown.fields.map(String), asked.fields)) return { differs: `the fields of ${asked.name}` };
+    // A review also lists the fields the product always grants with a stream (its required fields, the primary key); a
+    // listed field the request did not ask for is no difference when the review itself marks it required.
+    const alwaysGranted = new Set((Array.isArray(shown.required_fields) ? shown.required_fields : []).map(String));
+    const shownFields = Array.isArray(shown.fields) ? shown.fields.map(String).filter((field) => asked.fields.includes(field) || !alwaysGranted.has(field)) : [];
+    if (!wildcard && Array.isArray(shown.fields) && !sameSet(shownFields, asked.fields)) return { differs: `the fields of ${asked.name}` };
     if (asked.resources && !Array.isArray(shown.resources)) return { unreadable: `the resources of ${asked.name}` };
     if (Array.isArray(shown.resources) && !sameSet(shown.resources.map(String), asked.resources ?? [])) return { differs: `the resources of ${asked.name}` };
     if (asked.timeRange && !("time_range" in shown)) return { unreadable: `the time range of ${asked.name}` };
@@ -93,6 +97,8 @@ export interface ApiRequestTerms {
   readonly accessMode?: "single_use" | "continuous" | "recurring";
   readonly purposeCode?: string;
   readonly retention?: { readonly maxDuration: string; readonly onExpiry: "delete" | "anonymize" };
+  /** Core section 5: the client's own, unenforced statements about this request. */
+  readonly clientClaims?: { readonly commitments?: readonly string[] };
 }
 
 export interface ApiStageOptions extends Omit<ApiApprovalOptions, "decision"> {
@@ -180,9 +186,11 @@ export function requestDetails(selection: readonly ResourceStreamSelection[], so
       access_mode: terms.accessMode ?? "continuous",
       source: { id: sourceId },
       ...(terms.retention && { retention: { max_duration: terms.retention.maxDuration, on_expiry: terms.retention.onExpiry } }),
+      ...(terms.clientClaims?.commitments?.length && { client_claims: { commitments: [...terms.clientClaims.commitments] } }),
       streams: selection.map((stream) => ({
         name: stream.name,
-        fields: stream.fields,
+        // Core section 5: a stream asked by view names it and lists no fields; the review shows the fields the view resolves to.
+        ...(stream.view !== undefined ? { view: stream.view } : { fields: stream.fields }),
         ...(stream.instanceIds.length > 0 && { instance_ids: stream.instanceIds }),
         ...(stream.resources && { resources: stream.resources }),
         ...(stream.timeRange && { time_range: stream.timeRange }),

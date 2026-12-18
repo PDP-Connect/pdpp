@@ -44,7 +44,7 @@ import type {
 import { CaseStop, stop } from "../harness/case-stop.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
-import { request } from "../harness/http.ts";
+import { type InProcessResponse, type PdppResponse, request } from "../harness/http.ts";
 import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
@@ -67,8 +67,10 @@ import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
+import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
+import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
@@ -496,6 +498,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           session: async () => (await this.openJourney(kit)).ownerSession(),
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
+          envelopeOwner: () => this.openJourney(kit),
           sourceId: () => this.seededSourceId(kit),
           // contract 6.4: the grant at a schema version the product does not issue is an ordinary grant whose stored version the launcher rewrites.
           storedFault: async () => {
@@ -511,13 +514,20 @@ export class HttpTargetAdapter implements TargetAdapter {
               })
             );
           },
+          // The grant-integrity trial asks the product about each token it issued, as its own introspection answers.
+          introspect: () =>
+            kitIntrospect(kit, async () => {
+              const source = await this.seededSourceId(kit);
+              const instance = await this.seededFirstInstance(kit);
+              return { source, sourceAlias: productSourceId(kit, source), instance, instanceId: instance };
+            }),
           ...(kit.multiInstance && { ownerInstance: () => this.seededFirstInstance(kit) }),
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));
             if (seeded && "failure" in seeded) throw seeded.failure;
             if (seeded === undefined) return undefined;
             const { instanceId, countRecords, declaration, streamMetadata } = seeded.seeded;
-            return { instanceId, countRecords, declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
+            return { instanceId, countRecords, declaredFields: declaredFieldsOfDeclaration(declaration as { streams?: unknown }), declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
           },
           legacy: () => this.legacy(),
           revisionHooks: () => this.revisions?.selectionHooks,
@@ -641,6 +651,23 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...(wholeStoreBackup && { wholeStoreBackup }),
+              ...(kit.parameters.ownerSubjects === "single" && {
+                ownerSubjects: "single" as const,
+                openOtherOwnerServer: otherOwnerServerOpener({
+                  channel: runChannel,
+                  queryBase,
+                  run: kit,
+                  seed: async (secondRun, base) => {
+                    const journey = await AuthorizationJourney.open(secondRun);
+                    try {
+                      const cast = await seedResourceCast({ queryBase: base, run: secondRun, session: await journey.ownerSession() });
+                      return { ownerToken: await cast.freshOwnerReader(), stream: cast.fixture.cast.streams.primary };
+                    } finally {
+                      await journey.close();
+                    }
+                  },
+                }),
+              }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
               ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
@@ -748,6 +775,21 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** Evolve one declared view by one field, as a new revision of the suite's own declaration (Core 946). */
   widenView: NonNullable<TargetAdapter["widenView"]> = async (stream, view, addField) =>
     (await this.seeding)?.declarationControls?.widenView?.(stream, view, addField) ?? null;
+
+  /**
+   * Change one field of one seeded record through the kit's own record-write route, as the product's operator would. The
+   * record is the cast's, held by its first instance. Without a write route or a seeded cast the member says it cannot.
+   */
+  writeRecordField: NonNullable<TargetAdapter["writeRecordField"]> = async (stream, recordId, field, value) => {
+    const kit = this.config.kit;
+    if (!(kit && this.queryBase && isQueryBasePath(this.queryBase))) return false;
+    const seeded = await this.seedOnce(kit, new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, ""));
+    const write = seeded.controls?.write;
+    const instanceId = seeded.fixture?.cast.instances.first;
+    if (!(write && instanceId)) return false;
+    await write({ kind: "patch", stream, instanceId, id: recordId, data: { [field]: value } });
+    return true;
+  };
 
   /** The probe rows setup() sent, joined by the report to the records they confirm; undefined when none was sent. */
   absenceProbes = (): readonly AbsenceProbeRow[] | undefined => this.probeRows;
@@ -1094,6 +1136,26 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
   }
 
+  /**
+   * What the product itself says of a token, asked through the kit's `introspect` route with a credential minted for the
+   * seeded source (Core Section 8's local equivalent, for a product that publishes no introspection endpoint the suite can
+   * authenticate to). Absent when the kit declares no such route, so the cases keep their reason.
+   */
+  async coLocatedIntrospect(accessToken: string): Promise<PdppResponse | InProcessResponse | null> {
+    const kit = this.config.kit;
+    if (!(kit?.parameters.routes?.introspect && this.queryBase && isQueryBasePath(this.queryBase))) return null;
+    const seeded = await this.seedOnce(kit, new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, ""));
+    if (seeded.error || !seeded.fixture) return null;
+    const { fixture } = seeded;
+    const ask = kitIntrospect(kit, async () => ({
+      source: fixture.sourceId,
+      sourceAlias: productSourceId(kit, fixture.sourceId),
+      instance: fixture.cast.instances.first,
+      instanceId: fixture.cast.instances.first,
+    }));
+    return (await ask?.(accessToken))?.response ?? null;
+  }
+
   async revokeGrant(grantId: string): Promise<void> {
     const endpoint = this.config.grants?.revokeEndpoint;
     if (!endpoint && this.members.revokeGrant) {
@@ -1128,9 +1190,29 @@ export class HttpTargetAdapter implements TargetAdapter {
     return fresh ? await fresh() : ((kit && secretOf(kit.parameters.identities?.owner?.credential, kit.secrets)) ?? this.config.ownerToken);
   }
 
-  async foreignSubjectOwnerToken(): Promise<string | null> {
-    return this.config.foreignSubjectOwnerToken ?? null;
+  get advertisedIssuer(): string | undefined {
+    return this.config.kit?.bases.as?.replace(/\/+$/u, "");
   }
+
+  /**
+   * Another subject's owner token: the config's, else (a product that serves one owner per server) the owner token of the
+   * second server the run starts for it, which this server has never issued.
+   */
+  async foreignSubjectOwnerToken(): Promise<string | null> {
+    if (this.config.foreignSubjectOwnerToken) return this.config.foreignSubjectOwnerToken;
+    const open = this.families?.resources?.openOtherOwnerServer;
+    if (this.families?.resources?.ownerSubjects !== "single" || !open) return null;
+    this.otherOwnerToken ??= (async () => {
+      const other = await open();
+      try {
+        return other?.ownerToken ?? null;
+      } finally {
+        await other?.close?.();
+      }
+    })();
+    return await this.otherOwnerToken;
+  }
+  private otherOwnerToken: Promise<string | null> | undefined;
 
   async expiredGrantToken(stream: string): Promise<string | null> {
     return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;

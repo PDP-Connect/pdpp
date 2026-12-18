@@ -63,8 +63,12 @@ export interface ResourceStreamSelection {
   /** Instance handles the owner grants. A grant with `resources` names one. */
   readonly instanceIds: readonly string[];
   readonly name: string;
+  /** Whether the request treats the stream as one the owner may decline (`optional`) or must accept whole (`required`). */
+  readonly necessity?: "optional" | "required";
   readonly resources?: readonly string[];
   readonly timeRange?: { readonly since?: string; readonly until?: string };
+  /** A named view of the stream the AS defines (Core section 5): the request names it instead of listing fields. */
+  readonly view?: string;
 }
 
 export interface ResourceGrant {
@@ -669,6 +673,8 @@ export interface OtherOwnerServer {
   readonly ownerToken: string;
   /** A stream in which the other owner's own read lists records. */
   readonly stream: string;
+  /** Stops the second server. The case that opened it calls this when it is done. */
+  readonly close?: () => Promise<void>;
 }
 
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {

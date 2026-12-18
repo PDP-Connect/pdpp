@@ -23,9 +23,9 @@ import { finish, grantFrom, INSTANT_MINIMUM_CEILING, object, select, selectionCa
 
 const STREAM = {
   name: FIXTURE.dateTime,
-  fields: [FIXTURE.minimum],
+  fields: [FIXTURE.instantField],
   time_range: INSTANT_MINIMUM_CEILING,
-  minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
+  minimum: { fields: [FIXTURE.instantField], time_range: ORDINARY_INSTANT_RANGE },
   necessity: "required",
 };
 const CHOICE = { streams: [{ name: STREAM.name, fields: STREAM.minimum.fields, timeRange: ORDINARY_INSTANT_RANGE }] };
@@ -69,7 +69,7 @@ function exactMinimum(row: Record<string, unknown> | undefined): boolean {
     Array.isArray(fields) &&
     fields.length === 2 &&
     fields.includes(FIXTURE.floor) &&
-    fields.includes(FIXTURE.minimum) &&
+    fields.includes(FIXTURE.instantField) &&
     window?.field === FIXTURE.instantField &&
     window.type === "date-time" &&
     same(window.since, ORDINARY_INSTANT_RANGE.since) &&
@@ -154,7 +154,9 @@ export async function recordMinimumComparison(fixture: SelectionFixture): Promis
   const readAndApprove = async (phase: "before" | "after"): Promise<
     { readonly legs: readonly PreliminaryLeg[]; readonly approval: IndependentApproval } | MissingMinimum
   > => {
-    const count = await observed("countRecords", () => countRecords.call(fixture, STREAM.name));
+    const counted = await observed("countRecords", () => countRecords.call(fixture, STREAM.name));
+    // A kit's owner read answers with its count and the exchanges it read; an older member answers the bare count.
+    const count = counted && typeof counted === "object" ? counted.count : counted;
     if (count !== 0) return missing("seed", `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} ${phase} authorization.`);
     const owner = { ...legAt(phase, "owner"), provenance: "owner-list-readback", liveCount: count } as const;
     const state = await observed("readStreamCompleteness", () => readStreamCompleteness.call(fixture, STREAM.name));

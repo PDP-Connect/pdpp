@@ -194,7 +194,11 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
     if (channel === undefined || !(await channel.abilities()).secondInstance) {
       throw stop.control("second-instance", "a second instance of the product the run starts for the case, on which the owner holds no eligible instance");
     }
-    if ((await parts.selectionSource()) === undefined) return null;
+    // The kit's copy of the product's published record, checked against what this run observed (AS item 55). The suite
+    // runs no matched comparison at these entry points, so a row that claims one is left to fail.
+    const record = run.parameters.privacyRecord;
+    const archive = record && { supportedEntryPoints: record.supportedEntryPoints, published: record.published, observations: [] };
+    if ((await parts.selectionSource()) === undefined) return archive ? { archive } : null;
     const owner = await parts.owner();
     const second = await channel.secondInstance();
     const ineligibleRun = secondRunOf(run, second);
@@ -214,6 +218,7 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       const eligible = await reviewFlow(run, owner, state, details);
       const ineligible = await reviewFlow(ineligibleRun, journey, state, details);
       return {
+        ...(archive && { archive }),
         ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt } }),
         ...(eligible?.callback && { declined: eligible.callback }),
         ...(ineligible?.callback && { ineligible: ineligible.callback }),

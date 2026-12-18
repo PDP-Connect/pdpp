@@ -446,6 +446,10 @@ function decisionAnswer(decision: SelectionDecision | null): PublicRefusalAnswer
     return { kind: "issued", artifact: "grant" };
   }
   const { outcome } = decision;
+  // A refusal the client's own callback carried (RFC 6749 4.1.2.1) is the terminal answer, read from the callback address.
+  for (const code of ["access_denied", "invalid_authorization_details"]) {
+    if (outcome.redirect && deniedOutcome(outcome, code)) return { kind: "terminal-error", code };
+  }
   if (denied(outcome, "invalid_authorization_details")) {
     return { kind: "terminal-error", code: "invalid_authorization_details" };
   }
