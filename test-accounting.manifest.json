@@ -90,7 +90,9 @@
         "--test-reporter",
         "scripts/test-accounting/node-reporter.ts"
       ],
-      "include": ["packages/reference-contract/test/*.test.ts"]
+      "include": [
+        "packages/reference-contract/test/*.test.ts"
+      ]
     },
     {
       "id": "list-envelope",
@@ -116,10 +118,12 @@
         "--test-reporter",
         "scripts/test-accounting/node-reporter.ts"
       ],
-      "include": ["packages/list-envelope/src/**/*.test.ts"]
+      "include": [
+        "packages/list-envelope/src/**/*.test.ts"
+      ]
     },
     {
-      "id": "conformance-suite",
+      "id": "conformance-suite-a-and-digits",
       "cwd": ".",
       "loader": "node-test",
       "authority_argument": null,
@@ -143,7 +147,486 @@
         "scripts/test-accounting/node-reporter.ts"
       ],
       "include": [
-        "packages/conformance-suite/test/*.test.ts"
+        "packages/conformance-suite/test/a*.test.ts",
+        "packages/conformance-suite/test/0*.test.ts",
+        "packages/conformance-suite/test/1*.test.ts",
+        "packages/conformance-suite/test/2*.test.ts",
+        "packages/conformance-suite/test/3*.test.ts",
+        "packages/conformance-suite/test/4*.test.ts",
+        "packages/conformance-suite/test/5*.test.ts",
+        "packages/conformance-suite/test/6*.test.ts",
+        "packages/conformance-suite/test/7*.test.ts",
+        "packages/conformance-suite/test/8*.test.ts",
+        "packages/conformance-suite/test/9*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-b-ca-cl",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/b*.test.ts",
+        "packages/conformance-suite/test/ca*.test.ts",
+        "packages/conformance-suite/test/cb*.test.ts",
+        "packages/conformance-suite/test/cc*.test.ts",
+        "packages/conformance-suite/test/cd*.test.ts",
+        "packages/conformance-suite/test/ce*.test.ts",
+        "packages/conformance-suite/test/cf*.test.ts",
+        "packages/conformance-suite/test/cg*.test.ts",
+        "packages/conformance-suite/test/ch*.test.ts",
+        "packages/conformance-suite/test/ci*.test.ts",
+        "packages/conformance-suite/test/cj*.test.ts",
+        "packages/conformance-suite/test/ck*.test.ts",
+        "packages/conformance-suite/test/cl*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-cm-cz",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/cm*.test.ts",
+        "packages/conformance-suite/test/cn*.test.ts",
+        "packages/conformance-suite/test/co*.test.ts",
+        "packages/conformance-suite/test/cp*.test.ts",
+        "packages/conformance-suite/test/cq*.test.ts",
+        "packages/conformance-suite/test/cr*.test.ts",
+        "packages/conformance-suite/test/cs*.test.ts",
+        "packages/conformance-suite/test/ct*.test.ts",
+        "packages/conformance-suite/test/cu*.test.ts",
+        "packages/conformance-suite/test/cv*.test.ts",
+        "packages/conformance-suite/test/cw*.test.ts",
+        "packages/conformance-suite/test/cx*.test.ts",
+        "packages/conformance-suite/test/cy*.test.ts",
+        "packages/conformance-suite/test/cz*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-d-g",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/d*.test.ts",
+        "packages/conformance-suite/test/e*.test.ts",
+        "packages/conformance-suite/test/f*.test.ts",
+        "packages/conformance-suite/test/g*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-h-l",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/h*.test.ts",
+        "packages/conformance-suite/test/i*.test.ts",
+        "packages/conformance-suite/test/j*.test.ts",
+        "packages/conformance-suite/test/k*.test.ts",
+        "packages/conformance-suite/test/l*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-m-o",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/m*.test.ts",
+        "packages/conformance-suite/test/n*.test.ts",
+        "packages/conformance-suite/test/o*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-p0-pd",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/p0*.test.ts",
+        "packages/conformance-suite/test/p1*.test.ts",
+        "packages/conformance-suite/test/p2*.test.ts",
+        "packages/conformance-suite/test/p3*.test.ts",
+        "packages/conformance-suite/test/p4*.test.ts",
+        "packages/conformance-suite/test/p5*.test.ts",
+        "packages/conformance-suite/test/p6*.test.ts",
+        "packages/conformance-suite/test/p7*.test.ts",
+        "packages/conformance-suite/test/p8*.test.ts",
+        "packages/conformance-suite/test/p9*.test.ts",
+        "packages/conformance-suite/test/pa*.test.ts",
+        "packages/conformance-suite/test/pb*.test.ts",
+        "packages/conformance-suite/test/pc*.test.ts",
+        "packages/conformance-suite/test/pd*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-pe-q",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/pe*.test.ts",
+        "packages/conformance-suite/test/pf*.test.ts",
+        "packages/conformance-suite/test/pg*.test.ts",
+        "packages/conformance-suite/test/ph*.test.ts",
+        "packages/conformance-suite/test/pi*.test.ts",
+        "packages/conformance-suite/test/pj*.test.ts",
+        "packages/conformance-suite/test/pk*.test.ts",
+        "packages/conformance-suite/test/pl*.test.ts",
+        "packages/conformance-suite/test/pm*.test.ts",
+        "packages/conformance-suite/test/pn*.test.ts",
+        "packages/conformance-suite/test/po*.test.ts",
+        "packages/conformance-suite/test/pp*.test.ts",
+        "packages/conformance-suite/test/pq*.test.ts",
+        "packages/conformance-suite/test/pr*.test.ts",
+        "packages/conformance-suite/test/ps*.test.ts",
+        "packages/conformance-suite/test/pt*.test.ts",
+        "packages/conformance-suite/test/pu*.test.ts",
+        "packages/conformance-suite/test/pv*.test.ts",
+        "packages/conformance-suite/test/pw*.test.ts",
+        "packages/conformance-suite/test/px*.test.ts",
+        "packages/conformance-suite/test/py*.test.ts",
+        "packages/conformance-suite/test/pz*.test.ts",
+        "packages/conformance-suite/test/q*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-rea-req",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/rea*.test.ts",
+        "packages/conformance-suite/test/reb*.test.ts",
+        "packages/conformance-suite/test/rec*.test.ts",
+        "packages/conformance-suite/test/red*.test.ts",
+        "packages/conformance-suite/test/ree*.test.ts",
+        "packages/conformance-suite/test/ref*.test.ts",
+        "packages/conformance-suite/test/reg*.test.ts",
+        "packages/conformance-suite/test/reh*.test.ts",
+        "packages/conformance-suite/test/rei*.test.ts",
+        "packages/conformance-suite/test/rej*.test.ts",
+        "packages/conformance-suite/test/rek*.test.ts",
+        "packages/conformance-suite/test/rel*.test.ts",
+        "packages/conformance-suite/test/rem*.test.ts",
+        "packages/conformance-suite/test/ren*.test.ts",
+        "packages/conformance-suite/test/reo*.test.ts",
+        "packages/conformance-suite/test/rep*.test.ts",
+        "packages/conformance-suite/test/req*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-rer-rez",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/rer*.test.ts",
+        "packages/conformance-suite/test/res*.test.ts",
+        "packages/conformance-suite/test/ret*.test.ts",
+        "packages/conformance-suite/test/reu*.test.ts",
+        "packages/conformance-suite/test/rev*.test.ts",
+        "packages/conformance-suite/test/rew*.test.ts",
+        "packages/conformance-suite/test/rex*.test.ts",
+        "packages/conformance-suite/test/rey*.test.ts",
+        "packages/conformance-suite/test/rez*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-r-not-re",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/ra*.test.ts",
+        "packages/conformance-suite/test/rb*.test.ts",
+        "packages/conformance-suite/test/rc*.test.ts",
+        "packages/conformance-suite/test/rd*.test.ts",
+        "packages/conformance-suite/test/rf*.test.ts",
+        "packages/conformance-suite/test/rg*.test.ts",
+        "packages/conformance-suite/test/rh*.test.ts",
+        "packages/conformance-suite/test/ri*.test.ts",
+        "packages/conformance-suite/test/rj*.test.ts",
+        "packages/conformance-suite/test/rk*.test.ts",
+        "packages/conformance-suite/test/rl*.test.ts",
+        "packages/conformance-suite/test/rm*.test.ts",
+        "packages/conformance-suite/test/rn*.test.ts",
+        "packages/conformance-suite/test/ro*.test.ts",
+        "packages/conformance-suite/test/rp*.test.ts",
+        "packages/conformance-suite/test/rq*.test.ts",
+        "packages/conformance-suite/test/rr*.test.ts",
+        "packages/conformance-suite/test/rs*.test.ts",
+        "packages/conformance-suite/test/rt*.test.ts",
+        "packages/conformance-suite/test/ru*.test.ts",
+        "packages/conformance-suite/test/rv*.test.ts",
+        "packages/conformance-suite/test/rw*.test.ts",
+        "packages/conformance-suite/test/rx*.test.ts",
+        "packages/conformance-suite/test/ry*.test.ts",
+        "packages/conformance-suite/test/rz*.test.ts",
+        "packages/conformance-suite/test/r0*.test.ts",
+        "packages/conformance-suite/test/r1*.test.ts",
+        "packages/conformance-suite/test/r2*.test.ts",
+        "packages/conformance-suite/test/r3*.test.ts",
+        "packages/conformance-suite/test/r4*.test.ts",
+        "packages/conformance-suite/test/r5*.test.ts",
+        "packages/conformance-suite/test/r6*.test.ts",
+        "packages/conformance-suite/test/r7*.test.ts",
+        "packages/conformance-suite/test/r8*.test.ts",
+        "packages/conformance-suite/test/r9*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-s",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/s*.test.ts"
+      ]
+    },
+    {
+      "id": "conformance-suite-t-z",
+      "cwd": ".",
+      "loader": "node-test",
+      "authority_argument": null,
+      "execution": "direct",
+      "environment": {
+        "TSX_TSCONFIG_PATH": "packages/conformance-suite/tsconfig.json"
+      },
+      "profiles": [
+        {
+          "id": "default",
+          "required": true,
+          "skip_reasons": {}
+        }
+      ],
+      "command": [
+        "node",
+        "--test",
+        "--import",
+        "tsx",
+        "--test-reporter",
+        "scripts/test-accounting/node-reporter.ts"
+      ],
+      "include": [
+        "packages/conformance-suite/test/t*.test.ts",
+        "packages/conformance-suite/test/u*.test.ts",
+        "packages/conformance-suite/test/v*.test.ts",
+        "packages/conformance-suite/test/w*.test.ts",
+        "packages/conformance-suite/test/x*.test.ts",
+        "packages/conformance-suite/test/y*.test.ts",
+        "packages/conformance-suite/test/z*.test.ts"
       ]
     },
     {
@@ -170,7 +653,9 @@
         "--test-reporter",
         "scripts/test-accounting/node-reporter.ts"
       ],
-      "include": ["packages/display/src/**/*.test.ts"]
+      "include": [
+        "packages/display/src/**/*.test.ts"
+      ]
     },
     {
       "id": "reference-operations-sandbox",
@@ -196,7 +681,9 @@
         "--test-reporter",
         "scripts/test-accounting/node-reporter.ts"
       ],
-      "include": ["packages/reference-operations-sandbox/src/**/*.test.ts"]
+      "include": [
+        "packages/reference-operations-sandbox/src/**/*.test.ts"
+      ]
     },
     {
       "id": "operator-ui",
@@ -224,7 +711,9 @@
         "--test-reporter",
         "scripts/test-accounting/node-reporter.ts"
       ],
-      "include": ["packages/operator-ui/src/**/*.test.ts"]
+      "include": [
+        "packages/operator-ui/src/**/*.test.ts"
+      ]
     },
     {
       "id": "brand-react",
@@ -252,7 +741,9 @@
         "--test-reporter",
         "scripts/test-accounting/node-reporter.ts"
       ],
-      "include": ["packages/pdpp-brand-react/src/**/*.test.ts"]
+      "include": [
+        "packages/pdpp-brand-react/src/**/*.test.ts"
+      ]
     },
     {
       "id": "site",
@@ -263,7 +754,10 @@
       "environment": {
         "TSX_TSCONFIG_PATH": "apps/site/tsconfig.json"
       },
-      "prepare": ["node", "apps/site/scripts/sync-spec-docs.mjs"],
+      "prepare": [
+        "node",
+        "apps/site/scripts/sync-spec-docs.mjs"
+      ],
       "profiles": [
         {
           "id": "default",
@@ -281,7 +775,10 @@
         "--test-reporter",
         "scripts/test-accounting/node-reporter.ts"
       ],
-      "include": ["apps/site/scripts/*.test.ts", "apps/site/src/**/*.test.ts"]
+      "include": [
+        "apps/site/scripts/*.test.ts",
+        "apps/site/src/**/*.test.ts"
+      ]
     }
   ],
   "exclusions": [
