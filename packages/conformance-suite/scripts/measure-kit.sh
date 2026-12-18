@@ -105,4 +105,4 @@ statements=()
 [[ -z ${PDPP_STATEMENTS_DIR:-} ]] || statements=(--statements-dir "$PDPP_STATEMENTS_DIR")
 cd "$sw/packages/conformance-suite"
 node --import tsx src/cli.ts run --product "$kw/conformance/v3" --out "$out/run" --executor suite \
-  "${forwarded[@]}" "${args[@]}" "${statements[@]}" --private-report "$out/report.private.json" --suite-arg=--private-diagnostics --suite-arg="$out/private-diagnostics-$$.json"
+  "${forwarded[@]}" "${args[@]}" "${statements[@]}" --suite-arg=--private-diagnostics --suite-arg="$out/private-diagnostics-$$.json"

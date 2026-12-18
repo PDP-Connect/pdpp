@@ -64,7 +64,6 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
   --accept-unoffered       exit 0 when the only records not run need an action the kit does not offer
   --statements-dir DIR     screen the signed statements \`sign-statements\` wrote in DIR (statements.json, trust-root.json, subject.json)
                            against this run, only when they were signed for the pins this run computes (subject-pins.json in OUT)
-  --private-report FILE    write the suite's full report (the text a signer reads for \`sign-statements\`) to FILE, mode 0600; never into OUT
   --keep-state             leave the throwaway state folders for inspection
 
 Exit status: 0 complete pass, 1 a record or control failed, 2 evidence incomplete, 64 contract or usage refused,
@@ -115,7 +114,6 @@ async function runCommand(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h" },
       "keep-state": { type: "boolean" },
       "statements-dir": { type: "string" },
-      "private-report": { type: "string" },
       "pass-env": { type: "string", multiple: true },
       pin: { type: "string", multiple: true },
       "launcher-cwd": { type: "string" },
@@ -186,7 +184,7 @@ async function runCommand(argv: string[]): Promise<number> {
   const executor: Executor =
     // flip:collect — a kit that claims only collection roles has no product to send cases to: the collect executor runs it.
     collectExecutorFor({ declarationFile: resolve(declarationFile), executor: values.executor, target: values.target }) ??
-    (kind === "suite" ? suiteExecutor({ ...(values.target && { target: resolve(values.target) }), extraArgs: values["suite-arg"] ?? [], ...(values["private-report"] && { privateReportFile: resolve(values["private-report"]) }), ...(values["statements-dir"] && { statementsDir: resolve(values["statements-dir"]) }) }) : sessionExecutor());
+    (kind === "suite" ? suiteExecutor({ ...(values.target && { target: resolve(values.target) }), extraArgs: values["suite-arg"] ?? [], ...(values["statements-dir"] && { statementsDir: resolve(values["statements-dir"]) }) }) : sessionExecutor());
   const toMs = (value: string | undefined) => {
     const s = seconds(value);
     return s === undefined ? undefined : Math.round(s * 1000);

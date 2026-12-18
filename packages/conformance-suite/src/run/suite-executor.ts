@@ -45,11 +45,6 @@ export interface SuiteExecutorOptions {
   readonly suiteDir?: string;
   /** A folder `sign-statements` wrote (statements.json, trust-root.json, subject.json): screened when signed for this run's pins. */
   readonly statementsDir?: string;
-  /**
-   * Where to write the suite's full report (the same file its `--json` writes: the exact product text a signer must read,
-   * the assessed records). It holds product replies, so it goes to this one path (mode 0600), never into the result folder.
-   */
-  readonly privateReportFile?: string;
   /** A module path or a JSON target config, as the suite's `--target` takes. Absent: the suite's own target for a /3 kit. */
   readonly target?: string;
 }
@@ -82,7 +77,6 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       mkdirSync(work, { mode: 0o700 });
       const assessment = join(work, `${randomBytes(8).toString("hex")}.json`);
       const markdown = join(work, `${randomBytes(8).toString("hex")}.md`);
-      const fullReport = join(work, `${randomBytes(8).toString("hex")}.report.json`);
       const evidence = join(work, `${randomBytes(8).toString("hex")}-evidence`);
       const notes: string[] = [];
       // Signed statements are screened only against the pins this run computed (subject-pins.ts), and only for the kit target,
@@ -106,7 +100,6 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         "--target", target,
         "--assessment-json", assessment,
         "--assessment-markdown", markdown,
-        ...(options.privateReportFile === undefined ? [] : ["--json", fullReport]),
         "--evidence-pack", evidence,
         "--quiet",
         ...(context.select.length > 0 ? ["--cases", context.select.join(",")] : []),
@@ -192,13 +185,6 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         const reason = `the assessment was refused, so nothing in it is reported as measured: ${checked.problems.join("; ")}`;
         notes.push(reason);
         return { exit: 70, rows: [], notes, failed: reason };
-      }
-      if (options.privateReportFile !== undefined) {
-        try {
-          writePrivate(options.privateReportFile, readOwnFile(fullReport, startedAt));
-        } catch (error) {
-          notes.push(`--private-report ${options.privateReportFile} was not written: ${(error as Error).message}`);
-        }
       }
       // The published assessment is the one that was checked, not a file someone may have changed since.
       context.put("assessment.json", `${JSON.stringify(parsed, null, 2)}\n`);
