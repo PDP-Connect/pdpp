@@ -62,7 +62,8 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     erasure: listing,
     security: listing,
     unrequested: listing,
-    decommission: endpointOf(run, routes.decommission),
+    decommission: endpointOf(run, routes.ownerDecommission) ?? endpointOf(run, routes.decommission),
+    offer: endpointOf(run, routes.ownerOffer),
     securityEnd: endpointOf(run, routes.securityEnd),
   };
   const views = endings.ownerLifecycleView;
@@ -89,7 +90,7 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
       return endings.view(view, grantId);
     },
     unknownToken: () => Promise.resolve(randomBytes(32).toString("base64url")),
-    unrequestedEnd: (grant) => clientRevocation(run, parts.metadataUrl, grant.refreshToken ?? grant.accessToken, grant.refreshToken ? "refresh_token" : "access_token"),
+    unrequestedEnd: (grant) => clientRevocation(run, parts.metadataUrl, grant.refreshToken ?? grant.accessToken, grant.refreshToken ? "refresh_token" : "access_token", grant.clientId),
     ...(fixture.disableToken && { disableLifecycle: fixture.disableToken }),
   };
 }
@@ -169,10 +170,10 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
     return undefined;
   }
   return async (action, grantIds) => {
-    if (action !== "erasure" && action !== "security" && action !== "ending") {
+    if (action !== "erasure" && action !== "security" && action !== "ending" && action !== "decommission") {
       throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's ${action} review, which is a page the kit's routes do not serve`);
     }
-    const reply = await view(action === "security" ? "security" : "erasure");
+    const reply = await view(action === "security" ? "security" : action === "decommission" ? "decommission" : "erasure");
     if (reply.status !== 200) {
       throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's grant list answered ${reply.status}, so there is nothing to read the review from`);
     }

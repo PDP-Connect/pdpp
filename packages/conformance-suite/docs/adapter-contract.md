@@ -680,6 +680,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
+| `ownerOffer`, `ownerDecommission` | `owner` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
@@ -700,6 +701,8 @@ channel, Core 1957); the token goes in the body as `{token}`. A product whose ow
 credentials is asked again under one minted by `ownerTokenMint` for the case's source. The suite reads the status and
 the decoded body; a refusal is an answer. A client's own question is not this route: the suite sends it to the
 `introspection_endpoint` of the product's authorization server metadata, as the client.
+`ownerOffer` is the owner's review of the disposition choice for one grant (`{grantId}`), and `ownerDecommission` the owner's
+review of the grants a decommission would end; each is read through an `ownerLifecycleView` decoder for its own address.
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the

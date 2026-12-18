@@ -58,6 +58,9 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   ownerClientEnd: { actors: ["owner"], requires: [["client.id"]] },
   // Section 6.2: the token the suite asks the product about, carried in the request body as the product's own form wants it.
   introspect: { actors: ["owner"], requires: [["token"]] },
+  // The owner's reads of what a disposition would apply to: one named grant, and a decommission's affected set.
+  ownerOffer: { actors: ["owner"], requires: [["grantId"]] },
+  ownerDecommission: { actors: ["owner"], requires: [] },
 };
 
 /** The routes a flow cannot start without. */

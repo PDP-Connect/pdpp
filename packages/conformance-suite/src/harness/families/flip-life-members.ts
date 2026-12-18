@@ -69,6 +69,39 @@ function grantDocument(issued: IssuedGrant): Record<string, unknown> {
 }
 
 /**
+ * The clients a fixture names by label. A case names its clients by label ("fixture-a"), or by the id of a client the
+ * fixture issued to. A label that is such an id means that client, the first other label is the kit's `client` and the
+ * second distinct one is `client2`. A third label, or a second one when the kit declares no `client2`, has no client to
+ * take: `clientFor` answers undefined, and the case stops naming the client it cannot have.
+ */
+export function clientRoster(run: KitRun) {
+  const declared = run.parameters.clients ?? [];
+  const taken = new Map<string, string>();
+  const idOf = new Map<string, string>();
+  return {
+    clientFor(label: string | undefined): string | undefined {
+      if (label === undefined) {
+        return "client";
+      }
+      const byId = declared.find(({ clientId }) => clientId === label)?.name ?? idOf.get(label);
+      const known = byId ?? taken.get(label);
+      if (known !== undefined) {
+        return known;
+      }
+      const next = ["client", "client2"].find((name) => declared.some((client) => client.name === name) && ![...taken.values()].includes(name));
+      if (next !== undefined) {
+        taken.set(label, next);
+      }
+      return next;
+    },
+    /** The id the product gave a kit client, so a later case can name that client by it. */
+    bind(name: string, clientId: string): void {
+      idOf.set(clientId, name);
+    },
+  };
+}
+
+/**
  * `issue`, `ownerEnd` and `ownerErase` for a kit that declares `grantEnd` (and `grantErase` for an ending that deletes).
  * A member whose route the kit does not declare is left out, so the case that needs it ends `not-run` naming it.
  */
@@ -76,6 +109,9 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
   const { run } = parts;
   const { grantEnd, grantErase } = run.parameters.routes ?? {};
   const owners = new Set<string>();
+  const roster = clientRoster(run);
+  /** The client each credential the fixture issued belongs to: a revocation names its own client. */
+  const clientOfToken = new Map<string, string>();
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) => {
     const context = routeContext(run);
     if (context.credentials[route.as] === undefined && route.as === "owner") {
@@ -91,7 +127,8 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (options.clientAuthentication === "confidential") {
       throw stop.control("lifecycleDeployment.issue.identity", "A separately provisioned confidential client in this fixture (parameters.clients)");
     }
-    if (options.client !== undefined) {
+    const asking = roster.clientFor(options.client);
+    if (asking === undefined) {
       throw stop.control("lifecycleDeployment.issue.identity", "A second separately provisioned client in this fixture (parameters.clients)");
     }
     if (options.ownerId !== undefined) {
@@ -108,6 +145,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     const asked = Date.now();
     const issued = await parts.issueGrant({
       streams: [{ name: stream.name, fields: options.fields ?? stream.fields }],
+      ...(asking !== "client" && { client: asking }),
       ...(options.accessMode && { accessMode: options.accessMode }),
       ...(options.retentionDays !== undefined && { retention: { maxDuration: `P${options.retentionDays}D`, onExpiry: "delete" as const } }),
     });
@@ -157,9 +195,12 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (options.refresh === true && options.accessMode !== "single_use" && refreshToken === undefined) {
       throw stop.fixture("disposable-lifecycle-refresh", "The observed response did not issue a refresh token for this fixture");
     }
+    roster.bind(asking, clientId);
+    clientOfToken.set(issued.accessToken, clientId);
     grantOfToken.set(issued.accessToken, issued.grantId);
     if (refreshToken !== undefined) {
       grantOfToken.set(refreshToken, issued.grantId);
+      clientOfToken.set(refreshToken, clientId);
     }
     const fields = plainObject((Array.isArray(grant.streams) ? grant.streams : []).find((entry) => plainObject(entry).name === stream.name)).fields;
     return {
@@ -250,7 +291,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }
   };
 
-  const protocol = parts.protocol && protocolMembers(run, parts.protocol);
+  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken);
 
   return {
     ...protocol,
@@ -267,7 +308,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
  * read (Core RS, 0.1 pinned) and the client's own RFC 7009 revocation at the endpoint the AS's discovery names. Both are
  * the client's requests, so the reply is the product's; nothing here says what a revocation did.
  */
-function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; readonly queryBase: string }): ProductLifecycleMembers {
+function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; readonly queryBase: string }, clientOfToken: ReadonlyMap<string, string>): ProductLifecycleMembers {
   const stream = castStream().name;
   const read: NonNullable<ProductLifecycleMembers["read"]> = async (accessToken, clientId) => {
     if (clientId !== undefined) {
@@ -284,7 +325,7 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
       throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation that carries a keep or delete choice or a reported time: RFC 7009 has neither, and the suite invents no extension");
     }
     try {
-      return (await clientRevocation(run, where.metadataUrl, token, hint)).status;
+      return (await clientRevocation(run, where.metadataUrl, token, hint, clientOfToken.get(token))).status;
     } catch (error) {
       if (error instanceof CaseStop) {
         throw error;
@@ -298,15 +339,17 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
 
 /**
  * The grant's own client revokes a credential (RFC 7009) at the `revocation_endpoint` of the AS's discovery document,
- * naming itself as the public client. The product's reply is returned as it came.
+ * naming itself as the public client: `clientId` when the caller knows which client holds the credential (a client the run
+ * registered by document has no id the kit declares), else the kit's `client`. The product's reply is returned as it came.
  */
 export async function clientRevocation(
   run: KitRun,
   metadataUrl: string,
   token: string,
-  hint: "access_token" | "refresh_token"
+  hint: "access_token" | "refresh_token",
+  clientId?: string
 ): Promise<PdppResponse> {
-  const client = run.parameters.clients?.find(({ name }) => name === "client");
+  const client = clientId === undefined ? run.parameters.clients?.find(({ name }) => name === "client") : { clientId };
   if (client?.clientId === undefined) {
     throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a revocation names");
   }

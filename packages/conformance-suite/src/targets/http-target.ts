@@ -40,6 +40,7 @@ import type {
   TargetReviewIdentity,
 } from "../harness/adapter.ts";
 import { CaseStop, stop } from "../harness/case-stop.ts";
+import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
@@ -349,7 +350,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     this.members = kit
       ? kitTargetMembers({
           run: kit,
-          client: async () => (await this.openJourney(kit)).client(),
+          client: async (name) => clientByName(await this.openJourney(kit), name),
           session: async () => (await this.openJourney(kit)).ownerSession(),
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
