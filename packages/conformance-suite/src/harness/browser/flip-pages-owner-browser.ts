@@ -313,7 +313,10 @@ export class OwnerPages {
         await runCommands(page, task.commands, origins, {}, values, captured);
       } catch (error) {
         await watch.settle();
-        return { kind: "stuck", reason: error instanceof Error ? error.message : String(error), url: withoutQuery(await page.url().catch(() => "")), writes: watch.writes };
+        signerRecord = await signer?.stop();
+        const asked = (signerRecord?.asked ?? []).map((entry) => `${entry.method} ${entry.outcome}${"reason" in entry && entry.reason ? ` (${entry.reason})` : ""}`);
+        const wallet = signer === undefined ? " No wallet was shown to the page." : asked.length === 0 ? " The wallet was never asked to sign." : ` The wallet was asked: ${asked.join("; ")}.`;
+        return { kind: "stuck", reason: `${error instanceof Error ? error.message : String(error)}${wallet}`, url: withoutQuery(await page.url().catch(() => "")), writes: watch.writes };
       }
       await page.waitForLoad(2000);
       await watch.settle();
