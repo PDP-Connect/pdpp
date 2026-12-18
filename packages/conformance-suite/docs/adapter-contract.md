@@ -450,6 +450,12 @@ registered `preregistered` (a fixed `clientId`, and a `secret` reference for a c
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
 returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7).
 
+A case that waits for a grant to end names a short-lived client, `expiry`: `type` `public`, `registration` `preregistered`,
+and the `clientId` `lifecycle_expiry`, which the product registers with a grant lifetime of a few real seconds (about 20).
+The suite makes the grant as that client on the same flow routes as `client`; the ending the product answers is the
+deadline, and the ending the case asked for is a lower bound. A kit with no `expiry` entry leaves those cases `not-run`
+on `lifecycleDeployment.issue.identity`.
+
 A case that needs a client with a secret (the token-family and lifecycle cases that judge client authentication) uses a
 third entry, named `confidential`: `type` `confidential`, `registration` `preregistered`, its `clientId` and a `secret`
 reference. The product holds that client only after the suite starts it with the `confidentialClient` configuration

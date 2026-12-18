@@ -13,6 +13,9 @@ import type { ResourceGrant, ResourceStreamSelection } from "./families/resource
 import { kitMultiInstance } from "./seed/multi-instance.ts";
 import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
 import { kitProjectionMeaning } from "./seed/projection-meaning.ts";
+import { kitOwnerReads } from "./families/tokens-owner-controls.ts";
+import { kitIntrospect } from "./seed/token-introspect.ts";
+import { productSourceId } from "./journey/api-approval.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
@@ -78,8 +81,19 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
 /** The members the kit's routes support, for one target: each is the product's own answer to the request the case asked. */
 export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers {
   const { run } = parts;
-  const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(parts.storedFault && { storedFault: parts.storedFault }) });
-  const selection = selectionMembers(parts);
+  // The owner's grant list needs the credential the product accepts for the seeded source, so it is asked for it by name.
+  const ownerGrantRow = run.parameters.routes?.ownerGrants
+    ? kitOwnerReads(run, async () => {
+        const source = await parts.sourceId();
+        return { source, sourceAlias: productSourceId(run, source) };
+      }).grantRow
+    : undefined;
+  const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(ownerGrantRow && { ownerGrantRow }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
+  const introspect = kitIntrospect(run, async () => {
+    const source = await parts.sourceId();
+    return { source, sourceAlias: productSourceId(run, source) };
+  });
+  const selection = selectionMembers({ ...parts, ...(introspect && { introspectToken: introspect }) });
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
   const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
