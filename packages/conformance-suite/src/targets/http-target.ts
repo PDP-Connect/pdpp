@@ -639,7 +639,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const wholeStoreBackup = runChannel && channelWholeStore(runChannel, await runChannel.abilities());
       const openSyncHistory =
         kit && seeded?.fixture
-          ? syncHistoryOfKit(kit, { instances: seeded.fixture.cast.instances, originals: seeded.originals, storedInstances: seeded.fixture.storedInstances ?? [seeded.fixture.cast.instances.first] }, wholeStoreBackup)
+          ? syncHistoryOfKit(kit, { instances: seeded.fixture.cast.instances, streams: seeded.fixture.streams.map(({ name }) => name), originals: seeded.originals, storedInstances: seeded.fixture.storedInstances ?? [seeded.fixture.cast.instances.first] }, wholeStoreBackup)
           : undefined;
       this.families = {
         ...this.families,
@@ -1010,6 +1010,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId, ...(instancePicks && { instancePicks }) });
         },
         multiInstance: kit.multiInstance,
+        wholeStore: () => this.wholeStore,
         ownerToken: cast.freshOwnerReader,
         ownerScope: () => scopes?.current().scope,
         queryBase,

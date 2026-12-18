@@ -46,7 +46,7 @@ const grantFor =
 
 const journeys: AuthorizationJourney[] = [];
 
-async function built(product: StandIn, run: KitRun, options: { sourceAlias?: string; scopes?: boolean; fanInRefused?: boolean; fullCredential?: boolean } = {}) {
+async function built(product: StandIn, run: KitRun, options: { sourceAlias?: string; scopes?: boolean; fanInRefused?: boolean; fullCredential?: boolean; wholeStore?: () => { capture: () => Promise<unknown>; restore: (handle: unknown) => Promise<void> } | undefined } = {}) {
   const journey = await AuthorizationJourney.open(run);
   // The owner's session stays open for the whole test: a later declaration change is sent with it.
   journeys.push(journey);
@@ -72,6 +72,7 @@ async function built(product: StandIn, run: KitRun, options: { sourceAlias?: str
     ownerScope: () => scope,
     queryBase,
     seeded,
+    ...(options.wholeStore && { wholeStore: options.wholeStore as never }),
     ...(options.sourceAlias && { sourceAlias: options.sourceAlias }),
     withdrawStream: seeded.declarationControls.withdrawStream,
     ...(store && { write: store.controls.write as NonNullable<typeof store.controls.write> }),
@@ -251,6 +252,23 @@ describe("resource reference fixture", () => {
       assert.equal(await fixture.sync?.restoreTarget(), true);
       const back = await request(queryBase, `${queryBase}/streams/legacy_reference_targets/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
       assert.equal((back.json as { data: { label: string } }).data.label, "Reference target");
+    });
+  });
+
+  it("carries the run's whole-store copy and restore to the sync controls, read when the case asks (RS-23 loses history by restoring a copy)", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const copy = { capture: async () => "handle", restore: async () => {} };
+      let offered: typeof copy | undefined;
+      const { fixtures } = await built(product, runFor(product.origin), { wholeStore: () => offered });
+      offered = copy;
+      assert.equal((await fixtures.resourceReferenceFixture?.())?.sync?.wholeStore, copy);
+    });
+  });
+
+  it("broken twin: a run that offers no whole-store copy gives the sync controls none", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin), { wholeStore: () => undefined });
+      assert.equal((await fixtures.resourceReferenceFixture?.())?.sync?.wholeStore, undefined);
     });
   });
 

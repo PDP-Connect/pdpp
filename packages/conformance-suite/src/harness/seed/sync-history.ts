@@ -15,6 +15,8 @@ const BLOB_MEMBERS = ["blob_ref", "folder"] as const;
 export interface SyncHistorySeed {
   readonly instances: { readonly first: string };
   readonly storedInstances: readonly string[];
+  /** The streams of the source the cast belongs to: the seed's other sources (a reference source's blobs) are not its owner's listing. */
+  readonly streams: readonly string[];
   /** The data the seed stored for each record, by `instance\0stream\0id`. */
   readonly originals: ReadonlyMap<string, Record<string, unknown>>;
 }
@@ -28,7 +30,7 @@ export function syncHistoryOfKit(run: KitRun, seeded: SyncHistorySeed, wholeStor
         const [instanceId, stream, id] = key.split("\u0000") as [string, string, string];
         return { instanceId, stream, id, data };
       })
-      .filter(({ instanceId }) => seeded.storedInstances.includes(instanceId));
+      .filter(({ instanceId, stream }) => seeded.storedInstances.includes(instanceId) && seeded.streams.includes(stream));
     const streams = [...new Set(rows.map(({ stream }) => stream))];
     const inventory = streams.map((stream) => {
       const own = rows.filter((row) => row.stream === stream);

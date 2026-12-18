@@ -16,12 +16,14 @@ const key = (instance: string, stream: string, id: string) => [instance, stream,
 const seeded = {
   instances: { first: "i1" },
   storedInstances: ["i1", "i2"],
+  streams: ["notes", "files"],
   originals: new Map<string, Record<string, unknown>>([
     [key("i1", "notes", "a"), { id: "a", title: "A" }],
     [key("i2", "notes", "b"), { id: "b", title: "B" }],
     [key("i1", "files", "f"), { id: "f", blob_ref: "x" }],
     [key("i1", "files", "g"), { id: "g", name: "G" }],
     [key("gone", "notes", "z"), { id: "z", title: "Z" }],
+    [key("i1", "legacy_blobs", "l"), { id: "l", blob_ref: "y" }],
   ]),
 };
 const unbounded = (declared: boolean): KitRun => {
@@ -38,6 +40,7 @@ test("the inventory is each stream's stored rows, with a disposable row copied f
   assert.deepEqual(notes?.records, [{ id: "a", instanceId: "i1" }, { id: "b", instanceId: "i2" }]);
   assert.deepEqual(notes?.disposable, { id: "rs7a-notes", instanceId: "i1", data: { id: "rs7a-notes", title: "A" } });
   assert.deepEqual(history.inventory.find(({ stream }) => stream === "files")?.disposable.data, { id: "rs7a-files", name: "G" });
+  assert.deepEqual(history.inventory.map(({ stream }) => stream), ["notes", "files"]);
   assert.throws(() => history.advance(1));
 });
 

@@ -59,6 +59,8 @@ export interface LegacyFixtureInput {
   readonly grant: (selection: readonly ResourceStreamSelection[]) => Promise<ResourceGrant>;
   /** The suite's store control, which puts every record a case changed back to the seed. */
   readonly write?: ResourceControls["write"];
+  /** The run's whole-store copy and restore, read when a case asks (the run opens its channel after the seed). Without it no case loses history. */
+  readonly wholeStore?: (() => ResourcesFamily["wholeStoreBackup"]) | undefined;
   /** Owner credentials limited to one instance each, as of now (`ownerScopes(...).current().scope`). */
   readonly ownerScope?: () => OwnerQueryFixture["scope"] | undefined;
 }
@@ -240,6 +242,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
       ],
       // The owner deletes the target and puts it back through the store control; nothing else is touched.
       sync: {
+        ...(input.wholeStore?.() && { wholeStore: input.wholeStore() as NonNullable<ResourcesFamily["wholeStoreBackup"]> }),
         deleteTarget: async () => {
           await write({ kind: "remove", stream: related, instanceId: first, id: REFERENCE_TARGET });
           return true;
