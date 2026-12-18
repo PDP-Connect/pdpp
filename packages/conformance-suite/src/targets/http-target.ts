@@ -52,7 +52,7 @@ import { AuthorizationJourney } from "../harness/journey/authorization-journey.t
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
-import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
+import { baseValues, type KitRun, ownerReadScopeOf, routeContext, secretOf } from "../harness/kit/kit-config.ts";
 import type { TemplateValues } from "../harness/kit/route-template.ts";
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
@@ -63,6 +63,8 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
+import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
@@ -347,7 +349,12 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (!introspect) return {};
     const channel = caseChannelFromEnv();
     const abilities = await channel?.abilities().catch(() => undefined);
-    const storedFault = abilities?.fault === true ? channel?.storedFault : undefined;
+    const rawFault = abilities?.fault === true ? channel?.storedFault : undefined;
+    const storedFault: typeof rawFault = rawFault && (async (change, grantId, selector) => {
+      const done = await rawFault(change, grantId, selector);
+      await this.takeTheNewBoot(kit);
+      return done;
+    });
     const ending = kitEndGrant(kit, mintValues);
     const mint = kit.parameters.routes?.ownerTokenMint;
     const aliases = kit.parameters.sourceAliases;
@@ -377,13 +384,29 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
   }
 
+  /** After any action that boots the product again (a start again, a stored-state fault): its private values and sessions are new. */
+  private async takeTheNewBoot(kit: KitRun): Promise<void> {
+    refreshRunSecrets(kit, process.env.PDPP_RUN_CONTEXT);
+    noteProductRestarted();
+    (await this.journey?.catch(() => undefined))?.forgetOwnerSession();
+  }
+
   /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
   private async buildRunLifecycle(): Promise<void> {
-    const channel = caseChannelFromEnv();
+    const plain = caseChannelFromEnv();
     const kit = this.config.kit;
-    if (!(channel && kit)) {
+    if (!(plain && kit)) {
       return;
     }
+    // A product that starts again prints new private values and drops its earlier sessions (the per-boot owner token,
+    // the Account session): the run's values are read again and the owner signs in anew before the next request.
+    const channel: typeof plain = {
+      ...plain,
+      startAgain: async (configuration) => {
+        await plain.startAgain(configuration);
+        await this.takeTheNewBoot(kit);
+      },
+    };
     const abilities = await channel.abilities();
     if (!runOffersLifecycle(abilities)) {
       return;
@@ -419,7 +442,14 @@ export class HttpTargetAdapter implements TargetAdapter {
             const channel = caseChannelFromEnv();
             const offered = (await channel?.abilities().catch(() => undefined))?.fault === true;
             const verb = offered ? channel?.storedFault : undefined;
-            return verb && ((change, grantId, selector) => verb(change, grantId, selector));
+            return (
+              verb &&
+              (async (change, grantId, selector) => {
+                const done = await verb(change, grantId, selector);
+                await this.takeTheNewBoot(kit);
+                return done;
+              })
+            );
           },
           ...(kit.multiInstance && { ownerInstance: () => this.seededFirstInstance(kit) }),
           selectionSource: async () => {
@@ -939,7 +969,9 @@ export class HttpTargetAdapter implements TargetAdapter {
   private async ownerReadToken(): Promise<string | undefined> {
     const seeded = await this.seeding;
     const fresh = seeded && !seeded.error && "freshOwnerReader" in seeded ? seeded.freshOwnerReader : undefined;
-    return fresh ? await fresh() : this.config.ownerToken;
+    const kit = this.config.kit;
+    // The run's current values first: a product that booted again made a new owner credential.
+    return fresh ? await fresh() : ((kit && secretOf(kit.parameters.identities?.owner?.credential, kit.secrets)) ?? this.config.ownerToken);
   }
 
   async foreignSubjectOwnerToken(): Promise<string | null> {

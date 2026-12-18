@@ -872,7 +872,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
           return { outcome: "not-offered", stdout: "" };
         }
         const { view, entry } = live();
-        const done = await verb("fault", { ...entry.env, PDPP_INSTANCE: "1" }, FAULT_VERB_MS, flags, entry.n);
+        const done = await verb("fault", { ...entry.env, PDPP_INSTANCE: "1", ...(entry.envFile && { PDPP_ENV_FILE: entry.envFile }) }, FAULT_VERB_MS, flags, entry.n);
         if (done === undefined || done.status === "not-offered") {
           return { outcome: "not-offered", stdout: "" };
         }
