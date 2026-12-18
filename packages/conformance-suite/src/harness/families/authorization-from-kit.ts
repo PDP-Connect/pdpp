@@ -15,7 +15,8 @@ import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { stageByApi } from "../journey/api-approval.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
-import { reviewBySession } from "../journey/api-approval-review.ts";
+import { narrowingByKind, reviewBySession } from "../journey/api-approval-review.ts";
+import { routeCarries } from "../journey/api-approval-members.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { baseValues, routeContext } from "../kit/kit-config.ts";
@@ -204,7 +205,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       return reviewBySession({ run: parts.run, sessionId, session: await journey.signedInOwner(), ...(choice && { choice }) });
     }
     const plan = choice === undefined ? undefined : planOwnerPageChoice(choice, pageTasks, declaredFieldsOf(parts.selection));
-    if (plan !== undefined && isUnplayable(plan)) {
+    const decideRoute = kit?.parameters.routes?.reviewDecision;
+    // A narrowing alone, on a decision route that carries it, is the owner's call on that route; no page task need play it.
+    const narrowsOnRoute = choice?.streams !== undefined && Object.keys(choice.streams).length > 0 && choice.expiresAt === undefined && choice.language === undefined && (choice.representativeSessions?.length ?? 0) === 0 && routeCarries(decideRoute, "ownerNarrowing");
+    if (plan !== undefined && isUnplayable(plan) && !narrowsOnRoute) {
       throw stop.control(plan.control, plan.needs);
     }
     const opened = await journey.openReview(location);
@@ -296,8 +300,22 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             ? new Response(null, { status: 302, headers: { location: redirect } })
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
+        // A narrowing the decision route declares it carries is the owner's call on that route, with the digest the review showed
+        // (the product's own page need not have a control for every stream, field or window).
+        const narrows = narrowsOnRoute;
+        if (decision === "approve" && narrows && choice?.streams && kit && read && decideByRoute && routeCarries(decideByRoute, "ownerNarrowing") && read.sessionId !== undefined && digest !== undefined) {
+          const routed = await callRoute(
+            decideByRoute,
+            { ...baseValues(kit), sessionId: read.sessionId, decision: "approve", reviewDigest: digest, ownerNarrowing: narrowingByKind(choice.streams), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+            routeContext(kit, await journey.signedInOwner())
+          );
+          const redirect = text(routed.returned.redirectUri);
+          return redirect !== undefined && routed.reply.status >= 200 && routed.reply.status < 300
+            ? new Response(null, { status: 302, headers: { location: redirect } })
+            : new Response(routed.reply.text === "" ? null : routed.reply.text, { status: routed.reply.status, headers: routed.reply.headers });
+        }
         // The owner's choice goes with an approval only: a decline needs no narrowing.
-        const taking = decision === "approve" && plan !== undefined ? plan : undefined;
+        const taking = decision === "approve" && plan !== undefined && !isUnplayable(plan) ? plan : undefined;
         const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
         if (played.arrival === undefined && taking === undefined && kit && read && pageOfferedNoDecision(played.outcome)) {
           // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.

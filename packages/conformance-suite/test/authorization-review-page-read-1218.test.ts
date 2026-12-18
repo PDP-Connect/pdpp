@@ -72,7 +72,7 @@ const COMMANDS: readonly PageCommand[] = [
   ["capture", "stream.{stream}.instances", '[data-testid="instances-{stream}"]', "text"],
 ];
 
-function kitRun(origin: string): KitRun {
+function kitRun(origin: string, narrowsOnRoute = false): KitRun {
   return {
     bases: { as: origin, rs: origin },
     multiInstance: false,
@@ -99,7 +99,7 @@ function kitRun(origin: string): KitRun {
           url: "{as}/api/decide",
           as: "owner",
           headers: { "content-type": "application/json" },
-          body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}" },
+          body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}", ...(narrowsOnRoute && { owner_choices: "{ownerNarrowing?}" }) },
           returns: { redirectUri: "$.redirect_uri" },
         },
       },
@@ -290,6 +290,23 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.equal(answer?.status, 302);
       assert.equal(live.decided[0]?.digest, "d-1");
       assert.equal(live.decided[0]?.decision, "approve");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("sends the owner's narrowing on the decision route that carries it, not on a page that cannot take it", async () => {
+    const live = await product();
+    try {
+      const { journey, played } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin, true) });
+      const review = await family.review?.(`${live.origin}/review/s-1`, { streams: { notes: { fields: ["id"] } } });
+      const answer = await review?.finish("approve", "d-1");
+      assert.equal(answer?.status, 302);
+      assert.deepEqual(played, [], "the page was not asked to take the narrowing");
+      assert.equal(live.decided[0]?.digest, "d-1");
+      assert.ok(live.decided[0]?.owner_choices !== undefined, "the route carries the narrowing");
+      assert.deepEqual((live.decided[0]?.owner_choices as { fields?: unknown }).fields, { notes: ["id"] });
     } finally {
       await live.close();
     }
