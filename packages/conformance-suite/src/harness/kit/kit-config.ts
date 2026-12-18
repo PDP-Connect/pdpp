@@ -7,6 +7,7 @@
 
 import { stop } from "../case-stop.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
+import type { DisclosureTemplate } from "../selection-fixture.ts";
 import type { DisclosureDeclaration } from "../families/flip-auth-disclosure.ts";
 import type { PageTask } from "../browser/owner-pages.ts";
 import type { OwnerSigner } from "../browser/owner-signer.ts";
@@ -126,6 +127,8 @@ export interface KitParameters {
   readonly clients?: readonly KitClient[];
   /** Where the owner's final review states what happens to held data, and which wording states which facet (flip:auth). */
   readonly disclosure?: DisclosureDeclaration;
+  /** The exact wording the product's final review uses for each held-data facet, in one language (`selectionFixture.disclosureTemplate`). */
+  readonly disclosureTemplate?: DisclosureTemplate;
   /**
    * Clients the product registered before the run, each in a requester identity state (which name sources the requester
    * has, and whether the product's registry gives it a positive trust signal). A case asks for the client in a state and

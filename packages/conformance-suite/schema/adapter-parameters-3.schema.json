@@ -1987,6 +1987,59 @@
         }
       }
     },
+    "disclosureTemplate": {
+      "description": "The exact wording the product's final review uses for each held-data and onward-disclosure facet (Core 6.16), as the product's team tested it, in one language. The suite compares what the review shows with these statements word for word; a sentence that matches none is left for review, never judged. `preventionClaims` lists exact wordings that equate the client's duty with technical prevention of onward disclosure (empty when the product has none). `retention` lists the exact sentence for each retention limit and expiry action the product offers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language", "accepted", "contradicting", "preventionClaims"],
+      "$defs": {
+        "wordings": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 2000 }, "maxItems": 32, "uniqueItems": true }
+      },
+      "properties": {
+        "language": { "description": "The language of the wording, as a BCP 47 tag.", "type": "string", "minLength": 2 },
+        "accepted": {
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": { "enum": ["independent-recipient-restriction", "processor-acting-for-client", "keep-use-for-purpose", "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited", "deletion-any-time", "learns-on-answer", "attempt-not-answer", "not-running-does-not-check", "outage-keeps-indefinitely", "erasure-scope", "offered-deletion-instruction"] },
+          "patternProperties": { "^.+$": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" } }
+        },
+        "contradicting": {
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": { "enum": ["independent-recipient-restriction", "processor-acting-for-client", "keep-use-for-purpose", "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited", "deletion-any-time", "learns-on-answer", "attempt-not-answer", "not-running-does-not-check", "outage-keeps-indefinitely", "erasure-scope", "offered-deletion-instruction"] },
+          "patternProperties": { "^.+$": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" } }
+        },
+        "omissionSafe": {
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": { "enum": ["independent-recipient-restriction", "processor-acting-for-client", "keep-use-for-purpose", "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited", "deletion-any-time", "learns-on-answer", "attempt-not-answer", "not-running-does-not-check", "outage-keeps-indefinitely", "erasure-scope", "offered-deletion-instruction"] },
+          "patternProperties": { "^.+$": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" } }
+        },
+        "preventionClaims": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" },
+        "nonPreventionClaims": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" },
+        "retention": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["terms", "wording"],
+            "properties": {
+              "terms": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["max_duration", "on_expiry"],
+                "properties": {
+                  "max_duration": { "type": "string", "pattern": "^P[0-9]+D$" },
+                  "on_expiry": { "enum": ["delete", "anonymize"] }
+                }
+              },
+              "wording": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" }
+            }
+          }
+        }
+      }
+    },
     "passive": {
       "description": "How the suite names the disposable instances it registers for the passive operator records. The suite sends `instanceRegister`, `ownerTokenMint` and `ingest` for each instance itself; it needs no other answer from the product.",
       "type": "object",
