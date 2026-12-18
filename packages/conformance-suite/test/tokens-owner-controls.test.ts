@@ -49,8 +49,8 @@ async function product() {
       routes: {
         ...base.parameters.routes,
         ownerGrants: { method: "GET", url: "{as}/grants", as: "owner" as const },
-        grantEnd: { method: "POST", url: "{as}/owner/grants/end", as: "owner" as const, body: { action: "revoke", grant_ids: { $each: "grantIds", as: "one", body: "{one}" }, disposition: "keep" } },
-        tokenDisable: { method: "POST", url: "{as}/owner/lifecycle/disable-tokens", as: "owner" as const, body: { client_id: "{clientId}", grant_ids: ["{grantId}"] } },
+        grantEnd: { method: "POST", url: "{as}/owner/grants/end", as: "owner" as const, body: { action: "revoke", grant_ids: "{grantIds}", disposition: "keep" } },
+        tokenDisable: { method: "POST", url: "{as}/owner/lifecycle/disable-tokens", as: "owner" as const, body: { client_id: "{client.id}", grant_ids: ["{grantId}"] } },
       },
       ownerLifecycleView: [
         {

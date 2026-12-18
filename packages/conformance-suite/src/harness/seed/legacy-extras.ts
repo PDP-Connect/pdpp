@@ -19,6 +19,8 @@ export const LEGACY_STREAMS = {
   ownerKeyOrder: "legacy_owner_key_order",
   /** Records whose `ref` field points at a record of the cast's related stream. */
   referrers: "legacy_referrers",
+  /** The record the referring records point at: held by the first instance only, with a date-time the lookup grants bound. */
+  referenceTargets: "legacy_reference_targets",
   /** Empty at seed time: a fixture writes the instants a case names. */
   instants: "legacy_instants",
   /** One record with a granted field and two fields no grant covers (generated `pdpp_fixture_` names). */
@@ -51,8 +53,11 @@ export const BLOB_RECORDS = {
 } as const;
 const PENDING = { blob_id: "pending", mime_type: "text/plain", size_bytes: 1, sha256: "0".repeat(64) };
 
-/** The record of the cast's related stream the referring records point at. It is held by the first instance only. */
+/** The record of `LEGACY_STREAMS.referenceTargets` the referring records point at. It is held by the first instance only. */
 export const REFERENCE_TARGET = "f2";
+/** Its stored instant, and the two bounds that straddle it by one second: the lookup grants end just after and just before it. */
+export const REFERENCE_TARGET_DATA = { id: REFERENCE_TARGET, label: "Reference target", event_at: "2026-04-03T19:00:00-05:00" } as const;
+export const REFERENCE_UNTIL = { includes: "2026-04-04T00:00:01Z", excludes: "2026-04-04T00:00:00Z" } as const;
 export const REFERRING_ID = "referrer-1";
 /**
  * A second visible row of the referring stream, held by the first instance only. A client list reads in descending key
@@ -90,12 +95,18 @@ export const KEY_ROWS = [
 
 /** What `seedResourceCast({ extra })` is given for the fixtures in `legacy-fixtures.ts`. */
 export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
-  const target = { source_id: referenceSourceId, stream: DEFAULT_NAMES.streams.related, record_id: REFERENCE_TARGET };
+  const target = { source_id: referenceSourceId, stream: LEGACY_STREAMS.referenceTargets, record_id: REFERENCE_TARGET };
   return {
     streams: [
       { name: LEGACY_STREAMS.ownerOrder, fields: ["id", "current", "previous"], cursorField: "current", requiredFields: ["id"] },
       { name: LEGACY_STREAMS.ownerKeyOrder, fields: ["id", "label"], requiredFields: ["id"] },
       { name: LEGACY_STREAMS.referrers, fields: ["id", "label", "ref"], requiredFields: ["id"] },
+      {
+        name: LEGACY_STREAMS.referenceTargets,
+        fields: ["id", "label", "event_at"],
+        consentTime: { field: "event_at", type: "date-time" },
+        requiredFields: ["id"],
+      },
       { name: LEGACY_STREAMS.instants, fields: ["id", "event_at"], cursorField: "event_at", requiredFields: ["id"] },
       { name: LEGACY_STREAMS.fieldRefusal, fields: ["id", FIELD_REFUSAL.granted, ...FIELD_REFUSAL.denied], requiredFields: ["id"] },
       {
@@ -148,6 +159,7 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
         data: { id: BLOB_RECORDS.late, at: "2026-09-01T00:00:00Z", blob_ref: PENDING },
       },
       { stream: LEGACY_STREAMS.blobsOutside, instance: "first" as const, id: BLOB_RECORDS.outside, data: { id: BLOB_RECORDS.outside, blob_ref: PENDING } },
+      { stream: LEGACY_STREAMS.referenceTargets, instance: "first" as const, id: REFERENCE_TARGET, data: { ...REFERENCE_TARGET_DATA } },
       { stream: LEGACY_STREAMS.referrers, instance: "first" as const, id: REFERRING_FILLER_ID, data: { id: REFERRING_FILLER_ID, label: "Filler record" } },
       // The same record is held by both instances; only the first holds what it points at.
       ...(["first", "second"] as const).map((instance) => ({

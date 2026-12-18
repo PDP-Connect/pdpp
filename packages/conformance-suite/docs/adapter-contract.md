@@ -784,6 +784,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{declaration}`, `{declaration.source.name}`, `{stream.*}`, loops over `streams` | body of `declarationSubmit` |
 | `{document}` | the whole body of `declarationDocumentSubmit`, and nothing else |
 | `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
+| `{grantIds}` | Body of `grantEnd`: the grants of one owner action, as a JSON array (one id when one grant is ended) |
 | `{grantId}` | URL and body of `grantEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd`, `grantConsent` |
 | `{reason}` | body of `securityEnd` |
 | `{token}` | body of `introspect` |

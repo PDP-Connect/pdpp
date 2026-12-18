@@ -237,17 +237,19 @@ describe("resource reference fixture", () => {
         targetInstanceId: "cin_a",
       });
       // The target is read with the grant's own token, so it is named by the client's handle, not the owner's.
-      assert.deepEqual(fixture.target, { sourceId: fixture.target.sourceId, stream: "folders", recordId: "f2", instanceId: "zz-client-a" });
+      assert.deepEqual(fixture.target, { sourceId: fixture.target.sourceId, stream: "legacy_reference_targets", recordId: "f2", instanceId: "zz-client-a" });
+      assert.deepEqual(fixture.restricted.map(({ constraint }) => constraint), ["stream", "time"]);
+      assert.deepEqual(fixture.independentLookup?.expectedData, { id: "f2", label: "Reference target", event_at: "2026-04-03T19:00:00-05:00" });
       assert.deepEqual(fixture.allowed.grant.streams, [
         { name: "legacy_referrers", fields: ["id", "ref"] },
-        { name: "folders", fields: ["id"] },
+        { name: "legacy_reference_targets", fields: ["id"] },
       ]);
       assert.equal(await fixture.sync?.deleteTarget(), true);
-      const gone = await request(queryBase, `${queryBase}/streams/folders/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
+      const gone = await request(queryBase, `${queryBase}/streams/legacy_reference_targets/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
       assert.equal(gone.status, 404);
       assert.equal(await fixture.sync?.restoreTarget(), true);
-      const back = await request(queryBase, `${queryBase}/streams/folders/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
-      assert.equal((back.json as { data: { name: string } }).data.name, "Work");
+      const back = await request(queryBase, `${queryBase}/streams/legacy_reference_targets/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
+      assert.equal((back.json as { data: { label: string } }).data.label, "Reference target");
     });
   });
 
