@@ -26,6 +26,8 @@ import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
+import { narrowingByKind } from "../journey/api-approval-review.ts";
+import { routeCarries } from "../journey/api-approval-members.ts";
 import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
@@ -107,6 +109,23 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return id !== undefined && version !== undefined ? { id, version } : undefined;
   };
 
+  /** The owner's approval with its narrowing, on the product's decision route (the route says it carries the narrowing). */
+  const narrowOnRoute = async (
+    review: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
+    streams: NonNullable<ReturnType<typeof choiceOf>["streams"]>
+  ): Promise<Awaited<ReturnType<PushedOwner["decideOpenReview"]>>> => {
+    const route = run.parameters.routes?.reviewDecision;
+    if (route === undefined) throw stop.control("owner-review.narrow", "A decision route that carries the owner's narrowing");
+    const reply = await callRoute(
+      route,
+      { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: review.revision, ownerNarrowing: narrowingByKind(streams), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },
+      routeContext(run, await (await parts.owner()).ownerSession())
+    );
+    const redirect = text(reply.returned.redirectUri);
+    const ok = redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300;
+    return { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: `The decision route answered HTTP ${reply.reply.status}` }, ...(ok && { arrival: new URL(redirect).searchParams }) } as unknown as Awaited<ReturnType<PushedOwner["decideOpenReview"]>>;
+  };
+
   /** The client's callback as the browser arrived at it: its registered address with the query the product sent. */
   const redirectOf = (registeredUri: string, query: URLSearchParams) => ({ location: `${registeredUri}?${query.toString()}`, registeredUri });
 
@@ -156,11 +175,18 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
         // A narrowing the product's own page tasks can play is played on the page with the approval; any other cannot be taken.
         let plan: PageChoicePlan | undefined;
+        // A decision route that declares it carries the owner's narrowing takes the whole choice: no page task need play it.
+        let routed: ReturnType<typeof choiceOf> | undefined;
         if (selection !== undefined && !narrowsNothing(selection, details)) {
           const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
-          const planned = planOwnerPageChoice(choiceOf(selection, requested), pageTasks, () => undefined);
-          if (planned === undefined || isUnplayable(planned)) return null;
-          plan = planned;
+          const wanted = choiceOf(selection, requested);
+          if (routeCarries(run.parameters.routes?.reviewDecision, "ownerNarrowing")) {
+            routed = wanted;
+          } else {
+            const planned = planOwnerPageChoice(wanted, pageTasks, () => undefined);
+            if (planned === undefined || isUnplayable(planned)) return null;
+            plan = planned;
+          }
         }
         const named = plainObject(details[0]).source;
         const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id));
@@ -169,7 +195,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             shown: review.terms,
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
-              const decided = await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice);
+              const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;
+              const decided = narrowed ?? (await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice));
               let callback = decided.arrival;
               if (callback === undefined && plan === undefined && pageOfferedNoDecision(decided.outcome)) {
                 // The page offered no way to approve: the owner's call goes to the product's decision route, whose answer is the product's.
