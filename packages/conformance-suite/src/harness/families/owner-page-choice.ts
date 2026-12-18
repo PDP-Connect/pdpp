@@ -87,4 +87,14 @@ export function planOwnerPageChoice(
   return { decision: first.task, choice: { values, lists } };
 }
 
+/** The fields each stream of a source declaration declares (its schema's properties): what an owner who keeps some may clear. */
+export function declaredFieldsOfDeclaration(declaration: { readonly streams?: unknown } | undefined): (stream: string) => readonly string[] | undefined {
+  const streams = declaration?.streams;
+  return (name) => {
+    const row = Array.isArray(streams) ? (streams as readonly Record<string, unknown>[]).find((entry) => entry.name === name) : undefined;
+    const properties = (row?.schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+    return properties === undefined ? undefined : Object.keys(properties);
+  };
+}
+
 export const isUnplayable = (plan: PageChoicePlan | Unplayable): plan is Unplayable => "control" in plan;

@@ -404,6 +404,9 @@ async function runCommand(
     const wanted = action === "check";
     const state = await page.evaluate<{ checked: boolean; disabled: boolean }>(`(() => { const el = ${find}; return { checked: el.checked === true, disabled: el.disabled === true }; })()`);
     if (state.checked !== wanted) {
+      // A control the page does not let the owner change is not one it offers to change: an optional command leaves it, and the
+      // approval then carries what the page keeps (a required field stays ticked).
+      if (state.disabled && optional) return;
       if (state.disabled) {
         throw new Error(`The page keeps ${selector} ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`);
       }

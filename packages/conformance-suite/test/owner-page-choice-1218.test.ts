@@ -229,8 +229,14 @@ describe("narrowing played on a consent page", { skip: !browserInstalled }, () =
     assert.deepEqual(received, [{ title: "on", since: "2026-03-01" }]);
   });
 
-  it("stops, approving nothing, when the page keeps a field the case asked to clear", async () => {
-    const { outcome, received } = await narrow(NARROW, { ...lists, "decision.dropFields": [{ stream: "fixture_stream", field: "id" }] });
+  it("goes on without the click when the page keeps a field the case asked to clear (a floor field), as the click is optional", async () => {
+    const { outcome } = await narrow(NARROW, { ...lists, "decision.dropFields": [{ stream: "fixture_stream", field: "id" }] });
+    assert.notEqual(outcome.kind, "stuck");
+  });
+
+  it("broken twin: the same untick, not optional, stops and approves nothing", async () => {
+    const strict: PageTask = { ...NARROW, commands: NARROW.commands.map((c) => (c[0] === "each" && c[1] === "decision.dropFields" ? ["each", "decision.dropFields", "d", [["uncheck", "css", "[data-testid=\"field-{d.stream}-{d.field}\"]"]]] : c)) as PageTask["commands"] };
+    const { outcome, received } = await narrow(strict, { ...lists, "decision.dropFields": [{ stream: "fixture_stream", field: "id" }] });
     assert.equal(outcome.kind, "stuck");
     assert.match(outcome.kind === "stuck" ? outcome.reason : "", /does not let the owner change it/u);
     assert.deepEqual(received, []);
@@ -317,5 +323,34 @@ describe("a click the page may not offer", { skip: !browserInstalled }, () => {
 
   it("broken twin: a click without if-offered stops on a page that has no such button", async () => {
     assert.match(await play(SHOWN, [["click", "css", "[data-testid=\"show\"]"]]), /offers nothing matching/u);
+  });
+});
+
+describe("a field the page keeps ticked", { skip: !browserInstalled }, () => {
+  // Account keeps a required field ticked and disabled (12-18: the AS-53 narrowing cases stopped on unticking `id`).
+  const PAGE = `<!doctype html><body><input type="checkbox" data-testid="field-id" checked disabled></body>`;
+  async function play(commands: readonly PageCommand[]): Promise<string> {
+    const server = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(PAGE));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const browser = await HeadlessBrowser.launch();
+    try {
+      await browser.page.navigate(origin);
+      await runCommands(browser.page, commands, new Set([origin]), {}, {});
+      return "ran";
+    } catch (error) {
+      return (error as Error).message;
+    } finally {
+      await browser.close();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  }
+
+  it("is left alone by an optional untick, and the approval goes on", async () => {
+    assert.equal(await play([["uncheck", "css", "[data-testid=\"field-id\"]", "if-offered"]]), "ran");
+  });
+
+  it("broken twin: an untick that is not optional stops, saying the page does not let the owner change it", async () => {
+    assert.match(await play([["uncheck", "css", "[data-testid=\"field-id\"]"]]), /does not let the owner change it/u);
   });
 });

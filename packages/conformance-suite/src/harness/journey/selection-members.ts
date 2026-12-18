@@ -44,6 +44,8 @@ export interface SelectionSourceRead {
   readonly countRecords?: NonNullable<SelectionFixture["countRecords"]>;
   /** The members the declared streams give, each present only when the product's own metadata showed it (seed/declaration-facts.ts). */
   readonly declarationFacts?: () => Promise<Partial<SelectionFixture>>;
+  /** The fields each stream of the seeded declaration declares: what an owner who keeps some may clear on the page. */
+  readonly declaredFields?: (stream: string) => readonly string[] | undefined;
 }
 
 /**

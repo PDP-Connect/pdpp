@@ -27,7 +27,7 @@ import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
-import { isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
+import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -101,12 +101,7 @@ async function sourceNamedBy(outbound: Request): Promise<string | undefined> {
 
 /** The fields each stream of the suite's own declaration of the seeded source declares: what an owner who keeps some may clear. */
 function declaredFieldsOf(selection: KitAuthorizationParts["selection"]): (stream: string) => readonly string[] | undefined {
-  const streams = selection && "seeded" in selection ? selection.seeded.declaration.streams : undefined;
-  return (name) => {
-    const row = Array.isArray(streams) ? (streams as readonly Record<string, unknown>[]).find((entry) => entry.name === name) : undefined;
-    const properties = (row?.schema as { properties?: Record<string, unknown> } | undefined)?.properties;
-    return properties === undefined ? undefined : Object.keys(properties);
-  };
+  return declaredFieldsOfDeclaration(selection && "seeded" in selection ? (selection.seeded.declaration as { streams?: unknown }) : undefined);
 }
 
 /**

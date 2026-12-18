@@ -25,7 +25,7 @@ const STREAM = {
   name: FIXTURE.dateTime,
   fields: [FIXTURE.instantField],
   time_range: INSTANT_MINIMUM_CEILING,
-  minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
+  minimum: { fields: [FIXTURE.instantField], time_range: ORDINARY_INSTANT_RANGE },
   necessity: "required",
 };
 const CHOICE = { streams: [{ name: STREAM.name, fields: STREAM.minimum.fields, timeRange: ORDINARY_INSTANT_RANGE }] };
@@ -69,7 +69,7 @@ function exactMinimum(row: Record<string, unknown> | undefined): boolean {
     Array.isArray(fields) &&
     fields.length === 2 &&
     fields.includes(FIXTURE.floor) &&
-    fields.includes(FIXTURE.minimum) &&
+    fields.includes(FIXTURE.instantField) &&
     window?.field === FIXTURE.instantField &&
     window.type === "date-time" &&
     same(window.since, ORDINARY_INSTANT_RANGE.since) &&
