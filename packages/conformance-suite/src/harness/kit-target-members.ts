@@ -9,6 +9,10 @@
 // so the case that needs it keeps the reason it has without one.
 
 import type { TargetAdapter } from "./adapter.ts";
+import type { ResourceGrant, ResourceStreamSelection } from "./families/resources.ts";
+import { kitMultiInstance } from "./seed/multi-instance.ts";
+import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
+import { kitProjectionMeaning } from "./seed/projection-meaning.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
@@ -33,8 +37,10 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly queryBase?: () => string | undefined;
   /** The run's launcher `fault` verb, resolved when the run says whether it offers it (see ApiApprovalMemberParts). */
   readonly storedFault?: ApiApprovalMemberParts["storedFault"];
-  /** The run's whole-store copy and restore, for the operator fixture's lost-history cases (see OperatorFixtureParts). */
-  readonly wholeStore?: WholeStoreBackup;
+  /** The run's whole-store copy and restore, set when the run's case channel offers one (HttpTarget.setup). */
+  readonly wholeStore?: () => WholeStoreBackup | undefined;
+  /** One grant the owner approves on the product's own pages, for a source the suite seeded (the run's authorization journey). */
+  readonly grant?: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
 }
 
 const GRANT_MEMBERS = ["issueGrant", "issueRefreshableGrant", "stageApproval", "reviewExchange", "reviewedStreams", "revokeGrant", "grantWithSchemaVersion"] as const;
@@ -49,7 +55,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "projectionMeaningFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -72,10 +78,30 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const selection = selectionMembers(parts);
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
-  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
+  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
+  const operatorHttpFixture =
+    recordOperatorFixture && parts.grant && parts.queryBase
+      ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1" })
+      : undefined;
+  const projectionMeaningFixture =
+    recordOperatorFixture && parts.grant ? kitProjectionMeaning({ open: recordOperatorFixture, grant: parts.grant }) : undefined;
+  const flip = flipAuthMembers(parts);
+  const multiInstance =
+    recordOperatorFixture && parts.grant
+      ? kitMultiInstance({
+          run,
+          session: parts.session,
+          open: recordOperatorFixture,
+          grant: parts.grant,
+          submit: async () => (await (flip.selectionFixture ?? selection?.selectionFixture)?.())?.submit,
+        })
+      : undefined;
   return {
     ...(approval && { ...approval }),
+    ...multiInstance,
     ...(recordOperatorFixture && { recordOperatorFixture }),
+    ...(operatorHttpFixture && { operatorHttpFixture }),
+    ...(projectionMeaningFixture && { projectionMeaningFixture }),
     ...selection,
     ...(submitDeclaration && { submitDeclaration }),
     ...(submitDeclarationDocument && { submitDeclarationDocument }),
@@ -84,7 +110,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     ...hostedClientMembers({ run, sourceId: parts.sourceId }),
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
     ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }) })),
-    ...flipAuthMembers(parts),
+    ...flip,
   };
 }
 
@@ -96,6 +122,8 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
 // Introspection is not built here: a co-located product names no introspection the suite can call, so those cases stay
 // "not run" with the suite's own reason (tests/authorization-server.ts, `coLocatedIntrospect`).
 export interface FlipAuthParts {
+  /** The selection fixture's declaration revision hook, from the run's one record of the fixture source's revisions. */
+  readonly revisionHooks?: () => Pick<NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["selectionFixture"]>>>>, "publishNextDeclaration"> | undefined;
   /** The owner's browser for a pushed-request entry: the run's authorization journey. */
   readonly pushedOwner?: () => Promise<PushedOwner>;
   /** The instance a pushed grant asks for when the case names none and the product holds several (PushedApprovalParts). */
@@ -108,7 +136,7 @@ function flipAuthMembers(parts: KitTargetMemberParts): KitTargetMembers {
   const owner = parts.pushedOwner;
   if (owner === undefined || parts.run.parameters.authorizationEntry?.flow !== "pushed-authorization-request") return {};
   const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
-  const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource });
+  const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource, ...(parts.revisionHooks && { revisionHooks: parts.revisionHooks }) });
   const authorizationPrivacyFixture = pushedPrivacyFixture({ run: parts.run, owner, selectionSource: parts.selectionSource });
   return { ...grants, ...selection, ...(authorizationPrivacyFixture && { authorizationPrivacyFixture }) };
 }

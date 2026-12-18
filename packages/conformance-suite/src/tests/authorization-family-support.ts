@@ -2147,7 +2147,7 @@ interface PairResult {
   readonly entry: EntryPoint;
   readonly responses: readonly Response[];
   readonly state:
-    | { readonly kind: "deferred" }
+    | { readonly kind: "deferred"; readonly said?: string }
     /** The owner's own review answered the request with an error and showed no review, beside a matched request it did show. */
     | { readonly kind: "review-refused" }
     | { readonly detail: string; readonly kind: "fail" }
@@ -2246,6 +2246,18 @@ async function judgeRefused(
 }
 
 /** Core 1228: the owner approves; a code for a selection the declaration cannot support is a violation. */
+/** What an owner decision ended in, as the target said it: the status and the callback or body error. */
+async function endedWith(response: Response): Promise<string> {
+  const location = response.headers.get("location");
+  const callback = location === null ? undefined : URL.parse(location, "https://callback.invalid/");
+  const error = callback?.searchParams.get("error");
+  if (error) {
+    return `HTTP ${response.status}, callback error ${error}`;
+  }
+  const { error: bodyError } = await decodedPublicBody(response.clone()).catch(() => ({ error: undefined }));
+  return `HTTP ${response.status}${bodyError ? `, error ${bodyError}` : location === null ? "" : ", redirect without error"}`;
+}
+
 async function judgeApproved(
   family: AuthorizationFamily,
   probe: Sent,
@@ -2280,7 +2292,7 @@ async function judgeApproved(
               ? `A callback correlated to ${label} on the ${name}: the returned code does not answer this request`
               : `The owner's decision on ${label} from the ${name}: HTTP ${finished.status} did not establish it`,
         })
-      : pair(probe, responses, { kind: "deferred" });
+      : pair(probe, responses, { kind: "deferred", said: await endedWith(finished) });
   } catch (error) {
     const missing = stopOutcomeOf(error);
     if (missing) {
@@ -2310,7 +2322,7 @@ async function judgePair(
       });
     case "refused":
       return mine.followedEntry
-        ? pair(probe, mine.responses, { kind: "deferred" })
+        ? pair(probe, mine.responses, { kind: "deferred", said: await endedWith(mine.responses.at(-1) ?? new Response()) })
         : judgeRefused(family, probe, control, mine, label, capability);
     case "review":
       return judgeApproved(family, probe, mine, label);
@@ -2349,7 +2361,13 @@ export type Deferral =
   /** Every entry point's owner review answered the request with its own refusal and released nothing to the client. */
   | { readonly observed: readonly string[]; readonly outcome: "decided" }
   /** Not a Pass: `observed` names the entry points that showed no violation, `undecided` why the others showed nothing. */
-  | { readonly observed: readonly string[]; readonly outcome: "undecided"; readonly undecided: readonly Gap[] };
+  | {
+      readonly observed: readonly string[];
+      readonly outcome: "undecided";
+      /** What each deferred entry point's owner review ended in, in the product's own terms (status, callback error). */
+      readonly ended?: readonly string[];
+      readonly undecided: readonly Gap[];
+    };
 
 /** What one entry point's pair left undecided, and whose to supply. */
 export interface Gap {
@@ -2406,6 +2424,9 @@ export async function observeDeferral(
     deferral: {
       outcome: "undecided",
       observed: pairs.filter(({ state }) => state.kind === "deferred").map(({ entry }) => entry.name),
+      ended: pairs.flatMap(({ state, entry }) =>
+        state.kind === "deferred" && state.said ? [`${entry.name}: ${state.said}`] : []
+      ),
       undecided: pairs.flatMap(({ state }) =>
         state.kind === "undecided" ? [{ lacks: state.lacks, owner: state.owner ?? "developer" }] : []
       ),
@@ -2494,7 +2515,8 @@ export function deferralOutcome(
   const undecided = [
     ...new Map(unverified.flatMap((deferral) => deferral.undecided).map((each) => [each.lacks, each])).values(),
   ];
-  const gap = privacyEquivalenceGap(entries);
+  const ended = unverified.flatMap((deferral) => ("ended" in deferral && deferral.ended ? deferral.ended : []));
+  const gap = `${privacyEquivalenceGap(entries)}${ended.length > 0 ? ` The owner's decision ended: ${ended.join("; ")}.` : ""}`;
   return undecided.some(({ owner }) => owner === "developer")
     ? {
         outcome: "not-run" as const,

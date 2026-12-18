@@ -35,7 +35,7 @@ export interface ResourceKitParts {
   readonly submitRecord?: ResourcesFamily["submitRecord"];
   readonly controls?: ResourcesFamily["controls"];
   /** The controls the suite built from the product's declaration routes (resources-from-routes.ts). */
-  readonly declarationControls?: Pick<ResourcesFamily, "publishTimeRevision" | "withdrawStream">;
+  readonly declarationControls?: Pick<ResourcesFamily, "publishTimeRevision" | "publishPreset" | "withdrawStream">;
   /** The issuers the deployment is configured with, as the product's own kit states them (never the metadata under test). */
   readonly authorizationServerInventory?: ResourcesFamily["authorizationServerInventory"];
   /** The owner's list of client grants, from the kit's own `ownerGrants` route (see `ownerGrantListOfKit`). */
@@ -50,6 +50,8 @@ export interface ResourceKitParts {
   readonly fixture: () => ResourcesFamily["fixture"];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly grant: ResourcesFamily["grant"];
+  /** A grant the owner approves on the product's own pages by naming a selection preset of the suite's declaration. */
+  readonly grantFromPreset?: ResourcesFamily["grantFromPreset"];
   /** What the suite observed itself, built once after the seed (see `harness/observers`). */
   readonly reviewReceipts?: NonNullable<ResourcesFamily["reviewReceipts"]>;
   /** The co-located introspection facet the suite built from the kit's `introspect` and `grantEnd` routes and the launcher's `fault` verb (kit/local-introspection.ts). */
@@ -118,6 +120,8 @@ export async function resourceFamilyFromReads(
     ...(kit?.controls && { controls: kit.controls }),
     ...((kit?.beforeCase || ownerCredential) && { beforeCase }),
     ...(kit?.declarationControls?.publishTimeRevision && { publishTimeRevision: kit.declarationControls.publishTimeRevision }),
+    ...(kit?.declarationControls?.publishPreset && { publishPreset: kit.declarationControls.publishPreset }),
+    ...(kit?.grantFromPreset && { grantFromPreset: kit.grantFromPreset }),
     ...(kit?.declarationControls?.withdrawStream && { withdrawStream: kit.declarationControls.withdrawStream }),
     ...(kit?.submitRecord && { submitRecord: kit.submitRecord }),
     // The suite's own records are the disposable ones: a case that may change them starts from the seeded cast and leaves

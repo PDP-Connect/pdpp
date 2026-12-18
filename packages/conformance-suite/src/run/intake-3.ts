@@ -91,11 +91,11 @@ const CASE_VALUES = new Set([
   "record.key", "record.data", "record.emittedAt", "record.op?", "stream.name", "stream.properties", "stream.required",
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
   "grantId", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
-  "decision.language", "decision.identifier", "reason", "ownerToken", "token",
+  "decision.language", "decision.identifier", "reason", "ownerToken", "token", "requestId",
   // flip:res — the product's method for a source, the declaration version the suite sends, and the stream descriptors'
   // declared capabilities (docs/flip-needs/res.md item 1).
   "sourceMethod", "version", "declaration.source.version", "stream.selection?", "stream.query?", "stream.relationships?",
-  "stream.views?", "declaration.views?",
+  "stream.views?", "declaration.views?", "declaration.presets?",
   // flip:pages — the grant an owner ends or erases on a page, and the disposition and timing the case chose.
   "decision.grantId", "decision.disposition", "decision.timing",
   // flip:life — an erasure's timing in a grantErase body: the case's word (`now`, `at-end`) or the same choice as a boolean.
@@ -118,7 +118,7 @@ const FLOW_ROUTES = new Set([
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
-  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission",
+  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission", "lookupTrace",
 ]);
 const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
@@ -205,6 +205,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (name === "reason") return position === "body" && route === "securityEnd";
   // The token a case asks the product about travels in the introspection request's body.
   if (name === "token") return position === "body" && route === "introspect";
+  // The id of the request whose lookup trace is read travels in the URL of the trace route.
+  if (name === "requestId") return position === "url" && route === "lookupTrace";
   if (name.startsWith("actor.")) return position === "body" && route === "signIn";
   if (SCOPE.has(name)) {
     return route !== "signIn" && route !== "revealKey" && (position === "url" || position === "body" || (position === "header" && name !== "stream" && name !== "streams"));
@@ -213,7 +215,7 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
     // A blob upload names the record the blob belongs to by its key, and carries none of the record's other values.
     return (position === "url" || position === "body") && (route === "ingest" || route === "ingestDelete" || (route === "blobUpload" && name === "record.key"));
   }
-  if (name === "declaration" || name === "declaration.source.name" || name === "declaration.views" || name.startsWith("stream.")) return position === "body" && DECLARATION_ROUTES.has(route);
+  if (name === "declaration" || name === "declaration.source.name" || name === "declaration.views" || name === "declaration.presets" || name.startsWith("stream.")) return position === "body" && DECLARATION_ROUTES.has(route);
   if (name.startsWith("blob.")) return (position === "url" || position === "body" || (position === "header" && name === "blob.contentType")) && route === "blobUpload";
   if (name === "grantId") return (position === "url" || position === "body") && LIFECYCLE_GRANT.has(route);
   if (name === "connectionId" || name === "cursor") return (position === "url" || position === "body") && app;
