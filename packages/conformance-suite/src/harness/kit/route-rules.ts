@@ -69,6 +69,9 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   instanceList: { actors: ["owner"], requires: [["source", "sourceAlias"]] },
   sourceAcceptance: { actors: ["none", "owner", "operator"], requires: [["source", "sourceAlias"]] },
   ownerDecommission: { actors: ["owner"], requires: [] },
+  // The owner's read of the history's currency and the owner's re-establishment of it: whole-server owner actions, no grant named.
+  lifecycleHistory: { actors: ["owner"], requires: [] },
+  lifecycleReestablish: { actors: ["owner"], requires: [] },
   // Section 6.2: the product's trace of its own lookups for one request, read by the operator (the request id is in the URL).
   lookupTrace: { actors: ["operator"], requires: [["requestId"]] },
 };

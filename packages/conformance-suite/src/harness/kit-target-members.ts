@@ -43,12 +43,13 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly grant?: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
 }
 
-const GRANT_MEMBERS = ["issueGrant", "issueRefreshableGrant", "stageApproval", "reviewExchange", "reviewedStreams", "revokeGrant", "grantWithSchemaVersion"] as const;
+const GRANT_MEMBERS = ["issueGrant", "issueRefreshableGrant", "stageApproval", "stageUnredeemed", "reviewExchange", "reviewedStreams", "revokeGrant", "grantWithSchemaVersion"] as const;
 const SELECTION_MEMBERS = ["submitSelection", "submitRetentionSelection", "selectionFixture"] as const;
 const FIXTURE_MEMBERS = [
   "blobFixture",
   "exactInstantListFixture",
   "fieldRefusalFixture",
+  "issueMultiInstanceGrant",
   "resourceReferenceFixture",
   "singleInstanceClientReadFixture",
   "singleInstanceOwnerReadFixture",
@@ -64,6 +65,7 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
     blobFixture: async () => (await (await legacy())?.blobFixture?.()) ?? null,
     exactInstantListFixture: async (rows: Parameters<NonNullable<TargetAdapter["exactInstantListFixture"]>>[0]) => (await (await legacy())?.exactInstantListFixture?.(rows)) ?? null,
     fieldRefusalFixture: async () => (await (await legacy())?.fieldRefusalFixture?.()) ?? null,
+    issueMultiInstanceGrant: async () => (await (await legacy())?.issueMultiInstanceGrant?.()) ?? null,
     resourceReferenceFixture: async () => (await (await legacy())?.resourceReferenceFixture?.()) ?? null,
     singleInstanceClientReadFixture: async () => (await (await legacy())?.singleInstanceClientReadFixture?.()) ?? null,
     singleInstanceOwnerReadFixture: async () => (await (await legacy())?.singleInstanceOwnerReadFixture?.()) ?? null,

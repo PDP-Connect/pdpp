@@ -17,7 +17,7 @@
 // ran), never the kit's word. A page that does not let the task run to its end stops the case as not run, naming the page:
 // the kit's commands, not the product, are then what failed.
 
-import type { DurabilityNotice } from "../lifecycle-deployment.ts";
+import type { DurabilityNotice, LifecycleErasureEvidence } from "../lifecycle-deployment.ts";
 import type { ProductLifecycleMembers } from "../run-lifecycle-deployment.ts";
 import { stop } from "../stop.ts";
 import type { OwnerPages, OwnerTaskOutcome, PageWrite } from "../browser/flip-pages-owner-browser.ts";
@@ -99,8 +99,13 @@ export function withOwnerPages(product: ProductLifecycleMembers, options: OwnerP
     };
   }
 
-  if (history?.includes(HISTORY_REGIONS.durability) && product.erasureEvidence !== undefined) {
+  if (history?.includes(HISTORY_REGIONS.durability)) {
+    // A kit gives no instruction record of its own; a case that needs one stops naming it, as it did with no evidence at all.
+    const instruction: LifecycleErasureEvidence["instruction"] = async () => {
+      throw stop.control("lifecycleDeployment.open.erasureEvidence", "The durable record of an erasure instruction, which the owner's page does not carry");
+    };
     members.erasureEvidence = {
+      instruction,
       ...product.erasureEvidence,
       durabilityNotice: async (): Promise<DurabilityNotice | null> => {
         const ran = ranOrStop("history", await pages.run("history", await source()));

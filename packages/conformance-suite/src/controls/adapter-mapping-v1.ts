@@ -96,6 +96,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   singleInstanceOwnerReadFixture: "suite fixture",
   sparseProjectionFixture: "suite fixture",
   stageApproval: "owner-review",
+  stageUnredeemed: "owner-review",
   subject: "deployment",
   submitDeclaration: "declare",
   submitDeclarationDocument: "declare",

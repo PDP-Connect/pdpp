@@ -110,3 +110,21 @@ test("the selection fixture's revision is selection-v2 with the removable field 
     await server.close();
   }
 });
+
+test("the request-carried recipient terms are the kit's id with the declaration revision last sent (AS-45)", async () => {
+  const server = await product();
+  try {
+    const base = kitWith(server.origin, ROUTE);
+    const none = declarationRevisionsFromKit({ run: base });
+    assert.equal(none?.selectionHooks.recipientAuthority, undefined, "a kit that names no terms id offers none");
+    const run = { ...base, parameters: { ...base.parameters, recipientTerms: { id: "urn:test:terms", source: "product constant" } } } as unknown as KitRun;
+    const revisions = declarationRevisionsFromKit({ run });
+    const first = await revisions?.selectionHooks.recipientAuthority?.();
+    assert.equal(first?.id, "urn:test:terms");
+    const next = await revisions?.selectionHooks.publishNextDeclaration?.();
+    assert.deepEqual(await revisions?.selectionHooks.recipientAuthority?.(), { id: "urn:test:terms", version: next?.version });
+    assert.notEqual(first?.version, next?.version);
+  } finally {
+    await server.close();
+  }
+});

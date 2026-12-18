@@ -12,7 +12,8 @@
 // self-test fixture would, never a grant of another kind.
 
 import { CaseStop, stop } from "../case-stop.ts";
-import type { GrantRequest, IssuedGrant } from "../adapter.ts";
+import type { GrantRequest, IssuedGrant, TargetAdapter } from "../adapter.ts";
+import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
 import { baseValues, confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
@@ -30,6 +31,8 @@ export interface LifecycleRouteParts {
    * server's discovery document, which names the RFC 7009 revocation endpoint. Left out, `read` and `revokeToken` are not built.
    */
   readonly protocol?: { readonly metadataUrl: string; readonly queryBase: string };
+  /** The kit's `introspect` route as the target asks it (the owner's credential, scoped to the cast's source); its reply is the product's. */
+  readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /**
    * Make the product hold the kit's `confidential` client: start it again with the `confidentialClient` configuration
    * (contract section 4.1), once per run, and take its new private values. Left out, a confidential client is not built.
@@ -311,15 +314,30 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }
   };
 
-  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, confidentialClientAuthorization);
+  // Core 1814 to 1828: the owner's read of the history's currency, and the owner's declared recovery of a history found not current.
+  const { lifecycleHistory, lifecycleReestablish } = run.parameters.routes ?? {};
+  const exchangeOf = (sent: Awaited<ReturnType<typeof send>>) => ({ status: sent.reply.status, body: sent.reply.json });
+  const readRestoreHistory: NonNullable<ProductLifecycleMembers["readRestoreHistory"]> = async () => exchangeOf(await send(lifecycleHistory as RouteTemplate, {}));
+  const reestablishHistory: NonNullable<ProductLifecycleMembers["reestablishHistory"]> = async () => exchangeOf(await send(lifecycleReestablish as RouteTemplate, {}));
+  const restoreAuthoritativeHistory: NonNullable<ProductLifecycleMembers["restoreAuthoritativeHistory"]> = async () => {
+    const answered = exchangeOf(await send(lifecycleReestablish as RouteTemplate, {}));
+    if (answered.status < 200 || answered.status >= 300) {
+      throw stop.control("lifecycleDeployment.open.restoreAuthoritativeHistory", `The product refused the owner's re-establishment of the history (status ${answered.status})`);
+    }
+  };
+
+  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, grantOfToken, confidentialClientAuthorization);
 
   return {
     ...protocol,
+    ...(parts.introspect && { introspect: async (token: string) => (await (parts.introspect as NonNullable<typeof parts.introspect>)(token)).body }),
     ...(tokenDisable ? { disableToken } : {}),
     ...(securityEnd ? { securityRevoke } : {}),
     ...(grantEnd || grantErase ? { issue } : {}),
     ...(grantEnd || grantErase ? { ownerEnd } : {}),
     ...(grantErase ? { ownerErase } : {}),
+    ...(lifecycleHistory ? { readRestoreHistory } : {}),
+    ...(lifecycleReestablish ? { reestablishHistory, restoreAuthoritativeHistory } : {}),
   };
 }
 
@@ -331,7 +349,8 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
 function protocolMembers(
   run: KitRun,
   where: { readonly metadataUrl: string; readonly queryBase: string },
-  clientOfToken: ReadonlyMap<string, string>,
+  clientOfToken: Map<string, string>,
+  grantOfToken: Map<string, string>,
   confidentialHeld: typeof confidentialClientAuthorization
 ): ProductLifecycleMembers {
   const stream = castStream().name;
@@ -342,16 +361,43 @@ function protocolMembers(
     const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
     return reply.status;
   };
+  // The same ordinary read, as the status of the answer and whether its body is the resource server's own decision (Core RS).
+  const readObservation: NonNullable<ProductLifecycleMembers["readObservation"]> = async (accessToken) => {
+    const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
+    return { status: reply.status, evidence: [reply.evidence], decodedDecision: bodyDecided(reply), request: reply.evidence.request };
+  };
+  // The read as an introspection probe: the product's answer to the ordinary records read, with no cache claim (a probe that declares `cached` claims a positive cache this kit does not state).
+  const introspectionProbe: NonNullable<ProductLifecycleMembers["introspectionProbe"]> = {
+    read: async (accessToken, surface) => {
+      if (surface !== "records") {
+        throw stop.control("lifecycleDeployment.introspectionProbe.read.signed-blob", "A signed-blob read: the kit declares no signed blob route");
+      }
+      const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
+      return { status: reply.status, request: reply.evidence.request, authorized: reply.status === 200 };
+    },
+  };
   const revokeToken: NonNullable<ProductLifecycleMembers["revokeToken"]> = async (token, hint, options) => {
     const held = options?.clientAuthentication === "confidential" ? confidentialHeld(run) : undefined;
     if (options?.clientAuthentication === "confidential" && held === undefined) {
       throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation by a separately provisioned confidential client (parameters.clients[confidential], once the product holds it)");
     }
-    if (options?.disposition !== undefined || options?.reportedAt !== undefined) {
-      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation that carries a keep or delete choice or a reported time: RFC 7009 has neither, and the suite invents no extension");
+    // RFC 7009 has neither a keep or delete choice nor a reported time: the suite sends them only under the field names the kit declares.
+    const extension = run.parameters.revocationExtension ?? {};
+    const fields: Record<string, string> = {};
+    if (options?.disposition !== undefined) {
+      if (extension.disposition === undefined) {
+        throw stop.control("revocationExtension.disposition", "The form field name of the owner's keep or delete choice on the product's revocation endpoint");
+      }
+      fields[extension.disposition] = options.disposition;
+    }
+    if (options?.reportedAt !== undefined) {
+      if (extension.reportedAt === undefined) {
+        throw stop.control("revocationExtension.reportedAt", "The form field name of the time the client reported the choice, on the product's revocation endpoint");
+      }
+      fields[extension.reportedAt] = new Date(options.reportedAt).toISOString();
     }
     try {
-      return (await clientRevocation(run, where.metadataUrl, token, hint, held?.clientId ?? clientOfToken.get(token), held?.authorization)).status;
+      return (await clientRevocation(run, where.metadataUrl, token, hint, held?.clientId ?? clientOfToken.get(token), held?.authorization, fields)).status;
     } catch (error) {
       if (error instanceof CaseStop) {
         throw error;
@@ -360,7 +406,50 @@ function protocolMembers(
       return null;
     }
   };
-  return { read, revokeToken };
+  // The ordinary refresh grant (RFC 6749 section 6) at the token endpoint the AS's discovery names: the client's own request.
+  const exchangeRefresh: NonNullable<ProductLifecycleMembers["exchangeRefresh"]> = async (token) => {
+    const reply = await clientRefresh(run, where.metadataUrl, token, clientOfToken.get(token));
+    const body = plainObject(reply.json);
+    const access = text(body.access_token);
+    const refresh = text(body.refresh_token);
+    // The rotated credentials belong to the client and the grant of the refresh token that produced them.
+    for (const issued of [access, refresh]) {
+      if (issued === undefined) continue;
+      const client = clientOfToken.get(token);
+      const grant = grantOfToken.get(token);
+      if (client !== undefined) clientOfToken.set(issued, client);
+      if (grant !== undefined) grantOfToken.set(issued, grant);
+    }
+    return {
+      ...(reply.evidence?.request && { request: reply.evidence.request }),
+      status: reply.status,
+      tokenResponseBody: reply.json,
+      ...(access !== undefined && { accessToken: access }),
+      ...(refresh !== undefined && { refreshToken: refresh }),
+    };
+  };
+  return { read, readObservation, introspectionProbe, revokeToken, exchangeRefresh };
+}
+
+/**
+ * The grant's own public client presents a refresh token at the `token_endpoint` of the AS's discovery document (RFC 6749
+ * section 6), naming itself as `clientRevocation` does. The product's reply is returned as it came.
+ */
+export async function clientRefresh(run: KitRun, metadataUrl: string, refreshToken: string, clientId?: string): Promise<PdppResponse> {
+  const client = clientId === undefined ? run.parameters.clients?.find(({ name }) => name === "client") : { clientId };
+  if (client?.clientId === undefined) {
+    throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a refresh names");
+  }
+  const metadata = await request(metadataUrl, "");
+  const endpoint = text(plainObject(metadata.json).token_endpoint);
+  if (endpoint === undefined) {
+    throw stop.control("lifecycleDeployment.open.exchangeRefresh", "A token_endpoint in the authorization server's discovery document");
+  }
+  return await request(endpoint, "", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: client.clientId }).toString(),
+  });
 }
 
 /**
@@ -374,7 +463,9 @@ export async function clientRevocation(
   token: string,
   hint: "access_token" | "refresh_token",
   clientId?: string,
-  authorization?: string
+  authorization?: string,
+  /** Form fields beyond RFC 7009, under the names the kit declared (`revocationExtension`). */
+  extra: Readonly<Record<string, string>> = {}
 ): Promise<PdppResponse> {
   const client = clientId === undefined ? run.parameters.clients?.find(({ name }) => name === "client") : { clientId };
   if (client?.clientId === undefined) {
@@ -388,6 +479,33 @@ export async function clientRevocation(
   return await request(endpoint, "", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", ...(authorization !== undefined && { authorization }) },
-    body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId }).toString(),
+    body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId, ...extra }).toString(),
   });
+}
+
+/**
+ * `stageSingleUseCode` and `stageAuthorizationCode`: the owner's ordinary approval of a fresh request, stopping before the
+ * client redeems the code (the target's `stageUnredeemed`). The attempt is the kit's own code exchange, sent as often as the
+ * case asks; every answer is the product's. A product whose decision answer names no grant leaves `stageAuthorizationCode`
+ * unable to hand the owner the grant to end, so it stops naming the route value the kit would have to map.
+ */
+export function stagedCodeMembers(
+  stage: ((request: GrantRequest) => ReturnType<NonNullable<TargetAdapter["stageUnredeemed"]>>) | undefined
+): Pick<ProductLifecycleMembers, "stageAuthorizationCode" | "stageSingleUseCode"> {
+  if (stage === undefined) return {};
+  const wanted = (accessMode: "continuous" | "single_use"): GrantRequest => {
+    const stream = castStream();
+    return { streams: [{ name: stream.name, fields: [...stream.fields] }], accessMode };
+  };
+  return {
+    stageSingleUseCode: async () => (await stage(wanted("single_use")))?.attempt ?? null,
+    stageAuthorizationCode: async () => {
+      const staged = await stage(wanted("continuous"));
+      if (staged === null) return null;
+      if (staged.grantId === undefined) {
+        throw stop.control("routes.reviewDecision.returns.grantId", "The grant the owner's approval created, in the product's decision answer, so the owner can end it before the code is redeemed");
+      }
+      return { grantId: staged.grantId, attempt: staged.attempt };
+    },
+  };
 }

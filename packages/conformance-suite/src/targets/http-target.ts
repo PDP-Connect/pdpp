@@ -30,6 +30,7 @@
 
 // biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this adapter reads operator-supplied config.
 
+import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type {
   GrantRequest,
@@ -43,11 +44,13 @@ import { CaseStop, stop } from "../harness/case-stop.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
+import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
+import { ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
@@ -57,8 +60,9 @@ import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
-import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
+import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
@@ -257,6 +261,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** The members the kit's routes give this target (harness/kit-target-members.ts); the same function builds a product's own module's. */
   private readonly members: KitTargetMembers;
   declare readonly stageApproval?: NonNullable<TargetAdapter["stageApproval"]>;
+  declare readonly stageUnredeemed?: NonNullable<TargetAdapter["stageUnredeemed"]>;
   declare readonly issueRefreshableGrant?: NonNullable<TargetAdapter["issueRefreshableGrant"]>;
   declare readonly reviewExchange?: NonNullable<TargetAdapter["reviewExchange"]>;
   declare readonly reviewedStreams?: NonNullable<TargetAdapter["reviewedStreams"]>;
@@ -371,7 +376,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     const rawFault = abilities?.fault === true ? channel?.storedFault : undefined;
     const storedFault: typeof rawFault = rawFault && (async (change, grantId, selector) => {
       const done = await rawFault(change, grantId, selector);
-      await this.takeTheNewBoot(kit);
+      await this.takeTheNewBoot();
       return done;
     });
     const ending = kitEndGrant(kit, mintValues);
@@ -398,16 +403,26 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...(ownerContexts && { ownerContexts }),
         queryBase,
         ...(ending && { endGrant: ending }),
+        revokeAccessToken: async (token, clientId) => {
+          const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
+          const metadataUrl = `${as}/.well-known/oauth-authorization-server`;
+          const document = await request(metadataUrl, "");
+          if (typeof (document.json as { revocation_endpoint?: unknown } | null)?.revocation_endpoint !== "string") return "not-offered";
+          const reply = await clientRevocation(kit, metadataUrl, token, "access_token", clientId);
+          if (reply.status !== 200) {
+            throw stop.control("resources.introspection.answer.inactive", `The client's revocation of its access token answered HTTP ${reply.status}`);
+          }
+          return "revoked";
+        },
         ...(storedFault && { storedFault: (change, grantId, selector) => storedFault(change, grantId, selector) }),
       }),
     };
   }
 
   /** After any action that boots the product again (a start again, a stored-state fault): its private values and sessions are new. */
-  private async takeTheNewBoot(kit: KitRun): Promise<void> {
-    refreshRunSecrets(kit, process.env.PDPP_RUN_CONTEXT);
+  private async takeTheNewBoot(): Promise<void> {
     noteProductRestarted();
-    (await this.journey?.catch(() => undefined))?.forgetOwnerSession();
+    await this.afterProductRestart();
   }
 
   /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
@@ -423,7 +438,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       ...plain,
       startAgain: async (configuration) => {
         await plain.startAgain(configuration);
-        await this.takeTheNewBoot(kit);
+        await this.takeTheNewBoot();
       },
     };
     const abilities = await channel.abilities();
@@ -442,8 +457,30 @@ export class HttpTargetAdapter implements TargetAdapter {
       adapterId: this.targetId,
       channel,
       metadataUrl: `${as}/.well-known/oauth-authorization-server`,
+      ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
+      ...(kit.parameters.absentCapabilities && { absentCapabilities: kit.parameters.absentCapabilities }),
       product: (time) => this.lifecycleProductMembers(time),
     });
+  }
+
+  /**
+   * The run started the instance again, and its bring-up may have given the owner new values (Account makes a new page
+   * session on every start). The run rewrote the context file; the kit's secrets and signer take its values, and the owner's
+   * browser that held the old session is dropped, so the next page task presents the new one.
+   */
+  protected async afterProductRestart(): Promise<void> {
+    const kit = this.config.kit;
+    const path = process.env.PDPP_RUN_CONTEXT;
+    if (!(kit && path)) {
+      return;
+    }
+    refreshRunSecrets(kit, path);
+    const secrets = kit.secrets as Record<string, string>;
+    const { signer } = ownerSignerEntry(kit.parameters, secrets);
+    if (signer) {
+      Object.assign(kit, { signer });
+    }
+    await (await this.journey?.catch(() => undefined))?.renewOwnerSession();
   }
 
   constructor(config: HttpTargetConfig) {
@@ -466,7 +503,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               verb &&
               (async (change, grantId, selector) => {
                 const done = await verb(change, grantId, selector);
-                await this.takeTheNewBoot(kit);
+                await this.takeTheNewBoot();
                 return done;
               })
             );
@@ -585,6 +622,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       if (kit && seeded?.fixture && !seeded.error) {
         await this.probeAbsence({ queryBase, seeded: { fixture: seeded.fixture }, grant: grantFor });
       }
+      const runChannel = caseChannelFromEnv();
+      const wholeStoreBackup = runChannel && channelWholeStore(runChannel, await runChannel.abilities());
       this.families = {
         ...this.families,
         resources: await resourceFamilyFromReads(
@@ -597,8 +636,10 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.restore && { beforeCase: seeded.restore }),
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
+              ...(wholeStoreBackup && { wholeStoreBackup }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
+              ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
               fixture: () => {
                 if (seeded.error) {
                   throw seeded.error;
@@ -638,6 +679,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               queryBase,
               ...endGrantOf(kit, mintValues),
               ...introspectOf(kit, mintValues),
+              ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
               ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
               fixture: {
