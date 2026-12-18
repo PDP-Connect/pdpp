@@ -15,6 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, jsonPath, type RouteContext, type RouteReply } from "../kit/route-template.ts";
+import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
 import type { FixtureRecordWrite, FixtureSemantics, RecordOperatorFixture } from "../record-operator-fixture.ts";
 import { mintedOwner } from "./minted-owner.ts";
 
@@ -39,6 +40,11 @@ export function producerDecision(receipt: ProducerReceipt, reply: Pick<RouteRepl
 
 export interface OperatorFixtureParts {
   readonly run: KitRun;
+  /**
+   * One grant the owner approves on the product's own pages (the run's authorization journey). Where given, the fixture of a
+   * mutable stream offers `issueTimeBoundGrant`: an ordinary client grant over its one instance with a consent-time window.
+   */
+  readonly grant?: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
   readonly session: () => Promise<RouteContext["session"]>;
 }
 
@@ -75,6 +81,34 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
       );
       return producerDecision(receipt, sent.reply);
     };
-    return { instanceId, ownerToken, stream: OPERATOR_SOURCE.streams[semantics], write, ...(Object.keys(scope).length > 0 && { ownerQuery: scope }) };
+    const stream = OPERATOR_SOURCE.streams[semantics];
+    const { grant } = parts;
+    const issueTimeBoundGrant: RecordOperatorFixture["issueTimeBoundGrant"] | undefined =
+      grant && semantics === "mutable_state"
+        ? async (request) => {
+            const [wanted] = request.streams;
+            if (!(request.streams.length === 1 && wanted?.name === stream && request.timeConstraint)) return null;
+            const { from, to } = request.timeConstraint;
+            const given = await grant(
+              [{ name: stream, fields: wanted.fields, instanceIds: [instanceId], timeRange: { ...(from !== undefined && { since: from }), ...(to !== undefined && { until: to }) } }],
+              { sourceId: OPERATOR_SOURCE.id }
+            );
+            return {
+              accessToken: given.token,
+              grantId: given.grantId,
+              streams: [{ name: stream, fields: wanted.fields }],
+              ...(given.issuedGrant !== undefined && { rawGrant: given.issuedGrant }),
+              clientInstanceId: given.handles?.[instanceId] ?? instanceId,
+            };
+          }
+        : undefined;
+    return {
+      instanceId,
+      ownerToken,
+      stream,
+      write,
+      ...(Object.keys(scope).length > 0 && { ownerQuery: scope }),
+      ...(issueTimeBoundGrant && { issueTimeBoundGrant }),
+    };
   };
 }

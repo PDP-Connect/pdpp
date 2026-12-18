@@ -9,6 +9,8 @@
 // so the case that needs it keeps the reason it has without one.
 
 import type { TargetAdapter } from "./adapter.ts";
+import type { ResourceGrant, ResourceStreamSelection } from "./families/resources.ts";
+import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
@@ -30,6 +32,8 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly legacy?: () => Promise<LegacyFixtures | undefined>;
   /** The product's Core query base path, where discovery gave one (flip:passive). */
   readonly queryBase?: () => string | undefined;
+  /** One grant the owner approves on the product's own pages, for a source the suite seeded (the run's authorization journey). */
+  readonly grant?: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
 }
 
 const GRANT_MEMBERS = ["issueGrant", "issueRefreshableGrant", "stageApproval", "reviewExchange", "reviewedStreams", "revokeGrant", "grantWithSchemaVersion"] as const;
@@ -44,7 +48,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -67,10 +71,15 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const selection = selectionMembers(parts);
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
-  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session });
+  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }) });
+  const operatorHttpFixture =
+    recordOperatorFixture && parts.grant && parts.queryBase
+      ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1" })
+      : undefined;
   return {
     ...(approval && { ...approval }),
     ...(recordOperatorFixture && { recordOperatorFixture }),
+    ...(operatorHttpFixture && { operatorHttpFixture }),
     ...selection,
     ...(submitDeclaration && { submitDeclaration }),
     ...(submitDeclarationDocument && { submitDeclarationDocument }),

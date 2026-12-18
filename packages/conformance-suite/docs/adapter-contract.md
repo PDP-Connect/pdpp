@@ -558,6 +558,15 @@ writes through `ingest`. The product's reply to a submitted record is its own; a
 stored record and for an unchanged re-delivery, and `conflict` the `flag` value for a re-delivery with different data. The
 suite reads whether a record is stored through Core, never from this reply.
 
+HTTP captures. The contract-version, projection and record-list time-window rules (Core 1508, 2247, 2490, 2494) read ordinary client
+lists of a disposable instance. The suite opens one of its operator source (as above), writes the rows, has the owner approve a
+client grant over that instance on the product's own pages, and reads the list itself over a socket that keeps the trailer
+section. It also reads the resource server's own base as the resource identifier. `operatorHttp.browser` (`credentialed`,
+`policyAllowsAnyOrigin`) is the cross-origin policy the product's operator states for its browser clients; the browser origin is
+the kit's `{app}` base, offered only when it is a loopback origin other than the resource server's. The same grant route gives the
+mutable-stream fixture its time-bounded client grant (4.4-5). A step the product refuses leaves that capture out, and the case that
+needs it stays not run naming it.
+
 ### 4.7 `lifecycle`
 
 Owner and operator actions on an existing grant, by route or page task, with the actor the route table allows (section

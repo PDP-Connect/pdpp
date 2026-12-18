@@ -371,6 +371,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           },
           legacy: () => this.legacy(),
           revisionHooks: () => this.revisions?.selectionHooks,
+          grant: async (selection, options) => (await this.openJourney(kit)).grant(selection, options),
           // flip:passive — the query base discovery found, so the passive capture skips its own metadata read.
           queryBase: () => this.queryBase,
         })

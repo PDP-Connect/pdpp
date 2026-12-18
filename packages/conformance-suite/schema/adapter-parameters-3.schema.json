@@ -2107,6 +2107,22 @@
         "conflict": { "type": "string", "minLength": 1, "maxLength": 128 }
       }
     },
+    "operatorHttp": {
+      "description": "What the product's operator states about its own HTTP deployment, which no response under test can show. `browser` is the cross-origin policy the product's browser clients meet: whether credentials are allowed and whether every origin is allowed. The browser origin the case sends is the kit's `{app}` base, which must be a loopback origin other than the resource server's own.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "browser": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["credentialed", "policyAllowsAnyOrigin"],
+          "properties": {
+            "credentialed": { "type": "boolean" },
+            "policyAllowsAnyOrigin": { "type": "boolean" }
+          }
+        }
+      }
+    },
     "passive": {
       "description": "How the suite names the disposable instances it registers for the passive operator records. The suite sends `instanceRegister`, `ownerTokenMint` and `ingest` for each instance itself; it needs no other answer from the product.",
       "type": "object",
