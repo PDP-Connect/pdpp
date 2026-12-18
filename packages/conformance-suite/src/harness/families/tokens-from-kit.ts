@@ -41,6 +41,10 @@ export interface KitTokensParts {
   readonly run?: KitRun;
   /** The owner lifecycle fixture, when the run offers a lifecycle deployment (flip-owner-lifecycle.ts). */
   readonly openOwnerLifecycle?: TokenLifecycleFamily["openOwnerLifecycle"];
+  /** The owner-side controls the kit's routes support (tokens-owner-controls.ts). */
+  readonly ownerControls?: Pick<TokenLifecycleFamily, "observeOwnerErasureConfirmation" | "observeOwnerReceiptView" | "ownerIntrospectionScope"> & {
+    readonly controls?: Pick<NonNullable<TokenLifecycleFamily["controls"]>, "disableLifecycleToken" | "endGrants"> | undefined;
+  };
 }
 
 /** The per-family switch: the tokens family comes from the suite, not the kit, when the run says so. */
@@ -102,7 +106,10 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
     ],
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
-    ...(parts.endGrant && { controls: { endGrant: parts.endGrant } }),
+    ...(parts.endGrant && { controls: { endGrant: parts.endGrant, ...parts.ownerControls?.controls } }),
+    ...(parts.ownerControls?.observeOwnerErasureConfirmation && { observeOwnerErasureConfirmation: parts.ownerControls.observeOwnerErasureConfirmation }),
+    ...(parts.ownerControls?.observeOwnerReceiptView && { observeOwnerReceiptView: parts.ownerControls.observeOwnerReceiptView }),
+    ...(parts.ownerControls?.ownerIntrospectionScope && { ownerIntrospectionScope: parts.ownerControls.ownerIntrospectionScope }),
     ...(parts.openOwnerLifecycle && { openOwnerLifecycle: parts.openOwnerLifecycle }),
     approve,
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
