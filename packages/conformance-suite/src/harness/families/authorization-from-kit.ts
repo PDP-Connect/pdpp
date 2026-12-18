@@ -59,6 +59,34 @@ export interface KitAuthorizationParts {
   readonly ownerLanguageUnsupported?: boolean;
 }
 
+/** The source a pushed or direct client request names in its `authorization_details`, read from a copy of the request. */
+async function sourceNamedBy(outbound: Request): Promise<string | undefined> {
+  const url = new URL(outbound.url);
+  let raw = url.searchParams.get("authorization_details");
+  if (raw === null && outbound.method === "POST") {
+    const body = await outbound.clone().text().catch(() => "");
+    raw = new URLSearchParams(body).get("authorization_details");
+    if (raw === null) {
+      try {
+        const asJson: unknown = JSON.parse(body);
+        const field = (asJson as { authorization_details?: unknown } | null)?.authorization_details;
+        raw = typeof field === "string" ? field : field === undefined ? null : JSON.stringify(field);
+      } catch {
+        // Not a JSON body: it names no source.
+      }
+    }
+  }
+  if (raw === null) return undefined;
+  try {
+    const details: unknown = JSON.parse(raw);
+    const first = Array.isArray(details) ? details[0] : details;
+    const id = (first as { source?: { id?: unknown } } | null)?.source?.id;
+    return typeof id === "string" && id !== "" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The fields each stream of the suite's own declaration of the seeded source declares: what an owner who keeps some may clear. */
 function declaredFieldsOf(selection: KitAuthorizationParts["selection"]): (stream: string) => readonly string[] | undefined {
   const streams = selection && "seeded" in selection ? selection.seeded.declaration.streams : undefined;
@@ -90,7 +118,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const pageTasks: ReadonlySet<string> = new Set((parts.run?.parameters.pages ?? []).map(({ task }) => task));
   const target = journey.client();
   const authorizationEndpoint = new URL(journey.authorizationEndpoint());
+  // The source the client's latest request named: the review it opens is the owner's for that source, and the product
+  // scopes the owner's credential to one source.
+  let requestedSource: string | undefined;
   const request = async (outbound: Request): Promise<Response> => {
+    requestedSource = (await sourceNamedBy(outbound)) ?? requestedSource;
     if (parts.selection && "failure" in parts.selection) {
       // The seeding step's own stop or product answer, as it was: the cases that need the fixture name it.
       throw parts.selection.failure;
@@ -166,7 +198,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured);
     // What the page showed (its named regions) and what the product's review route says of the same session. Each is
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
-    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome) : undefined;
+    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, requestedSource) : undefined;
     const digest = read?.revision;
     const decideByRoute = kit?.parameters.routes?.reviewDecision;
     return {
@@ -182,7 +214,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           read && kit && decideByRoute && read.sessionId !== undefined && digest !== undefined && revision !== "" && revision !== digest
             ? await callRoute(
                 decideByRoute,
-                { ...baseValues(kit), sessionId: read.sessionId, decision: decision === "approve" ? "approve" : "deny", reviewDigest: revision },
+                { ...baseValues(kit), sessionId: read.sessionId, decision: decision === "approve" ? "approve" : "deny", reviewDigest: revision, ...(read.source !== undefined && { sourceAlias: read.source }) },
                 routeContext(kit, await journey.signedInOwner())
               )
             : undefined;
@@ -197,7 +229,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
         if (played.arrival === undefined && taking === undefined && kit && read && pageOfferedNoDecision(played.outcome)) {
           // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.
-          const routed = await decideOnRoute(kit, journey, { sessionId: read.sessionId, revision: digest }, decision === "approve" ? "approve" : "deny");
+          const routed = await decideOnRoute(kit, journey, { sessionId: read.sessionId, revision: digest, ...(read.source !== undefined && { source: read.source }) }, decision === "approve" ? "approve" : "deny");
           if (routed !== undefined) {
             return routed.arrival
               ? new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } })

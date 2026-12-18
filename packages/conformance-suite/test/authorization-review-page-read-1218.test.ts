@@ -244,6 +244,99 @@ describe("the owner's review read for a product that plays the decision on its p
   });
 });
 
+describe("the owner's credential for the source the client's request named", () => {
+  // A product scopes the owner's credential to one source, so a review of another source is refused with the default
+  // source's credential ("owner token is not scoped to the requested source").
+  async function scoped() {
+    const reads: { readonly token: string | undefined; readonly status: number }[] = [];
+    const decided: Record<string, unknown>[] = [];
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+        const url = new URL(request.url ?? "/", "http://stand-in");
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (url.pathname === "/owner/token") return send(200, { access_token: `token-for-${(JSON.parse(body) as { source_id: string }).source_id}` });
+        if (url.pathname === "/api/review") {
+          const token = request.headers["x-pdpp-owner-token"] as string | undefined;
+          const status = token === "token-for-https://source.example/other" ? 200 : 400;
+          reads.push({ token, status });
+          return status === 200
+            ? send(200, { review: { digest: "d-1", access_mode: "continuous", streams: [{ name: "notes", fields: ["id"], instance_ids: ["inst-a"] }] } })
+            : send(400, { error: "access_denied", error_description: "owner token is not scoped to the requested source" });
+        }
+        if (url.pathname === "/api/decide") {
+          const parsed = JSON.parse(body) as Record<string, unknown>;
+          decided.push({ ...parsed, token: request.headers["x-pdpp-owner-token"] });
+          return send(200, { redirect_uri: "http://127.0.0.1:9/callback?code=c" });
+        }
+        return send(200, {});
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return {
+      origin,
+      reads,
+      decided,
+      close: () => {
+        server.closeAllConnections();
+        return new Promise<void>((resolve) => server.close(() => resolve()));
+      },
+    };
+  }
+
+  const withMint = (run: KitRun): KitRun => ({
+    ...run,
+    parameters: {
+      ...run.parameters,
+      routes: {
+        ...run.parameters.routes,
+        ownerTokenMint: { method: "POST", url: "{as}/owner/token", as: "owner", headers: { "content-type": "application/json" }, body: { source_id: "{sourceAlias}" }, returns: { token: "$.access_token" } },
+        reviewRead: {
+          method: "GET",
+          url: "{as}/api/review?session={sessionId}",
+          as: "owner",
+          headers: { "x-pdpp-owner-token": "{ownerToken}" },
+          returns: { reviewDigest: "$.review.digest", streams: "$.review.streams", accessMode: "$.review.access_mode" },
+        },
+        reviewDecision: {
+          method: "POST",
+          url: "{as}/api/decide",
+          as: "owner",
+          headers: { "content-type": "application/json", "x-pdpp-owner-token": "{ownerToken}" },
+          body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}" },
+          returns: { redirectUri: "$.redirect_uri" },
+        },
+      },
+    },
+  });
+
+  const push = (origin: string) =>
+    new Request(`${origin}/par`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ authorization_details: JSON.stringify([{ type: "data_access", source: { id: "https://source.example/other" }, streams: [] }]) }),
+    });
+
+  it("reads the review with the owner's credential for the source the request named, not the default source's", async () => {
+    const live = await scoped();
+    try {
+      const { journey } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: withMint(kitRun(live.origin)) });
+      await family.request(push(live.origin)).catch(() => undefined);
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      assert.deepEqual(live.reads.map(({ status }) => status), [200], "the first read already carried the credential for the requested source");
+      assert.equal(review?.revision, "d-1", "the revision the owner approved was read, so a stale approval can be told from this one");
+      await review?.finish("approve", "stale-d-0");
+      assert.equal(live.decided[0]?.token, "token-for-https://source.example/other", "the decision route got the same source's credential");
+    } finally {
+      await live.close();
+    }
+  });
+});
+
 describe("a display task's regions", () => {
   const fakePage = (evaluated: string[]) =>
     ({
