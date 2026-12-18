@@ -195,3 +195,10 @@ test("only the matching arranged disposable fixture can fill an absent capture t
   } });
   assert.equal(fromDisposable?.outcome, notRunOutcome, "supplied incomplete capture never triggers fallback effects");
 });
+
+test("a count the kit's owner read answers with its exchanges is read as the count, not as a missing seed", async () => {
+  const { fixture } = fakeFixture();
+  const counted: SelectionFixture = { ...fixture, countRecords: async () => ({ count: 0, evidence: [] }) };
+  const result = await recordMinimumComparison(counted);
+  assert.ok("capture" in result, JSON.stringify(result));
+});

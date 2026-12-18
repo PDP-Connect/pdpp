@@ -671,6 +671,8 @@ export interface OtherOwnerServer {
   readonly ownerToken: string;
   /** A stream in which the other owner's own read lists records. */
   readonly stream: string;
+  /** Stops the second server. The case that opened it calls this when it is done. */
+  readonly close?: () => Promise<void>;
 }
 
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {

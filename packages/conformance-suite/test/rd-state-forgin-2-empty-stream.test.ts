@@ -15,7 +15,7 @@ const clientId = "synthetic-client";
 const instanceId = "owner-selected";
 const row = {
   name: FIXTURE.dateTime,
-  fields: [FIXTURE.floor, FIXTURE.minimum],
+  fields: [FIXTURE.floor, FIXTURE.instantField],
   required_fields: [FIXTURE.floor],
   instance_ids: [instanceId],
   time_constraint: { field: FIXTURE.instantField, type: "date-time", ...ORDINARY_INSTANT_RANGE },
@@ -86,4 +86,21 @@ test("a 503 or 429 answer decides nothing", async () => {
 
 test("a stream that is not observed empty stays Not run", async () => {
   assert.equal((await run(issued(), 3)).outcome, "not-run");
+});
+
+test("the request names only fields the date-time stream declares, as the product refuses a minimum outside the request's own fields", async () => {
+  let asked: unknown;
+  const fixture = {
+    clientId,
+    instanceId,
+    countRecords: () => Promise.resolve(0),
+    submit: (requests: unknown[]) => {
+      asked = requests[0];
+      return Promise.resolve({ outcome: { status: 200 }, choose: () => Promise.resolve({ review: { shown: {}, approve: () => Promise.resolve(issued()) } }) });
+    },
+  };
+  await checkedScenario.run({ adapter: { selectionFixture: () => Promise.resolve(fixture) } } as unknown as CaseContext);
+  const [stream] = (asked as { streams: { fields: string[]; minimum: { fields: string[] } }[] }).streams;
+  assert.deepEqual(stream!.fields, [FIXTURE.instantField]);
+  assert.deepEqual(stream!.minimum.fields, [FIXTURE.instantField]);
 });

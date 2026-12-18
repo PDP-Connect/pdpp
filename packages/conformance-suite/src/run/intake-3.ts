@@ -95,7 +95,7 @@ const CASE_VALUES = new Set([
   // flip:res — the product's method for a source, the declaration version the suite sends, and the stream descriptors'
   // declared capabilities (docs/flip-needs/res.md item 1).
   "sourceMethod", "version", "declaration.source.version", "stream.selection?", "stream.query?", "stream.relationships?",
-  "stream.views?", "declaration.views?", "declaration.presets?",
+  "stream.views?", "stream.semantics", "declaration.views?", "declaration.presets?",
   // flip:pages — the grant an owner ends or erases on a page, and the disposition and timing the case chose.
   "decision.grantId", "decision.disposition", "decision.timing",
   // flip:life — an erasure's timing in a grantErase body: the case's word (`now`, `at-end`) or the same choice as a boolean.

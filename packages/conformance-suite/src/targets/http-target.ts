@@ -66,8 +66,10 @@ import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
+import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
+import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
@@ -521,7 +523,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             if (seeded && "failure" in seeded) throw seeded.failure;
             if (seeded === undefined) return undefined;
             const { instanceId, countRecords, declaration, streamMetadata } = seeded.seeded;
-            return { instanceId, countRecords, declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
+            return { instanceId, countRecords, declaredFields: declaredFieldsOfDeclaration(declaration as { streams?: unknown }), declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
           },
           legacy: () => this.legacy(),
           revisionHooks: () => this.revisions?.selectionHooks,
@@ -645,6 +647,23 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...(wholeStoreBackup && { wholeStoreBackup }),
+              ...(kit.parameters.ownerSubjects === "single" && {
+                ownerSubjects: "single" as const,
+                openOtherOwnerServer: otherOwnerServerOpener({
+                  channel: runChannel,
+                  queryBase,
+                  run: kit,
+                  seed: async (secondRun, base) => {
+                    const journey = await AuthorizationJourney.open(secondRun);
+                    try {
+                      const cast = await seedResourceCast({ queryBase: base, run: secondRun, session: await journey.ownerSession() });
+                      return { ownerToken: await cast.freshOwnerReader(), stream: cast.fixture.cast.streams.primary };
+                    } finally {
+                      await journey.close();
+                    }
+                  },
+                }),
+              }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
               ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
@@ -751,6 +770,21 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** Evolve one declared view by one field, as a new revision of the suite's own declaration (Core 946). */
   widenView: NonNullable<TargetAdapter["widenView"]> = async (stream, view, addField) =>
     (await this.seeding)?.declarationControls?.widenView?.(stream, view, addField) ?? null;
+
+  /**
+   * Change one field of one seeded record through the kit's own record-write route, as the product's operator would. The
+   * record is the cast's, held by its first instance. Without a write route or a seeded cast the member says it cannot.
+   */
+  writeRecordField: NonNullable<TargetAdapter["writeRecordField"]> = async (stream, recordId, field, value) => {
+    const kit = this.config.kit;
+    if (!(kit && this.queryBase && isQueryBasePath(this.queryBase))) return false;
+    const seeded = await this.seedOnce(kit, new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, ""));
+    const write = seeded.controls?.write;
+    const instanceId = seeded.fixture?.cast.instances.first;
+    if (!(write && instanceId)) return false;
+    await write({ kind: "patch", stream, instanceId, id: recordId, data: { [field]: value } });
+    return true;
+  };
 
   /** The probe rows setup() sent, joined by the report to the records they confirm; undefined when none was sent. */
   absenceProbes = (): readonly AbsenceProbeRow[] | undefined => this.probeRows;
