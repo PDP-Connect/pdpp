@@ -1440,16 +1440,6 @@ export const SELECTION_RESOLUTION_CASES = [
           reason.control("declarations.read", "What the product serves back for an accepted declaration revision")
         );
       }
-      const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, FIXTURE.revision));
-      const declared = object(object(retained)?.source)?.kind;
-      if (typeof declared !== "string" || declared === "") {
-        return notRun(
-          reason.fixture(
-            "served-declaration-source-kind",
-            "The product's served declaration for the fixture source carried no source.kind."
-          )
-        );
-      }
       // Imported here because the family cases import this file.
       const { issue } = await import("./authorization-family-grants.ts");
       const { plain, selection } = await import("./authorization-family-support.ts");
@@ -1463,6 +1453,16 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       if (object(issued.grant.source)?.id !== FIXTURE.source) {
         return inconclusive("The issued grant did not come from the fixture source.");
+      }
+      const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, FIXTURE.revision));
+      const declared = object(object(retained)?.source)?.kind;
+      if (typeof declared !== "string" || declared === "") {
+        return notRun(
+          reason.fixture(
+            "served-declaration-source-kind",
+            "The product's served declaration for the fixture source carried no source.kind."
+          )
+        );
       }
       return object(issued.grant.source)?.kind === declared
         ? pass()
@@ -1924,7 +1924,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      if (!(result.decision.retained && grantFrom(result.decision))) {
+      if (!((result.decision.retained ?? result.decision.retainedRecipientTerms) && grantFrom(result.decision))) {
         return notRun(
           reason.fixture(
             "approval-and-retained-consent",
@@ -1932,7 +1932,7 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const terms = result.decision.retained.recipientTerms;
+      const terms = result.decision.retainedRecipientTerms ?? result.decision.retained?.recipientTerms;
       return terms?.id === authority.id && terms.version === authority.version
         ? pass(decisive(result.decision.outcome))
         : fail("Retained consent did not identify the applicable recipient terms and version.");

@@ -137,7 +137,7 @@ export interface DeclarationRevisionMembers {
    * floor gains its removable field, published as version `selection-v2`. The same revision record serves the family's
    * controls, so `restore` puts the boot content back before the next case whichever of them changed it.
    */
-  readonly selectionHooks: Pick<SelectionFixture, "publishNextDeclaration">;
+  readonly selectionHooks: Pick<SelectionFixture, "publishNextDeclaration" | "recipientAuthority">;
   /**
    * Publish the fixture source's declaration with one thing the private-selection request relies on left out: the requested
    * stream (`declaration-acceptance`), its consent-time field (`temporal-capability`), or its views and presets
@@ -223,6 +223,14 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
       await publish("controls.setEligibility", variantDocument(variant));
     },
     selectionHooks: {
+      // The terms the request itself carries: the product's id for them (the kit's `recipientTerms`) and the declaration revision
+      // the suite last sent, which is the revision a request made now is reviewed against.
+      ...(parts.run.parameters.recipientTerms && {
+        recipientAuthority: () => {
+          const version = current.declaration_version;
+          return Promise.resolve(typeof version === "string" ? { id: parts.run.parameters.recipientTerms?.id ?? "", version } : null);
+        },
+      }),
       publishNextDeclaration: async () => {
         const required = [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable];
         changed = true;
