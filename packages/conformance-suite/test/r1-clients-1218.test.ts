@@ -66,7 +66,7 @@ test("the second client's redirect is the suite's listener under another host na
   assert.equal(otherSectorRedirect("http://127.0.0.1:4455/callback"), "http://localhost:4455/callback");
 });
 
-/** A product that retires a removed connection's handle for good, as the Personal Server does. */
+/** A product that retires a removed connection's handle for good, as one product's storage service does. */
 async function product() {
   const retired = new Set<string>();
   const held = new Set<string>();

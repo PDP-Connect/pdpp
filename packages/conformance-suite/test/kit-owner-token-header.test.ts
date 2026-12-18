@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// A product whose owner routes sit behind a second service (Vana's Account in front of the Personal Server) reads the
+// A product whose owner routes sit behind a second service (an account service in front of the storage service) reads the
 // owner's own token from a header: the owner's browser holds it. A kit places `{ownerToken}` in that header and the
 // suite mints the token, through the kit's `ownerTokenMint` route, with the credential the kit gave the owner.
 //
