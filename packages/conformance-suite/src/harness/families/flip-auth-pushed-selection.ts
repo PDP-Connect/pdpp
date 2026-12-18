@@ -107,6 +107,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return id !== undefined && version !== undefined ? { id, version } : undefined;
   };
 
+  /** The client's callback as the browser arrived at it: its registered address with the query the product sent. */
+  const redirectOf = (registeredUri: string, query: URLSearchParams) => ({ location: `${registeredUri}?${query.toString()}`, registeredUri });
+
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const client = owner.client();
@@ -137,7 +140,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const error = arrival?.get("error") ?? undefined;
       if (arrival?.get("state") === state && error !== undefined) {
         const description = arrival.get("error_description") ?? undefined;
-        return { ...submission, outcome: { status: 302, body: { error, ...(description && { error_description: description }) }, errorCode: error } };
+        return { ...submission, outcome: { status: 302, body: { error, ...(description && { error_description: description }) }, errorCode: error, redirect: redirectOf(values.redirectUri, arrival) } };
       }
     }
     if (opened.outcome.kind !== "returned") {
@@ -184,7 +187,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const error = callback.get("error");
               const code = callback.get("code");
               if (code === null || error !== null) {
-                return { outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }) } };
+                return { outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }), redirect: redirectOf(values.redirectUri, callback) } };
               }
               const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
               const outcome = outcomeOf(exchanged);
