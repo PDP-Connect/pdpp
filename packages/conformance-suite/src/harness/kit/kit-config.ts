@@ -144,6 +144,13 @@ export interface KitParameters {
    * source the suite writes two connections for (the fixture source of a multi-instance product) may name both.
    */
   readonly connectionAliases?: Readonly<Record<string, ConnectionAlias>>;
+  /**
+   * What removing a connection through `instanceDisconnect` does to its handle. `restorable` (the default): registering
+   * the same handle again puts the connection back. `retires-handle`: the product never accepts that handle again, so a
+   * flow that must put the connection back registers a new one instead, and a flow that can only restore the same handle
+   * (the owner ending a connection and the next case reading it) is not offered.
+   */
+  readonly instanceRemoval?: "restorable" | "retires-handle";
   /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
   readonly connectionSetup?: "register-first" | "mint-first";
 }

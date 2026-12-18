@@ -35,6 +35,8 @@ export function ownerInstanceControl(options: {
   const { originals, run, session, sourceAlias, sourceId } = options;
   const { ingest, instanceDisconnect, instanceRegister } = run.parameters.routes ?? {};
   if (!(instanceDisconnect && instanceRegister && ingest && run.multiInstance)) return undefined;
+  // The connection is put back under its own handle: a product that retires a removed handle for good cannot take it.
+  if (run.parameters.instanceRemoval === "retires-handle") return undefined;
   const context = routeContext(run, session);
   const values = { ...baseValues(run), source: sourceId, sourceAlias };
   const valuesFor = (instanceId: string) => ({ ...values, instance: instanceId, instanceId });

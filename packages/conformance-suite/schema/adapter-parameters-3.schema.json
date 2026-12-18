@@ -464,6 +464,10 @@
         }
       ]
     },
+    "instanceRemoval": {
+      "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
+      "enum": ["restorable", "retires-handle"]
+    },
     "identityClients": {
       "description": "Clients the product registered before the run, one per requester identity state the identity cases ask for: which name sources the requester has (`sources`) and whether the product's registry gives it a positive trust signal (`trusted`). The suite runs the ordinary request as the client in a state and changes none. A state with no entry here is not judged. The state with no sources and no trust is the `client` entry.",
       "type": "array",

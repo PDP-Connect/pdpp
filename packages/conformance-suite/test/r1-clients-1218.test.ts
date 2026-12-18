@@ -15,6 +15,7 @@ import test from "node:test";
 
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
 import { eligibilityFromKit, identityClientMember } from "../src/harness/families/authorization-kit-members.ts";
+import { ownerInstanceControl } from "../src/harness/families/flip-res-owner-instance.ts";
 import { declareSelectionSource } from "../src/harness/families/flip-auth-privacy.ts";
 import { otherSectorRedirect } from "../src/harness/families/flip-hosted-clients.ts";
 import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
@@ -166,4 +167,14 @@ test("the second instance's declaration goes the way the seed's went: as the doc
   const sent = await declareSelectionSource(kit({ declarationSubmit: thin, declarationDocumentSubmit: document }));
   assert.equal(sent.accepted, true);
   assert.equal(sent.status, 201);
+});
+
+test("a connection ending that can only be put back under its own handle is not offered for a product that retires removed handles", () => {
+  const route = { method: "POST", url: "{rs}/x/{instanceId}", as: "owner" } as const;
+  const routes = { instanceDisconnect: route, instanceRegister: route, ingest: route };
+  const kit = (instanceRemoval?: "restorable" | "retires-handle") =>
+    ({ bases: {}, multiInstance: true, parameters: { ...parametersFor(), routes, ...(instanceRemoval && { instanceRemoval }) }, secrets: {} }) as unknown as KitRun;
+  const options = { originals: new Map(), sourceAlias: "a", sourceId: "b" };
+  assert.ok(ownerInstanceControl({ ...options, run: kit() }));
+  assert.equal(ownerInstanceControl({ ...options, run: kit("retires-handle") }), undefined);
 });
