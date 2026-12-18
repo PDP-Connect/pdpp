@@ -546,6 +546,9 @@ export async function seedResourceCast(options: {
       // The relations and related records the suite declared and wrote, so a product need not describe them.
       expansion: structuredClone(seeded.expansion),
       ...(declarationControls.changeView && { changeView: declarationControls.changeView }),
+      // A product that mints an owner credential for one connection names no second subject: one more request to its own mint
+      // route is the recorded exchange the cases cite for the subject leg that does not apply.
+      ...(minted && { ownerSubjectExchange: async () => void (await minted.instanceReader(first)) }),
       // A product that mints an owner credential per connection gives a narrower owner session: the first connection's own.
       ...(minted && run.multiInstance && handleOf.has("second") && { sessionScope: { token: await minted.instanceReader(first), excludedInstance: names.instances.second } }),
     },

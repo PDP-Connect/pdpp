@@ -2511,7 +2511,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const revision = await arrange("publishNextDeclaration", fixture.publishNextDeclaration);
       if (
-        revision?.version !== "selection-v2" ||
+        revision?.version !== FIXTURE.nextRevision ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
         return notRun(
@@ -2573,7 +2573,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const revision = await arrange("publishNextDeclaration", fixture.publishNextDeclaration);
       if (
-        revision?.version !== "selection-v2" ||
+        revision?.version !== FIXTURE.nextRevision ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
         return notRun(

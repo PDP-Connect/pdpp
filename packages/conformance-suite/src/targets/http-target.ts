@@ -30,6 +30,7 @@
 
 // biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this adapter reads operator-supplied config.
 
+import { withBeginningSyncInventory } from "../harness/grant-inventory.ts";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -284,6 +285,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly resourceSelection?: NonNullable<TargetAdapter["resourceSelection"]>;
   private selectionSeeded?: ReturnType<HttpTargetAdapter["seedSelection"]>;
   /** The suite's own seeded declaration and cast, kept once setup() has seeded them: the facts the members below read. */
+  /** The streams the suite's seed loaded, set once setup has read them back. */
+  private seededStreams: readonly SeededStream[] = [];
   private seededDeclared?: { readonly declaration: SentDeclaration<StreamDescriptor>; readonly fixture: NonNullable<Awaited<ReturnType<HttpTargetAdapter["seed"]>>["fixture"]> };
   /** What the product's own metadata showed of the declared streams: read once per run. */
   private declaredFacts?: ReturnType<typeof declarationFacts>;
@@ -729,7 +732,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       if (seeded.fixture && "readback" in seeded) {
         this.seededDeclared = { declaration: seeded.declaration, fixture: seeded.fixture };
         this.offerSeededMembers();
-        return { streams: seededStreamsOf(seeded) };
+        this.seededStreams = seededStreamsOf(seeded);
+        return { streams: this.seededStreams };
       }
     }
     return { streams: this.config.streams };
@@ -1081,6 +1085,11 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
+    const issued = await this.issueGrantAsKit(wanted);
+    return issued === null ? null : withBeginningSyncInventory(issued, wanted, this.seededStreams);
+  }
+
+  private async issueGrantAsKit(wanted: GrantRequest): Promise<IssuedGrant | null> {
     const preprovisioned = this.config.grants?.preprovisioned?.find((g) => satisfies(g, wanted, this.config.streams));
     if (preprovisioned) {
       return {

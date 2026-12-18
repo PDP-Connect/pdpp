@@ -92,20 +92,20 @@ test("broken twin: a refusal stops the case naming the control, and a kit with n
   }
 });
 
-test("the selection fixture's revision is selection-v2 with the removable field in the floor, and the boot content comes back after it", async () => {
+test("the selection fixture publishes its next revision with the removable field in the floor, and the boot content comes back after it", async () => {
   const server = await product();
   try {
     const revisions = declarationRevisionsFromKit({ run: kitWith(server.origin, ROUTE) });
     assert.ok(revisions?.selectionHooks.publishNextDeclaration);
     const next = await revisions.selectionHooks.publishNextDeclaration();
-    assert.deepEqual(next, { version: "selection-v2", required: [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable] });
+    assert.deepEqual(next, { version: SELECTION_FIXTURE.nextRevision, required: [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable] });
     const sent = server.documents[0] as Json;
-    assert.equal(sent.declaration_version, "selection-v2");
+    assert.equal(sent.declaration_version, SELECTION_FIXTURE.nextRevision);
     assert.deepEqual(requiredOf(sent), [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable]);
     await revisions.restore();
     const restored = server.documents.at(-1) as Json;
     assert.deepEqual(requiredOf(restored), [SELECTION_FIXTURE.floor]);
-    assert.notEqual(restored.declaration_version, "selection-v2");
+    assert.notEqual(restored.declaration_version, SELECTION_FIXTURE.nextRevision);
   } finally {
     await server.close();
   }
