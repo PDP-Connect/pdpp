@@ -418,7 +418,7 @@ describe("the selection seed's connection setup order", () => {
 
 function membersOf(run: KitRun, seeded: { instanceId: string; countRecords?: NonNullable<SelectionFixture["countRecords"]> } | null = { instanceId: "inst-1" }, introspect?: (token: string) => Promise<{ status: number; body: unknown }>) {
   return selectionMembers({
-    ...(introspect && { introspect }),
+    ...(introspect && { introspectToken: introspect }),
     run,
     client: () => Promise.resolve({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
     session: () => Promise.resolve(undefined),

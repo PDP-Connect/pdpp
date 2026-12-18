@@ -93,7 +93,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     const source = await parts.sourceId();
     return { source, sourceAlias: productSourceId(run, source) };
   });
-  const selection = selectionMembers({ ...parts, ...(introspect && { introspect }) });
+  const selection = selectionMembers({ ...parts, ...(introspect && { introspectToken: introspect }) });
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
   const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });

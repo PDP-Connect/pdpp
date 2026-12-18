@@ -35,7 +35,7 @@ export interface SelectionMemberParts {
    * when it was not seeded. */
   readonly selectionSource: () => Promise<SelectionSourceRead | undefined>;
   /** The product's own answer to a token question (the kit's `introspect` route), where the kit declares one. */
-  readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  readonly introspectToken?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
 }
 
 /** What the seed of the selection source gives its fixture: the owner's one instance, and the owner's count of one stream's records. */
@@ -52,7 +52,7 @@ export interface SelectionSourceRead {
  * request said; a product that answers no binding gives none.
  */
 async function instanceBindingsOf(
-  introspect: SelectionMemberParts["introspect"],
+  introspect: SelectionMemberParts["introspectToken"],
   tokenBody: unknown,
   grant: unknown,
   clientId: string
@@ -166,7 +166,7 @@ export function selectionMembers(parts: SelectionMemberParts) {
             const redeemed = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
             const details = plainObject(redeemed.reply.json).authorization_details;
             const grant = (Array.isArray(details) ? details : []).map((detail) => plainObject(detail).grant).find((value) => Object.keys(plainObject(value)).length > 0);
-            const bindings = await instanceBindingsOf(parts.introspect, redeemed.reply.json, grant, options?.clientId ?? (await parts.client()).id);
+            const bindings = await instanceBindingsOf(parts.introspectToken, redeemed.reply.json, grant, options?.clientId ?? (await parts.client()).id);
             return { outcome: outcomeOf(redeemed), ...(grant !== undefined && { issuance: [{ phase: "approved" as const, grant }] }), ...(bindings.length > 0 && { instanceBindings: bindings }) };
           },
         },
