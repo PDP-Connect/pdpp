@@ -63,7 +63,8 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
-import { type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
+import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
+import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
@@ -267,6 +268,9 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** What the product's own metadata showed of the declared streams: read once per run. */
   private declaredFacts?: ReturnType<typeof declarationFacts>;
 
+  /** The run's whole-store copy and restore, when its case channel offers a state copy (set by setup()). */
+  private wholeStore: WholeStoreBackup | undefined;
+
   /** The run's one record of the fixture source's declaration revisions (set by setup(); the family and the selection fixture share it). */
   private revisions: DeclarationRevisionMembers | undefined;
 
@@ -337,6 +341,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       return;
     }
     const abilities = await channel.abilities();
+    this.wholeStore = channelWholeStore(channel, abilities);
     if (!runOffersLifecycle(abilities)) {
       return;
     }
@@ -371,6 +376,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           },
           legacy: () => this.legacy(),
           revisionHooks: () => this.revisions?.selectionHooks,
+          wholeStore: () => this.wholeStore,
           grant: async (selection, options) => (await this.openJourney(kit)).grant(selection, options),
           // flip:passive — the query base discovery found, so the passive capture skips its own metadata read.
           queryBase: () => this.queryBase,

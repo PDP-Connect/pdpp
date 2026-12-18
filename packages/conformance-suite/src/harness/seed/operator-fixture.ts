@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, jsonPath, type RouteContext, type RouteReply } from "../kit/route-template.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
+import type { WholeStoreBackup } from "../whole-store-backup.ts";
 import type { FixtureRecordWrite, FixtureSemantics, RecordOperatorFixture } from "../record-operator-fixture.ts";
 import { mintedOwner } from "./minted-owner.ts";
 
@@ -44,6 +45,8 @@ export interface OperatorFixtureParts {
    * One grant the owner approves on the product's own pages (the run's authorization journey). Where given, the fixture of a
    * mutable stream offers `issueTimeBoundGrant`: an ordinary client grant over its one instance with a consent-time window.
    */
+  /** The run's whole-store copy and restore, where the run offers one (a case about lost history needs it, Core 315). */
+  readonly wholeStore?: () => WholeStoreBackup | undefined;
   readonly grant?: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
   readonly session: () => Promise<RouteContext["session"]>;
 }
@@ -102,11 +105,13 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
             };
           }
         : undefined;
+    const wholeStore = parts.wholeStore?.();
     return {
       instanceId,
       ownerToken,
       stream,
       write,
+      ...(wholeStore && { wholeStore }),
       ...(Object.keys(scope).length > 0 && { ownerQuery: scope }),
       ...(issueTimeBoundGrant && { issueTimeBoundGrant }),
     };

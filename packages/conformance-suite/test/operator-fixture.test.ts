@@ -126,3 +126,31 @@ describe("producerDecision", () => {
     assert.equal(producerDecision({ ...noFlag, conflict: "unchanged" }, { status: 200, json: { results: [{ outcome: "unchanged" }] } }), "conflict");
   });
 });
+
+describe("what the record fixture carries for the history and time-window rules", () => {
+  it("offers the run's whole-store copy, and a time-bounded grant on the mutable stream only", async () => {
+    const live = await product();
+    try {
+      const store = { capture: async () => "c", restore: async () => undefined };
+      const asked: unknown[] = [];
+      const open = kitRecordOperatorFixture({
+        run: runFor(live.origin),
+        session: async () => undefined,
+        wholeStore: () => store,
+        grant: async (selection, options) => (asked.push([selection, options]), { grantId: "g", token: "tok", issuedGrant: { streams: [] }, handles: {} }),
+      });
+      const mutable = await open?.("mutable_state");
+      const append = await open?.("append_only");
+      assert.equal(mutable?.wholeStore, store);
+      assert.ok(mutable?.issueTimeBoundGrant);
+      assert.equal(append?.issueTimeBoundGrant, undefined);
+      const issued = await mutable?.issueTimeBoundGrant?.({ streams: [{ name: "operator_mutable", fields: ["id", "label", "event_at"] }], timeConstraint: { field: "event_at", from: "2026-01-01T00:00:00Z" } });
+      assert.equal(issued?.accessToken, "tok");
+      assert.equal(issued?.clientInstanceId, mutable?.instanceId);
+      assert.deepEqual(asked[0], [[{ name: "operator_mutable", fields: ["id", "label", "event_at"], instanceIds: [mutable?.instanceId], timeRange: { since: "2026-01-01T00:00:00Z" } }], { sourceId: OPERATOR_SOURCE.id }]);
+      assert.equal(await mutable?.issueTimeBoundGrant?.({ streams: [{ name: "other", fields: ["id"] }], timeConstraint: { field: "event_at", from: "x" } }), null);
+    } finally {
+      await live.close();
+    }
+  });
+});

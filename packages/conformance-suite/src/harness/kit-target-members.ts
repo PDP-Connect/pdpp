@@ -9,6 +9,7 @@
 // so the case that needs it keeps the reason it has without one.
 
 import type { TargetAdapter } from "./adapter.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "./families/resources.ts";
 import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
@@ -32,6 +33,8 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly legacy?: () => Promise<LegacyFixtures | undefined>;
   /** The product's Core query base path, where discovery gave one (flip:passive). */
   readonly queryBase?: () => string | undefined;
+  /** The run's whole-store copy and restore, set when the run's case channel offers one (HttpTarget.setup). */
+  readonly wholeStore?: () => WholeStoreBackup | undefined;
   /** One grant the owner approves on the product's own pages, for a source the suite seeded (the run's authorization journey). */
   readonly grant?: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
 }
@@ -71,7 +74,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const selection = selectionMembers(parts);
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
-  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }) });
+  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
   const operatorHttpFixture =
     recordOperatorFixture && parts.grant && parts.queryBase
       ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1" })
