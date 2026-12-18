@@ -42,6 +42,12 @@ export interface DeclarationControls {
   /** Present only when the product declared a `viewChange` route. */
   readonly changeView?: (fields: readonly string[]) => Promise<void>;
   readonly publishTimeRevision?: (revision: ResourceTimeRevision) => Promise<void>;
+  /**
+   * Evolve one declared view of one stream by one more field, as a new revision of the suite's declaration (Core 946: a later
+   * view change does not widen a grant issued before it). Returns the view's fields as the revision declares them, or null when
+   * the suite declared no such view or field. Present whenever the product takes the suite's declaration.
+   */
+  readonly widenView?: (stream: string, view: string, addField: string) => Promise<readonly string[] | null>;
   /** Put the declaration back as the seed sent it, after a case changed it. A no-op when nothing was changed. */
   readonly restore: () => Promise<void>;
   /** Present only when the product declared a `declarationWithdraw` route. */
@@ -194,8 +200,23 @@ export function declarationControlsFromRoutes(options: {
         }
       : undefined;
 
+  const widenView: DeclarationControls["widenView"] = declarationSubmit
+    ? async (stream, id, addField) => {
+        const target = declaration.streams.map(object).find(({ name }) => name === stream);
+        const published = (Array.isArray(target?.views) ? target.views : []).map(object).find((entry) => entry.id === id);
+        const fields = Array.isArray(published?.fields) ? (published.fields as unknown[]) : undefined;
+        if (!(fields && target && addField in object(target.properties))) return null;
+        if (fields.includes(addField)) return null;
+        const widened = [...fields, addField];
+        changed = true;
+        await submit(withViewFields(declaration, { id, stream }, widened));
+        return widened.map(String);
+      }
+    : undefined;
+
   return {
     ...(changeView && { changeView }),
+    ...(widenView && { widenView }),
     ...(publishTimeRevision && { publishTimeRevision }),
     ...(withdrawStream && { withdrawStream }),
     restore: async () => {

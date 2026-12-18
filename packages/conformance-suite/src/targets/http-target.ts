@@ -543,6 +543,10 @@ export class HttpTargetAdapter implements TargetAdapter {
     return { streams: this.config.streams };
   }
 
+  /** Evolve one declared view by one field, as a new revision of the suite's own declaration (Core 946). */
+  widenView: NonNullable<TargetAdapter["widenView"]> = async (stream, view, addField) =>
+    (await this.seeding)?.declarationControls?.widenView?.(stream, view, addField) ?? null;
+
   /** The probe rows setup() sent, joined by the report to the records they confirm; undefined when none was sent. */
   absenceProbes = (): readonly AbsenceProbeRow[] | undefined => this.probeRows;
 

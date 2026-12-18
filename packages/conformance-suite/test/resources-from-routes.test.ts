@@ -384,3 +384,34 @@ test("a view change sends the source-level view list with the changed fields, fo
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("widenView sends a new revision whose named view has one more field, and refuses a view or field the declaration lacks", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const server = createServer((incoming, response) => {
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+    incoming.on("end", () => {
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown>);
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const declaration: SentDeclaration = {
+      source: { id: "https://fixture.invalid/source", name: "Fixture", version: "1" },
+      streams: [{ name: "notes", properties: { id: {}, title: {}, body: {} }, views: [{ id: "title", label: "Titles", fields: ["id", "title"] }] } as { name: string }],
+    };
+    const run = kit(origin, ["declarationSubmit"]);
+    const built = declarationControlsFromRoutes({ declaration, ownerReadScope: {}, ownerToken: () => Promise.resolve("owner"), primary: "notes", queryBase: `${origin}/v1`, run, sourceAlias: "https://fixture.invalid/source" });
+    assert.ok(built.widenView);
+    assert.deepEqual(await built.widenView("notes", "title", "body"), ["id", "title", "body"]);
+    assert.equal(bodies.length, 1);
+    assert.equal(await built.widenView("notes", "absent", "body"), null);
+    assert.equal(await built.widenView("notes", "title", "not_a_field"), null);
+    assert.equal(await built.widenView("notes", "title", "id"), null);
+    assert.equal(bodies.length, 1, "nothing is sent for a view or field the declaration lacks");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

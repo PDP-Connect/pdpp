@@ -36,7 +36,10 @@ export interface MultiInstanceParts {
   readonly submit: () => Promise<SelectionFixture["submit"] | undefined>;
 }
 
-type Members = Pick<TargetAdapter, "issueMultiInstanceGrant" | "fanInSelectionAttempt">;
+interface Members {
+  readonly issueMultiInstanceGrant: () => Promise<MultiInstanceFixtureWithOwnerScope | null>;
+  readonly fanInSelectionAttempt: NonNullable<TargetAdapter["fanInSelectionAttempt"]>;
+}
 
 export function kitMultiInstance(parts: MultiInstanceParts): Members | undefined {
   const { run } = parts;
