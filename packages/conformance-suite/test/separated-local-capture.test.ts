@@ -25,6 +25,7 @@ const OWNER = "internal-subject-0001";
 const STORED = "stored-instance-0001";
 const HANDLE = "pairwise-handle-0001";
 const SOURCE = "https://fixture.invalid/items";
+const PRODUCT_SOURCE = "https://product.invalid/connectors/items";
 const TYPE = "https://pdpp.dev/data-access";
 
 const issuedGrant = {
@@ -46,17 +47,20 @@ interface Options {
   readonly subject?: string;
   readonly list?: unknown;
   readonly withoutIntrospect?: true;
+  /** The product's own name for the suite's source: the grant names it, the fixture carries it as `productSourceId`. */
+  readonly productSource?: { readonly fixture: boolean };
   readonly owners?: readonly (readonly [string, unknown])[];
 }
 
 async function family(options: Options, queryBase = "http://127.0.0.1:1"): Promise<ResourcesFamily> {
-  const details = [{ type: TYPE, grant: issuedGrant }];
+  const own = options.productSource ? { ...issuedGrant, source: { id: PRODUCT_SOURCE, kind: "connector" } } : issuedGrant;
+  const details = [{ type: TYPE, grant: own }];
   const expiresIn = "expiresIn" in options ? options.expiresIn : 3600;
   const grant: ResourceGrant = {
     grantId: "g1",
     token: "tok",
     handles: { [STORED]: HANDLE },
-    issuedGrant,
+    issuedGrant: own,
     issuanceCapture: {
       status: 200,
       json: { access_token: "tok", grant_id: "g1", ...(expiresIn === undefined ? {} : { expires_in: expiresIn }), authorization_details: details },
@@ -70,6 +74,7 @@ async function family(options: Options, queryBase = "http://127.0.0.1:1"): Promi
       streams: [{ name: "items", requiredFields: ["id"], fields: ["id", "title"], instanceIds: [STORED] }],
       sourceId: SOURCE,
       internalSubjectId: OWNER,
+      ...(options.productSource?.fixture && { productSourceId: PRODUCT_SOURCE }),
     },
     grant: async () => grant,
     introspection: {
@@ -93,7 +98,7 @@ async function family(options: Options, queryBase = "http://127.0.0.1:1"): Promi
                 subject_id: options.subject ?? OWNER,
                 exp: exp(Date.now() / 1000),
                 authorization_details: details,
-                pdpp_instance_bindings: [{ source_id: SOURCE, stream: "items", instance_id: HANDLE, rs_instance: STORED }],
+                pdpp_instance_bindings: [{ source_id: own.source.id, stream: "items", instance_id: HANDLE, rs_instance: STORED }],
               },
             }),
           }),
@@ -148,6 +153,13 @@ test("AS-9: the product's own context for a client token agrees with its issued 
   assert.equal(wrong.name, "fail", wrong.detail);
 });
 
+test("AS-9: a product that names the source by its own id passes when the kit's alias is carried, and fails without it", async () => {
+  assert.equal((await verdict(AS9, await family({ productSource: { fixture: true } }))).name, "pass");
+  const without = await verdict(AS9, await family({ productSource: { fixture: false } }));
+  assert.equal(without.name, "fail");
+  assert.match(without.detail, /another source/u);
+});
+
 test("7.4-6: a client's list that omits the internal subject passes; one that carries it fails", async (t) => {
   for (const [list, expected] of [
     [{ object: "list", data: [{ id: "r1" }], has_more: false }, "pass"],
@@ -164,6 +176,22 @@ test("7.4-6: a client's list that omits the internal subject passes; one that ca
     const result = await verdict(SUBJECT, await family({}, `http://127.0.0.1:${port}`));
     assert.equal(result.name, expected, result.detail);
   }
+});
+
+test("7.4-6: the list is read under the query base's own path, not the origin", async (t) => {
+  const seen: string[] = [];
+  const server = createServer((request, response) => {
+    seen.push(request.url ?? "");
+    response.setHeader("content-type", "application/json");
+    response.setHeader("PDPP-Version", "0.1");
+    response.statusCode = request.url?.startsWith("/v1/streams/items/records") ? 200 : 404;
+    response.end(JSON.stringify({ object: "list", data: [{ id: "r1" }], has_more: false }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { port } = server.address() as { port: number };
+  const result = await verdict(SUBJECT, await family({}, `http://127.0.0.1:${port}/v1`));
+  assert.equal(result.name, "pass", `${result.detail} ${seen.join(",")}`);
 });
 
 test("AS-9 owner: owner tokens of two sources with distinct handles pass; one source, or a handle shared across sources, does not", async () => {

@@ -77,6 +77,22 @@ describe("the kit's introspect route", () => {
     }
   });
 
+  it("asks under the credential it is given when the token belongs to another source than the case's", async () => {
+    const p = await product();
+    try {
+      const ask = kitIntrospect(p.withMint(true), values);
+      assert.ok(ask);
+      // Another source's token, asked about with that source's own credential, is active; asked with the case's, it is not.
+      const other = await ask("their-token", MINTED);
+      assert.equal((other.body as { active?: boolean }).active, true);
+      assert.equal(p.seen.at(-1)?.authorization, `Bearer ${MINTED}`);
+      const own = await ask("their-token", OWNER_TOKEN);
+      assert.equal((own.body as { active?: boolean }).active, false);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("asks under a credential minted for the case's source, and sends the token in the form body", async () => {
     const p = await product();
     try {
