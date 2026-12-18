@@ -33,11 +33,8 @@ const instant = (value: unknown): number | undefined => {
  * product whose own owner credential is proof of the owner only is asked again under a credential minted for the source.
  * `introspect`: the product's answer to a token question, which names the grant and client of a token to disable.
  */
-export function kitTokenOwnerControls(
-  run: KitRun,
-  mintValues: () => Promise<TemplateValues>,
-  introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>
-): Owned {
+/** The owner's own routes as the owner sends them: `sendAsOwner` for any route, `grantRow` for one row of the owner's grant list. */
+export function kitOwnerReads(run: KitRun, mintValues: () => Promise<TemplateValues>) {
   const routes = run.parameters.routes ?? {};
   const mint = routes.ownerTokenMint;
   const mintedContext = async (context: RouteContext): Promise<RouteContext | undefined> => {
@@ -70,7 +67,16 @@ export function kitTokenOwnerControls(
     const grants = decodeOwnerView(declaration, reply.json).json.grants;
     return (Array.isArray(grants) ? grants : []).map(object).find((row) => row.grantId === grantId);
   };
+  return { sendAsOwner, grantRow, views, mint, mintedContext };
+}
 
+export function kitTokenOwnerControls(
+  run: KitRun,
+  mintValues: () => Promise<TemplateValues>,
+  introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>
+): Owned {
+  const routes = run.parameters.routes ?? {};
+  const { sendAsOwner, grantRow, views, mint, mintedContext } = kitOwnerReads(run, mintValues);
   const endGrants: NonNullable<Owned["controls"]>["endGrants"] = routes.grantsEnd
     ? async (grantIds, disposition) => {
         if (disposition !== "keep") {

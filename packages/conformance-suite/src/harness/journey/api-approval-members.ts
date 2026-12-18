@@ -7,7 +7,7 @@
 // routes and where each reply carries a value; every value a case judges is the product's own reply.
 //
 // A member whose routes the kit does not declare is left out, so the case that needs it stops on the member's name, as it
-// did before this file. A request the shared steps cannot send as the case asked it (a view, a time window, client claims)
+// did before this file. A request the shared steps cannot send as the case asked it (a view or client claims)
 // gets no grant: the member answers null and the case is not run, rather than judged on a grant it did not ask for.
 
 import { stop } from "../case-stop.ts";
@@ -37,6 +37,8 @@ export interface ApiApprovalMemberParts {
    * once it is open.
    */
   readonly storedFault?: () => Promise<StoredFaultVerb | undefined>;
+  /** The owner's grant list row for one grant, as the kit's own view declaration decodes it; undefined when the list does not show it. */
+  readonly ownerGrantRow?: (grantId: string) => Promise<Readonly<Record<string, unknown>> | undefined>;
 }
 
 export type StoredFaultVerb = (change: string, grantId: string, selector?: string) => Promise<unknown>;
@@ -62,10 +64,9 @@ export const routeCarries = (route: RouteTemplate | undefined, name: string): bo
 
 /**
  * The request a case asked for, as the shared steps send it, or the part of it they cannot send. A grant asked by view, with
- * a time window or with client claims would be a different request from the one the case judges, so none is sent.
+ * client claims would be a different request from the one the case judges, so none is sent.
  */
 function requestOf(wanted: GrantRequest): { readonly selection: ResourceStreamSelection[]; readonly terms: ApiRequestTerms } | { readonly unsent: string } {
-  if (wanted.timeConstraint) return { unsent: "a time window" };
   if (wanted.clientClaims?.commitments?.length) return { unsent: "client claims" };
   if (wanted.streams.some((stream) => stream.view !== undefined)) return { unsent: "a view" };
   return {
@@ -74,6 +75,10 @@ function requestOf(wanted: GrantRequest): { readonly selection: ResourceStreamSe
       fields: [...stream.fields],
       instanceIds: [],
       ...(stream.resources && { resources: [...stream.resources] }),
+      // The window the case asked for, on the stream's own declared consent-time field (the product freezes that field into the grant).
+      ...(wanted.timeConstraint && (wanted.timeConstraint.from !== undefined || wanted.timeConstraint.to !== undefined) && {
+        timeRange: { ...(wanted.timeConstraint.from !== undefined && { since: wanted.timeConstraint.from }), ...(wanted.timeConstraint.to !== undefined && { until: wanted.timeConstraint.to }) },
+      }),
     })),
     terms: {
       ...(wanted.accessMode && { accessMode: wanted.accessMode }),
@@ -114,6 +119,7 @@ export function apiApprovalMembers(parts: ApiApprovalMemberParts): ApiApprovalMe
     requestRoute: routes.authorizeRequest,
     tokenExchange: routes.tokenExchange,
     ...(parts.storedFault && { storedFault: parts.storedFault }),
+    ...(parts.ownerGrantRow && { ownerGrantRow: parts.ownerGrantRow }),
     sourceId: parts.sourceId,
     stage: async ({ selection, terms, values, client }) =>
       stageByApi(selection, {
@@ -152,6 +158,7 @@ export function approvalMembersOver(parts: {
   readonly stage: (input: StageInput) => Promise<ApiStage>;
   /** The launcher's stored-grant fault, for a product that never issues a grant at a version it does not support. */
   readonly storedFault?: ApiApprovalMemberParts["storedFault"];
+  readonly ownerGrantRow?: ApiApprovalMemberParts["ownerGrantRow"];
   /** The seeded source: an ending the product refuses under the owner's own credential is sent again under one minted for it. */
   readonly sourceId?: () => Promise<string>;
 }): ApiApprovalMembers {
@@ -252,6 +259,13 @@ export function approvalMembersOver(parts: {
         issuanceBinding: "oauth-rar",
         ...(approval.reviewDigest !== undefined && { reviewRevision: approval.reviewDigest }),
         ...(artifact !== undefined && { approvalArtifact: () => Promise.resolve(artifact) }),
+        // The owner's own listing of the grant: a read, nothing is written. Its read state is the status the list shows.
+        ...(parts.ownerGrantRow && {
+          storedGrant: async (grantId: string) => {
+            const row = await parts.ownerGrantRow?.(grantId);
+            return row === undefined ? null : { rawGrant: { ...row, status: row.readState } };
+          },
+        }),
         approve: async (revision) => {
           const decided = await approveOnce(revision);
           return decided.kind === "granted" ? issuedOf(decided, wanted) : null;
