@@ -308,7 +308,9 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (!tokenDisable) {
       throw stop.control("tokenDisable", "A route by which the owner disables a grant's tokens for lifecycle use (parameters.routes.tokenDisable)");
     }
-    const sent = await send(tokenDisable, { grantId: grantOf(token, "lifecycleDeployment.open.disableToken") });
+    // The route names the client the grant belongs to (`{client.id}`): the client the fixture issued the token to.
+    const clientId = clientOfToken.get(token);
+    const sent = await send(tokenDisable, { grantId: grantOf(token, "lifecycleDeployment.open.disableToken"), ...(clientId !== undefined && { client: { id: clientId } }) });
     if (!answerOk(sent.reply.status)) {
       throw stop.control("lifecycleDeployment.open.disableToken", `The product refused to disable the token (status ${sent.reply.status})`);
     }

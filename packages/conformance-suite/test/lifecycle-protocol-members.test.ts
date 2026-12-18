@@ -51,7 +51,7 @@ async function product(noTokenEndpoint = false, revocationExtension?: { disposit
       routes: {
         ...base.parameters.routes,
         grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" },
-        tokenDisable: { method: "POST", url: "{as}/grants/{grantId}/disable-tokens", as: "owner" },
+        tokenDisable: { method: "POST", url: "{as}/grants/{grantId}/disable-tokens", as: "owner", body: { client_id: "{client.id}" } },
         securityEnd: { method: "POST", url: "{as}/security-endings", as: "operator", body: { grants: ["{grantId}"], reason: "{reason}" } },
       },
     },
@@ -132,6 +132,8 @@ describe("lifecycle protocol members from the kit", () => {
       await p.members.disableToken?.("refresh-1");
       const sent = p.seen.at(-1);
       assert.deepEqual([sent?.method, sent?.url, sent?.authorization], ["POST", "/grants/grt_1/disable-tokens", `Bearer ${OWNER_TOKEN}`]);
+      // The route names the client the grant belongs to: the client the fixture issued the token to.
+      assert.deepEqual(JSON.parse(sent?.body ?? ""), { client_id: "public-client" });
       await assert.rejects(Promise.resolve(p.members.disableToken?.("someone-elses")), stopped);
     } finally {
       await p.close();

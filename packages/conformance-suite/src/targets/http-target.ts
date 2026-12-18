@@ -335,7 +335,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   private ownerLifecycleOpener(
     kit: KitRun,
     metadataUrl: string,
-    queryBase: string
+    queryBase: string,
+    clients?: readonly [string, string]
   ): { readonly openOwnerLifecycle?: NonNullable<TokenLifecycleFamily["openOwnerLifecycle"]> } {
     const deployment = this.lifecycleDeployment;
     if (!deployment) {
@@ -353,7 +354,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const tokens = this.families?.tokens;
         return ownerLifecycleFromKit(
           { ...fixture, now: fixture.now },
-          { run: kit, metadataUrl, queryBase, ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }) }
+          { run: kit, metadataUrl, queryBase, ...(clients && { clients }), ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }) }
         );
       },
     };
@@ -714,7 +715,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
               ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
-              ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
+              ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase, ((other) => (other ? ([journey.client().id, other.id] as const) : undefined))(journey.otherClient())),
               fixture: {
                 sourceId: seeded.fixture.sourceId,
                 stream: primary.name,

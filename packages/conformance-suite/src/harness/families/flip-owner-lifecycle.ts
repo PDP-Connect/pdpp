@@ -26,6 +26,8 @@ export interface OwnerLifecycleParts {
   /** A client's recovery with its token endpoint reply captured, when the token family can run one (flip-life-recovery.ts). */
   readonly recoverWithCapture?: OwnerLifecycleFixture["recoverWithCapture"];
   readonly run: KitRun;
+  /** The ids of the run's two client apps, as the journey presents them (a client registered by metadata document has no id in the kit). */
+  readonly clients?: readonly [string, string];
 }
 
 const control = (member: string, text: string) => stop.control(`tokens.openOwnerLifecycle.ownerHistory.${member}`, text);
@@ -67,7 +69,7 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     securityEnd: endpointOf(run, routes.securityEnd),
   };
   const views = endings.ownerLifecycleView;
-  const clients = registeredClients(run);
+  const clients = registeredClients(run) ?? (parts.clients && parts.clients[0] !== parts.clients[1] ? parts.clients : undefined);
   return {
     ...(clients && { clients }),
     captures: {
