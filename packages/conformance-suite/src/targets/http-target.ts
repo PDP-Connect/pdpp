@@ -62,6 +62,7 @@ import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
 import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
@@ -335,11 +336,21 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
   private async buildRunLifecycle(): Promise<void> {
-    const channel = caseChannelFromEnv();
+    const plain = caseChannelFromEnv();
     const kit = this.config.kit;
-    if (!(channel && kit)) {
+    if (!(plain && kit)) {
       return;
     }
+    // A product that starts again prints new private values and drops its earlier sessions (the per-boot owner token,
+    // the Account session): the run's values are read again and the owner signs in anew before the next request.
+    const channel: typeof plain = {
+      ...plain,
+      startAgain: async (configuration) => {
+        await plain.startAgain(configuration);
+        refreshRunSecrets(kit, process.env.PDPP_RUN_CONTEXT);
+        (await this.journey?.catch(() => undefined))?.forgetOwnerSession();
+      },
+    };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
     if (!runOffersLifecycle(abilities)) {
