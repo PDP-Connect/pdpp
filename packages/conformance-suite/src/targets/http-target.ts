@@ -1189,6 +1189,12 @@ export class HttpTargetAdapter implements TargetAdapter {
    * Another subject's owner token: the config's, else (a product that serves one owner per server) the owner token of the
    * second server the run starts for it, which this server has never issued.
    */
+  /** The issuers the resource server names: the one authorization server the kit's `addresses.authorizationServer` gives. */
+  get expectedAuthorizationServers(): readonly string[] | null {
+    const issuer = this.advertisedIssuer;
+    return issuer === undefined ? null : [issuer];
+  }
+
   async foreignSubjectOwnerToken(): Promise<string | null> {
     if (this.config.foreignSubjectOwnerToken) return this.config.foreignSubjectOwnerToken;
     const open = this.families?.resources?.openOtherOwnerServer;
