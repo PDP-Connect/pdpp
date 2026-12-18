@@ -71,6 +71,9 @@ export function fillSelector(selector: string, values: Readonly<Record<string, s
   });
 }
 
+/** A selector that still names `{stream}`: it points at one stream's row, and is read for each stream the review lists. */
+export const isStreamRegion = (selector: string): boolean => selector.includes("{stream}");
+
 /** A text command a decision task may carry: it types the owner's own choice, a `{decision.*}` value, and nothing else. */
 const typesChoice = (command: PageCommand) => command[0] === "text" && /^\{decision\.[A-Za-z][A-Za-z0-9]*\}$/u.test(String(command[3]));
 
@@ -134,6 +137,8 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 }
 
 const WAIT_MS = 10_000;
+/** How long a region is looked for once an earlier region of the same task has been read. */
+export const SETTLED_WAIT_MS = 1_000;
 const MAX_TASKS = 12;
 
 // Address patterns such as "<star>/consent?<star>": a star matches any run of characters.
@@ -177,10 +182,17 @@ function finder(by: string, selector: string): string {
 
 const literal = (value: string) => JSON.stringify(value);
 
-const REGION_READER = (selector: string, mode: string) => `(() => {
+/**
+ * The script that reads one region. A closed disclosure (`<details>`) is part of the page the owner is shown and can open,
+ * but a browser gives its content no `innerText`; its words are read from the element's text content instead, so a page
+ * that keeps a detail one click away still has it read.
+ */
+export const REGION_READER = (selector: string, mode: string) => `(() => {
   const el = document.querySelector(${JSON.stringify(selector)});
   if (el === null) return { found: false };
-  const text = (el.innerText ?? el.textContent ?? "").replace(/\\s+/g, " ").trim();
+  const inner = el.innerText ?? el.textContent ?? "";
+  const closed = inner === "" && typeof el.closest === "function" && el.closest("details:not([open])") !== null;
+  const text = (closed ? el.textContent ?? "" : inner).replace(/\\s+/g, " ").trim();
   if (${JSON.stringify(mode)} === "text") return { found: true, text };
   const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length };
   if (el instanceof HTMLImageElement) {
@@ -190,8 +202,8 @@ const REGION_READER = (selector: string, mode: string) => `(() => {
 })()`;
 
 /** Read one named region, waiting for it only as long as the page needs to show it. A region that never appears is `found: false`. */
-async function captureRegion(page: BrowserPage, selector: string, mode: string): Promise<CapturedRegion> {
-  const deadline = Date.now() + WAIT_MS;
+export async function captureRegion(page: BrowserPage, selector: string, mode: string, waitMs = WAIT_MS): Promise<CapturedRegion> {
+  const deadline = Date.now() + waitMs;
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: polling the page until the region appears.
     const region = await page.evaluate<CapturedRegion>(REGION_READER(selector, mode));
@@ -208,7 +220,11 @@ async function runCommand(
   captured: Record<string, CapturedRegion>
 ): Promise<void> {
   if (command[0] === "capture") {
-    captured[command[1]] = await captureRegion(page, fillSelector(command[2], values), command[3]);
+    const selector = fillSelector(command[2], values);
+    // A region of one stream's row is read once the review names its streams, not on the task's first pass.
+    // Once a region of this task has been read the page has been waited for: the next ones are looked for briefly, so a
+    // review with many optional regions does not cost the full wait for each one it does not draw.
+    if (!isStreamRegion(selector)) captured[command[1]] = await captureRegion(page, selector, command[3], Object.keys(captured).length > 0 ? SETTLED_WAIT_MS : WAIT_MS);
     return;
   }
   const [action, by, selector] = command;

@@ -14,9 +14,13 @@ import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
 import type { KitRun } from "../kit/kit-config.ts";
+import { baseValues, routeContext } from "../kit/kit-config.ts";
+import { text } from "../kit/reply-reading.ts";
+import { callRoute } from "../kit/route-template.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
+import { readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -48,6 +52,13 @@ export interface KitAuthorizationParts {
    */
   readonly run?: KitRun;
 }
+
+/**
+ * True when the kit names the owner's review route and address, so the review the owner's page opened can be read on the
+ * product's route as well, by the session the page opened (page tasks play the decision; the route only reads).
+ */
+const readsOpenReview = (run: KitRun | undefined): run is KitRun =>
+  run !== undefined && run.parameters.routes?.reviewRead !== undefined && run.parameters.addresses?.reviewEntry !== undefined;
 
 /** True when the owner's review of this run is read from the product's routes rather than played on its pages. */
 export const reviewsByRoutes = (run: KitRun | undefined): run is KitRun =>
@@ -95,6 +106,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     return fetch(new Request(outbound, { redirect: "manual", signal }));
   };
   const review = async (location: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+    const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {
       const sessionId = sessionOfLocation(parts.run, location);
       if (sessionId === undefined) {
@@ -128,20 +140,40 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
     }
     const shown = opened.outcome.captures.at(-1)?.html;
+    // What the page showed (its named regions) and what the product's review route says of the same session. Each is
+    // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
+    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome) : undefined;
+    const digest = read?.revision;
+    const decideByRoute = kit?.parameters.routes?.reviewDecision;
     return {
-      artifact: null,
-      revision: "",
-      shown: null,
+      artifact: read?.artifact ?? null,
+      revision: digest ?? "",
+      shown: read?.shown ?? null,
       ...(shown !== undefined && { renderedHtml: shown }),
       retained: () => Promise.resolve(null),
-      finish: async (decision) => {
-        const decided = await journey.decideOpenReview(decision === "approve" ? "approve" : "deny", opened);
-        if (decided.arrival === undefined) {
-          const reason = decided.outcome.kind === "stuck" ? decided.outcome.reason : "The owner was never sent back to the client";
+      finish: async (decision, revision) => {
+        const decided =
+          // The page sends only the revision it showed. Another revision (a stale one) goes to the product's decision route, as the owner's call.
+          read && kit && decideByRoute && read.sessionId !== undefined && digest !== undefined && revision !== "" && revision !== digest
+            ? await callRoute(
+                decideByRoute,
+                { ...baseValues(kit), sessionId: read.sessionId, decision: decision === "approve" ? "approve" : "deny", reviewDigest: revision },
+                routeContext(kit, await journey.signedInOwner())
+              )
+            : undefined;
+        if (decided !== undefined) {
+          const redirect = text(decided.returned.redirectUri);
+          return redirect !== undefined && decided.reply.status >= 200 && decided.reply.status < 300
+            ? new Response(null, { status: 302, headers: { location: redirect } })
+            : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
+        }
+        const played = await journey.decideOpenReview(decision === "approve" ? "approve" : "deny", opened);
+        if (played.arrival === undefined) {
+          const reason = played.outcome.kind === "stuck" ? played.outcome.reason : "The owner was never sent back to the client";
           throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);
         }
         const callback = new URL(target.redirectUri);
-        callback.search = decided.arrival.toString();
+        callback.search = played.arrival.toString();
         return new Response(null, { status: 302, headers: { location: callback.href } });
       },
     };

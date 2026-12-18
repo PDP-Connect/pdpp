@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { OwnerOutcome } from "../browser/owner-pages.ts";
+import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome } from "../browser/owner-pages.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
@@ -31,12 +31,13 @@ export async function readOpenReview(run: KitRun, owner: PushedOwner, outcome: E
   // binds the regions to this review even if two reviews share a pathname.
   const last = outcome.ran.at(-1);
   const [before, after] = outcome.captures.slice(-2);
-  const regions =
+  const onePage =
     last?.task === "show" &&
     before?.task === "show" && before.phase === "before" && before.url === outcome.url &&
     after?.task === "show" && after.phase === "after" && after.url === outcome.url
-      ? last.captured
+      ? last
       : undefined;
+  const regions: Record<string, CapturedRegion> | undefined = onePage && { ...onePage.captured };
   const get = (key: string) => {
     const region = regions?.[key];
     return region?.found ? text(region.text) : undefined;
@@ -47,14 +48,36 @@ export async function readOpenReview(run: KitRun, owner: PushedOwner, outcome: E
   const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId }, context) : undefined;
   const returned = read?.reply.status === 200 ? read.returned : {};
   const artifact = reviewTermsOf(returned);
+  // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
+  if (regions && onePage && owner.readRegion) {
+    for (const command of onePage.commands) {
+      if (command[0] !== "capture" || !isStreamRegion(fillSelector(command[2], {}))) continue;
+      for (const { name } of artifact?.streams ?? []) {
+        try {
+          // biome-ignore lint/performance/noAwaitInLoops: one page, one region after another.
+          regions[command[1].replaceAll("{stream}", name)] = await owner.readRegion(fillSelector(command[2], { stream: name }));
+        } catch {
+          // A stream name that cannot go in a selector names no region: its terms stay unread.
+        }
+      }
+    }
+  }
   const purposeCode = get("purposeCode");
   const purpose = get("purposeDescription");
   const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
   const access = get("accessMode")?.toLowerCase();
   const accessMode = access === "continuous" || /^ongoing access\b/u.test(access ?? "") ? "continuous"
     : access === "single_use" || /^one-time access\b/u.test(access ?? "") ? "single_use" : undefined;
+  const timeExplanation = get("timeExplanation");
   const expiry = get("expiresAt");
-  const expiresAt = expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry) ? expiry : undefined;
+  const settled = regions?.accessMode?.found === true || regions?.purposeCode?.found === true;
+  // The region the kit names for the expiry, absent from a page that otherwise showed its terms, is an observed absence.
+  const expiresAt =
+    regions?.expiresAt?.found === false && settled
+      ? null
+      : expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry)
+        ? expiry
+        : undefined;
   const retention = retentionOf(get("retention"));
   const requesterLabel = get("requesterLabel");
   const streams = artifact?.streams.map(({ name }) => {
@@ -76,6 +99,7 @@ export async function readOpenReview(run: KitRun, owner: PushedOwner, outcome: E
     ...(retention !== undefined && { retention }),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
+    ...(timeExplanation && { timeExplanation }),
     ...(allStreams && { streams: allStreams }),
   };
   return {

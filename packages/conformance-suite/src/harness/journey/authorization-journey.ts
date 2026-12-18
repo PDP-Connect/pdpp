@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
-import { type OwnerDecision, type OwnerOutcome, type PageCapture, playOwner } from "../browser/owner-pages.ts";
+import { type CapturedRegion, REGION_READER, type OwnerDecision, type OwnerOutcome, type PageCapture, playOwner } from "../browser/owner-pages.ts";
 import { signOwnerIn } from "../browser/owner-sign-in.ts";
 import { installOwnerSigner } from "../browser/owner-signer.ts";
 // flip:pages — the owner's page session, presented before the owner is taken to a request.
@@ -313,6 +313,17 @@ export class AuthorizationJourney {
   async pageAddresses(): Promise<readonly string[]> {
     const page = await this.page();
     return await page.evaluate<string[]>("performance.getEntriesByType('resource').map((entry) => entry.name)").catch(() => []);
+  }
+
+  /**
+   * Read one region of the page the owner is on, as a `capture` of a display task does. The review `openReview` stopped at
+   * is still open, so a region of one stream's row can be read once the review has named its streams.
+   */
+  readRegion(selector: string): Promise<CapturedRegion> {
+    // Read once: the display task has already waited for the page, so a region still absent is absent.
+    const next = this.queue.then(async () => (await this.ownerPage()).evaluate<CapturedRegion>(REGION_READER(selector, "text")));
+    this.queue = next.catch(() => undefined);
+    return next;
   }
 
   /** The OAuth error the product's page is showing in the browser, when it shows one. */
