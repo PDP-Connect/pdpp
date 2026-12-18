@@ -6,6 +6,7 @@
 // A product whose owner credential only mints scoped credentials answers an owner token of the wrong scope as inactive,
 // so the question is sent under a credential minted for the case's source, when the kit declares the mint route.
 
+import type { PdppResponse } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
 import { mintSourceWideCredential } from "./source-connection.ts";
@@ -16,6 +17,8 @@ const FRESH_MS = 8 * 60 * 1000;
 export interface IntrospectionAnswer {
   readonly status: number;
   readonly body: unknown;
+  /** The exchange itself, for a case that cites it. */
+  readonly response?: PdppResponse;
 }
 
 /**
@@ -53,6 +56,6 @@ export function kitIntrospect(
     const { renew: _renew, ...unrenewed } = context;
     const asking: RouteContext = owner === undefined ? context : { ...unrenewed, credentials: { ...context.credentials, owner } };
     const sent = await callRoute(route, { ...baseValues(run), token }, asking);
-    return { status: sent.reply.status, body: sent.reply.json };
+    return { status: sent.reply.status, body: sent.reply.json, response: sent.reply };
   };
 }
