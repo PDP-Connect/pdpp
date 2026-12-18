@@ -235,6 +235,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
     const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource) : undefined;
     const digest = read?.revision;
+    if (read?.refusal !== undefined) {
+      throw new ProductAnswer("authorization.review", { status: read.refusal.status, body: read.refusal.body, request: { method: "GET", url: location } });
+    }
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
     lastReviewedSource = read?.sourceAlias ?? lastReviewedSource;
     if (read?.sourceKind !== undefined) lastReviewedDeclaration = { kind: read.sourceKind, ...(read.declarationVersion !== undefined && { version: read.declarationVersion }) };

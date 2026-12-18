@@ -61,6 +61,12 @@ export async function readOpenReview(
   const context = routeContext(run, sessionId !== undefined && route !== undefined ? await owner.ownerSession() : undefined);
   const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId, ...(sourceAlias !== undefined && { sourceAlias }) }, context) : undefined;
   const returned = read?.reply.status === 200 ? read.returned : {};
+  // The product's review route refusing the session with an OAuth error is the owner's review refusing the request (the
+  // signed adapter read the same answer): nothing of it is released to the client, whatever the page drew beside it.
+  const refusal =
+    read?.reply.status === 400 && typeof plainObject(read.reply.json).error === "string"
+      ? { status: 400, body: plainObject(read.reply.json) }
+      : undefined;
   const artifact = reviewTermsOf(returned);
   // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
   if (regions && onePage && owner.readRegion) {
@@ -141,6 +147,7 @@ export async function readOpenReview(
     ...(sourceAlias !== undefined && { sourceAlias }),
     declarationVersion: text(returned.declarationVersion),
     sourceKind: text(returned.sourceKind),
+    ...(refusal !== undefined && { refusal }),
   };
 }
 

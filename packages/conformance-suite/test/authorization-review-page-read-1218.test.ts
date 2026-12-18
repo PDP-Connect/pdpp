@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { type CapturedRegion, isStreamRegion, REGION_READER, runCommands } from "../src/harness/browser/owner-pages.ts";
 import type { BrowserPage } from "../src/harness/browser/cdp-browser.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
 import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
@@ -23,7 +24,7 @@ const OWNER_TOKEN = "owner-token";
 const EXPIRES = "2026-06-30T00:00:00Z";
 const WINDOW = { field: "day", type: "date", since: "2026-01-01", until: "2026-06-30" } as const;
 
-async function product() {
+async function product(refuses = false) {
   const decided: Record<string, unknown>[] = [];
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
@@ -31,6 +32,7 @@ async function product() {
     request.on("end", () => {
       const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
       const url = new URL(request.url ?? "/", "http://stand-in");
+      if (url.pathname === "/api/review" && refuses) return send(400, { error: "access_denied", error_description: "stream x: fields outside the field ceiling" });
       if (url.pathname === "/api/review") {
         return send(200, {
           review: {
@@ -172,6 +174,20 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.deepEqual(review?.shown?.streams, [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"], time_constraint: WINDOW }]);
       assert.equal(review?.shown?.purposeDescription, undefined, "a term the page did not show is not filled from the route");
       assert.equal(review?.renderedHtml, "<p>review</p>");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("hands the product's own refusal on its review route to the case as the owner's review refusing the request", async () => {
+    const live = await product(true);
+    try {
+      const { journey } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      await assert.rejects(
+        () => family.review?.(`${live.origin}/review/s-1`) ?? Promise.resolve(),
+        (error: unknown) => error instanceof ProductAnswer && error.member === "authorization.review" && error.status === 400
+      );
     } finally {
       await live.close();
     }
