@@ -37,6 +37,8 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly queryBase?: () => string | undefined;
   /** The run's launcher `fault` verb, resolved when the run says whether it offers it (see ApiApprovalMemberParts). */
   readonly storedFault?: ApiApprovalMemberParts["storedFault"];
+  /** The product's own introspection of a token, from the kit's `introspect` route (the grant-integrity trial). */
+  readonly introspect?: () => ((token: string) => Promise<{ readonly status: number; readonly body: unknown }>) | undefined;
   /** The run's whole-store copy and restore, set when the run's case channel offers one (HttpTarget.setup). */
   readonly wholeStore?: () => WholeStoreBackup | undefined;
   /** One grant the owner approves on the product's own pages, for a source the suite seeded (the run's authorization journey). */
@@ -111,7 +113,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     // flip:hosted
     ...hostedClientMembers({ run, sourceId: parts.sourceId }),
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
-    ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }) })),
+    ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }), ...(parts.storedFault && { storedFault: parts.storedFault }), ...(parts.introspect && { introspect: parts.introspect }) })),
     ...flip,
   };
 }

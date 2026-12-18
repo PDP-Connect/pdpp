@@ -508,6 +508,13 @@ export class HttpTargetAdapter implements TargetAdapter {
               })
             );
           },
+          // The grant-integrity trial asks the product about each token it issued, as its own introspection answers.
+          introspect: () =>
+            kitIntrospect(kit, async () => {
+              const source = await this.seededSourceId(kit);
+              const instance = await this.seededFirstInstance(kit);
+              return { source, sourceAlias: productSourceId(kit, source), instance, instanceId: instance };
+            }),
           ...(kit.multiInstance && { ownerInstance: () => this.seededFirstInstance(kit) }),
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));

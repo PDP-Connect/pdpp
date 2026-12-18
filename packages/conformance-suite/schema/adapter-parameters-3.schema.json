@@ -481,6 +481,31 @@
       "uniqueItems": true,
       "items": { "enum": ["backup", "stale-replica", "history-loss", "database-only"] }
     },
+    "privacyRecord": {
+      "description": "The product's own published record of its authorization-privacy tests (Core 9, AS item 55): the authorization entry points the deployment supports (as a client reaches them) and, per entry point, the protected-state variants the record says were exercised, its timing method and its observation limits. The suite checks this record against the matched comparisons it observed itself: a row that claims a variant the suite did not observe fails, and a row that says `unverified` for an entry point the suite did not observe passes. Copy the rows from the product's record; do not improve them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["supportedEntryPoints", "published"],
+      "properties": {
+        "supportedEntryPoints": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "published": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["entryPoint", "timingMethod", "observationLimits", "variants", "status"],
+            "properties": {
+              "entryPoint": { "type": "string", "minLength": 1 },
+              "timingMethod": { "type": "string", "minLength": 1 },
+              "observationLimits": { "type": "string", "minLength": 1 },
+              "variants": { "type": "array", "uniqueItems": true, "items": { "enum": ["declaration-acceptance", "temporal-capability", "view-availability"] } },
+              "status": { "enum": ["exercised", "unverified"] }
+            }
+          }
+        }
+      }
+    },
     "revocationExtension": {
       "description": "The form fields the product's RFC 7009 revocation endpoint reads beyond the standard ones: `disposition` (the owner's keep or delete choice, sent as `keep` or `delete`) and `reportedAt` (the time the client reported it, sent as an ISO 8601 time). Each value is the form field's name. A case that revokes with a choice or a time sends it under the declared name; with none declared the case ends not-run naming the field the kit must declare.",
       "type": "object",
@@ -530,6 +555,27 @@
       "properties": {
         "scope": { "enum": ["public", "owner"] },
         "source": { "type": "string", "minLength": 1 }
+      }
+    },
+    "privacyStatusChannels": {
+      "description": "The product's own inventory of the places a client can read the status of an authorization transaction (a status route, a polling route, a front-channel page), established from its route registry and not from any sample (Core privacy of owner decisions). An empty `channels` list states there is none. `source` is how the inventory was established. Without it the matched-refusal case cannot say it saw every channel, and is not run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "channels"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "missingObservationOwner"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "missingObservationOwner": { "enum": ["target", "suite"] }
+            }
+          }
+        }
       }
     },
     "identityClients": {

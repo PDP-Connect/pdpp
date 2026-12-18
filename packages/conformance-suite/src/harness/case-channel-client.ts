@@ -32,7 +32,7 @@ export interface CaseChannelAbilities {
  * `kind-case`: "Client"), a frozen `required_fields` that is not an array (`floor-not-array`), names a field the stream does
  * not grant (`floor-not-granted`), is absent (`floor-absent`), empty (`floor-emptied`), holds a non-string (`floor-non-string`)
  * or a repeated name (`floor-duplicate`), a different declaration revision (`declaration-revision`, opaque to the resource
- * server) or a different grant schema version (`grant-major`). `selector` is the stream a floor change applies to (all when
+ * server) or a different grant schema version (`grant-major`), and the two steps of the grant-integrity trial described below. `selector` is the stream a floor change applies to (all when
  * absent) and, for the two version changes, the version to write (`9000.1.0` when absent).
  */
 export const STORED_CHANGES: ReadonlySet<string> = new Set([
@@ -46,6 +46,11 @@ export const STORED_CHANGES: ReadonlySet<string> = new Set([
   "floor-duplicate",
   "declaration-revision",
   "grant-major",
+  // The grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): read what is stored for a grant (`grant-read`, the
+  // stored record's SHA-256 and scope) and widen the stored copy of a grant to the fields `selector` lists, leaving its
+  // integrity record as issued (`grant-widen`). Each prints `{before, after}`.
+  "grant-read",
+  "grant-widen",
 ]);
 
 /** A second instance the run started. Its addresses and credentials are in its private context file. */

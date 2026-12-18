@@ -267,6 +267,19 @@ function fill(
   });
 }
 
+/**
+ * The test ids the page does show that begin like the ones a missing selector names ("pdpp-grants-"), so a stop says what the
+ * page offered in place of the control. Empty when the selector names no test id or the page cannot be read.
+ */
+async function nearbyControls(page: BrowserPage, selector: string): Promise<string> {
+  const named = /data-testid\^?="([A-Za-z0-9_]+-[A-Za-z0-9_]+-)/u.exec(selector)?.[1];
+  if (named === undefined) return "";
+  const shown = await page
+    .evaluate<string[]>(`Array.from(document.querySelectorAll('[data-testid^="${named}"]')).slice(0, 12).map((el) => el.getAttribute("data-testid"))`)
+    .catch(() => []);
+  return shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`;
+}
+
 /** The element a command points at, as a script that evaluates to the element or null. */
 function finder(by: string, selector: string): string {
   if (by === "id") return `document.getElementById(${JSON.stringify(selector)})`;
@@ -341,7 +354,7 @@ async function runCommand(
   while (!(await exists())) {
     if (Date.now() > deadline) {
       if (optional) return;
-      throw new Error(`The page offers nothing matching ${selector}.`);
+      throw new Error(`The page offers nothing matching ${selector}.${await nearbyControls(page, selector)}`);
     }
     // biome-ignore lint/performance/noAwaitInLoops: polling the page until its control appears.
     await new Promise((resolve) => setTimeout(resolve, 100));
