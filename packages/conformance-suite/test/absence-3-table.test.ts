@@ -9,7 +9,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { ITEM_CORE_LINES } from "../src/run/absence-3.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { ITEM_CORE_LINES, recordsForItem } from "../src/run/absence-3.ts";
 
 const contract = readFileSync(new URL("../docs/adapter-contract.md", import.meta.url), "utf8");
 
@@ -33,5 +34,21 @@ describe("the item table", () => {
       Object.fromEntries([...table].sort()),
       Object.fromEntries(Object.entries(ITEM_CORE_LINES).map(([item, lines]) => [item, [...lines]]).sort())
     );
+  });
+});
+
+describe("an item that answers false", () => {
+  it("excuses the multi-grant credential duties and not the pushed-request duties that sit near them in Core", () => {
+    const excused = recordsForItem("multi-grant-credentials", CORE_RECORDS, new Set(["authorization-server", "resource-server"])).map(
+      ({ id }) => id
+    );
+    // 6.12-23 to 6.12-25 are owed at every authorization entry point (Core 1232); a product without credential packages still owes them.
+    for (const id of ["6.12-23", "6.12-24", "6.12-25"]) {
+      assert.equal(excused.includes(id), false, `${id} is excused by multi-grant-credentials`);
+    }
+    // The records whose Core condition is a credential that covers several grants (Core 1421, 2777).
+    for (const id of ["7.3-9", "7.3-10", "S10-revocation-7", "AS-26"]) {
+      assert.equal(excused.includes(id), true, `${id} is not excused by multi-grant-credentials`);
+    }
   });
 });

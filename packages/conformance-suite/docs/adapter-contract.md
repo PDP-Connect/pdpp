@@ -1017,7 +1017,7 @@ Until the suite has written a probe, `false` on that item leaves the item's reco
 | `live-passthrough` | 231 | servers | probe: a read of a source the product holds no copy of |
 | `multiple-http-contracts` | 2482, 2492 | RS, client | probe: a request that names a later HTTP contract |
 | `non-expiring-tokens` | 2000 | servers | probe: introspection `exp` of issued tokens |
-| `multi-grant-credentials` | 1232, 2243, 2542, 2751 | servers | probe: two grants for one client, one token |
+| `multi-grant-credentials` | 1421, 2243, 2542, 2777 | servers | probe: two grants for one client, one token |
 | `expansions` | 2243 | RS | probe: an owner read with a declared `expand` |
 | `multi-resource` | 2038 | RS | discovery: the resource metadata `resource` of each listed resource |
 | `signed-blob-redirect` | 2597 | RS | probe: a blob read after `blobUpload` |

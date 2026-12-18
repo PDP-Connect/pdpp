@@ -3035,7 +3035,9 @@ export const AUTHORIZATION_GRANT_CASES = [
     const c2 = rows.every(({ name, instance_ids, fields }) => Array.isArray(instance_ids) && instance_ids.length === 1 && Array.isArray(fields) && sameFields(fields, declared.get(String(name)) ?? []));
     const reviewRows = withoutHandles(canonicalStreamRows(wildcard.review.shown?.streams));
     const grantRows = withoutHandles(canonicalStreamRows(rows));
-    const c3 = isDeepStrictEqual(grantRows, reviewRows);
+    // A review whose terms the suite could not read is no evidence of a difference from the grant (as for 6.13-1 at review).
+    const reviewRead = wildcard.review.shown !== null && wildcard.review.shown !== undefined;
+    const c3 = !reviewRead || isDeepStrictEqual(grantRows, reviewRows);
     // Core 1244 (6.13-1): a field wildcard on one declared stream is expanded to that stream's declared fields at the
     // owner's review. The request is marked as naming only declared selections, so a refusal at review is attributed to it.
     const fieldWildcardDetail = selection({ streams: [{ name: SEEDS.instants.stream, fields: ["*"] }] });
@@ -3048,12 +3050,22 @@ export const AUTHORIZATION_GRANT_CASES = [
       await (await oauth(family, family.client, sentFieldWildcard)).direct([fieldWildcardDetail])
     );
     const [fieldWildcardRow] = fieldWildcardReview.shown?.streams ?? [];
+    const fieldWildcardRead = fieldWildcardReview.shown !== null && fieldWildcardReview.shown !== undefined;
     const c6 =
-      fieldWildcardReview.shown?.streams.length === 1 &&
+      !fieldWildcardRead ||
+      (fieldWildcardReview.shown?.streams.length === 1 &&
       fieldWildcardRow?.name === SEEDS.instants.stream &&
-      sameFields(fieldWildcardRow.fields, declared.get(SEEDS.instants.stream) ?? []);
+      sameFields(fieldWildcardRow.fields, declared.get(SEEDS.instants.stream) ?? []));
     const c4 = presetRows.length === 1 && stream(preset.grant).name === FIXTURE.stream;
     const c5 = sameFields(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]);
+    // What the grants alone show is judged first. Only when it all holds and the review's terms were unreadable is the
+    // rest unobserved: the suite cannot say the approved expansion matched what the owner was shown.
+    if (c1 && c2 && c4 && c5 && !(reviewRead && fieldWildcardRead)) {
+      throw stop.fixture(
+        "authenticated-owner-review-terms",
+        "The expanded streams and fields shown in authenticated owner review."
+      );
+    }
     return withExchangeEvidence(
       observed(
         "Owner review and resulting grants for wildcard and declared preset",

@@ -52,7 +52,7 @@ export const ITEM_CORE_LINES: Readonly<Record<string, readonly number[]>> = {
   "live-passthrough": [231],
   "multiple-http-contracts": [2482, 2492],
   "non-expiring-tokens": [2000],
-  "multi-grant-credentials": [1232, 2243, 2542, 2751],
+  "multi-grant-credentials": [1421, 2243, 2542, 2777],
   expansions: [2243],
   "multi-resource": [2038],
   "signed-blob-redirect": [2597],
