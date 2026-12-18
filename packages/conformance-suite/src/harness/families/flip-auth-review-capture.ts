@@ -103,6 +103,7 @@ export async function readOpenReview(
   // badge shows none (null); a page that was not read leaves it unread.
   const badge = get("trustIndicator");
   const positiveTrustIndicator = badge !== undefined ? (/^\s*unverified\b/iu.test(badge) ? null : badge) : regions?.trustIndicator?.found === false && settled ? null : undefined;
+  console.error('DBG badge', JSON.stringify(badge), JSON.stringify(regions?.trustIndicator), settled);
   const streams = artifact?.streams.map(({ name }) => {
     const fields = listOf(get(`stream.${name}.fields`));
     const instanceIds = listOf(get(`stream.${name}.instances`));

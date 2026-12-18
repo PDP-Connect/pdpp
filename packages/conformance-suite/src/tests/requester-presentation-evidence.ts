@@ -146,6 +146,7 @@ export function unverifiedIndicator(capture: Capture): AssertionOutcome {
   const lines = observedLines(capture);
   const unverified = lines.some((line) => TRUST_UNVERIFIED.test(line));
   const verified = lines.some((line) => TRUST_VERIFIED.test(line));
+  console.error('DBG 6.1-7', JSON.stringify(capture.shown?.positiveTrustIndicator), unverified, verified, JSON.stringify(lines).slice(0, 600));
   if (capture.shown?.positiveTrustIndicator !== null || !(unverified || verified)) {
     return missing("unverified-client-indicator", "An interpretable requester status from a captured no-trust review.");
   }
