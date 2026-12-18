@@ -238,7 +238,11 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 
 const WAIT_MS = 10_000;
 /** How long a control pressed until its target shows is given: the page may not have taken over yet. */
-const OPEN_MS = 60_000;
+const OPEN_MS = 90_000;
+/** How many times the page's own "Try again" is pressed in its failed state. */
+const OPEN_RETRIES = 3;
+/** How long a pressed control gets to do something before it is pressed once more. */
+const OPEN_QUIET_MS = 12_000;
 /** How long a control the kit marks `if-offered` is given to appear before it counts as not offered. */
 const OPTIONAL_MS = 1_500;
 /** How long a region is looked for once an earlier region of the same task has been read. */
@@ -285,7 +289,13 @@ async function nearbyControls(page: BrowserPage, selector: string): Promise<stri
   const shown = await page
     .evaluate<string[]>(`Array.from(document.querySelectorAll('[data-testid^="${named}"]')).slice(0, 12).map((el) => el.getAttribute("data-testid"))`)
     .catch(() => []);
-  return shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`;
+  const states = await page
+    .evaluate<string[]>(
+      `Array.from(document.querySelectorAll('[data-testid^="pdpp-grants-failed-"], [data-testid^="pdpp-grants-declined-"]')).map((el) => el.getAttribute("data-testid") + ": " + (el.textContent ?? "").trim().slice(0, 200))`
+    )
+    .catch(() => []);
+  const stateText = states.length === 0 ? "" : ` The page states: ${states.join(" | ")}.`;
+  return (shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`) + stateText;
 }
 
 /** The element a command points at, as a script that evaluates to the element or null. */
@@ -358,11 +368,25 @@ async function runCommand(
     const targetFound = finder(by, fillSelector(target, values));
     const controlFound = finder(by, fillSelector(control, values));
     const deadline = Date.now() + OPEN_MS;
+    const failedFound = `document.querySelector('[data-testid^="pdpp-grants-failed-"], [data-testid^="pdpp-grants-declined-"]')`;
+    let retries = 0;
+    let lastPress = 0;
     while (!(await page.evaluate<boolean>(`${targetFound} !== null`))) {
       if (Date.now() > deadline) throw new Error(`The page did not show ${target} after the owner pressed ${control}.${await nearbyControls(page, target)}`);
-      // biome-ignore lint/performance/noAwaitInLoops: each press is made only after the target was looked for again.
-      if (await page.evaluate<boolean>(`${controlFound} !== null`)) await page.evaluate(`${controlFound}.click()`);
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      const failed = await page.evaluate<boolean>(`${failedFound} !== null`);
+      if (failed) {
+        // The page's own failed state: wait, then press the "Try again" button inside it, at most three times.
+        if (retries >= OPEN_RETRIES) throw new Error(`The page stayed in its failed state after ${OPEN_RETRIES} tries.${await nearbyControls(page, target)}`);
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        retries += 1;
+        await page.evaluate(`(() => { const box = ${failedFound}; const button = box?.querySelector("button") ?? box?.closest("[role=alert], div")?.querySelector("button"); button?.click(); })()`);
+        lastPress = Date.now();
+      } else if (Date.now() - lastPress > OPEN_QUIET_MS && (await page.evaluate<boolean>(`${controlFound} !== null`))) {
+        // Pressed before the page took over, nothing happens: press once more only after a quiet spell with no failed state.
+        await page.evaluate(`${controlFound}.click()`);
+        lastPress = Date.now();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
     return;
   }
