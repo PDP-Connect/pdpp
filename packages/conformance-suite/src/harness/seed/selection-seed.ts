@@ -45,6 +45,11 @@ export interface SeededSelection {
    * left empty is observed empty rather than assumed.
    */
   readonly countRecords: (stream: string) => Promise<OwnerRecordCountObservation>;
+  /**
+   * The product's own metadata for one stream of the source, as the owner reads it (`GET {query base}/streams/{stream}`);
+   * undefined when the read is refused or the answer is not that stream's metadata. The suite compares it with what it declared.
+   */
+  readonly streamMetadata: (stream: string) => Promise<Record<string, unknown> | undefined>;
 }
 
 /**
@@ -272,7 +277,12 @@ export async function seedSelectionSource(options: {
   const minted = mintedOwner(run, context, { ...values, ...connection });
   const reader = minted ? () => minted.instanceReader(handle) : () => Promise.resolve(owner);
   const countRecords = ownerRecordCount({ baseUrl: queryBase, queryBase, ownerBearer: reader, scope });
-  return { instanceId, declaration: document, sourceId, countRecords };
+  const streamMetadata = async (stream: string): Promise<Record<string, unknown> | undefined> => {
+    const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}`, { token: await reader(), query: scope });
+    const body = object(reply.json);
+    return reply.status === 200 && body.object === "stream_metadata" && body.name === stream ? body : undefined;
+  };
+  return { instanceId, declaration: document, sourceId, countRecords, streamMetadata };
 }
 
 /**

@@ -482,7 +482,8 @@ describe("selection requests and the selection fixture on the product's own rout
         const counted = { instanceId: "inst-1", countRecords: () => Promise.resolve({ count: 0, evidence: [] }) };
         const run = runFor("http://127.0.0.1:9");
         const withCount = membersOf(run, counted);
-        assert.equal((await (await withCount?.selectionFixture())?.countRecords?.("fixture_events"))?.count, 0);
+        const counts = await (await withCount?.selectionFixture())?.countRecords?.("fixture_events");
+        assert.deepEqual(counts, { count: 0, evidence: [] });
       }));
 
     it("carries whose state declaration acceptance is only when the kit states it", () =>
