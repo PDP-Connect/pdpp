@@ -13,6 +13,7 @@ import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "./families/resources.ts";
 import { kitMultiInstance } from "./seed/multi-instance.ts";
 import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
+import { kitProjectionMeaning } from "./seed/projection-meaning.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
@@ -52,7 +53,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "projectionMeaningFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -80,6 +81,8 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     recordOperatorFixture && parts.grant && parts.queryBase
       ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1" })
       : undefined;
+  const projectionMeaningFixture =
+    recordOperatorFixture && parts.grant ? kitProjectionMeaning({ open: recordOperatorFixture, grant: parts.grant }) : undefined;
   const flip = flipAuthMembers(parts);
   const multiInstance =
     recordOperatorFixture && parts.grant
@@ -96,6 +99,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     ...multiInstance,
     ...(recordOperatorFixture && { recordOperatorFixture }),
     ...(operatorHttpFixture && { operatorHttpFixture }),
+    ...(projectionMeaningFixture && { projectionMeaningFixture }),
     ...selection,
     ...(submitDeclaration && { submitDeclaration }),
     ...(submitDeclarationDocument && { submitDeclarationDocument }),

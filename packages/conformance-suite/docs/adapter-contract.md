@@ -557,6 +557,7 @@ writes through `ingest`. The product's reply to a submitted record is its own; a
 `producerReceipt`: `outcome` and `flag` are plain paths into the reply, `accepted` and `duplicate` the `outcome` values for a
 stored record and for an unchanged re-delivery, and `conflict` the `flag` value for a re-delivery with different data. The
 suite reads whether a record is stored through Core, never from this reply.
+Each operator stream also declares an optional number `amount` and string `unit`: for the projection-meaning rule (Core 4.3-8) the suite writes one record that holds both, and has the owner approve one client grant that names the unit and one that leaves it out.
 
 HTTP captures. The contract-version, projection and record-list time-window rules (Core 1508, 2247, 2490, 2494) read ordinary client
 lists of a disposable instance. The suite opens one of its operator source (as above), writes the rows, has the owner approve a
