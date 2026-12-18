@@ -17,7 +17,7 @@ import { stop } from "../case-stop.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
-import type { SelectionFixture, SelectionSubmission } from "../selection-fixture.ts";
+import type { OwnerSelection, SelectionFixture, SelectionSubmission } from "../selection-fixture.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
@@ -34,6 +34,30 @@ const outcomeOf = (sent: RouteReply): SelectionOutcome => {
   const errorCode = text(plainObject(sent.reply.json).error);
   return { status: sent.reply.status, body: sent.reply.json, request: sentRequestOf(sent), ...(errorCode !== undefined && { errorCode }) };
 };
+
+/**
+ * Whether an owner choice leaves the review as the push presented it: it names every stream the pushed details named, no other,
+ * each with the field list the push gave (or none), and adds no window or proposal. The pushed product shows the pushed request
+ * to the owner and offers no narrowing, so such a choice is the same as no choice; any other choice cannot be taken.
+ */
+export function narrowsNothing(selection: OwnerSelection, details: readonly unknown[]): boolean {
+  if (selection.proposedCondition !== undefined || selection.proposedRetention !== undefined) return false;
+  const pushed = details.flatMap((entry) => {
+    const rows = (entry as { streams?: unknown } | null)?.streams;
+    return Array.isArray(rows) ? rows : [];
+  });
+  const named = pushed.flatMap((row) => {
+    const { name, fields } = (row ?? {}) as { name?: unknown; fields?: unknown };
+    return typeof name === "string" ? [{ name, fields: Array.isArray(fields) ? fields.filter((f): f is string => typeof f === "string") : undefined }] : [];
+  });
+  if (named.length !== selection.streams.length) return false;
+  const kept = new Map(selection.streams.map((stream) => [stream.name, stream]));
+  return named.every(({ name, fields }) => {
+    const stream = kept.get(name);
+    if (stream === undefined || stream.timeRange !== undefined) return false;
+    return stream.fields === undefined || fields === undefined || (stream.fields.length === fields.length && stream.fields.every((f, i) => f === fields[i]));
+  });
+}
 
 export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const { run } = parts;
@@ -85,7 +109,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return {
       ...submission,
       choose: async (selection) => {
-        if (selection !== undefined) return null;
+        // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
+        if (selection !== undefined && !narrowsNothing(selection, details)) return null;
         const review = await readOpenReview(run, owner, outcome);
         return {
           review: {

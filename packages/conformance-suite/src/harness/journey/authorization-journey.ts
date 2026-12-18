@@ -647,7 +647,10 @@ export function grantedHandles(
       continue;
     }
     for (const detail of issuedDetails) {
-      const streams = object(detail).streams;
+      // Core 2001: a token response element is `{ type, grant }` and the grant holds the streams; an element that carries
+      // `streams` itself is the grant's own shape.
+      const granted = object(detail).grant;
+      const streams = object(granted).streams ?? object(detail).streams;
       for (const stream of Array.isArray(streams) ? streams : []) {
         const listed = object(stream);
         const ids = Array.isArray(listed.instance_ids) ? listed.instance_ids : [];

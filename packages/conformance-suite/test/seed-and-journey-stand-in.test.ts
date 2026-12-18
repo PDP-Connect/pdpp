@@ -258,6 +258,11 @@ describe("the handle a client is served for a cast instance", () => {
     assert.deepEqual(handles, { cin_1: "inst_v1_a" });
   });
 
+  it("is read from the grant a token response element nests (Core 2001: { type, grant })", () => {
+    const element = { type: "https://pdpp.dev/data-access", grant: { streams: [{ name: "notes", instance_ids: ["pwi_a"] }] } };
+    assert.deepEqual(grantedHandles([{ name: "notes", fields: ["id"], instanceIds: ["cin_1"] }], [element]), { cin_1: "pwi_a" });
+  });
+
   it("is not guessed when several instances were selected or the product listed several handles", () => {
     assert.equal(grantedHandles([{ name: "notes", fields: ["id"], instanceIds: ["cin_1", "cin_2"] }], [issued("notes", ["h1", "h2"])]), undefined);
     assert.equal(grantedHandles([{ name: "notes", fields: ["id"], instanceIds: ["cin_1"] }], [issued("notes", ["h1", "h2"])]), undefined);

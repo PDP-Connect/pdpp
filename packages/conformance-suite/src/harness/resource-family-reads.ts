@@ -34,6 +34,10 @@ export interface ResourceKitParts {
   readonly controls?: ResourcesFamily["controls"];
   /** The controls the suite built from the product's declaration routes (resources-from-routes.ts). */
   readonly declarationControls?: Pick<ResourcesFamily, "publishTimeRevision" | "withdrawStream">;
+  /** The issuers the deployment is configured with, as the product's own kit states them (never the metadata under test). */
+  readonly authorizationServerInventory?: ResourcesFamily["authorizationServerInventory"];
+  /** `[]` when the kit's declaration answers that the resource implements no extension profile, so no profile token kind. */
+  readonly profileTokenKindProbes?: ResourcesFamily["profileTokenKindProbes"];
   readonly fixture: () => ResourcesFamily["fixture"];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly grant: ResourcesFamily["grant"];
@@ -41,6 +45,24 @@ export interface ResourceKitParts {
   readonly reviewReceipts?: NonNullable<ResourcesFamily["reviewReceipts"]>;
   /** flip:res. The owner ending one of their connections through the product's own route (families/flip-res-owner-instance.ts). */
   readonly disconnectOwnerInstance?: ResourcesFamily["disconnectOwnerInstance"];
+}
+
+/**
+ * What a kit states about the resource's issuers and token kinds, for the cases that hold the metadata against it: the one
+ * authorization server the kit's own `addresses.authorizationServer` names, and no profile token kind when the declaration
+ * answers `extension-profiles` false (the suite probes every item answered false before any case runs).
+ */
+export function resourceStatementsOfKit(
+  bases: Readonly<Record<string, string>>,
+  declaration: Readonly<Record<string, unknown>> | undefined
+): Pick<ResourceKitParts, "authorizationServerInventory" | "profileTokenKindProbes"> {
+  const items = declaration?.items;
+  const profiles = items && typeof items === "object" ? (items as Record<string, { answer?: unknown } | undefined>)["extension-profiles"] : undefined;
+  const issuer = bases.as?.replace(/\/+$/u, "");
+  return {
+    ...(issuer && { authorizationServerInventory: [issuer] }),
+    ...(profiles?.answer === false && { profileTokenKindProbes: [] }),
+  };
 }
 
 /** Build the context for Core reads on a target configured over HTTP. */
@@ -74,6 +96,8 @@ export async function resourceFamilyFromReads(
       },
     }),
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
+    ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
+    ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
     ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
     ...(kit?.disconnectOwnerInstance && { disconnectOwnerInstance: kit.disconnectOwnerInstance }),
     ...(initialToken && { ownerToken: initialToken }),
