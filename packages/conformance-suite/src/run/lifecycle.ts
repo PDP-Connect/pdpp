@@ -685,6 +685,32 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     return view;
   };
 
+  /**
+   * A product that comes back from a `fault` with new credentials (a boot credential is made again at each boot) says so by
+   * writing $PDPP_ENV_FILE again before the verb exits. The names the kit declared are read again into the instance's `env`
+   * and its context file, so the credentials the cases use are the ones the product now holds (contract section 4.1).
+   */
+  const takeCredentialsGivenAgain = (view: InstanceView, envFile: string | undefined): void => {
+    if (envFile === undefined) return;
+    let again: unknown;
+    try {
+      again = JSON.parse(readFileSync(envFile, "utf8"));
+    } catch {
+      return;
+    }
+    if (again === null || typeof again !== "object" || Array.isArray(again)) return;
+    const env = view.env as Record<string, string>;
+    const values = view.values as Record<string, string>;
+    for (const [name, value] of Object.entries(again)) {
+      if (typeof value !== "string" || value.length < MIN_SECRET || !allowedEnv.has(name) || RESERVED.has(name) || env[name] === value) continue;
+      learn(value);
+      env[name] = value;
+      values[name] = value;
+    }
+    const held = JSON.parse(readFileSync(view.contextFile, "utf8")) as Record<string, unknown>;
+    writePrivate(view.contextFile, JSON.stringify({ ...held, values, env }));
+  };
+
   /** Version 3: SIGTERM to the instance's group, then SIGKILL; whether it ended on SIGTERM alone is kept per instance. */
   const stopForeground = async (n: number): Promise<{ readonly clean: boolean }> => {
     const live = running.get(n);
@@ -845,10 +871,13 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         if (!(foreground && verbs.includes("fault"))) {
           return { outcome: "not-offered", stdout: "" };
         }
-        const { entry } = live();
+        const { view, entry } = live();
         const done = await verb("fault", { ...entry.env, PDPP_INSTANCE: "1" }, FAULT_VERB_MS, flags, entry.n);
         if (done === undefined || done.status === "not-offered") {
           return { outcome: "not-offered", stdout: "" };
+        }
+        if (done.status === "done") {
+          takeCredentialsGivenAgain(view, entry.envFile);
         }
         // A fault the launcher could not make is the case's input missing, not a refusal of the run: the case stops on it.
         return done.status === "done"

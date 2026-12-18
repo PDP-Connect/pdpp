@@ -8,15 +8,17 @@
 #   --clock-wrong  `clock` moves the product's clock 10 s further than asked
 #   --fail-on-stop `up` stops the product on SIGTERM and then exits 1 (a launcher that reports a clean stop as a failure)
 #   --no-restart   a second `up` on the same state folder starts nothing and exits 1 (a product that does not restart)
+#   fault          writes $PDPP_ENV_FILE again with a new FIXTURE_SECRET (a credential made again at the boot)
 #   --built SHA    `prepare` reports SHA as the product commit it built (section 6.4); without it, it reports nothing
 # `clock --advance N` / `--set-back N` moves the clock the product reports in its Date header (section 4.8).
 set -u
 verb="" built="" fail_on_stop=0 exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    prepare|up|down|release|clock) verb="$1" ;;
+    prepare|up|down|release|clock|fault) verb="$1" ;;
     --config) shift; config="$1" ;;
     --built) shift; built="$1" ;;
+    --change|--grant|--selector) shift ;;
     --advance|--set-back) move="$1"; shift; seconds="$1" ;;
     --clock-wrong) clock_wrong=1 ;;
     --no-restart) no_restart=1 ;;
@@ -65,6 +67,11 @@ case "$verb" in
       printf '{"FIXTURE_SECRET":"%s"}' "$secret" > "$PDPP_ENV_FILE"
     fi
     wait "$product"
+    ;;
+  fault)
+    # The product comes back on the same state with a credential made again at its boot, and says so by writing the env file again.
+    printf '{"FIXTURE_SECRET":"s3cret-made-again-after-fault"}' > "$PDPP_ENV_FILE"
+    printf '{"before":{"version":"1.0.0"},"after":{"version":"9000.1.0"}}\n'
     ;;
   *) exit 3 ;;
 esac
