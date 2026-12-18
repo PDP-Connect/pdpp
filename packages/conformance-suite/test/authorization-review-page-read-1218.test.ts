@@ -1,0 +1,301 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A product that plays the owner's decision on its own page, and publishes the same review on a route, gets the final
+// review read for the cases that compare it with the request: what the page showed (its named regions, one stream's
+// row at a time), what the route says of the same session, and the revision the owner approved.
+//
+// Protected risk: a review the suite never read, so every case about the terms the owner was shown stays Not run; a term
+// the page did not show filled from the route; a stale revision played as an ordinary page approval.
+
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { type CapturedRegion, isStreamRegion, REGION_READER, runCommands } from "../src/harness/browser/owner-pages.ts";
+import type { BrowserPage } from "../src/harness/browser/cdp-browser.ts";
+import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
+import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import type { PageCommand } from "../src/harness/browser/owner-pages.ts";
+
+const OWNER_TOKEN = "owner-token";
+
+async function product() {
+  const decided: Record<string, unknown>[] = [];
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+      const url = new URL(request.url ?? "/", "http://stand-in");
+      if (url.pathname === "/api/review") {
+        return send(200, {
+          review: {
+            digest: "d-1",
+            access_mode: "continuous",
+            purpose_code: "https://pdpp.dev/purpose/export",
+            purpose_description: "Back up my notes.",
+            streams: [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"] }],
+          },
+        });
+      }
+      if (url.pathname === "/api/decide") {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        decided.push(body);
+        return body.digest === "d-1" ? send(200, { redirect_uri: "http://127.0.0.1:9/callback?code=c" }) : send(409, { error: "stale_review" });
+      }
+      return send(404, {});
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    decided,
+    close: () => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+const COMMANDS: readonly PageCommand[] = [
+  ["capture", "purposeCode", '[data-testid="purpose-code"]', "text"],
+  ["capture", "accessMode", '[data-testid="access"]', "text"],
+  ["capture", "timeExplanation", '[data-testid="time"]', "text"],
+  ["capture", "stream.{stream}.fields", '[data-testid="fields-{stream}"]', "text"],
+  ["capture", "stream.{stream}.instances", '[data-testid="instances-{stream}"]', "text"],
+];
+
+function kitRun(origin: string): KitRun {
+  return {
+    bases: { as: origin, rs: origin },
+    multiInstance: false,
+    parameters: {
+      addresses: { authorizationServer: origin, resourceServer: origin, reviewEntry: "{as}/review/{sessionId}" },
+      authorizationEntry: { flow: "pushed-authorization-request", pkce: true },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      identities: { owner: { credential: "${OWNER_TOKEN}" } },
+      routes: {
+        reviewRead: {
+          method: "GET",
+          url: "{as}/api/review?session={sessionId}",
+          as: "owner",
+          returns: {
+            reviewDigest: "$.review.digest",
+            streams: "$.review.streams",
+            accessMode: "$.review.access_mode",
+            purposeCode: "$.review.purpose_code",
+            purposeDescription: "$.review.purpose_description",
+          },
+        },
+        reviewDecision: {
+          method: "POST",
+          url: "{as}/api/decide",
+          as: "owner",
+          headers: { "content-type": "application/json" },
+          body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}" },
+          returns: { redirectUri: "$.redirect_uri" },
+        },
+      },
+    },
+    secrets: { OWNER_TOKEN },
+  };
+}
+
+/** The owner's browser, as the journey presents it: the page held open on `session`, regions read by selector. */
+function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}, behaviour: { stays?: boolean } = {}) {
+  const read: string[] = [];
+  const played: string[] = [];
+  const url = `${origin}/review/s-1`;
+  const page = { url, task: "show" } as const;
+  const captured: Record<string, CapturedRegion> = {
+    purposeCode: { found: true, text: "https://pdpp.dev/purpose/export" },
+    accessMode: { found: true, text: "Ongoing access" },
+    timeExplanation: { found: true, text: "From 2026-01-01 to 2026-06-30." },
+    ...extra,
+  };
+  const journey = {
+    authorizationEndpoint: () => `${origin}/authorize`,
+    client: () => ({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
+    signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin }),
+    ownerSession: () => Promise.resolve({ cookie: "session=owner", origin }),
+    lastArrival: () => undefined,
+    pageAddresses: () => Promise.resolve([] as string[]),
+    readRegion: (selector: string): Promise<CapturedRegion> => {
+      read.push(selector);
+      const text = regions[selector];
+      return Promise.resolve(text === undefined ? { found: false } : { found: true, text });
+    },
+    openReview: () =>
+      Promise.resolve({
+        outcome: {
+          kind: "awaiting-decision",
+          url,
+          finalOrigin: origin,
+          ran: [{ address: url, task: page.task, commands: COMMANDS, captured }],
+          captures: [
+            { task: "show", phase: "before", url, html: "" },
+            { task: "show", phase: "after", url, html: "<p>review</p>" },
+          ],
+        },
+        arrivedBefore: 0,
+      }),
+    decideOpenReview: (decision: string) => {
+      played.push(decision);
+      if (behaviour.stays) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "Every task for this page ran and the page did not move on." } });
+      return Promise.resolve({ outcome: { kind: "returned", captures: [] }, arrival: new URLSearchParams({ code: "page", state: "s" }) });
+    },
+  } as unknown as AuthorizationJourney;
+  return { journey, read, played };
+}
+
+const PAGE = {
+  '[data-testid="fields-notes"]': "Fields: id, title",
+  '[data-testid="instances-notes"]': "Accounts: inst-a",
+};
+
+describe("the owner's review read for a product that plays the decision on its page", () => {
+  it("reads the page's terms by stream, the route's terms as the artifact, and the revision the owner approved", async () => {
+    const live = await product();
+    try {
+      const { journey, read } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      assert.deepEqual(read, ['[data-testid="fields-notes"]', '[data-testid="instances-notes"]'], "one stream's row is read for each stream the route lists");
+      assert.equal(review?.revision, "d-1");
+      assert.equal(review?.artifact?.purposeDescription, "Back up my notes.");
+      assert.equal(review?.shown?.timeExplanation, "From 2026-01-01 to 2026-06-30.");
+      assert.deepEqual(review?.shown?.streams, [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"] }]);
+      assert.equal(review?.shown?.purposeDescription, undefined, "a term the page did not show is not filled from the route");
+      assert.equal(review?.renderedHtml, "<p>review</p>");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("reads an expiry region the page did not draw as an observed absence, and a drawn day it cannot read as unread", async () => {
+    const live = await product();
+    try {
+      const absent = journeyOn(live.origin, PAGE, { expiresAt: { found: false } });
+      const none = await authorizationFamilyFromKit({ journey: absent.journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) }).review?.(`${live.origin}/review/s-1`);
+      assert.equal(none?.shown?.expiresAt, null);
+      const drawn = journeyOn(live.origin, PAGE, { expiresAt: { found: true, text: "30 Jun 2026" } });
+      const day = await authorizationFamilyFromKit({ journey: drawn.journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) }).review?.(`${live.origin}/review/s-1`);
+      assert.equal(day?.shown?.expiresAt, undefined, "a day is not the instant the grant ends");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("leaves the terms unread, not guessed, when the page shows none of a stream's row", async () => {
+    const live = await product();
+    try {
+      const { journey } = journeyOn(live.origin, {});
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      assert.equal(review?.shown, null);
+      assert.equal(review?.artifact?.streams[0]?.name, "notes");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("plays the owner's own revision on the page and sends a stale one to the product's decision route", async () => {
+    const live = await product();
+    try {
+      const { journey, played } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      const stale = await review?.finish("approve", "stale-d-1");
+      assert.equal(stale?.status, 409);
+      assert.deepEqual(await stale?.json(), { error: "stale_review" });
+      assert.deepEqual(played, [], "a stale revision is never played on the page, which sends only the revision it showed");
+      assert.equal(live.decided[0]?.digest, "stale-d-1");
+      const ordinary = await review?.finish("approve", "d-1");
+      assert.equal(ordinary?.status, 302);
+      assert.deepEqual(played, ["approve"]);
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("sends the owner's decision to the product's route when the page offers none", async () => {
+    const live = await product();
+    try {
+      const { journey } = journeyOn(live.origin, PAGE, {}, { stays: true });
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      const answer = await review?.finish("approve", "d-1");
+      assert.equal(answer?.status, 302);
+      assert.equal(live.decided[0]?.digest, "d-1");
+      assert.equal(live.decided[0]?.decision, "approve");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("reads no review route when the kit names none, as before", async () => {
+    const { journey } = journeyOn("http://127.0.0.1:1", PAGE);
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
+    const review = await family.review?.("http://127.0.0.1:1/review/s-1");
+    assert.equal(review?.shown, null);
+    assert.equal(review?.revision, "");
+  });
+});
+
+describe("a display task's regions", () => {
+  const fakePage = (evaluated: string[]) =>
+    ({
+      url: () => Promise.resolve("http://127.0.0.1:1/review"),
+      evaluate: (script: string) => {
+        evaluated.push(script);
+        return Promise.resolve({ found: true, text: "x" });
+      },
+    }) as unknown as BrowserPage;
+
+  it("leaves a region that names {stream} for the review's own streams, and does not wait for it", async () => {
+    const evaluated: string[] = [];
+    const captured: Record<string, CapturedRegion> = {};
+    await runCommands(fakePage(evaluated), COMMANDS, new Set(["http://127.0.0.1:1"]), {}, {}, captured);
+    assert.deepEqual(Object.keys(captured), ["purposeCode", "accessMode", "timeExplanation"]);
+    assert.equal(evaluated.length, 3);
+    assert.equal(isStreamRegion('[data-testid="fields-{stream}"]'), true);
+    assert.equal(isStreamRegion('[data-testid="fields-notes"]'), false);
+  });
+
+  it("looks only briefly for a region once an earlier region of the task was read", async () => {
+    const asked: string[] = [];
+    const page = {
+      url: () => Promise.resolve("http://127.0.0.1:1/review"),
+      evaluate: (script: string) => {
+        asked.push(script);
+        return Promise.resolve(script.includes("present") ? { found: true, text: "x" } : { found: false });
+      },
+    } as unknown as BrowserPage;
+    const captured: Record<string, CapturedRegion> = {};
+    const started = Date.now();
+    await runCommands(
+      page,
+      [["capture", "first", "present", "text"], ["capture", "second", "absent", "text"]],
+      new Set(["http://127.0.0.1:1"]),
+      {},
+      {},
+      captured
+    );
+    assert.equal(captured.first?.found, true);
+    assert.equal(captured.second?.found, false);
+    assert.ok(Date.now() - started < 5_000, "the absent region did not cost the full wait");
+  });
+
+  it("reads the words of a closed disclosure, which a browser gives no innerText", () => {
+    const read = (el: unknown) =>
+      new Function("document", "HTMLImageElement", `return ${REGION_READER("x", "text")}`)({ querySelector: () => el }, class {});
+    const closed = { innerText: "", textContent: "Accounts: inst-a", closest: (selector: string) => (selector.startsWith("details") ? {} : null) };
+    const open = { innerText: "Accounts: inst-b", textContent: "Accounts: inst-b", closest: () => null };
+    const hiddenForOtherReasons = { innerText: "", textContent: "secret", closest: () => null };
+    assert.deepEqual(read(closed), { found: true, text: "Accounts: inst-a" });
+    assert.deepEqual(read(open), { found: true, text: "Accounts: inst-b" });
+    assert.deepEqual(read(hiddenForOtherReasons), { found: true, text: "" });
+  });
+});

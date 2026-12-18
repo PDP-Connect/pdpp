@@ -1,12 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { OwnerOutcome } from "../browser/owner-pages.ts";
+import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
-import { callRoute } from "../kit/route-template.ts";
+import { callRoute, type RouteReply } from "../kit/route-template.ts";
 import type { SelectionReviewTerms } from "../selection-fixture.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 
@@ -31,12 +31,13 @@ export async function readOpenReview(run: KitRun, owner: PushedOwner, outcome: E
   // binds the regions to this review even if two reviews share a pathname.
   const last = outcome.ran.at(-1);
   const [before, after] = outcome.captures.slice(-2);
-  const regions =
+  const onePage =
     last?.task === "show" &&
     before?.task === "show" && before.phase === "before" && before.url === outcome.url &&
     after?.task === "show" && after.phase === "after" && after.url === outcome.url
-      ? last.captured
+      ? last
       : undefined;
+  const regions: Record<string, CapturedRegion> | undefined = onePage && { ...onePage.captured };
   const get = (key: string) => {
     const region = regions?.[key];
     return region?.found ? text(region.text) : undefined;
@@ -47,14 +48,36 @@ export async function readOpenReview(run: KitRun, owner: PushedOwner, outcome: E
   const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId }, context) : undefined;
   const returned = read?.reply.status === 200 ? read.returned : {};
   const artifact = reviewTermsOf(returned);
+  // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
+  if (regions && onePage && owner.readRegion) {
+    for (const command of onePage.commands) {
+      if (command[0] !== "capture" || !isStreamRegion(fillSelector(command[2], {}))) continue;
+      for (const { name } of artifact?.streams ?? []) {
+        try {
+          // biome-ignore lint/performance/noAwaitInLoops: one page, one region after another.
+          regions[command[1].replaceAll("{stream}", name)] = await owner.readRegion(fillSelector(command[2], { stream: name }));
+        } catch {
+          // A stream name that cannot go in a selector names no region: its terms stay unread.
+        }
+      }
+    }
+  }
   const purposeCode = get("purposeCode");
   const purpose = get("purposeDescription");
   const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
   const access = get("accessMode")?.toLowerCase();
   const accessMode = access === "continuous" || /^ongoing access\b/u.test(access ?? "") ? "continuous"
     : access === "single_use" || /^one-time access\b/u.test(access ?? "") ? "single_use" : undefined;
+  const timeExplanation = get("timeExplanation");
   const expiry = get("expiresAt");
-  const expiresAt = expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry) ? expiry : undefined;
+  const settled = regions?.accessMode?.found === true || regions?.purposeCode?.found === true;
+  // The region the kit names for the expiry, absent from a page that otherwise showed its terms, is an observed absence.
+  const expiresAt =
+    regions?.expiresAt?.found === false && settled
+      ? null
+      : expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry)
+        ? expiry
+        : undefined;
   const retention = retentionOf(get("retention"));
   const requesterLabel = get("requesterLabel");
   const streams = artifact?.streams.map(({ name }) => {
@@ -76,6 +99,7 @@ export async function readOpenReview(run: KitRun, owner: PushedOwner, outcome: E
     ...(retention !== undefined && { retention }),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
+    ...(timeExplanation && { timeExplanation }),
     ...(allStreams && { streams: allStreams }),
   };
   return {
@@ -95,4 +119,29 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
   if (status !== 200 || !text(token.access_token) || !Array.isArray(details) || details.length !== 1) return undefined;
   const detail = plainObject(details[0]);
   return detail.type === DATA_ACCESS && Object.keys(plainObject(detail.grant)).length > 0 ? plainObject(detail.grant) : undefined;
+}
+
+/** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
+export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
+
+/**
+ * The owner's decision on the product's own decision route, for a review whose page offered none (a disabled Approve, a
+ * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
+ * revision the page showed, so the product answers what it would answer the page: a redirect to the client, or its refusal.
+ */
+export async function decideOnRoute(
+  run: KitRun,
+  owner: Pick<PushedOwner, "ownerSession">,
+  read: { readonly sessionId: string | undefined; readonly revision: string | undefined },
+  decision: "approve" | "deny"
+): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
+  const route = run.parameters.routes?.reviewDecision;
+  if (route === undefined || read.sessionId === undefined) return undefined;
+  const reply = await callRoute(
+    route,
+    { ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }) },
+    routeContext(run, await owner.ownerSession())
+  );
+  const redirect = text(reply.returned.redirectUri);
+  return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };
 }

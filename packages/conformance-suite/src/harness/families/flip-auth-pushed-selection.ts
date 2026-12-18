@@ -21,7 +21,7 @@ import type { SelectionFixture, SelectionSubmission } from "../selection-fixture
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
-import { grantOfToken, readOpenReview } from "./flip-auth-review-capture.ts";
+import { decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -93,7 +93,17 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
               const decided = await owner.decideOpenReview("approve", opened);
-              const callback = decided.arrival;
+              let callback = decided.arrival;
+              if (callback === undefined && pageOfferedNoDecision(decided.outcome)) {
+                // The page offered no way to approve: the owner's call goes to the product's decision route, whose answer is the product's.
+                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision }, "approve");
+                if (routed !== undefined && routed.arrival === undefined) {
+                  const body = plainObject(routed.reply.reply.json);
+                  const errorCode = text(body.error);
+                  return { outcome: { status: routed.reply.reply.status, body, ...(errorCode !== undefined && { errorCode }) } };
+                }
+                callback = routed?.arrival;
+              }
               if (callback?.get("state") !== state) {
                 throw stop.control("owner-review", "The product's response to this owner review, with the client's state");
               }

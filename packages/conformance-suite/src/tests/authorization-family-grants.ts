@@ -3646,20 +3646,29 @@ export const AUTHORIZATION_GRANT_CASES = [
         chosenKept = undefined;
       }
     }
+    // A review whose surface states no client identifier cannot differ from the artifact in it; the page's client name is compared.
+    const unstatedClient = output?.clientId === undefined;
+    const members = (terms: NonNullable<typeof output>, boundTo?: NonNullable<typeof output>): Record<string, unknown> => {
+      const { clientId: _client, ...rest } = decisionMembers(terms, boundTo);
+      return unstatedClient ? rest : { clientId: _client, ...rest };
+    };
     const exactlyBound = [
-      fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
+      // A review read from the owner's page shows a client name, not its identifier: an identifier the surface did not
+      // state is a missing input, never a difference.
+      unstatedClient
+        ? lacks("The client identifier the final review states")
+        : fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
       fromArtifact(
         `the final review equals the approval artifact in the members Core 1411 lists and the bound display text${
-          output && artifact ? differingMembers(decisionMembers(output, artifact), decisionMembers(artifact)) : ""
+          output && artifact ? differingMembers(members(output, artifact), members(artifact)) : ""
         }`,
-        (terms) =>
-          isDeepStrictEqual(decisionMembers(terms, artifact ?? undefined), artifact && decisionMembers(artifact))
+        (terms) => isDeepStrictEqual(members(terms, artifact ?? undefined), artifact && members(artifact))
       ),
       fromRetained(
         `the final review equals the retained consent evidence in the members Core 1411 lists and the bound display text${
-          output && retained ? differingMembers(decisionMembers(output, retained), decisionMembers(retained)) : ""
+          output && retained ? differingMembers(members(output, retained), members(retained)) : ""
         }`,
-        (terms) => isDeepStrictEqual(decisionMembers(terms, retained ?? undefined), retained && decisionMembers(retained))
+        (terms) => isDeepStrictEqual(members(terms, retained ?? undefined), retained && members(retained))
       ),
     ];
     const bound = (success: string, failure: string, ...more: Part[]) =>

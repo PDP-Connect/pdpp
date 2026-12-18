@@ -17,7 +17,7 @@
 // `approvalMembersOver`), so every member a case reads is built the same way for both entries.
 
 import { createHash, randomBytes } from "node:crypto";
-import type { OwnerDecision, OwnerOutcome } from "../browser/owner-pages.ts";
+import type { CapturedRegion, OwnerDecision, OwnerOutcome } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import type { ResourceStreamSelection } from "./resources.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
@@ -48,6 +48,8 @@ export interface PushedOwner {
    * a journey without it finds the session only by the page's own location.
    */
   pageAddresses?(): Promise<readonly string[]>;
+  /** Read one region of the page the owner is on (the open review). Optional: without it a stream's row is not read. */
+  readRegion?(selector: string): Promise<CapturedRegion>;
 }
 
 export interface PushStageOptions {
