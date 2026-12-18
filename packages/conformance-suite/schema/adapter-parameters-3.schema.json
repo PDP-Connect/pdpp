@@ -2956,9 +2956,10 @@
       ]
     },
     "clickCommand": {
+      "description": "[\"click\", by, selector, \"if-offered\"?]: press a control. With \"if-offered\" a page that has no such control leaves the command out.",
       "type": "array",
       "minItems": 3,
-      "maxItems": 3,
+      "maxItems": 4,
       "prefixItems": [
         {
           "const": "click"
@@ -2972,6 +2973,9 @@
           "not": {
             "pattern": "\\$\\{"
           }
+        },
+        {
+          "const": "if-offered"
         }
       ]
     },
