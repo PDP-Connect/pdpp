@@ -213,6 +213,8 @@ export interface KitParameters {
   readonly recipientTerms?: { readonly id: string; readonly source: string };
   /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
   readonly declarationAcceptance?: { readonly scope: "public" | "owner"; readonly source: string };
+  /** The product's inventory of client-visible transaction-status channels, from its route registry. */
+  readonly privacyStatusChannels?: { readonly source: string; readonly channels: readonly { readonly name: string; readonly missingObservationOwner: "target" | "suite" }[] };
   /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
   readonly connectionSetup?: "register-first" | "mint-first";
 }

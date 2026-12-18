@@ -115,7 +115,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const values = {
       ...baseValues(run),
       clientId: options?.clientId ?? client.id,
-      redirectUri: redirectUriOverride ?? client.redirectUri,
+      // A registered identity client asks with the address the product registered for it, not the suite's own listener.
+      redirectUri: redirectUriOverride ?? run.parameters.identityClients?.find(({ clientId }) => clientId === options?.clientId)?.redirectUri ?? client.redirectUri,
       state,
       responseType: "code",
       codeChallenge: createHash("sha256").update(verifier).digest("base64url"),
