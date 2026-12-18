@@ -1014,7 +1014,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       // flip:res: the credential limited to another source and the cross-source reference, from the kit's `seed.foreign`.
       const scopes = withForeignSource(ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId }), { cast: cast.fixture.cast, queryBase, run: kit, session });
       // flip:res: the owner ending a connection through the kit's routes, and putting it back before the next case.
-      const ownerInstance = ownerInstanceControl({ originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
+      const ownerInstance = ownerInstanceControl({ wholeStore: () => this.wholeStore, originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
       await scopes?.refresh();
       let loggedReason = scopes?.reason();
       if (loggedReason) process.stderr.write(`owner scopes not supplied: ${loggedReason}\n`);
