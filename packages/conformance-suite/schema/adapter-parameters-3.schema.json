@@ -3108,6 +3108,7 @@
               "clientDisplay",
               "requesterLabel",
               "clientClaims",
+              "declarationVersion",
               "redirectUri",
               "clientIds",
               "sourceIds",
