@@ -118,6 +118,9 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     ...(parts.run && { ...optional("observeOwnerReceiptView", ownerReceiptViewFromKit(parts.run)), ...optional("observeOwnerErasureConfirmation", ownerErasureConfirmationFromKit(parts.run)) }),
     approve,
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
+    // The kit's registered client whose grants end a few real seconds after issuance (parameters.clients[expiry]); the
+    // owner's browser returns to the same listener as for every client of the kit.
+    ...optional("expiryClient", expiryClientOf(parts.run, client.redirectUri)),
     introspect:
       parts.introspect ??
       (() => {
@@ -142,6 +145,11 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }),
   };
+}
+
+function expiryClientOf(run: KitRun | undefined, redirectUri: string): TokenLifecycleFamily["client"] | undefined {
+  const registered = run?.parameters.clients?.find((entry) => entry.name === "expiry" && entry.registration === "preregistered");
+  return registered?.clientId === undefined ? undefined : { id: registered.clientId, redirectUri, authentication: "public" };
 }
 
 function callbackOf(arrival: URLSearchParams | undefined, redirectUri: string): string | null {

@@ -285,6 +285,8 @@ export interface PushedApprovalParts {
   readonly ownerInstance?: () => Promise<string>;
   /** The run's launcher stored-grant fault, for the grant at a chosen schema version (see approvalMembersOver). */
   readonly storedFault?: ApiApprovalMemberParts["storedFault"];
+  /** The owner's own listing row for one grant (the kit's `ownerGrants` route): a read, which is the stored grant a case reads. */
+  readonly ownerGrantRow?: ApiApprovalMemberParts["ownerGrantRow"];
 }
 
 /** The grant members for a pushed-request entry, or undefined when the kit's entry is not that flow or lacks its routes. */
@@ -300,6 +302,7 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
     requestRoute: routes.pushedRequest,
     tokenExchange: routes.tokenExchange,
     ...(parts.storedFault && { storedFault: parts.storedFault }),
+    ...(parts.ownerGrantRow && { ownerGrantRow: parts.ownerGrantRow }),
     sourceId: parts.sourceId,
     stage: async ({ selection, terms, values, client }) =>
       stageByPush(selection, {

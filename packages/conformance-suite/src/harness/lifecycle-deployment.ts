@@ -662,6 +662,8 @@ export interface LifecycleDeployment extends DeploymentObservation {
    * declared the case ends Not run naming this input. Never read from the durability statement's prose.
    */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /** Present when the run moves the product's own clock forward (the launcher's clock verb): the control a case names on its verdict. */
+  readonly movableClock?: { readonly control: string };
   /**
    * A reader's verdicts on prose the product published, keyed by reading name (`recovery-review-statement`,
    * `durability-statement`, `pending-history-statement`). Each names its reader and the sha256 of the prose it read.
