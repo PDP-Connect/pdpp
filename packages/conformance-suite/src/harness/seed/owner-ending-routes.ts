@@ -32,21 +32,27 @@ export interface KitOwnerEndings {
 
 /** Members that need the owner to be listed or reviewed on a page have no route form; they are not built here. */
 export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
-  const { ownerGrants, grantEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
+  const { ownerGrants, ownerOffer, ownerDecommission, grantEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) =>
     (await callRoute(route, { ...baseValues(run), ...values }, routeContext(run))).reply;
   const views = ownerLifecycleViewsOf(run);
   return {
     ...(views.length > 0 && { ownerLifecycleView: views }),
-    ...(ownerGrants && {
-      view: async (view: Exclude<OwnerHistoryView, "ending">) => {
-        // The owner's grant list shows each grant's erasure stages, an ended grant, its ending and why. The other views
-        // (the offer of a disposition, the decommission review) have no route form: they are pages or the product's own.
-        if (view !== "erasure" && view !== "security" && view !== "unrequested") {
-          throw stop.control(`tokens.openOwnerLifecycle.ownerHistory.view.${view}`, `The owner's ${view} display, which the kit's routes do not serve`);
+    ...((ownerGrants || ownerOffer || ownerDecommission) && {
+      view: async (view: Exclude<OwnerHistoryView, "ending">, grantId?: string) => {
+        // The owner's grant list shows each grant's erasure stages, an ended grant, its ending and why. The offer of a
+        // disposition for one grant and the decommission review are the owner's own reads, each on a route of its own.
+        const [routeName, route] = view === "offer" ? (["ownerOffer", ownerOffer] as const) : view === "decommission" ? (["ownerDecommission", ownerDecommission] as const) : (["ownerGrants", ownerGrants] as const);
+        if (!route) {
+          throw stop.control(`tokens.openOwnerLifecycle.ownerHistory.view.${view}`, `The owner's ${view} display, which the kit's routes do not serve (parameters.routes.${routeName})`);
         }
-        return await send(ownerGrants, {});
+        if (view === "offer" && grantId === undefined) {
+          throw stop.control("tokens.openOwnerLifecycle.ownerHistory.view.offer", "The grant whose offer is read: a review of the choice is for one grant");
+        }
+        return await send(route, grantId === undefined ? {} : { grantId });
       },
+    }),
+    ...(ownerGrants && {
       grantIds: async () => {
         const sent = await callRoute(ownerGrants, baseValues(run), routeContext(run));
         if (sent.reply.status < 200 || sent.reply.status >= 300) {

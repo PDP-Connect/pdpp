@@ -665,6 +665,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `streamWithdraw` | `owner` | POST, DELETE, PATCH |
 | `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
 | `ownerClientEnd` | `owner` | POST, DELETE |
+| `ownerOffer`, `ownerDecommission` | `owner` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
@@ -679,7 +680,9 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 An owner action bound as `operator` is refused: a record about what the owner can do passes only through an owner path.
 `grantConsent` reads the owner's retained record of what one grant approved (its URL carries `{grantId}`); the suite
 reads the request digest, review digest and approved minimum from its answer. `ownerClientEnd` is the owner's ending of
-every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner.
+every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner. `ownerOffer` is the owner's review of the disposition
+choice for one grant (`{grantId}`), and `ownerDecommission` the owner's review of the grants a decommission would end; each is read through
+an `ownerLifecycleView` decoder for its own address.
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the

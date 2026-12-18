@@ -187,6 +187,44 @@ describe("what the routes cannot carry is not made up", () => {
       await p.close();
     }
   });
+
+  it("serves the offer for one grant and the decommission review from the owner's own routes, each as the owner", async () => {
+    const p = await product(200);
+    try {
+      const routes = {
+        ...p.run.parameters.routes,
+        ownerOffer: { method: "GET" as const, url: "{as}/owner/affected?action=revoke&grant_id={grantId}", as: "owner" as const },
+        ownerDecommission: { method: "GET" as const, url: "{as}/owner/decommission", as: "owner" as const },
+      };
+      const { view } = ownerEndingsFromKit({ ...p.run, parameters: { ...p.run.parameters, routes } });
+      assert.ok(view);
+      assert.equal((await view("offer", "grt 1")).status, 200);
+      assert.equal((await view("decommission")).status, 200);
+      assert.deepEqual(p.seen.map(({ method, url, authorization }) => [method, url, authorization]), [
+        ["GET", "/owner/affected?action=revoke&grant_id=grt%201", `Bearer ${OWNER_TOKEN}`],
+        ["GET", "/owner/decommission", `Bearer ${OWNER_TOKEN}`],
+      ]);
+      // An offer is the choice for one grant: with no grant named nothing is sent.
+      await assert.rejects(view("offer"), (error: unknown) => error instanceof CaseStop);
+      assert.equal(p.seen.length, 2);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops the decommission review when the kit declares only the offer route (broken twin)", async () => {
+    const p = await product(200);
+    try {
+      const routes = { ...p.run.parameters.routes, ownerOffer: { method: "GET" as const, url: "{as}/owner/affected?grant_id={grantId}", as: "owner" as const } };
+      const { view } = ownerEndingsFromKit({ ...p.run, parameters: { ...p.run.parameters, routes: { ...routes, ownerGrants: undefined as never } } });
+      assert.ok(view);
+      await assert.rejects(view("decommission"), (error: unknown) => error instanceof CaseStop && /ownerDecommission/u.test(JSON.stringify(error.outcome)));
+      await assert.rejects(view("erasure"), (error: unknown) => error instanceof CaseStop && /ownerGrants/u.test(JSON.stringify(error.outcome)));
+      assert.equal(p.seen.length, 0);
+    } finally {
+      await p.close();
+    }
+  });
 });
 
 describe("the owner's view decoders a kit declares", () => {

@@ -216,6 +216,14 @@ describe("the version 3 schemas with the owner-history and approval additions", 
     refused(withRoute("ownerClientEnd", { method: "DELETE", url: "{as}/api/clients/{client.id}/grants", as: "operator" }));
   });
 
+  it("accept the owner's reads of one grant's offer and of the decommission review as the owner only", () => {
+    accepted(withRoute("ownerOffer", { method: "GET", url: "{as}/api/owner/affected?grant_id={grantId}", as: "owner" }));
+    refused(withRoute("ownerOffer", { method: "GET", url: "{as}/api/owner/affected?grant_id={grantId}", as: "operator" }));
+    refused(withRoute("ownerOffer", { method: "POST", url: "{as}/api/owner/affected?grant_id={grantId}", as: "owner" }));
+    accepted(withRoute("ownerDecommission", { method: "GET", url: "{as}/api/owner/decommission", as: "owner" }));
+    refused(withRoute("ownerDecommission", { method: "GET", url: "{as}/api/owner/decommission", as: "operator" }));
+  });
+
   it("accept owner lifecycle view decoders as data, and refuse one with a query, no facts or an unknown member", () => {
     const view = { url: "{as}/api/owner/grants", grants: { path: "items", facts: { grantId: "id", stage: { path: "state", map: { done: "ended" } } } } };
     accepted({ ...server(), ownerLifecycleView: [view, { url: "{as}/api/owner/history", top: { complete: "complete" } }] });

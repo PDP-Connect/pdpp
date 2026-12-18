@@ -24,7 +24,8 @@ const BASE_ADDRESS_NAMES: ReadonlySet<string> = new Set(["authorizationServer", 
 
 /**
  * Adapter contract /3 section 6.2's 28 route names, the nine round 5 adds (section 1.10), and two owner routes of section
- * 6.2: `grantConsent` (the retained record of what one grant approved) and `ownerClientEnd` (the owner ends every grant of
+ * 6.2: `grantConsent` (the retained record of what one grant approved), `ownerOffer` and `ownerDecommission` (the owner's
+ * review of the disposition choice for one grant, and of the grants a decommission would end) and `ownerClientEnd` (the owner ends every grant of
  * one client). No other name is read.
  */
 export const KIT_ROUTE_NAMES = [
@@ -48,6 +49,8 @@ export const KIT_ROUTE_NAMES = [
   "securityEnd",
   "clientEnd",
   "ownerClientEnd",
+  "ownerOffer",
+  "ownerDecommission",
   "decommission",
   "appAuthorize",
   "appSync",
