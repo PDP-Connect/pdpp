@@ -1103,6 +1103,7 @@ Case values these routes may carry, each only as a whole optional value except `
 |---|---|---|
 | `{ownerChoices?}`, `{ownerChoicesJson?}` | `reviewRead`, `reviewDecision` | the owner's narrowing: per stream `fields`, `instance_ids`, `resources`, `time_range`, or `null` to drop it (as JSON, or as JSON text) |
 | `{ownerNarrowing?}` | `reviewRead`, `reviewDecision` | the same narrowing by kind, for a product whose decision takes it so: `declined_streams` (names the owner dropped), `fields` (per kept stream, its fields), `time_ranges` (per kept stream, `since` and `until`); a member the choice does not use is absent |
+| `{ownerReviewQuery}` | `reviewRead` (in the address, after the `?`; the suite supplies it empty when the case narrows nothing) | the owner's narrowing as the review route reads it from its query: `field[stream]=name` for each kept field, `since[stream]=` and `until[stream]=` for a window, `decline[stream]=1` for a dropped stream, percent-encoded by the suite. For a product that digests the review it was read with: the suite reads the review again with the choice and decides with that digest, so a decision carrying `{ownerNarrowing?}` or `{ownerChoicesJson?}` is not refused as stale |
 | `{ownerExpiresAt?}`, `{ownerLanguage?}` | `reviewRead`, `reviewDecision` | the expiry and the language the owner chose |
 | `{grantVersion}`, `{grantVersion?}` | `authorizeRequest` | the grant schema version a case asks for |
 | `{request.<name>?}` | `authorizeRequest` | another parameter of the client's own request |

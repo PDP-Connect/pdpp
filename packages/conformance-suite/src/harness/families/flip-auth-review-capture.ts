@@ -191,6 +191,23 @@ export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
  * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
  * revision the page showed, so the product answers what it would answer the page: a redirect to the client, or its refusal.
  */
+/**
+ * The digest of the review as the owner's choice shapes it. A product that digests the narrowed review answers 409
+ * `stale_review` to a decision carrying a choice against the digest of the unnarrowed one, so the review is read again with
+ * the choice (the kit's `reviewRead` names `{ownerReviewQuery}`). A kit whose review route does not carry it keeps the digest read.
+ */
+export async function revisionWithChoice(
+  run: KitRun,
+  owner: Pick<PushedOwner, "ownerSession">,
+  read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
+  ownerReviewQuery: string | undefined
+): Promise<string | undefined> {
+  const route = run.parameters.routes?.reviewRead;
+  if (route === undefined || read.sessionId === undefined || ownerReviewQuery === undefined || ownerReviewQuery === "" || !JSON.stringify(route).includes("{ownerReviewQuery}")) return read.revision;
+  const again = await callRoute(route, { ...baseValues(run), sessionId: read.sessionId, ownerReviewQuery, ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) }, routeContext(run, await owner.ownerSession()));
+  return again.reply.status === 200 ? (text(again.returned.reviewDigest) ?? read.revision) : read.revision;
+}
+
 export async function decideOnRoute(
   run: KitRun,
   owner: Pick<PushedOwner, "ownerSession">,
@@ -201,9 +218,10 @@ export async function decideOnRoute(
 ): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
   const route = run.parameters.routes?.reviewDecision;
   if (route === undefined || read.sessionId === undefined) return undefined;
+  const revision = await revisionWithChoice(run, owner, read, typeof choice.ownerReviewQuery === "string" ? choice.ownerReviewQuery : undefined);
   const reply = await callRoute(
     route,
-    { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+    { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(revision && { reviewDigest: revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
     routeContext(run, await owner.ownerSession())
   );
   const redirect = text(reply.returned.redirectUri);
