@@ -41,3 +41,18 @@ export function recoveryFromFamily(family: TokenLifecycleFamily): RecoveryMember
     },
   };
 }
+
+/**
+ * `authorizeDetails` and `ordinaryDetail`: the token family's own owner approval of one ordinary request with exactly the
+ * `authorization_details` the case supplies, answered as the product's authorization-server reply (status, body, request).
+ */
+export function ordinaryAuthorizationFromFamily(family: TokenLifecycleFamily): Pick<LifecycleFixture, "authorizeDetails" | "ordinaryDetail"> {
+  return {
+    ordinaryDetail: family.ordinaryDetail,
+    authorizeDetails: async (details) => {
+      const flow = await oauth({ ...family, capture: new TokenFamilyCapture() });
+      const reply = (await flow.exchange(details)) as PdppResponse;
+      return { status: reply.status, body: reply.json, ...(reply.evidence?.request && { request: reply.evidence.request }) };
+    },
+  };
+}

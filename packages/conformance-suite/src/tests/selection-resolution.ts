@@ -1872,7 +1872,7 @@ export const SELECTION_RESOLUTION_CASES = [
           return notRun(reason.fixture("rendered-requester-label", "Requester-label readback was unavailable."));
         }
         if (result.review.shown.requesterLabel !== expected) {
-          return fail("The displayed requester was not the highest-priority identity or client-id fallback.");
+          return fail(`The displayed requester was not the highest-priority identity or client-id fallback: the page showed ${JSON.stringify(result.review.shown.requesterLabel)} where ${JSON.stringify(expected)} was expected${v.fallback ? " (the client identifier)" : ""}.`);
         }
         reviews.push(result.submitted);
       }

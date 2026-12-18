@@ -202,18 +202,17 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
 
   /** `first` with one thing left out, for the owner state the case asks for. */
   const variantDocument = (variant: DeclarationVariant): Record<string, unknown> => {
-    const withoutPresets = variant === "view-availability" || variant === "declaration-acceptance";
     const streams = (Array.isArray(first.streams) ? first.streams : [])
       .filter((row) => !(variant === "declaration-acceptance" && object(row).name === SELECTION_FIXTURE.stream))
       .map((row) => {
         const stream = object(row);
-        if (stream.name !== SELECTION_FIXTURE.stream) return row;
-        const { views: _views, ...rest } = stream;
-        const { consent_time_field: _time, ...untimed } = rest;
-        // The stream keeps its views unless the variant is about them: a request that names a view needs one declared.
-        return variant === "temporal-capability" ? { ...untimed, ...(_views !== undefined && { views: _views }) } : variant === "view-availability" ? rest : stream;
+        // The timed cases ask about every stream that has a consent-time field; the view cases, about every declared view.
+        if (variant === "temporal-capability") return Object.fromEntries(Object.entries(stream).filter(([key]) => key !== "consent_time_field"));
+        if (variant === "view-availability") return Object.fromEntries(Object.entries(stream).filter(([key]) => key !== "views"));
+        return stream;
       });
     const { selection_presets: _presets, ...kept } = first;
+    const withoutPresets = variant === "view-availability" || variant === "declaration-acceptance";
     return { ...(withoutPresets ? kept : first), declaration_version: nextVersion(`selection-${variant}`), streams };
   };
 

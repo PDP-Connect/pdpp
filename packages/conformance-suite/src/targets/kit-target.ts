@@ -14,7 +14,7 @@ import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
 import { type LifecycleRouteParts, lifecycleMembersFromRoutes, stagedCodeMembers } from "../harness/families/flip-life-members.ts";
-import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
+import { ordinaryAuthorizationFromFamily, recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerReviewFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import { recoveryProbeFromKit } from "../harness/families/flip-life-recovery-probe.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
@@ -172,6 +172,7 @@ class LifecycleKitTarget extends HttpTargetAdapter {
           ...(evidence && { erasureEvidence: evidence }),
           ...(probe && { recoveryProbe: probe }),
           ...(recovery && { recover: recovery.recover }),
+          ...(tokens && ordinaryAuthorizationFromFamily(tokens)),
         }
       : {};
     // flip:pages
