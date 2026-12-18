@@ -1183,9 +1183,25 @@ export class HttpTargetAdapter implements TargetAdapter {
     return this.config.kit?.bases.as?.replace(/\/+$/u, "");
   }
 
+  /**
+   * Another subject's owner token: the config's, else (a product that serves one owner per server) the owner token of the
+   * second server the run starts for it, which this server has never issued.
+   */
   async foreignSubjectOwnerToken(): Promise<string | null> {
-    return this.config.foreignSubjectOwnerToken ?? null;
+    if (this.config.foreignSubjectOwnerToken) return this.config.foreignSubjectOwnerToken;
+    const open = this.families?.resources?.openOtherOwnerServer;
+    if (this.families?.resources?.ownerSubjects !== "single" || !open) return null;
+    this.otherOwnerToken ??= (async () => {
+      const other = await open();
+      try {
+        return other?.ownerToken ?? null;
+      } finally {
+        await other?.close?.();
+      }
+    })();
+    return await this.otherOwnerToken;
   }
+  private otherOwnerToken: Promise<string | null> | undefined;
 
   async expiredGrantToken(stream: string): Promise<string | null> {
     return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;
