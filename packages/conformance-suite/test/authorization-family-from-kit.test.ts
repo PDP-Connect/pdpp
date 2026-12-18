@@ -233,3 +233,14 @@ describe("whose state declaration acceptance is", () => {
     assert.equal(authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run }).declarationAcceptance, undefined);
   });
 });
+
+describe("the client-visible status channels", () => {
+  it("are the product's own inventory from its parameters, and absent when the kit states none", () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const run = runFor("http://127.0.0.1:1");
+    const inventory = { source: "The route registry lists no status route", channels: [] };
+    const family = (parameters: Record<string, unknown>) => authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run: { ...run, parameters: { ...run.parameters, ...parameters } } });
+    assert.deepEqual(family({ privacyStatusChannels: inventory }).privacyStatusChannels, inventory);
+    assert.equal(family({}).privacyStatusChannels, undefined);
+  });
+});

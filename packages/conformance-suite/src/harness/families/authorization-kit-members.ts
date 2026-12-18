@@ -24,17 +24,17 @@ const sameSources = (declared: readonly string[], asked: readonly string[]) =>
 
 /**
  * `controls.identityClient`: the client the kit declares in the asked state. The state with no name source and no trust
- * is the suite's own client, which carries no identity. A state the kit declares no client for answers null.
+ * is the kit's declared client for it, else the suite's own client, which carries no identity. A state the kit declares no client for answers null.
  */
 export function identityClientMember(
   declared: readonly KitIdentityClient[] | undefined,
   main: { readonly id: string; readonly redirectUri: string }
 ): NonNullable<AuthorizationControls["identityClient"]> {
   return (state: IdentityState): Promise<IdentityClient | null> => {
-    if (state.sources.length === 0 && !state.trusted) {
+    const entry = declared?.find((client) => client.trusted === state.trusted && sameSources(client.sources, state.sources));
+    if (entry === undefined && state.sources.length === 0 && !state.trusted) {
       return Promise.resolve({ id: main.id, names: {}, redirectUri: main.redirectUri });
     }
-    const entry = declared?.find((client) => client.trusted === state.trusted && sameSources(client.sources, state.sources));
     return Promise.resolve(
       entry === undefined ? null : { id: entry.clientId, names: entry.names ?? {}, redirectUri: entry.redirectUri ?? main.redirectUri }
     );
@@ -202,18 +202,17 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
 
   /** `first` with one thing left out, for the owner state the case asks for. */
   const variantDocument = (variant: DeclarationVariant): Record<string, unknown> => {
-    const withoutPresets = variant === "view-availability" || variant === "declaration-acceptance";
     const streams = (Array.isArray(first.streams) ? first.streams : [])
       .filter((row) => !(variant === "declaration-acceptance" && object(row).name === SELECTION_FIXTURE.stream))
       .map((row) => {
         const stream = object(row);
-        if (stream.name !== SELECTION_FIXTURE.stream) return row;
-        const { views: _views, ...rest } = stream;
-        const { consent_time_field: _time, ...untimed } = rest;
-        // The stream keeps its views unless the variant is about them: a request that names a view needs one declared.
-        return variant === "temporal-capability" ? { ...untimed, ...(_views !== undefined && { views: _views }) } : variant === "view-availability" ? rest : stream;
+        // The timed cases ask about every stream that has a consent-time field; the view cases, about every declared view.
+        if (variant === "temporal-capability") return Object.fromEntries(Object.entries(stream).filter(([key]) => key !== "consent_time_field"));
+        if (variant === "view-availability") return Object.fromEntries(Object.entries(stream).filter(([key]) => key !== "views"));
+        return stream;
       });
     const { selection_presets: _presets, ...kept } = first;
+    const withoutPresets = variant === "view-availability" || variant === "declaration-acceptance";
     return { ...(withoutPresets ? kept : first), declaration_version: nextVersion(`selection-${variant}`), streams };
   };
 

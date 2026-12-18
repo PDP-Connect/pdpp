@@ -790,7 +790,7 @@ is not used, and the rule stays not run. `ownerClientEnd` is the owner's ending 
 every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner.
 `introspect` is the product's answer to a token question when the owner's credential asks it (the resource server's
 channel, Core 1957); the token goes in the body as `{token}`. A product whose owner credential only mints scoped
-credentials is asked again under one minted by `ownerTokenMint` for the case's source. The suite reads the status and
+credentials is asked again under one minted by `ownerTokenMint` for the case's source. The same holds for any owner route that answers 401 to the owner's own credential and carries no `{ownerToken}`: it is sent once more under that minted credential. The suite reads the status and
 the decoded body; a refusal is an answer. A client's own question is not this route: the suite sends it to the
 `introspection_endpoint` of the product's authorization server metadata, as the client.
 `ownerOffer` is the owner's review of the disposition choice for one grant (`{grantId}`), and `ownerDecommission` the owner's
@@ -838,7 +838,7 @@ percent-encoded.
 | `{timing}`, `{advance}` | an erasure's timing: the case's word (`now`, `at-end`) or the same choice as a boolean |
 | `{view}`, `{fields}` | the view and fields a `viewChange` sets |
 | `{clientId}`, `{redirectUri}`, `{state}`, `{codeChallenge}`, `{codeChallengeMethod}`, `{responseType}`, `{authorizationDetails}`, `{authorizationDetailsJson}`, `{authorizationDetails.<path>}`, `{request.<name>}` | the client's authorization request (flow routes, K-b) |
-| `{sessionId}`, `{decision}`, `{reviewDigest?}`, `{ownerChoices?}`, `{ownerChoicesJson?}`, `{ownerExpiresAt?}`, `{ownerLanguage?}`, `{grantVersion?}` | the owner's review and decision in the `api-approval` flow (section 6.8) |
+| `{sessionId}`, `{decision}`, `{reviewDigest?}`, `{ownerChoices?}`, `{ownerChoicesJson?}`, `{ownerNarrowing?}`, `{ownerExpiresAt?}`, `{ownerLanguage?}`, `{grantVersion?}` | the owner's review and decision in the `api-approval` flow (section 6.8) |
 | `{code}`, `{codeVerifier}`, `{instanceId}`, `{requestUri}` | the code exchange, the instance a mint or registration names (`{instanceId?}` in a mint: left out when the suite asks for a credential over the whole source), the pushed request's reference |
 
 For the route-only client **session** executor, the granted-read and ungranted-read smoke cases use the
@@ -944,7 +944,7 @@ resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind 
 no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
 `floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
 string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
-and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). The verb prints
+and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). Two more names serve the grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): `grant-read` changes nothing and prints the stored grant's SHA-256 and scope as `before` and `after`, and `grant-widen` rewrites the stored copy of the grant to the comma-separated field list in the selector while the grant's integrity record stays as issued. The verb prints
 one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
 Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
 reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through
@@ -1082,7 +1082,6 @@ filled from the request or a default):
 | Route | Names |
 |---|---|
 | `authorizeRequest` | `sessionId`, `state` |
-| `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `declarationVersion` (the version of the source declaration the review was made against), `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `sourceKind` (the declared kind of the source, read by the cases that check the grant records it), `declarationVersion` (the source declaration version the review shows), `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
@@ -1095,6 +1094,7 @@ Case values these routes may carry, each only as a whole optional value except `
 | Value | Route | Meaning |
 |---|---|---|
 | `{ownerChoices?}`, `{ownerChoicesJson?}` | `reviewRead`, `reviewDecision` | the owner's narrowing: per stream `fields`, `instance_ids`, `resources`, `time_range`, or `null` to drop it (as JSON, or as JSON text) |
+| `{ownerNarrowing?}` | `reviewRead`, `reviewDecision` | the same narrowing by kind, for a product whose decision takes it so: `declined_streams` (names the owner dropped), `fields` (per kept stream, its fields), `time_ranges` (per kept stream, `since` and `until`); a member the choice does not use is absent |
 | `{ownerExpiresAt?}`, `{ownerLanguage?}` | `reviewRead`, `reviewDecision` | the expiry and the language the owner chose |
 | `{grantVersion}`, `{grantVersion?}` | `authorizeRequest` | the grant schema version a case asks for |
 | `{request.<name>?}` | `authorizeRequest` | another parameter of the client's own request |
