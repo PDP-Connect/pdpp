@@ -26,7 +26,7 @@ export function kitIntrospect(
   run: KitRun,
   mintValues?: () => Promise<TemplateValues>,
   now: () => number = Date.now
-): ((token: string) => Promise<IntrospectionAnswer>) | undefined {
+): ((token: string, asOwner?: string) => Promise<IntrospectionAnswer>) | undefined {
   const route = run.parameters.routes?.introspect;
   if (!route) return undefined;
   const mint = run.parameters.routes?.ownerTokenMint;
@@ -45,9 +45,11 @@ export function kitIntrospect(
     });
     return value;
   };
-  return async (token) => {
+  // `asOwner` is the credential that asks. An owner token of another source is out of the primary owner's scope (the product
+  // answers inactive for it), so its own context is asked with the token itself, as that source's owner would ask.
+  return async (token, asOwner) => {
     const context = routeContext(run);
-    const owner = await minted(context);
+    const owner = asOwner ?? (await minted(context));
     const { renew: _renew, ...unrenewed } = context;
     const asking: RouteContext = owner === undefined ? context : { ...unrenewed, credentials: { ...context.credentials, owner } };
     const sent = await callRoute(route, { ...baseValues(run), token }, asking);

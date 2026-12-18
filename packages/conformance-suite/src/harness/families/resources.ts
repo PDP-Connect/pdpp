@@ -706,6 +706,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     /** The subject the owner bearer's records belong to at this store, which the peer authorization server's owner answers name. */
     readonly ownerSubjectId?: string;
     readonly sourceId: string;
+    /** The product's own name for `sourceId` when the kit maps it (`sourceAliases`); the id the product's own answers carry. */
+    readonly productSourceId?: string;
     readonly ownerQuery?: OwnerQueryFixture;
     /** Independently seeded record keys that the owner bearer may export from each stream. */
     readonly ownerExportRecords?: Readonly<Record<string, readonly string[]>>;
