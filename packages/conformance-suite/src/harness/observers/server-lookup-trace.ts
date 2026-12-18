@@ -124,10 +124,13 @@ export async function observeServerLookupTrace(ctx: ObserverContext, trace: Serv
   const selection = (ids: readonly string[]) => ({ name: stream, fields: ["id", "title"], instanceIds: ids });
   const single = await ctx.grant([selection([instances.first])]);
   let fanIn: FanInAnswer | undefined;
+  let fanInUnavailable: string | undefined;
   const both = await ctx.grant([selection([instances.first, instances.second])]).catch((error: unknown) => {
     // The product's refusal of a two-instance client selection is kept, typed, for the client selector leg (8.13-3).
     if (error instanceof ProductAnswer && error.errorCode !== undefined && error.status !== undefined) {
       fanIn = { status: error.status, code: error.errorCode };
+    } else {
+      fanInUnavailable = error instanceof Error ? error.message : String(error);
     }
     return undefined;
   });
@@ -202,7 +205,7 @@ export async function observeServerLookupTrace(ctx: ObserverContext, trace: Serv
   const firstLookupOrder: LookupOrderCapture | undefined =
     legs.length === 0
       ? undefined
-      : { provenance: "independent-authorized-capture", buildAlias, fixtureAlias, legs, ...(clientFanInRefusal && { clientFanInRefusal }) };
+      : { provenance: "independent-authorized-capture", buildAlias, fixtureAlias, legs, ...(clientFanInRefusal && { clientFanInRefusal }), ...(fanInUnavailable && !clientFanInRefusal && { clientFanInUnavailable: fanInUnavailable }) };
 
   // Core 4.7-15: a field denial is decided from the grant before any declaration or record is read; a granted control reads both.
   // The list route takes no instance_id from a client (its grant names the instance); sending one is a 400 on both requests.

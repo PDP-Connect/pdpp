@@ -68,6 +68,8 @@ export interface LookupOrderCapture {
   readonly fixtureAlias: string;
   readonly legs: readonly LookupOrderLeg[];
   readonly clientFanInRefusal?: ClientFanInRefusal;
+  /** Why the two-instance client grant could not be made when the product did not answer it with a typed refusal. */
+  readonly clientFanInUnavailable?: string;
 }
 
 export const LOOKUP_GROUPS = {
@@ -171,7 +173,7 @@ export function judgeFirstLookupOrder(
   const incomplete = required.filter((_, index) => seen[index] && !complete(seen[index]));
   const needNaming = reason.control(
     "reviewReceipts.firstLookupOrder",
-    `${need.text} Missing a matched leg: ${lacking.join(", ") || "none"}. Present without a complete control: ${incomplete.join(", ") || "none"}.`
+    `${need.text} Missing a matched leg: ${lacking.join(", ") || "none"}. Present without a complete control: ${incomplete.join(", ") || "none"}.${lacking.includes("client-detail-missing-instance") && capture.clientFanInUnavailable ? ` The two-instance client grant could not be made: ${capture.clientFanInUnavailable}` : ""}`
   );
   const requestAliases = capture.legs
     .flatMap((leg) => [leg?.refusal?.requestAlias, leg?.control?.requestAlias])

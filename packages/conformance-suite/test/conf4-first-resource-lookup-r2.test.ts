@@ -140,3 +140,10 @@ test("a lookup-order capture that is short names the category it lacks", () => {
     assert.equal(result.reason.code, "control:reviewReceipts.firstLookupOrder");
   }
 });
+
+test("a client grant that could not be made says why, in the not-run reason", () => {
+  const unavailable = { ...capture([ownerSelector]), clientFanInUnavailable: "the consent page answered 500" };
+  const result = judgeFirstLookupOrder(["client-detail-missing-instance", "owner-detail-missing-instance"], unavailable);
+  assert.equal(result.outcome, "not-run");
+  if (result.outcome === "not-run") assert.match(result.reason.text, /two-instance client grant could not be made: the consent page answered 500/u);
+});
