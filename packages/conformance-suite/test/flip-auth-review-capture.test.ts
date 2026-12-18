@@ -54,3 +54,19 @@ test("a display that navigated or belonged to a prior review does not witness th
     assert.equal(result.shown, null);
   }
 });
+
+function withRegions(captured: Record<string, { found: boolean; text?: string }>): Extract<OwnerOutcome, { kind: "awaiting-decision" }> {
+  const base = capture(current, current);
+  return { ...base, ran: [{ address, task: "show", commands: [], captured }] } as Extract<OwnerOutcome, { kind: "awaiting-decision" }>;
+}
+
+test("a trust badge that says the requester is unverified is no positive indicator, and any other badge is the indicator as written", async () => {
+  const read = async (badge: { found: boolean; text?: string } | undefined, settled = false) =>
+    (await readOpenReview(run, owner, withRegions({ ...(settled ? { accessMode: { found: true, text: "Ongoing access" } } : {}), ...(badge ? { trustIndicator: badge } : {}) }))).terms.positiveTrustIndicator;
+  assert.equal(await read({ found: true, text: "Unverified app" }), null);
+  assert.equal(await read({ found: true, text: "Verified domain: app.example" }), "Verified domain: app.example");
+  // A page that settled on its terms and drew no badge shows no positive indicator; a page not read leaves it unread.
+  assert.equal(await read({ found: false }, true), null);
+  assert.equal(await read(undefined, true), undefined);
+  assert.equal(await read({ found: false }), undefined);
+});
