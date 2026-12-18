@@ -26,6 +26,8 @@ export interface ObserverContext {
   readonly grant?: ResourcesFamily["grant"];
   /** Where an observer says why it left a receipt out. */
   readonly note?: (message: string) => void;
+  /** The product's own trace of its lookups, read with the operator's credential, when the kit declares the route that serves it. */
+  readonly serverTrace?: import("./server-lookup-trace.ts").ServerLookupTrace;
   /** The suite's own write into the seeded store. */
   readonly write?: ResourceControls["write"];
 }

@@ -27,6 +27,16 @@ export interface PushedRequestInput {
   readonly wait?: (milliseconds: number) => Promise<void>;
 }
 
+/** The source each pushed request named, by the product's own reference to it, so a later read of its review is for that source. */
+const pushedSources = new Map<string, string>();
+const PUSHED_SOURCES_LIMIT = 4096;
+
+/** The source (as the product knows it) the request behind this consent address, or request reference, named. */
+export function sourceOfPushedRequest(address: string): string | undefined {
+  const reference = URL.parse(address, "https://pushed.invalid/")?.searchParams.get("request_uri") ?? address;
+  return pushedSources.get(reference);
+}
+
 /** Push the request and return the address the owner's browser starts at. */
 export async function pushedStartUrl(input: PushedRequestInput): Promise<string> {
   const { run } = input;
@@ -60,6 +70,14 @@ export async function pushedStartUrl(input: PushedRequestInput): Promise<string>
   const expiresIn = reply.expires_in;
   if (requestUri === undefined || (expiresIn !== undefined && !(typeof expiresIn === "number" && expiresIn > 0))) {
     throw new ProductAnswer("pushedRequest", { status: pushed.reply.status, body: pushed.reply.json });
+  }
+  const named = input.authorizationDetails[0];
+  const sourceName = typeof named === "object" && named !== null ? (named as { source?: { id?: unknown } }).source?.id : undefined;
+  if (typeof sourceName === "string") {
+    if (pushedSources.size >= PUSHED_SOURCES_LIMIT) {
+      pushedSources.clear();
+    }
+    pushedSources.set(requestUri, sourceName);
   }
   const entry = run.parameters.addresses?.consentEntry;
   if (entry === undefined) {

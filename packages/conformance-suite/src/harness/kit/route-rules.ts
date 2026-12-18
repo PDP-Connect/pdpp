@@ -64,6 +64,8 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // The owner's read of the history's currency and the owner's re-establishment of it: whole-server owner actions, no grant named.
   lifecycleHistory: { actors: ["owner"], requires: [] },
   lifecycleReestablish: { actors: ["owner"], requires: [] },
+  // Section 6.2: the product's trace of its own lookups for one request, read by the operator (the request id is in the URL).
+  lookupTrace: { actors: ["operator"], requires: [["requestId"]] },
 };
 
 /** The routes a flow cannot start without. */

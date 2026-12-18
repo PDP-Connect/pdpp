@@ -218,6 +218,29 @@ describe("the owner's approval, on the product's own pages", () => {
     }
   });
 
+  it("presents the page session again after the product started again and printed a new one", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    const { addresses, identities, ...rest } = parametersFor();
+    const { signIn: _signIn, ...unsigned } = addresses ?? {};
+    const parameters = {
+      ...rest,
+      addresses: unsigned,
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+      identities: { ...identities, owner: { ...identities?.owner, pageSession: { name: "session", credential: "${OWNER_SESSION}", at: "{as}/" } } },
+    } as KitParameters;
+    const run = { ...runFor(product.origin), parameters, secrets: { ...runFor(product.origin).secrets, OWNER_SESSION: "first" } };
+    const journey = await AuthorizationJourney.open(run);
+    try {
+      assert.ok((await journey.signedInOwner())?.cookie.includes("session=first"));
+      run.secrets.OWNER_SESSION = "second";
+      await journey.renewOwnerSession();
+      assert.ok((await journey.signedInOwner())?.cookie.includes("session=second"), "the browser holds the new boot's session");
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
   it("stops, never approves for the owner, when no page task matches the page the owner is on", { skip: !browserInstalled }, async () => {
     const product = await standIn();
     const run = { ...runFor(product.origin), parameters: { ...parametersFor(), pages: [] } };

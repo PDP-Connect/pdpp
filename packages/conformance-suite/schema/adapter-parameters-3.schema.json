@@ -1069,6 +1069,24 @@
             { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
           ]
         },
+        "lookupTrace": {
+          "description": "The product's trace of its own lookups for one request, read with the operator's credential (the trace is the product's, served only to its operator). {requestId} names the request in the URL; the suite takes the id from the X-Pdpp-Request-Id header of its own request.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["operator"]
+                },
+                "method": {
+                  "enum": ["GET"]
+                }
+              }
+            }
+          ]
+        },
         "introspect": {
           "description": "The product's answer to a token question, asked with the owner's credential (the resource server's channel). {token} names the token in the body.",
           "allOf": [
@@ -2148,6 +2166,22 @@
         "accepted": { "type": "string", "minLength": 1, "maxLength": 128 },
         "duplicate": { "type": "string", "minLength": 1, "maxLength": 128 },
         "conflict": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "operatorHttp": {
+      "description": "What the product's operator states about its own HTTP deployment, which no response under test can show. `browser` is the cross-origin policy the product's browser clients meet: whether credentials are allowed and whether every origin is allowed. The browser origin the case sends is the kit's `{app}` base, which must be a loopback origin other than the resource server's own.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "browser": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["credentialed", "policyAllowsAnyOrigin"],
+          "properties": {
+            "credentialed": { "type": "boolean" },
+            "policyAllowsAnyOrigin": { "type": "boolean" }
+          }
+        }
       }
     },
     "passive": {

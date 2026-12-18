@@ -15,7 +15,7 @@ import { request } from "../src/harness/http.ts";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
-import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
+import { seedResourceCast, seededStreamsOf } from "../src/harness/seed/cast-seed.ts";
 import { legacySeedExtra } from "../src/harness/seed/legacy-extras.ts";
 import { declaredFieldControl } from "../src/harness/seed/legacy-declaration.ts";
 import { legacyFixtures } from "../src/harness/seed/legacy-fixtures.ts";
@@ -46,7 +46,7 @@ const grantFor =
 
 const journeys: AuthorizationJourney[] = [];
 
-async function built(product: StandIn, run: KitRun, options: { scopes?: boolean; fanInRefused?: boolean; fullCredential?: boolean } = {}) {
+async function built(product: StandIn, run: KitRun, options: { sourceAlias?: string; scopes?: boolean; fanInRefused?: boolean; fullCredential?: boolean } = {}) {
   const journey = await AuthorizationJourney.open(run);
   // The owner's session stays open for the whole test: a later declaration change is sent with it.
   journeys.push(journey);
@@ -72,6 +72,7 @@ async function built(product: StandIn, run: KitRun, options: { scopes?: boolean;
     ownerScope: () => scope,
     queryBase,
     seeded,
+    ...(options.sourceAlias && { sourceAlias: options.sourceAlias }),
     withdrawStream: seeded.declarationControls.withdrawStream,
     ...(store && { write: store.controls.write as NonNullable<typeof store.controls.write> }),
   });
@@ -248,6 +249,25 @@ describe("resource reference fixture", () => {
       assert.equal(await fixture.sync?.restoreTarget(), true);
       const back = await request(queryBase, `${queryBase}/streams/folders/records/f2`, { token: OWNER_TOKEN, query: { instance_id: "cin_a" } });
       assert.equal((back.json as { data: { name: string } }).data.name, "Work");
+    });
+  });
+
+  it("names the target's source the way the product serves it, so a served reference is compared with the product's own name (4.11-1)", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin), { sourceAlias: "fixture-source" });
+      const fixture = await fixtures.resourceReferenceFixture?.();
+      assert.equal(fixture?.target.sourceId, "fixture-source");
+    });
+  });
+
+  it("names a restricted leg: a grant over the referring stream alone, so the reference must come back redacted (4.11-1)", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      const fixture = await fixtures.resourceReferenceFixture?.();
+      assert.equal(fixture?.restricted.length, 1);
+      const [leg] = fixture?.restricted ?? [];
+      assert.equal(leg?.constraint, "stream");
+      assert.deepEqual(leg?.grant.streams, [{ name: "legacy_referrers", fields: ["id", "ref"] }]);
     });
   });
 
@@ -520,6 +540,17 @@ describe("the owner-delete records", () => {
       const { seededStreamsOf } = await import("../src/harness/seed/cast-seed.ts");
       const disposable = seededStreamsOf(seeded).find((stream) => stream.name === "legacy_disposable");
       assert.equal(disposable?.disposableOwnerRecords?.some(({ id }) => id === "disp_3"), false);
+    });
+  });
+});
+
+describe("a stream with a compound primary key", () => {
+  it("is declared with both key fields required, and listed among the seeded streams for the owner schema rule (RS-14)", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { seeded } = await built(product, runFor(product.origin));
+      const compound = seededStreamsOf(seeded).find((stream) => stream.primaryKey.length > 1);
+      assert.deepEqual(compound?.primaryKey, ["owner_id", "item_id"]);
+      assert.deepEqual(seeded.declaration.streams.find(({ name }) => name === compound?.name)?.required, ["owner_id", "item_id"]);
     });
   });
 });

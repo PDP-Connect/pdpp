@@ -38,8 +38,6 @@ export interface RunLifecycleOptions {
   readonly metadataUrl: string;
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
   readonly detectedRestorePaths?: readonly RestorePath[];
-  /** Called after every start of the instance the run makes for a case, once the instance answers. */
-  readonly afterRestart?: () => Promise<void>;
   /** Features the product declares it does not offer, each with its own statement. */
   readonly absentCapabilities?: Readonly<Partial<Record<keyof NonNullable<LifecycleDeployment["capabilities"]>, { readonly source: string }>>>;
   /** The product's own members for a fixture opened at `time`. */
@@ -119,17 +117,7 @@ function parseHistoryDevices(text: string): HistoryStorageDevices {
 
 export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleDeployment {
   const { abilities } = options;
-  // A start gives the product's bring-up new values (a new owner session, for one): whoever holds the old ones is told once the instance answers.
-  const { afterRestart } = options;
-  const channel: CaseChannelClient = afterRestart
-    ? {
-        ...options.channel,
-        startAgain: async (configuration) => {
-          await options.channel.startAgain(configuration);
-          await afterRestart();
-        },
-      }
-    : options.channel;
+  const { channel } = options;
   return {
     ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
     ...(options.absentCapabilities && {

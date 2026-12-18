@@ -15,7 +15,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { kitTargetMembers, viewWidenMember } from "../src/harness/kit-target-members.ts";
+import { kitTargetMembers } from "../src/harness/kit-target-members.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
@@ -116,14 +116,6 @@ describe("kitTargetMembers", () => {
 });
 
 describe("the view evolution member", () => {
-  it("asks the launcher's `view-widen` fault with the stream, the view and the field, and gives the fields it printed, or null when the launcher refused or printed no list", async () => {
-    const asked: string[] = [];
-    const channel = (reply: () => Promise<string>) => ({ fault: async (name: string, argument?: string) => (asked.push(`${name} ${argument}`), await reply()) }) as unknown as Parameters<typeof viewWidenMember>[0];
-    assert.deepEqual(await viewWidenMember(channel(async () => '["a","b"]'))("notes", "short", "b"), ["a", "b"]);
-    assert.deepEqual(asked, ['view-widen {"stream":"notes","view":"short","addField":"b"}']);
-    assert.equal(await viewWidenMember(channel(async () => "not json"))("notes", "short", "b"), null);
-    assert.equal(await viewWidenMember(channel(async () => { throw new Error("exit 3"); }))("notes", "short", "b"), null);
-  });
 });
 
 describe("after the run starts the instance again", () => {

@@ -33,6 +33,8 @@ export interface ExecContext {
   readonly privateDir: string;
   readonly instance: () => InstanceView;
   readonly parameters: Parameters;
+  /** The pins the run computed from the kit (subject-pins.ts); undefined when the kit pins no product. */
+  readonly subjectPins?: import("./subject-pins.ts").RunSubjectPins;
   /** The declaration as intake read and checked it. */
   readonly declaration?: Readonly<Record<string, unknown>>;
   /** The published subjects the suite fetched before intake, by subject name (`subject-fetch.ts`); an executor never fetches one itself. */
