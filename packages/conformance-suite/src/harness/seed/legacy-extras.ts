@@ -31,9 +31,13 @@ export const LEGACY_STREAMS = {
   blobsOutside: "legacy_blobs_outside",
   /** Records only the owner-delete cases touch: each is declared disposable, so a case may remove one. */
   disposable: "legacy_disposable",
-  /** A stream whose primary key is two string fields, for the owner schema rule on a compound key (RS-14). It holds no records. */
+  /** A stream whose primary key is two string fields: the owner schema rule on a compound key (RS-14) reads its declaration, and the compound-key encoding rule (RS-1) reads its one record. */
   compoundKey: "legacy_compound_key",
 } as const;
+
+/** The compound-key stream's one record: its key is the two components, and the product serves it as their canonical JSON array. */
+export const COMPOUND_KEY_RECORD = { owner_id: "owner-1", item_id: "item-1" } as const;
+export const COMPOUND_KEY_ID = JSON.stringify([COMPOUND_KEY_RECORD.owner_id, COMPOUND_KEY_RECORD.item_id]);
 
 /** The streams whose every record the suite declares disposable (`SeededStream.disposableOwnerRecords`). */
 export const DISPOSABLE_STREAMS: ReadonlySet<string> = new Set([LEGACY_STREAMS.disposable]);
@@ -140,6 +144,7 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
       { stream: LEGACY_STREAMS.blobsOutside, instance: "first", id: BLOB_RECORDS.outside, field: "blob_ref", contentType: "text/plain", text: "legacy blob: outside the grant\n" },
     ],
     rows: [
+      { stream: LEGACY_STREAMS.compoundKey, instance: "first" as const, id: COMPOUND_KEY_ID, data: { ...COMPOUND_KEY_RECORD } },
       ...DISPOSABLE_IDS.map((id, at) => ({
         stream: LEGACY_STREAMS.disposable,
         instance: "first" as const,

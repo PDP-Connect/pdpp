@@ -114,7 +114,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
           submit: async () => (await (flip.selectionFixture ?? selection?.selectionFixture)?.())?.submit,
         })
       : undefined;
-  return {
+  const members: KitTargetMembers = {
     ...(approval && { ...approval }),
     ...multiInstance,
     ...(recordOperatorFixture && { recordOperatorFixture }),
@@ -129,6 +129,55 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
     ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }), ...(parts.storedFault && { storedFault: parts.storedFault }), ...(parts.introspect && { introspect: parts.introspect }) })),
     ...flip,
+  };
+  return withBeginningSyncInventory(members, parts);
+}
+
+/**
+ * Give a grant the record inventory the suite itself seeded (RS-7, RS-8). The ids are the ones the seed wrote, never read
+ * from the product; the client's handle for the stream comes from the product's introspection of the grant's own token
+ * (`pdpp_instance_bindings`). Only for a request that put no resources list or time window on the stream, which then sees
+ * every seeded record, and only when exactly one handle is bound for the stream. Otherwise the grant is returned as issued.
+ */
+function withBeginningSyncInventory(members: KitTargetMembers, parts: KitTargetMemberParts): KitTargetMembers {
+  const issue = members.issueGrant;
+  if (!(issue && parts.legacy)) {
+    return members;
+  }
+  const { legacy } = parts;
+  return {
+    ...members,
+    issueGrant: async (wanted) => {
+      const issued = await issue(wanted);
+      const seed = await legacy();
+      const introspect = parts.introspect?.();
+      if (!(issued && seed && introspect) || wanted.timeConstraint) {
+        return issued;
+      }
+      const source = await parts.sourceId();
+      for (const stream of issued.streams) {
+        const asked = wanted.streams.find((entry) => entry.name === stream.name) as { readonly resources?: readonly unknown[] } | undefined;
+        const ids = seed.seededIds(stream.name);
+        if (!asked || (asked.resources?.length ?? 0) > 0 || ids.length === 0) {
+          continue;
+        }
+        // biome-ignore lint/performance/noAwaitInLoops: the first stream with a defined inventory ends the search.
+        const answer = await introspect(issued.accessToken).catch(() => undefined);
+        const bindings = (answer?.body as { pdpp_instance_bindings?: unknown } | undefined)?.pdpp_instance_bindings;
+        const handles = new Set(
+          (Array.isArray(bindings) ? bindings : [])
+            .filter((binding): binding is Record<string, unknown> => typeof binding === "object" && binding !== null)
+            .filter((binding) => binding.stream === stream.name && (binding.source_id === source || binding.source_id === productSourceId(parts.run, source)))
+            .map((binding) => binding.instance_id)
+            .filter((handle): handle is string => typeof handle === "string")
+        );
+        const [handle] = [...handles];
+        if (handles.size === 1 && handle) {
+          return { ...issued, beginningSyncInventory: { stream: stream.name, records: ids.map((id) => ({ id, instanceId: handle })) } };
+        }
+      }
+      return issued;
+    },
   };
 }
 

@@ -76,6 +76,8 @@ export type LegacyFixtures = Pick<
 > & {
   /** Two grants of one stream, one narrower than the other, for the grant-integrity trial (Core 10.3-1). Null when the seed holds no such stream. */
   readonly grantIntegrityGrants: () => Promise<GrantIntegrityGrants | null>;
+  /** The ids of a stream's records the first instance holds as the seed wrote them: the independent inventory of a beginning sync. */
+  readonly seededIds: (stream: string) => readonly string[];
   /** The owner list orders for `ownerQuery.order`; absent when the seed did not confirm the records they name. */
   readonly ownerOrder: () => OwnerQueryFixture["order"] | undefined;
   /** Put the declaration back as the seed sent it, after a fixture changed it. Call it with the target's other restores. */
@@ -175,7 +177,10 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     // and not the second instance's, so the scope is observed, not assumed.
     if (!(await ownerRead(token, primary, record.id, "first", false))) return null;
     if (multiInstance && held("second", primary, cast.records.secondOnly) && (await ownerRead(token, primary, cast.records.secondOnly, "second", false))) return null;
-    return { expectedData: record.data, id: record.id, instanceId: first, stream: primary, token };
+    // The product adds its own members to a stored blob reference (the address it serves it from), so the record is judged
+    // on the plain values the seed wrote, which no product rewrites.
+    const plain = Object.fromEntries(Object.entries(record.data).filter(([, value]) => value === null || ["string", "number", "boolean"].includes(typeof value)));
+    return { expectedData: plain, id: record.id, instanceId: first, stream: primary, token };
   };
 
   const singleInstanceClientReadFixture = async () => {
@@ -438,6 +443,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
 
   return {
     grantIntegrityGrants,
+    seededIds: (stream: string) => [...seeded.readback.present].filter((key) => key.startsWith(`first/${stream}/`)).map((key) => key.slice(`first/${stream}/`.length)),
     blobFixture,
     exactInstantListFixture,
     fieldRefusalFixture,
