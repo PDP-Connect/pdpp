@@ -23,7 +23,7 @@ export interface OwnerScopes {
   /** Why the credentials are left out, when they are (an arrangement fault or a failed mint); undefined when supplied. */
   reason(): string | undefined;
   /** The members of the owner-query fixture these credentials supply, as of the last mint. */
-  current(): Pick<OwnerQueryFixture, "blobScope" | "scope">;
+  current(): Pick<OwnerQueryFixture, "blobScope" | "scope" | "sessionScope">;
   /** Mint the credentials again (they expire). */
   refresh(): Promise<void>;
 }
@@ -45,7 +45,7 @@ export function ownerScopes(options: {
   const { first, second } = cast.instances;
   const { primary } = cast.streams;
   const subject = "owner";
-  let built: Pick<OwnerQueryFixture, "blobScope" | "scope"> = {};
+  let built: Pick<OwnerQueryFixture, "blobScope" | "scope" | "sessionScope"> = {};
 
   let why: string | undefined;
   // An arrangement fault that a second mint would not change is not retried within the run.
@@ -112,6 +112,8 @@ export function ownerScopes(options: {
     };
     built = {
       blobScope,
+      // The credential limited to the first connection, and the connection it leaves out.
+      sessionScope: { token: onFirst, excludedInstance: second },
       scope: {
         stream: primary,
         inside: insideId,
