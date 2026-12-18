@@ -9,6 +9,7 @@
 // signed for one build must not be screened against another.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,5 +93,39 @@ describe("--statements-dir", () => {
     const screening = statementScreening(dir, runSubjectPins(kit(A), DECL));
     assert.deepEqual(screening.args, []);
     assert.match(screening.notes.join(), /statements\.json, trust-root\.json, subject\.json/u);
+  });
+});
+
+describe("the product pin a kit is measured under (scripts/product-pin.sh)", () => {
+  const script = new URL("../scripts/product-pin.sh", import.meta.url).pathname;
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+  const pinAt = (repo: string, ref: string, list: string) => execFileSync("bash", [script, repo, ref, list], { encoding: "utf8" }).trim();
+  const artifacts = (product: string) => runSubjectPins(kit(product), DECL)?.artifactSha256;
+
+  it("keeps the build pin across kit-only commits, and changes it when a product file changes", () => {
+    const root = mkdtempSync(join(tmpdir(), "product-pin-"));
+    const repo = join(root, "repo");
+    mkdirSync(join(repo, "packages"), { recursive: true });
+    mkdirSync(join(repo, "conformance"));
+    writeFileSync(join(repo, "packages", "core.js"), "one");
+    writeFileSync(join(repo, "package.json"), "{}");
+    writeFileSync(join(repo, "conformance", "kit.json"), "a");
+    const list = join(root, "product-paths");
+    writeFileSync(list, "# the product\npackages\npackage.json\n");
+    git(repo, "init", "-q");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "one");
+    const first = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "conformance", "kit.json"), "b");
+    git(repo, "commit", "-q", "-am", "kit only");
+    const kitOnly = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "packages", "core.js"), "two");
+    git(repo, "commit", "-q", "-am", "product");
+    const product = git(repo, "rev-parse", "HEAD");
+    assert.notEqual(first, kitOnly);
+    assert.equal(pinAt(repo, first, list), pinAt(repo, kitOnly, list));
+    assert.deepEqual(artifacts(pinAt(repo, first, list)), artifacts(pinAt(repo, kitOnly, list)));
+    assert.notDeepEqual(artifacts(pinAt(repo, product, list)), artifacts(pinAt(repo, first, list)));
   });
 });
