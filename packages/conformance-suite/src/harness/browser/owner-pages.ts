@@ -34,7 +34,7 @@ export type PageCommand =
   | readonly ["ensure", string, string, string, string, string]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
-  | readonly ["capture", string, string, "text" | "render" | "content"];
+  | readonly ["capture", string, string, "text" | "render" | "content" | "lines"];
 
 /** What the suite read from one named region. `found: false` means the page had no such region. */
 export interface CapturedRegion {
@@ -46,6 +46,8 @@ export interface CapturedRegion {
   readonly naturalHeight?: number;
   readonly naturalWidth?: number;
   readonly src?: string;
+  /** A link's own target, as the page wrote it. */
+  readonly href?: string;
   readonly tag?: string;
   readonly text?: string;
   /** A `render` capture also reads the element's own `data-*` attributes (the page's own markers, such as an unverified flag) and the language the page marks it with. */
@@ -315,6 +317,7 @@ const literal = (value: string) => JSON.stringify(value);
 export const REGION_READER = (selector: string, mode: string) => `(() => {
   const el = document.querySelector(${JSON.stringify(selector)});
   if (el === null) return { found: false };
+  if (${JSON.stringify(mode)} === "lines") return { found: true, text: Array.from(document.querySelectorAll(${JSON.stringify(selector)})).map((match) => (match.innerText ?? match.textContent ?? "").replace(/\\s+/g, " ").trim()).filter(Boolean).join("\\n"), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
   const parts = [];
   if (${JSON.stringify(mode)} === "content") {
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -333,6 +336,7 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
   if (category !== null) region.category = category.getAttribute("data-category");
   const items = Array.from(el.querySelectorAll("li")).map((item) => (item.innerText ?? item.textContent ?? "").replace(/\\s+/g, " ").trim());
   if (items.length > 0) region.items = items;
+  if (el instanceof HTMLAnchorElement) region.href = el.getAttribute("href") ?? "";
   if (el instanceof HTMLImageElement) {
     return { ...region, src: el.currentSrc || el.src, loaded: el.complete && el.naturalWidth > 0, naturalWidth: el.naturalWidth, naturalHeight: el.naturalHeight };
   }

@@ -164,7 +164,17 @@ export async function readOpenReview(
         }
       : undefined;
   const logo = shownRegion("requesterLogo");
-  const clientDisplay = requesterLabel ? { name: requesterLabel, ...(logo?.src && { logo_uri: logo.src }) } : undefined;
+  // The links the page drew for the app (its privacy policy, terms and website), as written on the page.
+  const linkOf = (key: string) => shownRegion(key)?.href;
+  const clientDisplay = requesterLabel
+    ? {
+        name: requesterLabel,
+        ...(logo?.src && { logo_uri: logo.src }),
+        ...(linkOf("requesterPolicyLink") && { policy_uri: linkOf("requesterPolicyLink") }),
+        ...(linkOf("requesterTermsLink") && { tos_uri: linkOf("requesterTermsLink") }),
+        ...(linkOf("requesterHomepageLink") && { uri: linkOf("requesterHomepageLink") }),
+      }
+    : undefined;
   const statements = run.parameters.disclosure === undefined ? undefined : disclosureStatementsOf(run.parameters.disclosure, regions);
   const terms: SelectionReviewTerms & { clientClaims?: readonly string[] } = {
     ...(requesterMonogram !== undefined && { requesterMonogram }),
@@ -187,6 +197,8 @@ export async function readOpenReview(
   return {
     artifact,
     terms,
+    // A kit that names the region holding the link to an explanation: a read page that does not draw it offers none.
+    offersNoExplanation: run.parameters.disclosure?.explanation !== undefined && onePage !== undefined && statements !== undefined && absent(run.parameters.disclosure.explanation),
     shown: reviewTermsOf({ ...terms, accessMode }),
     revision: text(returned.reviewDigest),
     sessionId,

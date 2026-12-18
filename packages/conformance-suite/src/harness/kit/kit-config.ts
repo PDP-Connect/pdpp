@@ -145,6 +145,8 @@ export interface KitParameters {
   readonly clients?: readonly KitClient[];
   /** Where the owner's final review states what happens to held data, and which wording states which facet (flip:auth). */
   readonly disclosure?: DisclosureDeclaration;
+  /** The format of the review the review route's `artifact` return holds. */
+  readonly approvalArtifactFormat?: "consent-review-model-v1" | "reference-approval-review-v1" | "synthetic-approval-review";
   /** The exact wording the product's final review uses for each held-data facet, in one language (`selectionFixture.disclosureTemplate`). */
   readonly disclosureTemplate?: DisclosureTemplate;
   /**

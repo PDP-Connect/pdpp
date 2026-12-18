@@ -18,6 +18,8 @@ export interface DisclosureDeclaration {
   readonly language?: string;
   /** The names of the `capture` regions of the `show` task that hold the statements. */
   readonly regions: readonly string[];
+  /** The name of a `capture` region that holds the review's link to a further explanation. When the review was read and the region is absent, the review offers none. */
+  readonly explanation?: string;
 }
 
 const SENTENCE = /(?<=[.!?])\s+(?=[A-Z])/u;
@@ -38,8 +40,9 @@ export function disclosureStatementsOf(
   return declaration.regions.flatMap((name) => {
     const region = captured[name];
     const words = region?.found && typeof region.text === "string" ? region.text : "";
-    return words
-      .split(SENTENCE)
+    // A region the page drew as a list states one statement per item, however many sentences it has.
+    const pieces = region?.found && region.items !== undefined && region.items.length > 0 ? region.items : words.split(SENTENCE);
+    return pieces
       .map((sentence) => sentence.replace(/\s+/gu, " ").trim())
       .filter(Boolean)
       .map((text) => {

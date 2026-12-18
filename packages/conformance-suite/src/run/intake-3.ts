@@ -297,6 +297,7 @@ function contextRefusals(parameters: Json): string[] {
     for (const region of list(disclosure.regions).map(str)) {
       if (!captured.has(region)) bad.push(`disclosure region ${region} is not captured by the show task`);
     }
+    if (typeof disclosure.explanation === "string" && !captured.has(disclosure.explanation)) bad.push(`disclosure explanation region ${disclosure.explanation} is not captured by the show task`);
     for (const [facet, sources] of Object.entries(obj(disclosure.facets))) {
       for (const source of list(sources).map(str)) {
         try {
