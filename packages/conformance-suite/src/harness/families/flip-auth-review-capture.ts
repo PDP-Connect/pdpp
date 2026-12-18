@@ -163,6 +163,13 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
 /** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
 export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
 
+/** The product's answer on its decision route when it sends the owner nowhere (a refusal): the status, its body and its error code. */
+export const answerOfRoute = (reply: { readonly status: number; readonly json?: unknown }) => {
+  const body = plainObject(reply.json);
+  const errorCode = text(body.error);
+  return { status: reply.status, body, ...(errorCode !== undefined && { errorCode }) };
+};
+
 /**
  * The client's arrival as read from the decision route's JSON `redirect_uri`. That address is the product's answer to the
  * owner's call, not the redirect the client receives, and a product may leave the client's state off it; the state is then
