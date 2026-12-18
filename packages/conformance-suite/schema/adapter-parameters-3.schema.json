@@ -3281,7 +3281,8 @@
               "purposeCodes",
               "statement",
               "sourceKind",
-              "declarationVersion"
+              "declarationVersion",
+              "displayValues"
             ]
           },
           "additionalProperties": {
