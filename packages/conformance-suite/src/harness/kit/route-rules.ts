@@ -69,6 +69,8 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   instanceList: { actors: ["owner"], requires: [["source", "sourceAlias"]] },
   sourceAcceptance: { actors: ["none", "owner", "operator"], requires: [["source", "sourceAlias"]] },
   ownerDecommission: { actors: ["owner"], requires: [] },
+  // The sources the deployment serves, as the owner lists them: whole-deployment, no scope named.
+  ownerSources: { actors: ["owner"], requires: [] },
   // The owner's read of the history's currency and the owner's re-establishment of it: whole-server owner actions, no grant named.
   lifecycleHistory: { actors: ["owner"], requires: [] },
   lifecycleReestablish: { actors: ["owner"], requires: [] },

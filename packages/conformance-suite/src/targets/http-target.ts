@@ -60,7 +60,7 @@ import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
-import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, servedSourcesOfKit, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
@@ -81,6 +81,7 @@ import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
+import { syncHistoryOfKit } from "../harness/seed/sync-history.ts";
 import { seedResourceCast, seededStreamsOf, type StreamDescriptor } from "../harness/seed/cast-seed.ts";
 import type { SentDeclaration } from "../harness/families/resources-from-routes.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
@@ -635,6 +636,10 @@ export class HttpTargetAdapter implements TargetAdapter {
       }
       const runChannel = caseChannelFromEnv();
       const wholeStoreBackup = runChannel && channelWholeStore(runChannel, await runChannel.abilities());
+      const openSyncHistory =
+        kit && seeded?.fixture
+          ? syncHistoryOfKit(kit, { instances: seeded.fixture.cast.instances, originals: seeded.originals, storedInstances: seeded.fixture.storedInstances ?? [seeded.fixture.cast.instances.first] }, wholeStoreBackup)
+          : undefined;
       this.families = {
         ...this.families,
         resources: await resourceFamilyFromReads(
@@ -648,6 +653,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...(wholeStoreBackup && { wholeStoreBackup }),
+              ...(openSyncHistory && { openSyncHistory }),
               ...(kit.parameters.ownerSubjects === "single" && {
                 ownerSubjects: "single" as const,
                 openOtherOwnerServer: otherOwnerServerOpener({
@@ -667,6 +673,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
+              ...servedSourcesOfKit(kit, () => (seeded.fixture as NonNullable<typeof seeded.fixture>).cast.streams.primary),
               ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
               fixture: () => {
                 if (seeded.error) {
