@@ -173,6 +173,26 @@ describe("the version 3 schemas with the round-5 additions", () => {
     refused(parameters);
   });
 
+  it("accept the capture region names and route returns the suite reads, and nothing looser", () => {
+    const parameters = server();
+    const page = (region: string) => ({ task: "pending-actions", match: "{as}/pending*", commands: [["capture", region, "#grants", "content"]] });
+    for (const region of ["heldData", "stream.{stream}.resources", "grant-list"]) {
+      parameters.pages = [page(region)];
+      accepted(parameters);
+    }
+    for (const region of ["Held", "stream.{Stream}", "stream..x", "a b"]) {
+      parameters.pages = [page(region)];
+      refused(parameters);
+    }
+    parameters.pages = [];
+    parameters.routes.declarationSubmit = { method: "POST", url: "{as}/declarations", as: "owner", returns: { declarationVersion: "$.version", streams: "$.streams" } };
+    accepted(parameters);
+    parameters.routes.declarationSubmit.returns = { retainedDigest: "$.digest" };
+    accepted(parameters);
+    parameters.routes.declarationSubmit.returns = { anything: "$.x" };
+    refused(parameters);
+  });
+
   it("accept extra seed streams and rows a product needs, with no credential reference in them", () => {
     const parameters = server();
     parameters.seed = {

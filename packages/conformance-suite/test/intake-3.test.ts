@@ -285,6 +285,19 @@ describe("intake reads the contract round a kit names", () => {
       rmSync(directory, { recursive: true });
     }
   });
+
+  it("refuses parameters or a declaration that are JSON but not an object, instead of crashing", () => {
+    const { parameters, declaration } = server();
+    const { directory, input } = kit(parameters, declaration);
+    try {
+      for (const body of ["null", "[]", "3"]) {
+        writeFileSync(input.parametersFile, body);
+        assert.throws(() => intake(input), (error: unknown) => error instanceof IntakeRefusal && /is not a JSON object/u.test(error.message));
+      }
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  });
 });
 
 function obj(value: unknown): Json {
