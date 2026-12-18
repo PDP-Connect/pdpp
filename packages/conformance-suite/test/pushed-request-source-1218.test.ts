@@ -14,7 +14,7 @@ import { pushedStartUrl, sourceOfPushedRequest } from "../src/harness/journey/pu
 import { parametersFor, runFor, standIn } from "./fixtures/kit-stand-in.ts";
 
 describe("the source a pushed request named", () => {
-  it("is known from the reference the product answered, and not for a reference never pushed", async () => {
+  it("is known from the reference the product answered, and from the last push when the address carries none", async () => {
     const product = await standIn();
     try {
       const base = runFor(product.origin);
@@ -38,7 +38,9 @@ describe("the source a pushed request named", () => {
         state: "s",
       });
       assert.equal(sourceOfPushedRequest(start), "fixture-source");
-      assert.equal(sourceOfPushedRequest(`${product.origin}/consent?request_uri=urn:never-pushed`), undefined);
+      // A redirect to a session page carries no reference: the review is of the request pushed last.
+      assert.equal(sourceOfPushedRequest(`${product.origin}/consent/session-1`), "fixture-source");
+      assert.equal(sourceOfPushedRequest(`${product.origin}/consent?request_uri=urn:never-pushed`), "fixture-source");
     } finally {
       await product.close();
     }

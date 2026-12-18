@@ -29,12 +29,17 @@ export interface PushedRequestInput {
 
 /** The source each pushed request named, by the product's own reference to it, so a later read of its review is for that source. */
 const pushedSources = new Map<string, string>();
+let lastPushedSource: string | undefined;
 const PUSHED_SOURCES_LIMIT = 4096;
 
-/** The source (as the product knows it) the request behind this consent address, or request reference, named. */
+/**
+ * The source (as the product knows it) the request behind this consent address, or request reference, named. A product
+ * that answers the owner's start with a redirect to a session page no longer shows the reference in the address; the
+ * review is then of the request the suite pushed last (the suite decides one review before it pushes the next).
+ */
 export function sourceOfPushedRequest(address: string): string | undefined {
   const reference = URL.parse(address, "https://pushed.invalid/")?.searchParams.get("request_uri") ?? address;
-  return pushedSources.get(reference);
+  return pushedSources.get(reference) ?? lastPushedSource;
 }
 
 /** Push the request and return the address the owner's browser starts at. */
@@ -78,6 +83,7 @@ export async function pushedStartUrl(input: PushedRequestInput): Promise<string>
       pushedSources.clear();
     }
     pushedSources.set(requestUri, sourceName);
+    lastPushedSource = sourceName;
   }
   const entry = run.parameters.addresses?.consentEntry;
   if (entry === undefined) {
