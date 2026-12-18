@@ -493,6 +493,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           session: async () => (await this.openJourney(kit)).ownerSession(),
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
+          envelopeOwner: () => this.openJourney(kit),
           sourceId: () => this.seededSourceId(kit),
           // contract 6.4: the grant at a schema version the product does not issue is an ordinary grant whose stored version the launcher rewrites.
           storedFault: async () => {

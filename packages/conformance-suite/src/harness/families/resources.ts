@@ -63,6 +63,8 @@ export interface ResourceStreamSelection {
   /** Instance handles the owner grants. A grant with `resources` names one. */
   readonly instanceIds: readonly string[];
   readonly name: string;
+  /** Whether the request treats the stream as one the owner may decline (`optional`) or must accept whole (`required`). */
+  readonly necessity?: "optional" | "required";
   readonly resources?: readonly string[];
   readonly timeRange?: { readonly since?: string; readonly until?: string };
 }

@@ -157,6 +157,19 @@ export interface KitParameters {
   /** Decoders for owner lifecycle views that are not the built-in shapes; each `url` starts at {as}, {rs} or {app}. */
   readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
+  /**
+   * What the owner's review says about the identifying envelope (Core 4.3-5, 4.3-6), as the product words it. The kit's `show`
+   * task captures `stream.{stream}.envelope` and `envelopeStatement`; each pattern is a regular expression the captured
+   * text must match. The suite asks for `controlStream` (always granted) and `restrictedStream` with only `restrictedField`.
+   */
+  readonly envelopeConsent?: {
+    readonly controlStream: string;
+    readonly controlField: string;
+    readonly identifierPatterns: readonly string[];
+    readonly restrictedField: string;
+    readonly restrictedStream: string;
+    readonly statementPatterns: readonly string[];
+  };
   readonly pages?: readonly PageTask[];
   /**
    * Where the product's reply to one submitted record (the `ingest` route) says what the producer decided: `outcome` and
