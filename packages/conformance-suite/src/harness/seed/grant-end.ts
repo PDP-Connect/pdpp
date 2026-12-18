@@ -37,7 +37,7 @@ export function kitEndGrant(
     if (context.credentials.owner === undefined) {
       throw stop.control("identities.owner", "An owner credential, to end the grant");
     }
-    const values = { ...baseValues(run), grantId };
+    const values = { ...baseValues(run), grantId, grantIds: [grantId] };
     const routeValues = erase ? { ...values, timing: "now", advance: false } : values;
     let sent = await callRoute(route, routeValues, context);
     const mint = run.parameters.routes?.ownerTokenMint;

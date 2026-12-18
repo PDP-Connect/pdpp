@@ -58,8 +58,9 @@ import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
-import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
+import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
@@ -611,6 +612,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
+              ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
               fixture: () => {
                 if (seeded.error) {
                   throw seeded.error;
@@ -650,6 +652,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               queryBase,
               ...endGrantOf(kit, mintValues),
               ...introspectOf(kit, mintValues),
+              ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
               ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
               fixture: {

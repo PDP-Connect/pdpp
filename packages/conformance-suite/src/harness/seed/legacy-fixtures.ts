@@ -23,7 +23,7 @@ import { ProductAnswer } from "../product-answer.ts";
 import { compareCodePoints } from "../record-order.ts";
 import type { SeededResources } from "./cast-seed.ts";
 import type { DeclaredFieldControl } from "./legacy-declaration.ts";
-import { BLOB_RECORDS, expectedOwnerOrders, FIELD_REFUSAL, LEGACY_STREAMS, REFERENCE_TARGET, REFERRING_FILLER_ID, REFERRING_ID } from "./legacy-extras.ts";
+import { BLOB_RECORDS, expectedOwnerOrders, FIELD_REFUSAL, LEGACY_STREAMS, REFERENCE_TARGET, REFERENCE_TARGET_DATA, REFERENCE_UNTIL, REFERRING_FILLER_ID, REFERRING_ID } from "./legacy-extras.ts";
 
 type Role = "first" | "second";
 
@@ -53,6 +53,7 @@ export type LegacyFixtures = Pick<
   | "blobFixture"
   | "exactInstantListFixture"
   | "fieldRefusalFixture"
+  | "issueMultiInstanceGrant"
   | "resourceReferenceFixture"
   | "singleInstanceClientReadFixture"
   | "singleInstanceOwnerReadFixture"
@@ -176,7 +177,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
   };
 
   const resourceReferenceFixture = async (): Promise<ResourceReferenceFixture | null> => {
-    const related = cast.streams.related;
+    const related = LEGACY_STREAMS.referenceTargets;
     need("first", related, REFERENCE_TARGET, "reference target");
     need("first", LEGACY_STREAMS.referrers, REFERRING_ID, "referring record");
     need("first", LEGACY_STREAMS.referrers, REFERRING_FILLER_ID, "second record of the referring stream");
@@ -189,16 +190,22 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
       { name: related, instanceIds: [first], fields: ["id"] },
     ];
     const given = await grant(selection);
-    // The same referring record under a grant that does not list the target's stream: the reference must come back redacted in
-    // place (Core 4.11-1). The grant varies target authorization only; the referring stream, field and instance are the same.
-    const referrersOnly = [{ name: LEGACY_STREAMS.referrers, instanceIds: [first], fields: ["id", "ref"] }];
-    const streamLeg = await grant(referrersOnly);
     // Two owner credentials that read the same referring record and differ only in whether they reach the target:
     // the second instance holds a copy of the referring record and not the target. They exist where the product keeps two.
     const scope = input.ownerScope?.();
     const inside = scope?.insideToken;
     const outside = scope?.outside.find(({ boundary }) => boundary === "connection")?.token;
     const lookup = multiInstance && inside && outside && held("second", LEGACY_STREAMS.referrers, REFERRING_ID);
+    // Legs that each leave the referring record readable and the target not: a grant over the referring stream alone, and one
+    // whose target window ends a second before the stored instant. The target-only grant reads it, ending a second after.
+    const referring = { name: LEGACY_STREAMS.referrers, instanceIds: [first], fields: ["id", "ref"] };
+    const targetFields = Object.keys(REFERENCE_TARGET_DATA);
+    const referringOnly = [referring];
+    const targetOnly = [{ name: related, instanceIds: [first], fields: targetFields, timeRange: { until: REFERENCE_UNTIL.includes } }];
+    const excluded = [referring, { name: related, instanceIds: [first], fields: targetFields, timeRange: { until: REFERENCE_UNTIL.excludes } }];
+    const onlyGrant = await grant(referringOnly);
+    const targetGrant = await grant(targetOnly);
+    const excludedGrant = await grant(excluded);
     return {
       allowed: { grant: issued(given, selection), referringInstanceId: clientHandle(given, "first") },
       ...(lookup && {
@@ -209,7 +216,11 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
         },
       }),
       referring: { stream: LEGACY_STREAMS.referrers, id: REFERRING_ID, field: "ref" },
-      restricted: [{ constraint: "stream" as const, grant: issued(streamLeg, referrersOnly), referringInstanceId: clientHandle(streamLeg, "first") }],
+      independentLookup: { targetOnly: issued(targetGrant, targetOnly), expectedData: { ...REFERENCE_TARGET_DATA } },
+      restricted: [
+        { grant: issued(onlyGrant, referringOnly), referringInstanceId: clientHandle(onlyGrant, "first"), constraint: "stream" },
+        { grant: issued(excludedGrant, excluded), referringInstanceId: clientHandle(excludedGrant, "first"), constraint: "time" },
+      ],
       // The owner deletes the target and puts it back through the store control; nothing else is touched.
       sync: {
         deleteTarget: async () => {
@@ -283,6 +294,71 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     };
   };
 
+  /**
+   * One grant listing both instances for the instants stream: 110 records in each instance, cursors interleaved with
+   * equal values across the two, and every twentieth record of a side with no cursor. `records` is what the suite wrote
+   * through its store control, never read back. A product that issues no fan-in grant gets the first instance's own
+   * grant and records (`fanInRefused`).
+   */
+  const issueMultiInstanceGrant: NonNullable<TargetAdapter["issueMultiInstanceGrant"]> = async () => {
+    if (!(multiInstance && write)) return null;
+    const stream = LEGACY_STREAMS.instants;
+    const fields = ["id", "event_at"];
+    const start = Date.UTC(2026, 0, 1);
+    const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString().replace(".000Z", "Z");
+    const written: { id: string; role: Role; cursor: string | null }[] = [];
+    for (const [side, role] of [["a", "first"], ["b", "second"]] as const) {
+      for (let i = 0; i < 110; i += 1) {
+        // Side a takes the even minutes and side b the odd ones; every fifth b row repeats a's instant.
+        const minute = side === "a" ? 2 * i : i % 5 === 0 ? 2 * i : 2 * i + 1;
+        written.push({ id: `${side}-${String(i).padStart(3, "0")}`, role, cursor: i % 20 === 19 ? null : at(minute) });
+      }
+    }
+    try {
+      for (const row of written) {
+        await write({
+          kind: "upsert",
+          stream,
+          instanceId: handleOf(row.role),
+          id: row.id,
+          data: { id: row.id, ...(row.cursor !== null && { event_at: row.cursor }) },
+        });
+      }
+    } catch (error) {
+      if (error instanceof ProductAnswer || error instanceof CaseStop) return null;
+      throw error;
+    }
+    let fanIn: ResourceGrant | undefined;
+    const both = [{ name: stream, instanceIds: [first, second], fields }];
+    try {
+      fanIn = await grant(both);
+    } catch (error) {
+      if (!(error instanceof ProductAnswer)) throw error;
+    }
+    if (!fanIn) {
+      const alone = [{ name: stream, instanceIds: [first], fields }];
+      const given = await grant(alone);
+      const handle = clientHandle(given, "first");
+      return {
+        cursorField: "event_at",
+        fanInRefused: true as const,
+        grant: issued(given, alone),
+        instanceIds: [handle],
+        records: written.filter(({ role }) => role === "first").map(({ id, cursor }) => ({ id, instanceId: handle, cursor })),
+        sortField: frozenSortField(given, stream),
+        stream,
+      };
+    }
+    return {
+      cursorField: "event_at",
+      grant: issued(fanIn, both),
+      instanceIds: [clientHandle(fanIn, "first"), clientHandle(fanIn, "second")],
+      records: written.map(({ id, role, cursor }) => ({ id, instanceId: clientHandle(fanIn as ResourceGrant, role), cursor })),
+      sortField: frozenSortField(fanIn, stream),
+      stream,
+    };
+  };
+
   const fieldRefusalFixture: NonNullable<TargetAdapter["fieldRefusalFixture"]> = async () => {
     const stream = LEGACY_STREAMS.fieldRefusal;
     need("first", stream, FIELD_REFUSAL.recordId, "record for the field refusal");
@@ -332,6 +408,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     blobFixture,
     exactInstantListFixture,
     fieldRefusalFixture,
+    issueMultiInstanceGrant,
     restore: async () => input.declaredField?.restore(),
 
     ownerOrder,

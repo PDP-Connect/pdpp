@@ -90,7 +90,7 @@ const CASE_VALUES = new Set([
   "source", "sourceAlias", "stream", "streams", "instance", "records", "declaration", "declaration.source.name", "document",
   "record.key", "record.data", "record.emittedAt", "record.op?", "stream.name", "stream.properties", "stream.required",
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
-  "grantId", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
+  "grantId", "grantIds", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
   "decision.language", "decision.identifier", "reason", "ownerToken", "token", "requestId",
   // flip:res — the product's method for a source, the declaration version the suite sends, and the stream descriptors'
   // declared capabilities (docs/flip-needs/res.md item 1).
@@ -117,10 +117,10 @@ const FLOW_ROUTES = new Set([
 ]);
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
-  "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
+  "grantEnd", "grantsEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
   "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission", "sourceAcceptance", "instanceList", "lookupTrace",
 ]);
-const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
+const LIFECYCLE_GRANT = new Set(["grantEnd", "grantsEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
 const SCOPE = new Set(["source", "sourceAlias", "sourceMethod", "stream", "streams", "instance", "instanceId"]);
 /** The routes that send a whole declaration: its submission, its withdrawal and a view change are each that result. */
@@ -201,7 +201,7 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (name === "as" || name === "rs" || name === "app") return position === "url-start";
   if (name === "issuer" || name.startsWith("peer.")) return position === "body" && (route === "clientRegister" || route === "declarationSubmit" || app);
   if (name.startsWith("client.")) {
-    return (position === "url" || position === "body") && (route === "clientRegister" || route === "clientTrust" || (route === "ownerClientEnd" && name === "client.id"));
+    return (position === "url" || position === "body") && (route === "clientRegister" || route === "clientTrust" || ((route === "ownerClientEnd" || route === "tokenDisable") && name === "client.id"));
   }
   // The operator's plain-text reason for a security ending (section 6.3).
   if (name === "reason") return position === "body" && route === "securityEnd";
@@ -219,6 +219,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   }
   if (name === "declaration" || name === "declaration.source.name" || name === "declaration.views" || name === "declaration.presets" || name.startsWith("stream.")) return position === "body" && DECLARATION_ROUTES.has(route);
   if (name.startsWith("blob.")) return (position === "url" || position === "body" || (position === "header" && name === "blob.contentType")) && route === "blobUpload";
+  // The grants of one owner action that ends several (the whole list, as a JSON array in the body of `grantsEnd`).
+  if (name === "grantIds") return position === "body" && route === "grantsEnd";
   if (name === "grantId") return (position === "url" || position === "body") && LIFECYCLE_GRANT.has(route);
   if (name === "connectionId" || name === "cursor") return (position === "url" || position === "body") && app;
   if (name === "decision.streams" || name === "decision.dropStream") return position === "body" && (route === "grantNarrow" || route === "streamWithdraw");
