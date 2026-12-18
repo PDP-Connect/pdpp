@@ -142,3 +142,29 @@ for (const recordId of RECORDS) {
     assert.equal(row?.state === "selected" ? row.verdict : row?.state, "pass");
   });
 }
+
+for (const recordId of RECORDS) {
+  test(`${recordId}: a run that selects only the alongside case leaves the record not run, not a suite error`, () => {
+    const record = requirementRecord(recordId);
+    const full = buildAssessmentPlan({
+      roles: [record.role],
+      cases: registeredFamilyCases().filter(({ requirement }) => requirement.id === recordId),
+      records: [record],
+    } as unknown as Parameters<typeof buildAssessmentPlan>[0]);
+    const chosen = restrictToGroup(full, {
+      family: new Set(),
+      legacy: new Set(["RS-26/projection-meaning-read-discloses-no-withheld-member"]),
+    });
+    const results = chosen.cases.map(
+      ({ caseId }): AssertionResult => ({
+        caseId,
+        outcome: "not-run",
+        reason: reason.fixture("completed-observation", "No fixture."),
+      })
+    );
+    const report = assessPlan({ subject, plan: chosen, results, suite });
+    const row = report.records.find(({ record: { id } }) => id === recordId);
+    assert.equal(row?.state === "selected" ? row.verdict : row?.state, "not-run");
+    assert.equal(row?.state === "selected" && row.reasons.some(({ code }) => code === "suite-error"), false);
+  });
+}
