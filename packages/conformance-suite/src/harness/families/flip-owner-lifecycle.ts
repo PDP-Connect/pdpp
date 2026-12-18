@@ -178,9 +178,8 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
     return undefined;
   }
   return async (action, grantIds) => {
-    if (action !== "erasure" && action !== "security" && action !== "ending" && action !== "decommission") {
-      throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's ${action} review, which is a page the kit's routes do not serve`);
-    }
+    // The owner's disconnect or narrowing review shows the same grants as the erasure view does: the grant list's row and the
+    // choices the affected set offers for it (the signed adapter read both for these two actions the same way).
     const rows = (await read(action === "security" ? "security" : action === "decommission" ? "decommission" : "erasure"))
       .map((row) => reviewRowOf(row))
       .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));

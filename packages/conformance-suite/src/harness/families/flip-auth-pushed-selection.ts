@@ -143,7 +143,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return reply.status === 200 && url !== undefined ? { url, body: reply.text } : undefined;
   };
 
-  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string): Promise<SelectionSubmission> => {
+  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string, redeemWithoutProof = false): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const issuedBefore = await listing();
     const client = owner.client();
@@ -242,7 +242,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                   ...(issuedBefore && refusedAfter && { issuanceReads: { before: issuedBefore, after: refusedAfter } }),
                 };
               }
-              const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
+              // AS-32: the same kind of code redeemed with the client's proof left out.
+              const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: redeemWithoutProof ? "" : verifier }, routeContext(run));
               const outcome = outcomeOf(exchanged);
               const grant = grantOfToken(outcome.status, outcome.body);
               const refreshToken = text(plainObject(outcome.body).refresh_token);
@@ -259,6 +260,35 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
           },
         };
       },
+    };
+  };
+
+  /**
+   * AS-32: the ordinary authorization's callback and its exchange with the client's proof, and a second fresh code redeemed
+   * without that proof. The client is public (parameters.clients `client`), so its proof is the PKCE code verifier.
+   */
+  const resultDelivery: NonNullable<SelectionFixture["resultDelivery"]> = async () => {
+    const seeded = await parts.selectionSource();
+    if (seeded === undefined || tokenExchange === undefined) return null;
+    const owner = await parts.owner();
+    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, await parts.sourceId()));
+    const decided = async (without: boolean) => {
+      const submission = await send([detail], undefined, undefined, without);
+      const chosen = await submission.choose?.();
+      if (!(chosen && "review" in chosen)) return undefined;
+      const approved = await chosen.review.approve();
+      return approved === null ? undefined : { outcome: approved.outcome, callback: Object.fromEntries(owner.lastArrival() ?? []) as Record<string, string> };
+    };
+    const withProof = await decided(false);
+    const withoutProof = await decided(true);
+    if (withProof === undefined || withoutProof === undefined) return null;
+    return {
+      callback: withProof.callback,
+      kind: "public",
+      // The suite itself sent the verifier on the proof exchange and none on the other (send's redeemWithoutProof).
+      proofsPresent: ["code_verifier"],
+      withoutProof: withoutProof.outcome,
+      withProof: withProof.outcome,
     };
   };
 
@@ -339,7 +369,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const entryOfOwner = await publicEntry();
       const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
       const approvalLink = approvalLinkFromKit(run);
-      return { redirectValidation, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      return { redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }
