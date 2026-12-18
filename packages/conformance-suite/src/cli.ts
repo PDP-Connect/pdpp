@@ -668,7 +668,7 @@ async function main(): Promise<number> {
     return runAdmissions(process.argv.slice(3));
   }
   // The run command (start a product from its kit, run the suite, stop it) and its result comparison.
-  if (["run", "compare", "assemble", "check-kit", "kit-test"].includes(process.argv[2] ?? "")) {
+  if (["run", "pins", "compare", "assemble", "check-kit", "kit-test"].includes(process.argv[2] ?? "")) {
     const { main: runMain } = await import("./run/main.ts");
     // As src/run/main.ts does: everything the run started is stopped and confirmed by now; a stray handle must not keep
     // this process waiting.

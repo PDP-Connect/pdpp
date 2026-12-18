@@ -5,6 +5,7 @@
 // The cleanup fence (fence.ts) wraps all of it. A refusal (a launcher that fails, a product that never answers) is a clear
 // message and exit 70, never a hang.
 
+import { runSubjectPins } from "./subject-pins.ts";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
@@ -314,6 +315,9 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   // --pass-env, and every string the launcher's `env` prints. It writes them to the private folder for the watchdog.
   persist();
   folder.putJson("run.json", manifest);
+  // What the run measured, for signing statements: written before anything starts, so a run that fails still names its build.
+  const subjectPins = runSubjectPins(parameters as unknown as Record<string, unknown>, contract.declarationDigest);
+  if (subjectPins) folder.putJson("subject-pins.json", subjectPins);
 
   let watchdog: ChildProcess | undefined;
   const learn = (value: string) => redact.learn(value);
@@ -805,6 +809,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       execDir,
       privateDir,
       passEnv,
+      ...(subjectPins && { subjectPins }),
       protect: protectPid,
       restoreState: (from) => restoreInto(from, live().entry.stateDir),
       saveState: () => {

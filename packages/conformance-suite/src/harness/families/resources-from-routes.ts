@@ -15,7 +15,7 @@ import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import { withSourceViews } from "../kit/source-views.ts";
 import { routeRefusal } from "../seed/record-writes.ts";
-import type { ResourceTimeRevision, ResourcesFamily } from "./resources.ts";
+import type { ResourceStreamSelection, ResourceTimeRevision, ResourcesFamily } from "./resources.ts";
 
 type Json = Record<string, unknown>;
 
@@ -27,6 +27,8 @@ const accepted = (status: number) => status >= 200 && status < 300;
 export interface SentDeclaration<Stream extends { readonly name: string } = { readonly name: string }> {
   readonly source: { readonly id: string; readonly name: string; readonly version?: string };
   readonly streams: readonly Stream[];
+  /** Selection presets the declaration publishes (`selection_presets`); absent when it publishes none. */
+  readonly presets?: readonly unknown[];
 }
 
 /** A distinct version for each edit and restore of the same seeded declaration. */
@@ -42,6 +44,17 @@ export interface DeclarationControls {
   /** Present only when the product declared a `viewChange` route. */
   readonly changeView?: (fields: readonly string[]) => Promise<void>;
   readonly publishTimeRevision?: (revision: ResourceTimeRevision) => Promise<void>;
+  /**
+   * Evolve one declared view of one stream by one more field, as a new revision of the suite's declaration (Core 946: a later
+   * view change does not widen a grant issued before it). Returns the view's fields as the revision declares them, or null when
+   * the suite declared no such view or field. Present whenever the product takes the suite's declaration.
+   */
+  readonly widenView?: (stream: string, view: string, addField: string) => Promise<readonly string[] | null>;
+  /**
+   * Publish a revision of the suite's declaration whose one preset (named `name`) resolves to these streams and fields, through the
+   * declaration route (Core 1387: a grant issued from a preset keeps the fields it was issued with when the preset later changes).
+   */
+  readonly publishPreset?: (name: string, streams: readonly ResourceStreamSelection[]) => Promise<void>;
   /** Put the declaration back as the seed sent it, after a case changed it. A no-op when nothing was changed. */
   readonly restore: () => Promise<void>;
   /** Present only when the product declared a `declarationWithdraw` route. */
@@ -194,8 +207,32 @@ export function declarationControlsFromRoutes(options: {
         }
       : undefined;
 
+  const widenView: DeclarationControls["widenView"] = declarationSubmit
+    ? async (stream, id, addField) => {
+        const target = declaration.streams.map(object).find(({ name }) => name === stream);
+        const published = (Array.isArray(target?.views) ? target.views : []).map(object).find((entry) => entry.id === id);
+        const fields = Array.isArray(published?.fields) ? (published.fields as unknown[]) : undefined;
+        if (!(fields && target && addField in object(target.properties))) return null;
+        if (fields.includes(addField)) return null;
+        const widened = [...fields, addField];
+        changed = true;
+        await submit(withViewFields(declaration, { id, stream }, widened));
+        return widened.map(String);
+      }
+    : undefined;
+
+  const publishPreset: DeclarationControls["publishPreset"] = declarationSubmit
+    ? async (name, streams) => {
+        const preset = { id: name, name, label: name, streams: streams.map(({ name: stream, fields }) => ({ name: stream, fields: [...fields] })) };
+        changed = true;
+        await submit(fresh({ ...declaration, presets: [preset] }));
+      }
+    : undefined;
+
   return {
     ...(changeView && { changeView }),
+    ...(widenView && { widenView }),
+    ...(publishPreset && { publishPreset }),
     ...(publishTimeRevision && { publishTimeRevision }),
     ...(withdrawStream && { withdrawStream }),
     restore: async () => {

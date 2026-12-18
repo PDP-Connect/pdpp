@@ -187,6 +187,13 @@ export class AuthorizationJourney {
     return this.signedIn;
   }
 
+  /** After the product starts again its earlier sessions are gone: the next `ownerSession` signs in anew. */
+  forgetOwnerSession(): void {
+    this.signedIn = undefined;
+    // The page session is presented again too: the product's next start prints a new one.
+    this.#ownerPresented = undefined;
+  }
+
   private async signInOwnerPage(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
     const { run } = this;
     const owner = run.parameters.identities?.owner;
@@ -363,7 +370,7 @@ export class AuthorizationJourney {
    */
   async grant(
     selection: readonly ResourceStreamSelection[],
-    options: { readonly sourceId: string }
+    options: { readonly sourceId: string; readonly preset?: string }
   ): Promise<ResourceGrant> {
     const decided = await this.decide(selection, { ...options, decision: "approve" });
     if (decided.kind === "refused") {
@@ -412,7 +419,7 @@ export class AuthorizationJourney {
    */
   decide(
     selection: readonly ResourceStreamSelection[],
-    options: { readonly decision?: OwnerDecision; readonly sourceId: string }
+    options: { readonly decision?: OwnerDecision; readonly sourceId: string; readonly preset?: string }
   ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | { readonly kind: "refused"; readonly error: string; readonly description?: string }> {
     // One browser, one owner at a time: requests are played in order.
     const next = this.queue.then(() => this.authorize(selection, options));
@@ -474,11 +481,12 @@ export class AuthorizationJourney {
 
   private async authorize(
     selection: readonly ResourceStreamSelection[],
-    options: { readonly decision?: OwnerDecision; readonly sourceId: string }
+    options: { readonly decision?: OwnerDecision; readonly sourceId: string; readonly preset?: string }
   ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | { readonly kind: "refused"; readonly error: string; readonly description?: string }> {
     const { run } = this;
     const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
     if (run.parameters.authorizationEntry?.flow === "api-approval") {
+      if (options.preset !== undefined) throw kitFault("authorizationEntry", "a request by selection preset is sent through the product's consent pages, not the api-approval entry.");
       const approved = await approveByApi(selection, {
         clientId: this.clientId,
         decision: options.decision ?? "approve",
@@ -502,13 +510,15 @@ export class AuthorizationJourney {
         access_mode: "continuous",
         // The product knows the source by the kit's alias for the suite's fixture source, so the request names that.
         source: { id: run.parameters.sourceAliases?.[options.sourceId] ?? options.sourceId },
-        streams: selection.map((stream) => ({
+        // A request by preset names the preset and no streams (Core: exactly one of the two).
+        ...(options.preset !== undefined && { selection_preset: options.preset }),
+        ...(options.preset === undefined && { streams: selection.map((stream) => ({
           name: stream.name,
           fields: stream.fields,
           ...(stream.instanceIds.length > 0 && { instance_ids: stream.instanceIds }),
           ...(stream.resources && { resources: stream.resources }),
           ...(stream.timeRange && { time_range: stream.timeRange }),
-        })),
+        })) }),
       },
     ];
     // The kit's own entry parameters go first and the suite's go last: the request the owner is asked about is the one

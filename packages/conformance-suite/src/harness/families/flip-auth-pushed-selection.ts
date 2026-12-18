@@ -28,6 +28,8 @@ export interface PushedSelectionParts {
   readonly owner: () => Promise<PushedOwner>;
   readonly sourceId: () => Promise<string>;
   readonly selectionSource: () => Promise<SelectionSourceRead | undefined>;
+  /** The selection fixture's declaration revision hook, from the run's one record of the fixture source's revisions. */
+  readonly revisionHooks?: () => Pick<SelectionFixture, "publishNextDeclaration"> | undefined;
 }
 
 const outcomeOf = (sent: RouteReply): SelectionOutcome => {
@@ -65,6 +67,20 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const tokenExchange = run.parameters.routes?.tokenExchange;
   const entry = run.parameters.addresses?.consentEntry;
   if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || pushedRequest === undefined) return undefined;
+
+  /** RFC 6749 section 6: the client's refresh request, sent to the token address the kit names, as the actor it names. */
+  const refreshGrant = async (clientId: string, refreshToken: string): Promise<SelectionOutcome | null> => {
+    if (tokenExchange === undefined) return null;
+    const refresh = {
+      as: tokenExchange.as,
+      method: "POST" as const,
+      url: tokenExchange.url,
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "grant_type=refresh_token&refresh_token={refreshToken}&client_id={clientId}",
+    };
+    const sent = await callRoute(refresh, { ...baseValues(run), clientId: encodeURIComponent(clientId), refreshToken: encodeURIComponent(refreshToken) }, routeContext(run));
+    return outcomeOf(sent);
+  };
 
   /** Push one request as the client; then, when the product took it, open it on the owner's page for any refusal there. */
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1]): Promise<SelectionSubmission> => {
@@ -111,7 +127,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       choose: async (selection) => {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
         if (selection !== undefined && !narrowsNothing(selection, details)) return null;
-        const review = await readOpenReview(run, owner, outcome);
+        const named = plainObject(details[0]).source;
+        const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id));
         return {
           review: {
             shown: review.terms,
@@ -121,7 +138,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               let callback = decided.arrival;
               if (callback === undefined && pageOfferedNoDecision(decided.outcome)) {
                 // The page offered no way to approve: the owner's call goes to the product's decision route, whose answer is the product's.
-                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision }, "approve");
+                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve");
                 if (routed !== undefined && routed.arrival === undefined) {
                   const body = plainObject(routed.reply.reply.json);
                   const errorCode = text(body.error);
@@ -140,7 +157,12 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
               const outcome = outcomeOf(exchanged);
               const grant = grantOfToken(outcome.status, outcome.body);
-              return { outcome, ...(grant && { issuance: [{ phase: "approved" as const, grant }] }) };
+              const refreshToken = text(plainObject(outcome.body).refresh_token);
+              return {
+                outcome,
+                ...(grant && { issuance: [{ phase: "approved" as const, grant }] }),
+                ...(refreshToken !== undefined && { refresh: () => refreshGrant(values.clientId, refreshToken) }),
+              };
             },
           },
         };
@@ -158,7 +180,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
         return send(details, options);
       };
-      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }

@@ -31,6 +31,8 @@ export const LEGACY_STREAMS = {
   blobsOutside: "legacy_blobs_outside",
   /** Records only the owner-delete cases touch: each is declared disposable, so a case may remove one. */
   disposable: "legacy_disposable",
+  /** A stream whose primary key is two string fields, for the owner schema rule on a compound key (RS-14). It holds no records. */
+  compoundKey: "legacy_compound_key",
 } as const;
 
 /** The streams whose every record the suite declares disposable (`SeededStream.disposableOwnerRecords`). */
@@ -99,6 +101,12 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
   return {
     streams: [
       { name: LEGACY_STREAMS.ownerOrder, fields: ["id", "current", "previous"], cursorField: "current", requiredFields: ["id"] },
+      {
+        name: LEGACY_STREAMS.compoundKey,
+        fields: ["owner_id", "item_id"],
+        primaryKey: ["owner_id", "item_id"],
+        requiredFields: ["owner_id", "item_id"],
+      },
       { name: LEGACY_STREAMS.ownerKeyOrder, fields: ["id", "label"], requiredFields: ["id"] },
       { name: LEGACY_STREAMS.referrers, fields: ["id", "label", "ref"], requiredFields: ["id"] },
       {
