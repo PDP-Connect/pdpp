@@ -89,7 +89,8 @@ export const source: ClientFixtureSource = {
     {
       name: FIXTURE.dateTime,
       requiredFields: [FIXTURE.floor],
-      fields: [FIXTURE.floor, FIXTURE.instantField],
+      // The minimum-collection rule (6.15-18) approves `FIXTURE.minimum` on this stream, so its declaration holds that field.
+      fields: [FIXTURE.floor, FIXTURE.minimum, FIXTURE.instantField],
       instanceIds: ["instance-a"],
       consentTime: { field: FIXTURE.instantField, type: "date-time" },
       cursorField: FIXTURE.instantField,

@@ -34,3 +34,11 @@ test("a disposable stream carries its semantics and the required fields its decl
   assert.equal(stream?.semantics, "mutable_state");
   assert.deepEqual(stream?.expectedOwnerMetadata?.schemaRequired, ["id"]);
 });
+
+import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
+import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
+test("the selection fixture's date-time stream declares the field the minimum rule approves", () => {
+  const document = selectionDescriptors().document as { streams: { name: string; schema: { properties: Record<string, unknown> } }[] };
+  const stream = document.streams.find(({ name }) => name === SELECTION_FIXTURE.dateTime);
+  assert.ok(stream && SELECTION_FIXTURE.minimum in stream.schema.properties);
+});
