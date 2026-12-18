@@ -33,6 +33,8 @@ export interface ExecContext {
   readonly privateDir: string;
   readonly instance: () => InstanceView;
   readonly parameters: Parameters;
+  /** The pins the run computed from the kit (subject-pins.ts); undefined when the kit pins no product. */
+  readonly subjectPins?: import("./subject-pins.ts").RunSubjectPins;
   /** The declaration as intake read and checked it. */
   readonly declaration?: Readonly<Record<string, unknown>>;
   /** The published subjects the suite fetched before intake, by subject name (`subject-fetch.ts`); an executor never fetches one itself. */
@@ -75,6 +77,13 @@ export interface ExecContext {
    * product's HTTP Date header (2 s tolerance; a different move refuses the run). "not-offered" when the kit binds no clock.
    */
   readonly clock: (move: "advance" | "set-back", seconds: number) => Promise<"moved" | "not-offered">;
+  /**
+   * Version 3 (section 6.4): the launcher's `fault` verb, run while the instance is up. The verb changes the stored record of
+   * one grant (the closed list of changes in `case-channel-client.ts`) and brings the product back, whatever stopping that
+   * takes. The run confirms the health address answers afterwards. "not-offered" when the kit declares no `fault` verb or
+   * the launcher exits 3 for the change; `stdout` is what the verb printed (a JSON object `{before, after}`, optional).
+   */
+  readonly fault: (flags: readonly string[]) => Promise<{ readonly outcome: "done" | "not-offered" | "failed"; readonly stdout: string; readonly message?: string }>;
   /**
    * Version 3 (section 4.1): start the disposable second instance, with its own listeners, state folder and
    * PDPP_INSTANCE=2; `restoreFrom` (a saveState copy) becomes its state before `up`. The current instance stays current.

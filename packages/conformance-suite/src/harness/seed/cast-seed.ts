@@ -24,7 +24,7 @@ import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, 
 import { withSourceViews } from "../kit/source-views.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
-import { DISPOSABLE_STREAMS } from "./legacy-extras.ts";
+import { DISPOSABLE_STREAMS, LEGACY_STREAMS } from "./legacy-extras.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
@@ -112,6 +112,8 @@ export interface SeedExtra {
     readonly cursorField?: string;
     readonly fields: readonly string[];
     readonly name: string;
+    /** A compound primary key, in order; each field is declared a required string. Absent: `id`. */
+    readonly primaryKey?: readonly string[];
     readonly requiredFields?: readonly string[];
   }[];
 }
@@ -150,7 +152,8 @@ function describeStreams(
   records: readonly ClientFixtureRecord[],
   cursorFields: Readonly<Record<string, string | undefined>>,
   declared: Readonly<Record<string, DeclaredCapabilities>>,
-  primary?: string
+  primary?: string,
+  primaryKeys: Readonly<Record<string, readonly string[] | undefined>> = {}
 ): StreamDescriptor[] {
   return streams.map((stream) => {
     const seen = new Map<string, Record<string, unknown>[]>(stream.fields.map((field) => [field, []]));
@@ -174,7 +177,7 @@ function describeStreams(
       name: stream.name,
       properties,
       required: stream.requiredFields,
-      primaryKey: ["id"],
+      primaryKey: primaryKeys[stream.name] ?? ["id"],
       ...(primary !== undefined && { selection: { fields: true, resources: stream.name === primary } }),
       ...(cursorField && { cursorField }),
       ...(stream.consentTime && { consentTimeField: stream.consentTime.field }),
@@ -265,7 +268,8 @@ export async function seedResourceCast(options: {
     ...Object.fromEntries(planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))),
     ...Object.fromEntries((extra?.streams ?? []).map(({ cursorField, name }) => [name, cursorField] as const)),
   };
-  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, planned.declared, planned.cast.streams.primary);
+  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, planned.declared, planned.cast.streams.primary,
+    Object.fromEntries((extra?.streams ?? []).map(({ name, primaryKey }) => [name, primaryKey] as const)));
   // The product's own name for the source in its routes (`parameters.sourceAliases`).
   const caseValues = {
     ...baseValues(run),
@@ -686,5 +690,14 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
             },
           ];
     });
-  return [...cast, ...disposable];
+  // The suite's compound-key stream holds no records: its declaration, as the product accepted it, is what the owner schema rule reads.
+  const compound = seeded.declaration.streams
+    .filter(({ name, primaryKey }) => name === LEGACY_STREAMS.compoundKey && (primaryKey?.length ?? 0) > 1)
+    .map((declared): SeededStream => ({
+      name: declared.name,
+      fields: Object.keys(object(declared.properties)),
+      primaryKey: [...(declared.primaryKey ?? [])],
+      recordCount: 0,
+    }));
+  return [...cast, ...disposable, ...compound];
 }

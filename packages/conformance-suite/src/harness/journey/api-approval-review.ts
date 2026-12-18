@@ -137,6 +137,8 @@ export interface ReviewBySessionInput {
   readonly sessionId: string;
   readonly session?: RouteContext["session"];
   readonly choice?: AuthorizationOwnerChoice;
+  /** The source the request named, as the product knows it: the owner's credential on the review and decision routes is for it. */
+  readonly sourceAlias?: string;
 }
 
 /**
@@ -153,7 +155,7 @@ export async function reviewBySession(input: ReviewBySessionInput): Promise<Auth
   }
   const choiceValues = ownerChoiceValues(run, input.choice);
   const context = routeContext(run, input.session);
-  const values = { ...choiceValues, ...baseValues(run), sessionId };
+  const values = { ...choiceValues, ...baseValues(run), sessionId, ...(input.sourceAlias !== undefined && { sourceAlias: input.sourceAlias }) };
   const read = await callRoute(reviewRead, values, context);
   jsonObjectOf(read.reply, "authorization.review");
   const terms = reviewTermsOf(read.returned);

@@ -125,6 +125,8 @@ export interface StandIn {
   };
   /** The instance ids the owner registered, in order. */
   readonly registered: string[];
+  /** How many times the owner-token mint route was asked. */
+  mints: number;
   readonly declarations: readonly StandInDeclaration[];
   /** The body of each request pushed to the product, as received. */
   readonly pushes: string[];
@@ -197,6 +199,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
     declarations: [] as StandInDeclaration[],
     pushes: [] as string[],
     registered: [] as string[],
+    mints: 0,
     redirects: [] as string[],
   };
   const handleFor = (instance: string | null) =>
@@ -232,6 +235,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         return json(response, 200, {});
       }
       if (path === "/owner-token" && request.method === "POST") {
+        state.mints += 1;
         if (state.flags.mintDrops) return void request.socket.destroy();
         if (state.flags.mintStatus) return json(response, state.flags.mintStatus, { error: "nope" });
         const asked = JSON.parse(body || "{}") as { instance_id?: string };
@@ -444,6 +448,9 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     ...state,
+    get mints() {
+      return state.mints;
+    },
     origin,
     close: () => {
       server.closeAllConnections();

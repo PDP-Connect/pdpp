@@ -15,6 +15,12 @@ import { mintSourceCredential, type SourceCredential, sourceCredential } from ".
 /** Minted again after this long: well inside the shortest owner credential lifetime seen (15 minutes). */
 const FRESH_MS = 8 * 60 * 1000;
 
+/** Counts the times the product started again: a credential minted before one is dead, whatever its age. */
+let restarts = 0;
+export const noteProductRestarted = (): void => {
+  restarts += 1;
+};
+
 export interface MintedOwner {
   /**
    * A credential minted for the whole source, which reads every connection of it, where the kit's mint route can leave
@@ -48,12 +54,12 @@ export function mintedOwner(run: KitRun, context: RouteContext, values: Template
   if (!(instanceRegister && ownerTokenMint)) return undefined;
   // A minted credential gets no renew: a 401 on it must not re-sign the owner and retry with the same minted token.
   const { renew: _renew, ...unrenewed } = context;
-  const kept = new Map<string, { readonly at: number; readonly value: Promise<string> }>();
+  const kept = new Map<string, { readonly at: number; readonly restarts: number; readonly value: Promise<string> }>();
   const fresh = (key: string, mint: () => Promise<string>): Promise<string> => {
     const held = kept.get(key);
-    if (held && now() - held.at < FRESH_MS) return held.value;
+    if (held && held.restarts === restarts && now() - held.at < FRESH_MS) return held.value;
     const value = mint();
-    kept.set(key, { at: now(), value });
+    kept.set(key, { at: now(), restarts, value });
     // A failed mint is not kept: the next caller asks again.
     value.catch(() => kept.delete(key));
     return value;

@@ -54,6 +54,7 @@ export const KIT_ROUTE_NAMES = [
   "introspect",
   "ownerOffer",
   "ownerDecommission",
+  "lookupTrace",
   "decommission",
   "appAuthorize",
   "appSync",
@@ -156,6 +157,11 @@ export interface KitParameters {
     readonly flag?: string;
     readonly outcome: string;
   };
+  /**
+   * What the product's operator states about its own HTTP deployment, which no response under test can show (Core 2494):
+   * the cross-origin policy its browser clients meet. The browser origin is the kit's `{app}` base.
+   */
+  readonly operatorHttp?: { readonly browser?: { readonly credentialed: boolean; readonly policyAllowsAnyOrigin: boolean } };
   /** The prefix the product gives the instance ids the suite's passive records open (flip:passive). */
   readonly passive?: { readonly instanceIdPrefix?: string };
   readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;
@@ -213,9 +219,17 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   const credentials: Partial<Record<Actor, string>> = {};
   const identities: Readonly<Partial<Record<string, KitIdentity>>> = run.parameters.identities ?? {};
   for (const [actor, identity] of Object.entries(identities)) {
-    const value = secretOf(identity?.credential, run.secrets);
-    if (value !== undefined) {
-      credentials[actor as Actor] = value;
+    if (secretOf(identity?.credential, run.secrets) !== undefined) {
+      // Read from the run's private values each time, until a renewal sets it: a product that started again printed new ones.
+      let renewed: string | undefined;
+      Object.defineProperty(credentials, actor, {
+        configurable: true,
+        enumerable: true,
+        get: () => renewed ?? secretOf(identity?.credential, run.secrets),
+        set: (value: string) => {
+          renewed = value;
+        },
+      });
     }
   }
   const origins = declaredOrigins(run);
@@ -235,6 +249,16 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   return { credentials, origins, secrets: run.secrets, renew, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
 }
 
+/** The mint route asked for the source alone: the members that name one connection are left out, as the token is for the source. */
+export function sourceWideMint(mint: RouteTemplate): RouteTemplate {
+  return {
+    ...mint,
+    ...(mint.body !== null && typeof mint.body === "object" && !Array.isArray(mint.body) && {
+      body: Object.fromEntries(Object.entries(mint.body).filter(([, member]) => !(typeof member === "string" && /^\{instance(Id)?\??\}$/u.test(member)))),
+    }),
+  };
+}
+
 /**
  * `{ownerToken}`: the owner's credential for the source the request names, minted by the kit's `ownerTokenMint` route with
  * the owner's own credential. The source is the one the values name (`sourceAlias`), else the suite's default source. The
@@ -244,12 +268,7 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
 function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string>>, origins: ReadonlySet<string>): RouteContext["mintOwnerToken"] {
   const mint = run.parameters.routes?.ownerTokenMint;
   if (!mint) return undefined;
-  const sourceWide: RouteTemplate = {
-    ...mint,
-    ...(mint.body !== null && typeof mint.body === "object" && !Array.isArray(mint.body) && {
-      body: Object.fromEntries(Object.entries(mint.body).filter(([, member]) => !(typeof member === "string" && /^\{instance(Id)?\??\}$/u.test(member)))),
-    }),
-  };
+  const sourceWide = sourceWideMint(mint);
   const kept = new Map<string, Promise<string>>();
   return (values) => {
     const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : (run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE);

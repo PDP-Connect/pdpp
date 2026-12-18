@@ -104,6 +104,9 @@ function typesMore(command: PageCommand): boolean {
   return command[0] === "text" && !typesChoice(command);
 }
 
+/** The lists a task's repeats run over. A task may ask which accounts the owner picks; a case that picks none gets empty lists, so those repeats run zero times. */
+export const ownerLists = (supplied?: PageLists): PageLists => ({ "decision.pickInstances": [], "decision.afterPicks": [], ...supplied });
+
 /** Write the repeats of a task out: one copy of the repeat's commands per item, with the item's values in place. */
 export function expandCommands(commands: readonly PageCommand[], lists: PageLists): PageCommand[] {
   const out: PageCommand[] = [];
@@ -441,7 +444,7 @@ export async function playOwner(options: {
   readonly values: Readonly<Record<string, string>>;
 }): Promise<OwnerOutcome> {
   const { decision, origins, page, returned, script, secrets, startUrl, values } = options;
-  const lists = options.lists ?? {};
+  const lists = ownerLists(options.lists);
   const captures: PageCapture[] = [];
   const ran = new Map<string, number>();
   const tasksRun: RanTask[] = [];

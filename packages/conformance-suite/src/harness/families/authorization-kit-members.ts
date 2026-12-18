@@ -15,7 +15,7 @@ import { routeRefusal } from "../seed/record-writes.ts";
 import { declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { connectSelectionInstance, SELECTION_CONNECTION, selectionDescriptors } from "../seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
-import type { IdentityClient, IdentityState } from "../selection-fixture.ts";
+import type { IdentityClient, IdentityState, SelectionFixture } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import type { AuthorizationControls, AuthorizationFamily, OwnerEligibility } from "./authorization.ts";
 
@@ -129,11 +129,19 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
 
 export interface DeclarationRevisionMembers {
   readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel">;
+  /**
+   * The selection fixture's own revision hook (Core 1405: the floor an issued grant froze does not change): the fixture stream's
+   * floor gains its removable field, published as version `selection-v2`. The same revision record serves the family's
+   * controls, so `restore` puts the boot content back before the next case whichever of them changed it.
+   */
+  readonly selectionHooks: Pick<SelectionFixture, "publishNextDeclaration">;
   /** Publish the fixture source's first content again, under a fresh version, when a case revised it. A no-op otherwise. */
   readonly restore: () => Promise<void>;
 }
 
 const NEXT_FIELD = "next_revision_field";
+/** The version the selection cases name for the revision that changes the floor (Core 1405 case AS-51). */
+const SELECTION_NEXT_VERSION = "selection-v2";
 const object = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
@@ -162,7 +170,8 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
     current = document;
   };
 
-  const withNextField = (document: Record<string, unknown>): Record<string, unknown> => ({
+  /** The fixture stream's schema with `added` required, and `property` declared for the first when the schema lacks it. */
+  const withRequired = (document: Record<string, unknown>, added: readonly string[], property?: Record<string, unknown>): Record<string, unknown> => ({
     ...document,
     streams: (Array.isArray(document.streams) ? document.streams : []).map((row) => {
       const stream = object(row);
@@ -171,12 +180,25 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
       const required = Array.isArray(schema.required) ? (schema.required as string[]) : [];
       return {
         ...stream,
-        schema: { ...schema, properties: { ...object(schema.properties), [NEXT_FIELD]: { type: "string" } }, required: [...required, NEXT_FIELD] },
+        schema: {
+          ...schema,
+          properties: { ...object(schema.properties), ...(property && { [added[0] as string]: property }) },
+          required: [...required, ...added.filter((field) => !required.includes(field))],
+        },
       };
     }),
   });
+  const withNextField = (document: Record<string, unknown>) => withRequired(document, [NEXT_FIELD], { type: "string" });
 
   return {
+    selectionHooks: {
+      publishNextDeclaration: async () => {
+        const required = [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable];
+        changed = true;
+        await publish("selectionFixture.publishNextDeclaration", withRequired({ ...current, declaration_version: SELECTION_NEXT_VERSION }, required));
+        return { version: SELECTION_NEXT_VERSION, required };
+      },
+    },
     controls: {
       publishNextDeclaration: async () => {
         const version = nextVersion("selection-next");
