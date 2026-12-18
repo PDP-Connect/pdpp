@@ -9,6 +9,7 @@
 // so the case that needs it keeps the reason it has without one.
 
 import type { TargetAdapter } from "./adapter.ts";
+import type { CaseChannelClient } from "./case-channel-client.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
@@ -57,6 +58,24 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
     singleInstanceClientReadFixture: async () => (await (await legacy())?.singleInstanceClientReadFixture?.()) ?? null,
     singleInstanceOwnerReadFixture: async () => (await (await legacy())?.singleInstanceOwnerReadFixture?.()) ?? null,
     sparseProjectionFixture: async () => (await (await legacy())?.sparseProjectionFixture?.()) ?? null,
+  };
+}
+
+/**
+ * AS-13: evolve a view after a grant was issued by it. The suite names the stream, the view and a field the stream's
+ * schema declares; the kit's launcher publishes the widened view through the product's own operator route (`fault
+ * view-widen`, section 4.12) and prints the view's fields. The case then reads the product's own stream metadata to see
+ * the view evolved, so the member decides nothing. The target offers it only on a run whose launcher offers `fault` (http-target.ts); a launcher that
+ * does not offer the name (exit 3) or whose publish the product refused gives null.
+ */
+export function viewWidenMember(channel: CaseChannelClient): NonNullable<TargetAdapter["widenView"]> {
+  return async (stream, view, addField) => {
+    try {
+      const printed = JSON.parse(await channel.fault("view-widen", JSON.stringify({ stream, view, addField }))) as unknown;
+      return Array.isArray(printed) && printed.every((field) => typeof field === "string") ? (printed as string[]) : null;
+    } catch {
+      return null;
+    }
   };
 }
 

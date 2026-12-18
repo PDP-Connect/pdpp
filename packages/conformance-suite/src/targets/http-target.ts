@@ -47,7 +47,7 @@ import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationKitMembers } from "../harness/families/authorization-kit-members.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
-import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
+import { fixtureMembers, type KitTargetMembers, kitTargetMembers, viewWidenMember } from "../harness/kit-target-members.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
@@ -247,6 +247,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** The members the kit's routes give this target (harness/kit-target-members.ts); the same function builds a product's own module's. */
   private readonly members: KitTargetMembers;
   declare readonly stageApproval?: NonNullable<TargetAdapter["stageApproval"]>;
+  declare readonly widenView?: NonNullable<TargetAdapter["widenView"]>;
   declare readonly stageUnredeemed?: NonNullable<TargetAdapter["stageUnredeemed"]>;
   declare readonly issueRefreshableGrant?: NonNullable<TargetAdapter["issueRefreshableGrant"]>;
   declare readonly reviewExchange?: NonNullable<TargetAdapter["reviewExchange"]>;
@@ -337,6 +338,10 @@ export class HttpTargetAdapter implements TargetAdapter {
     const abilities = await channel.abilities();
     if (!runOffersLifecycle(abilities)) {
       return;
+    }
+    // AS-13: the view evolves through the launcher's `fault view-widen`; a launcher without `fault` leaves the member out.
+    if (abilities.fault) {
+      Object.assign(this, { widenView: viewWidenMember(channel) });
     }
     const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
     this.lifecycleDeployment = runLifecycleDeployment({

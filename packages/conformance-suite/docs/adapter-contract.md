@@ -652,12 +652,13 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen |
 | `evidence-write-arm` | running | make the next write of the terminal-event evidence file fail before it is acknowledged | none |
 | `evidence-write-release` | running | undo `evidence-write-arm`; called when the request that met it has been answered, and safe to repeat | none |
+| `view-widen` `--arg <json>` | running | publish, through the product's own route, a new revision of the declaration with the named view widened by one field the stream's schema declares; the argument is `{"stream","view","addField"}` | a JSON array of the view's fields |
 | `history-devices` | either | read, from the machine, the device each file the history is kept in is on | `{"files":[{"name","device","read"}]}` |
 
 The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
 and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
-`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
+`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `view-widen` gives the view evolution of AS-13 (`widenView`: the suite sends `--arg '{"stream","view","addField"}'`; the launcher publishes the widened view through the product's own route and prints a JSON array of the view's fields; the case then reads the product's own stream metadata); `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
 own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
 list and never the durability statement's prose. The kit declares the optional features the product does not offer in
 `absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
