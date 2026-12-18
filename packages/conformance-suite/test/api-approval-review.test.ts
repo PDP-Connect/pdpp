@@ -34,7 +34,7 @@ interface Faults {
 }
 
 async function product(faults: Faults = {}) {
-  const seen = { decisions: [] as Record<string, unknown>[] };
+  const seen = { decisions: [] as Record<string, unknown>[], sources: [] as string[] };
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -43,6 +43,7 @@ async function product(faults: Faults = {}) {
       const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
       const url = new URL(request.url ?? "/", "http://stand-in");
       if (request.headers.authorization !== `Bearer ${OWNER_TOKEN}`) return send(401, {});
+      if (typeof request.headers["x-source"] === "string") seen.sources.push(`${url.pathname} ${request.headers["x-source"]}`);
       const narrowing = request.headers["x-owner-choices"];
       const kept = typeof narrowing === "string" && !faults.ignoresNarrowing ? (JSON.parse(narrowing) as Record<string, { fields?: string[] } | null>) : {};
       const streams = FULL.filter(({ name }) => kept[name] !== null).map((stream) => ({ ...stream, ...(kept[stream.name]?.fields && { fields: kept[stream.name]?.fields }) }));
@@ -102,7 +103,7 @@ const ROUTES: Record<string, RouteTemplate> = {
     method: "GET",
     url: "{as}/api/review?session={sessionId}",
     as: "owner",
-    headers: { "x-owner-choices": "{ownerChoicesJson?}", "x-expires": "{ownerExpiresAt?}", "accept-language": "{ownerLanguage?}" },
+    headers: { "x-source": "{sourceAlias?}", "x-owner-choices": "{ownerChoicesJson?}", "x-expires": "{ownerExpiresAt?}", "accept-language": "{ownerLanguage?}" },
     returns: {
       reviewDigest: "$.review.digest",
       streams: "$.review.streams",
@@ -118,6 +119,7 @@ const ROUTES: Record<string, RouteTemplate> = {
     method: "POST",
     url: "{as}/api/decide",
     as: "owner",
+    headers: { "x-source": "{sourceAlias?}" },
     body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}", owner_choices: "{ownerChoices?}", expires_at: "{ownerExpiresAt?}" },
     returns: { grantId: "$.grant_id", redirectUri: "$.redirect_uri" },
   },
@@ -159,6 +161,13 @@ const stopsOn = (control: string) => (error: unknown) => {
 };
 
 describe("the owner's review read from the product's own routes", () => {
+  it("reads and decides the review for the source the request named, when the caller says which", () =>
+    withProduct({}, async (origin, live) => {
+      const review = await reviewBySession({ run: runFor(origin), sessionId: "s-1", sourceAlias: "source-b" });
+      await review.finish("approve", review.revision);
+      assert.deepEqual(live.seen.sources, ["/api/review source-b", "/api/decide source-b"]);
+    }));
+
   it("states the review's own terms as the artifact and as what the owner was shown", () =>
     withProduct({}, async (origin) => {
       const review = await reviewBySession({ run: runFor(origin), sessionId: "s-1" });

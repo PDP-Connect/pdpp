@@ -139,7 +139,7 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {
-            "enum": ["prepare", "up", "down", "release", "clock", "collect"]
+            "enum": ["prepare", "up", "down", "release", "clock", "collect", "fault"]
           }
         },
         "envNames": {

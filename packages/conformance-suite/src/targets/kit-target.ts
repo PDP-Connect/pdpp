@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import type { TargetCapabilities } from "../harness/adapter.ts";
 import { type KitParameters, type KitRun, secretOf, validateKit } from "../harness/kit/kit-config.ts";
+import { readSubjectPins } from "../report/subject.ts";
 import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
@@ -33,6 +34,8 @@ export interface KitHandoff {
   readonly parameters: Json;
   /** The product's files at its pin, the root `repo:` citations are read under. */
   readonly productRoot: string;
+  /** The signed subject the run screens statements for; present only when it carries this run's pins (run/subject-pins.ts). */
+  readonly subject?: unknown;
 }
 
 /** What the run command wrote for one instance (lifecycle.ts, `context-<n>.json`). */
@@ -106,6 +109,7 @@ export function kitTargetConfig(kit: KitHandoff, context: RunContext): HttpTarge
     declaration,
     readRepoFile: repoFileReader(kit.productRoot),
     ...(ownerToken && { ownerToken }),
+    ...(kit.subject !== undefined && { subject: readSubjectPins(kit.subject) }),
   };
 }
 

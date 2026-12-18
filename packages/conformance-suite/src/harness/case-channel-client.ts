@@ -21,7 +21,32 @@ export interface CaseChannelAbilities {
   /** The launcher builds the `lifetimes` configuration (version 3); a version 1 or 2 kit restarts with them as before. */
   readonly lifetimes: boolean;
   readonly secondInstance: boolean;
+  /** Version 3: the launcher's `fault` verb (section 6.4). */
+  readonly fault?: boolean;
 }
+
+/**
+ * The closed list of stored-grant changes the launcher's `fault` verb makes (contract section 6.4). Each names what a writer
+ * of another kind, or a later one, would have left in the stored record of one grant, in Core's own words for the answer a
+ * resource server resolves for it: the kind of its tokens (`kind-unknown`: an absolute URI no profile defines;
+ * `kind-case`: "Client"), a frozen `required_fields` that is not an array (`floor-not-array`), names a field the stream does
+ * not grant (`floor-not-granted`), is absent (`floor-absent`), empty (`floor-emptied`), holds a non-string (`floor-non-string`)
+ * or a repeated name (`floor-duplicate`), a different declaration revision (`declaration-revision`, opaque to the resource
+ * server) or a different grant schema version (`grant-major`). `selector` is the stream a floor change applies to (all when
+ * absent) and, for the two version changes, the version to write (`9000.1.0` when absent).
+ */
+export const STORED_CHANGES: ReadonlySet<string> = new Set([
+  "kind-unknown",
+  "kind-case",
+  "floor-not-array",
+  "floor-not-granted",
+  "floor-absent",
+  "floor-emptied",
+  "floor-non-string",
+  "floor-duplicate",
+  "declaration-revision",
+  "grant-major",
+]);
 
 /** A second instance the run started. Its addresses and credentials are in its private context file. */
 export interface SecondInstance {
@@ -49,6 +74,8 @@ export interface CaseChannelClient {
   readonly operatorEvents: () => Promise<string>;
   /** The launcher's `clock` verb; the run confirms the product's Date header moved by `seconds` (contract 4.8). */
   readonly moveClock: (move: { readonly advance: number } | { readonly setBack: number }) => Promise<void>;
+  /** Version 3: the launcher's `fault` verb makes one stored-grant change and brings the product back; `before` and `after` are the verb's own read-back, when it printed one. */
+  readonly storedFault?: (change: string, grantId: string, selector?: string) => Promise<{ readonly before?: unknown; readonly after?: unknown }>;
   /** Version 3: the disposable second instance (PDPP_INSTANCE=2), optionally started from a saveState handle. */
   readonly secondInstance: (options?: { readonly configuration?: Readonly<Record<string, unknown>>; readonly restoreFrom?: string }) => Promise<SecondInstance>;
 }
@@ -102,7 +129,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     abilities: async () => {
       const said = await call("abilities");
       const on = (name: keyof CaseChannelAbilities) => said[name] === true;
-      return { crash: on("crash"), startAgain: on("startAgain"), stopProduct: on("stopProduct"), state: on("state"), clock: on("clock"), lifetimes: on("lifetimes"), secondInstance: on("secondInstance") };
+      return { crash: on("crash"), startAgain: on("startAgain"), stopProduct: on("stopProduct"), state: on("state"), clock: on("clock"), lifetimes: on("lifetimes"), secondInstance: on("secondInstance"), fault: on("fault") };
     },
     crash: async () => ({ killed: Number((await call("crash")).killed) }),
     startAgain: async (configuration) => {
@@ -114,6 +141,15 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       await call("restore-state", { handle });
     },
     operatorEvents: async () => String((await call("operator-events")).text),
+    storedFault: async (change, grantId, selector) => {
+      const said = await call("fault", { change, grant: grantId, ...(selector === undefined ? {} : { selector }) });
+      try {
+        const read = JSON.parse(String(said.stdout ?? "")) as { before?: unknown; after?: unknown };
+        return read !== null && typeof read === "object" ? { before: read.before, after: read.after } : {};
+      } catch {
+        return {};
+      }
+    },
     moveClock: async (move) => {
       await call("clock", { ...move });
     },

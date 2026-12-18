@@ -90,9 +90,19 @@ for item in "${settings[@]}"; do
 done
 config=$kw/conformance/v3/parameters.base.json
 # The product pin a kit names (adapter contract: subject.pins.product) is set to the commit measured.
-node -e 'const fs=require("node:fs");const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,"utf8"));const pins=d.subject&&d.subject.pins;if(!pins||typeof pins.product!=="string")process.exit(65);pins.product=process.argv[2];fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n")' "$config" "$KIT_REF"
+# A kit that lists its product's own paths in conformance/v3/product-paths is pinned by those files, not by the commit: a kit-only
+# commit then keeps the pin, and the signed statements made for it (scripts/product-pin.sh). The commit stays provenance.
+pin=$KIT_REF
+if [[ -f $kw/conformance/v3/product-paths ]]; then
+  pin=$("$sw/packages/conformance-suite/scripts/product-pin.sh" "$kw" "$KIT_REF" "$kw/conformance/v3/product-paths")
+fi
+printf '%s\n' "$KIT_REF" >"$out/kit-ref.txt"
+node -e 'const fs=require("node:fs");const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,"utf8"));const pins=d.subject&&d.subject.pins;if(!pins||typeof pins.product!=="string")process.exit(65);pins.product=process.argv[2];fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n")' "$config" "$pin"
 doc=$(dirname "$PDPP_SUITE_CACHE")/doctunnel/host.json
 [[ ! -f $doc ]] || export PDPP_RUN_DOCUMENT_HOST=$doc
+# Signed statements: the run screens them only when they were signed for the pins it computes (run --statements-dir).
+statements=()
+[[ -z ${PDPP_STATEMENTS_DIR:-} ]] || statements=(--statements-dir "$PDPP_STATEMENTS_DIR")
 cd "$sw/packages/conformance-suite"
 node --import tsx src/cli.ts run --product "$kw/conformance/v3" --out "$out/run" --executor suite \
-  "${forwarded[@]}" "${args[@]}" --suite-arg=--private-diagnostics --suite-arg="$out/private-diagnostics-$$.json"
+  "${forwarded[@]}" "${args[@]}" "${statements[@]}" --suite-arg=--private-diagnostics --suite-arg="$out/private-diagnostics-$$.json"

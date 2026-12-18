@@ -24,7 +24,7 @@ import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, kitFault, type RouteReply } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
-import { type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
+import { type ApiApprovalMemberParts, type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
 import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, requestDetails, reviewDifference } from "../journey/api-approval.ts";
 import { sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { grantedHandles, type OwnerPageChoice } from "../journey/authorization-journey.ts";
@@ -248,6 +248,8 @@ export interface PushedApprovalParts {
    * names none leaves the owner to pick among the connected instances, a page the cases have no task for.
    */
   readonly ownerInstance?: () => Promise<string>;
+  /** The run's launcher stored-grant fault, for the grant at a chosen schema version (see approvalMembersOver). */
+  readonly storedFault?: ApiApprovalMemberParts["storedFault"];
 }
 
 /** The grant members for a pushed-request entry, or undefined when the kit's entry is not that flow or lacks its routes. */
@@ -262,6 +264,8 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
     client: async (name) => clientByName(await parts.owner(), name),
     requestRoute: routes.pushedRequest,
     tokenExchange: routes.tokenExchange,
+    ...(parts.storedFault && { storedFault: parts.storedFault }),
+    sourceId: parts.sourceId,
     stage: async ({ selection, terms, values, client }) =>
       stageByPush(selection, {
         run,

@@ -3,6 +3,7 @@
 // against broken twins: a product that does not restart, a clock that does not move, a crash that leaves the server up.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { after, test } from "node:test";
 import { caseChannelClient } from "../src/harness/case-channel-client.ts";
@@ -55,7 +56,7 @@ test("a case crashes, restarts, stops, copies and restores state, moves the cloc
     }),
   );
   assert.equal(result.exit, 0, result.stderr);
-  assert.deepEqual(seen.abilities, { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: true });
+  assert.deepEqual(seen.abilities, { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: true, fault: false });
   // A version 3 crash kills the `up` group first, so the sweep after it may find nothing more: the count can be 0. That the
   // server went down is what the channel checked before it answered.
   assert.equal(typeof (seen.crash as { killed: number }).killed, "number");
@@ -169,4 +170,18 @@ test("broken twin: a start that returns while nothing answers is an error, not a
   } finally {
     await run.close().catch(() => undefined);
   }
+});
+
+test("a fault that brings the product back with a credential made again leaves the run's context holding the new one", async () => {
+  const seen: { context?: string; said?: unknown } = {};
+  const result = await runCaptured(
+    fixtureProduct3({ verbs: ["prepare", "up", "down", "release", "fault"] }),
+    throughChannel(async (client, context) => {
+      seen.said = await client.storedFault?.("floor-emptied", "grt_1");
+      seen.context = JSON.parse(readFileSync(context.instance().contextFile, "utf8")).env.FIXTURE_SECRET;
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.deepEqual(seen.said, { before: { version: "1.0.0" }, after: { version: "9000.1.0" } });
+  assert.equal(seen.context, "s3cret-made-again-after-fault");
 });

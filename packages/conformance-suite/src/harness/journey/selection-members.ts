@@ -118,7 +118,8 @@ export function selectionMembers(parts: SelectionMemberParts) {
     const choose = async (selection?: OwnerSelection) => {
       // A proposed condition or retention has no route to travel on here: that choice was not exercised.
       if (selection?.proposedCondition !== undefined || selection?.proposedRetention !== undefined) return null;
-      const review = await reviewBySession({ run, sessionId, session: await parts.session(), ...(selection && { choice: choiceOf(selection, requested) }) });
+      const named = plainObject(plainObject(details[0]).source).id;
+      const review = await reviewBySession({ run, sessionId, session: await parts.session(), ...(typeof named === "string" && { sourceAlias: named }), ...(selection && { choice: choiceOf(selection, requested) }) });
       if (review.shown === null) return null;
       return {
         review: {

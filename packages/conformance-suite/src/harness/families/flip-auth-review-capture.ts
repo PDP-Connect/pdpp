@@ -37,8 +37,8 @@ export async function readOpenReview(
   run: KitRun,
   owner: PushedOwner,
   outcome: Extract<OwnerOutcome, { kind: "awaiting-decision" }>,
-  /** The source the request named. A product scopes the owner's credential per source, so the review of a session is read with the credential for that source. */
-  source?: string
+  /** The source the request named, as the product knows it: the owner credential for the review route is for that source. */
+  sourceAlias?: string
 ) {
   // The display may redirect while loading. Its named regions belong to the page the task began on, not
   // to another page that happened to be open when the owner runner stopped. The full captured address
@@ -59,7 +59,7 @@ export async function readOpenReview(
   const sessionId = await sessionOfPage(run, owner, outcome.url);
   const route = run.parameters.routes?.reviewRead;
   const context = routeContext(run, sessionId !== undefined && route !== undefined ? await owner.ownerSession() : undefined);
-  const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId, ...(source !== undefined && { sourceAlias: source }) }, context) : undefined;
+  const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId, ...(sourceAlias !== undefined && { sourceAlias }) }, context) : undefined;
   const returned = read?.reply.status === 200 ? read.returned : {};
   const artifact = reviewTermsOf(returned);
   // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
@@ -122,8 +122,8 @@ export async function readOpenReview(
     shown: reviewTermsOf({ ...terms, accessMode }),
     revision: text(returned.reviewDigest),
     sessionId,
-    ...(source !== undefined && { source }),
     context,
+    ...(sourceAlias !== undefined && { sourceAlias }),
   };
 }
 
@@ -147,14 +147,14 @@ export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome
 export async function decideOnRoute(
   run: KitRun,
   owner: Pick<PushedOwner, "ownerSession">,
-  read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly source?: string },
+  read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
   decision: "approve" | "deny"
 ): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
   const route = run.parameters.routes?.reviewDecision;
   if (route === undefined || read.sessionId === undefined) return undefined;
   const reply = await callRoute(
     route,
-    { ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }), ...(read.source !== undefined && { sourceAlias: read.source }) },
+    { ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
     routeContext(run, await owner.ownerSession())
   );
   const redirect = text(reply.returned.redirectUri);
