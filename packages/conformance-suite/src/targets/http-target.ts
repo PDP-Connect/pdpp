@@ -709,6 +709,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...introspectOf(kit, mintValues),
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
+              ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
               ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
               fixture: {
                 sourceId: seeded.fixture.sourceId,
