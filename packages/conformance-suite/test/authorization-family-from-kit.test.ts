@@ -79,6 +79,17 @@ describe("the authorization family built from a product's parameters", () => {
     }
   });
 
+  it("hands the case the product's introspection answer itself, not the exchange wrapper around it", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const answer = { active: true, grant_id: "grt_1" };
+    const family = authorizationFamilyFromKit({
+      journey,
+      metadataUrl: "http://127.0.0.1:1/m",
+      introspect: () => Promise.resolve({ status: 200, body: answer }),
+    });
+    assert.deepEqual(await family.introspect?.("tok"), answer);
+  });
+
   it("stops at the owner choice the page tasks cannot play, before it sends or opens anything", async () => {
     const { journey } = journeyAt("http://127.0.0.1:1");
     const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
