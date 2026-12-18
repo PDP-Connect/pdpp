@@ -241,7 +241,9 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
       if (!reviewDecision) {
         throw stop.control("owner-review", "a decision route (reviewDecision) to send a review revision the owner's page did not show");
       }
-      const decided: RouteReply = await callRoute(reviewDecision, { ...base, sessionId, decision, ...(digest !== null && digest !== undefined && { reviewDigest: digest }) }, routeContext(run, session));
+      // No digest asked for means the review's own: a withheld approval still carries what the owner read. Only null sends none.
+      const sentDigest = digest === undefined ? reviewDigest : digest;
+      const decided: RouteReply = await callRoute(reviewDecision, { ...base, sessionId, decision, ...(sentDigest !== null && sentDigest !== undefined && { reviewDigest: sentDigest }) }, routeContext(run, session));
       if (decided.reply.status >= 400 && decided.reply.status < 500) return { kind: "approval-refused", decided };
       const location = text(decided.returned.redirectUri) ?? text(plainObject(decided.reply.json).redirect_uri);
       const named = text(decided.returned.grantId) ?? text(plainObject(decided.reply.json).grant_id);
