@@ -20,7 +20,7 @@ const EXPLICIT_ANCHOR = /\{#(?<anchor>[^}]+)\}/u;
 const NON_SLUG_CHARS = /[^a-z0-9 -]/gu;
 const SPACES = / /gu;
 const SECTION_HEADING = /^## (?<number>\d+)\./u;
-const NORMATIVE_KEYWORD = /\b(?:MUST NOT|MUST|SHALL NOT|SHALL|SHOULD NOT|SHOULD|REQUIRED|MAY)\b/u;
+const ADVISORY_KEYWORD = /\b(?:SHOULD NOT|SHOULD|MAY)\b/u;
 
 function specAnchors(): ReadonlySet<string> {
   const anchors = new Set<string>();
@@ -39,7 +39,7 @@ function specAnchors(): ReadonlySet<string> {
   return anchors;
 }
 
-function normativeSpecLines(): readonly { line: number; text: string }[] {
+function advisorySpecLines(): readonly { line: number; text: string }[] {
   const found: { line: number; text: string }[] = [];
   let sectionOrdinal = 0;
   let inFence = false;
@@ -57,7 +57,7 @@ function normativeSpecLines(): readonly { line: number; text: string }[] {
       continue;
     }
     const inScope = (sectionOrdinal >= 4 && sectionOrdinal <= 8) || sectionOrdinal === 10;
-    if (inScope && NORMATIVE_KEYWORD.test(line)) {
+    if (inScope && ADVISORY_KEYWORD.test(line)) {
       found.push({ line: index + 1, text: line.trim() });
     }
   }
@@ -138,9 +138,9 @@ test("every clause text is verbatim spec-core.md text", () => {
   assert.deepEqual(missing, [], `Clause text not found verbatim:\n${missing.join("\n")}`);
 });
 
-test("the matrix accounts for every normative line in the spec scan", () => {
+test("the matrix accounts for every advisory line in the spec scan", () => {
   const unaccounted: string[] = [];
-  for (const { line, text } of normativeSpecLines()) {
+  for (const { line, text } of advisorySpecLines()) {
     const covered = clauses.some((clause) =>
       clause.text
         .split("[...]")
@@ -151,5 +151,5 @@ test("the matrix accounts for every normative line in the spec scan", () => {
       unaccounted.push(`L${line}: ${text.slice(0, 120)}`);
     }
   }
-  assert.deepEqual(unaccounted, [], `Normative lines missing from the matrix:\n${unaccounted.join("\n")}`);
+  assert.deepEqual(unaccounted, [], `Advisory lines missing from the matrix:\n${unaccounted.join("\n")}`);
 });

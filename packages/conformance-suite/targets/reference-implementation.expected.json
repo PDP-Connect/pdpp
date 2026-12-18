@@ -176,6 +176,7 @@
     "7.2-4": "pass",
     "7.2-5": "partial",
     "7.2-6": "skip",
+    "7.2-7": "untestable",
     "7.4-1": "untestable",
     "7.4-2": "skip",
     "7.4-3": "untestable",

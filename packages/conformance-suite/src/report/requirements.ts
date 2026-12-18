@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SPEC_SOURCE } from "../requirements/catalog.ts";
 import { CLAUSE_MATRIX, type ClauseEntry, type ClauseRole, type Observable } from "../requirements/matrix.ts";
-import { clauseFragments, makeSpecLocator } from "../requirements/spec-scan.ts";
+import { clauseSection, makeSpecLocator } from "../requirements/spec-scan.ts";
 import type { ConformanceReport, Outcome } from "./result.ts";
 
 export const REQUIREMENTS_REPORT_VERSION = "1";
@@ -163,10 +163,6 @@ export function rollUpClause(
   });
 }
 
-function sectionOf(clause: ClauseEntry): string {
-  return clause.clauseId.split(".")[0] ?? "";
-}
-
 const DECIDING_OUTCOMES: Partial<Record<ClauseResult, readonly Outcome[]>> = {
   fail: ["fail"],
   skip: ["skip", "not-tested"],
@@ -191,13 +187,13 @@ function decidingDetail(
 
 function entryFor(
   clause: ClauseEntry,
-  locate: (fragment: string) => number | undefined,
+  locate: ReturnType<typeof makeSpecLocator>,
   results: ReadonlyMap<string, { outcome: Outcome; detail?: string }>
 ): RequirementEntry {
-  const first = clauseFragments(clause.text)[0] ?? clause.text;
-  const specLine = locate(first);
+  const section = clauseSection(clause.clauseId);
+  const specLine = locate(clause.text, section);
   if (specLine === undefined) {
-    throw new Error(`Clause ${clause.clauseId} text is not found in the spec; the matrix and spec have drifted.`);
+    throw new Error(`Clause ${clause.clauseId} text is not found in section ${section} of the spec.`);
   }
   const cases: ClauseCaseEntry[] = clause.caseIds.map((caseId) => ({
     caseId,
@@ -209,7 +205,7 @@ function entryFor(
     clauseId: clause.clauseId,
     level: clause.level as "must" | "should",
     role: clause.role,
-    section: sectionOf(clause),
+    section,
     specLine,
     text: clause.text,
     sectionNineItems: clause.requirementIds,

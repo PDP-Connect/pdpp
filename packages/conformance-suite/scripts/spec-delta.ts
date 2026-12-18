@@ -15,7 +15,14 @@
 import { readFileSync } from "node:fs";
 import { SPEC_SENTENCE_EXCLUSIONS } from "../src/requirements/exclusions.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
-import { everyKeywordQuoted, normalizeSpecText, scanSpecSentences } from "../src/requirements/spec-scan.ts";
+import {
+  clauseSection,
+  clauseTextsInSection,
+  everyKeywordQuoted,
+  makeSpecLocator,
+  normalizeSpecText,
+  scanSpecSentences,
+} from "../src/requirements/spec-scan.ts";
 
 const CONFORMANCE_SECTION = "9";
 
@@ -26,7 +33,7 @@ if (!specPath) {
 }
 
 const spec = readFileSync(specPath, "utf8");
-const clauseTexts = CLAUSE_MATRIX.map((clause) => clause.text);
+const locate = makeSpecLocator(spec);
 const excluded = (text: string): boolean =>
   SPEC_SENTENCE_EXCLUSIONS.some((e) => text.startsWith(normalizeSpecText(e.startsWith)));
 
@@ -35,16 +42,11 @@ const unquoted = scanSpecSentences(spec).filter(
     s.family === "must" &&
     s.section !== CONFORMANCE_SECTION &&
     !excluded(s.text) &&
-    !everyKeywordQuoted(s.text, clauseTexts)
+    !everyKeywordQuoted(s.text, clauseTextsInSection(CLAUSE_MATRIX, s.section))
 );
 // Same rule as the matrix self-test: each "[...]"-separated fragment must
 // appear verbatim.
-const vanished = CLAUSE_MATRIX.filter((clause) =>
-  clause.text
-    .split("[...]")
-    .map((part) => part.trim())
-    .some((fragment) => fragment.length > 0 && !spec.includes(fragment))
-);
+const vanished = CLAUSE_MATRIX.filter((clause) => locate(clause.text, clauseSection(clause.clauseId)) === undefined);
 
 console.log(`MUST-family sentences no clause quotes: ${unquoted.length}`);
 for (const s of unquoted) {
