@@ -80,7 +80,7 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
       endpoints: Object.fromEntries(Object.entries(endpoints).filter(([, url]) => url !== undefined)) as Record<string, string>,
       ...(views && { ownerLifecycleView: views }),
     },
-    endingSurfaces: endings.programmatic ? [endings.programmatic] : [],
+    endingSurfaces: [endings.programmatic, endings.interactive].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined),
     instruction: () => {
       throw control("instruction", "The stored instruction and report ledger as { grantId, instruction, firstReturnedAt, reports } from one configured route: the kit declares none");
     },

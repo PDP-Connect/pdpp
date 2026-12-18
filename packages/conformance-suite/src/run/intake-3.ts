@@ -221,6 +221,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (name.startsWith("blob.")) return (position === "url" || position === "body" || (position === "header" && name === "blob.contentType")) && route === "blobUpload";
   // The grants of one owner action that ends several (the whole list, as a JSON array in the body of `grantsEnd`).
   if (name === "grantIds") return position === "body" && route === "grantsEnd";
+  // The owner's choice for those grants (`keep` or `delete`), sent with the same ending.
+  if (name === "disposition") return position === "body" && route === "grantsEnd";
   if (name === "grantId") return (position === "url" || position === "body") && LIFECYCLE_GRANT.has(route);
   if (name === "connectionId" || name === "cursor") return (position === "url" || position === "body") && app;
   if (name === "decision.streams" || name === "decision.dropStream") return position === "body" && (route === "grantNarrow" || route === "streamWithdraw");
