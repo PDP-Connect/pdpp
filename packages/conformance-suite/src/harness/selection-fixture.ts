@@ -50,6 +50,29 @@ export const DECLARATION_SELECTION_FIXTURE = {
   },
 } as const;
 
+/**
+ * The declared meaning of the consent-time field of two more fixture streams. The suite writes each into the declaration
+ * it sends (`streams[].display.fields[field].meaning`, Core 817), and the owner review is judged against it
+ * (AS-7, AS-28). `budget` is the main stream's date field and `instant` the date-time stream's.
+ */
+export const DECLARED_TIME_MEANINGS = {
+  budget: { stream: SELECTION_FIXTURE.stream, field: SELECTION_FIXTURE.timeField, meaning: "The budget date you entered for the purchase." },
+  instant: { stream: SELECTION_FIXTURE.dateTime, field: SELECTION_FIXTURE.instantField, meaning: "The instant the source recorded the event." },
+} as const;
+
+/**
+ * What the suite's own declaration says about the consent-time field of three streams, beyond the schema: the field's
+ * meaning (`display.fields`, Core 817) and, for the statement stream, that a record can hold data from outside its own
+ * time value (`consent_time_content_may_exceed`, Core 877). The cases that judge the owner's review of a time bound read
+ * these from the declaration the suite sent (seed/declaration-facts.ts), never from the product's wording.
+ */
+type TimeFieldDeclaration = { readonly field: string; readonly meaning: string; readonly mayExceed?: true };
+export const TIME_FIELD_DECLARATIONS: ReadonlyMap<string, TimeFieldDeclaration> = new Map<string, TimeFieldDeclaration>([
+  [DECLARATION_SELECTION_FIXTURE.period.stream, { field: DECLARATION_SELECTION_FIXTURE.period.field, meaning: DECLARATION_SELECTION_FIXTURE.period.meaning, mayExceed: true }],
+  [DECLARED_TIME_MEANINGS.budget.stream, DECLARED_TIME_MEANINGS.budget],
+  [DECLARED_TIME_MEANINGS.instant.stream, DECLARED_TIME_MEANINGS.instant],
+]);
+
 /** Stable kit stream names for the controls with no ordinary fixture stream. */
 export const KIT_SELECTION_FIXTURE = {
   fieldsOnly: { stream: "fixture_fields_only", field: "title" },

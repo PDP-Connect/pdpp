@@ -51,6 +51,7 @@ export type LegacyFixtures = Pick<
   | "blobFixture"
   | "exactInstantListFixture"
   | "fieldRefusalFixture"
+  | "issueMultiInstanceGrant"
   | "resourceReferenceFixture"
   | "singleInstanceClientReadFixture"
   | "singleInstanceOwnerReadFixture"
@@ -277,6 +278,71 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     };
   };
 
+  /**
+   * One grant listing both instances for the instants stream: 110 records in each instance, cursors interleaved with
+   * equal values across the two, and every twentieth record of a side with no cursor. `records` is what the suite wrote
+   * through its store control, never read back. A product that issues no fan-in grant gets the first instance's own
+   * grant and records (`fanInRefused`).
+   */
+  const issueMultiInstanceGrant: NonNullable<TargetAdapter["issueMultiInstanceGrant"]> = async () => {
+    if (!(multiInstance && write)) return null;
+    const stream = LEGACY_STREAMS.instants;
+    const fields = ["id", "event_at"];
+    const start = Date.UTC(2026, 0, 1);
+    const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString().replace(".000Z", "Z");
+    const written: { id: string; role: Role; cursor: string | null }[] = [];
+    for (const [side, role] of [["a", "first"], ["b", "second"]] as const) {
+      for (let i = 0; i < 110; i += 1) {
+        // Side a takes the even minutes and side b the odd ones; every fifth b row repeats a's instant.
+        const minute = side === "a" ? 2 * i : i % 5 === 0 ? 2 * i : 2 * i + 1;
+        written.push({ id: `${side}-${String(i).padStart(3, "0")}`, role, cursor: i % 20 === 19 ? null : at(minute) });
+      }
+    }
+    try {
+      for (const row of written) {
+        await write({
+          kind: "upsert",
+          stream,
+          instanceId: handleOf(row.role),
+          id: row.id,
+          data: { id: row.id, ...(row.cursor !== null && { event_at: row.cursor }) },
+        });
+      }
+    } catch (error) {
+      if (error instanceof ProductAnswer || error instanceof CaseStop) return null;
+      throw error;
+    }
+    let fanIn: ResourceGrant | undefined;
+    const both = [{ name: stream, instanceIds: [first, second], fields }];
+    try {
+      fanIn = await grant(both);
+    } catch (error) {
+      if (!(error instanceof ProductAnswer)) throw error;
+    }
+    if (!fanIn) {
+      const alone = [{ name: stream, instanceIds: [first], fields }];
+      const given = await grant(alone);
+      const handle = clientHandle(given, "first");
+      return {
+        cursorField: "event_at",
+        fanInRefused: true as const,
+        grant: issued(given, alone),
+        instanceIds: [handle],
+        records: written.filter(({ role }) => role === "first").map(({ id, cursor }) => ({ id, instanceId: handle, cursor })),
+        sortField: frozenSortField(given, stream),
+        stream,
+      };
+    }
+    return {
+      cursorField: "event_at",
+      grant: issued(fanIn, both),
+      instanceIds: [clientHandle(fanIn, "first"), clientHandle(fanIn, "second")],
+      records: written.map(({ id, role, cursor }) => ({ id, instanceId: clientHandle(fanIn as ResourceGrant, role), cursor })),
+      sortField: frozenSortField(fanIn, stream),
+      stream,
+    };
+  };
+
   const fieldRefusalFixture: NonNullable<TargetAdapter["fieldRefusalFixture"]> = async () => {
     const stream = LEGACY_STREAMS.fieldRefusal;
     need("first", stream, FIELD_REFUSAL.recordId, "record for the field refusal");
@@ -326,6 +392,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     blobFixture,
     exactInstantListFixture,
     fieldRefusalFixture,
+    issueMultiInstanceGrant,
     restore: async () => input.declaredField?.restore(),
 
     ownerOrder,
