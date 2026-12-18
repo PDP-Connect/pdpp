@@ -247,6 +247,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** The members the kit's routes give this target (harness/kit-target-members.ts); the same function builds a product's own module's. */
   private readonly members: KitTargetMembers;
   declare readonly stageApproval?: NonNullable<TargetAdapter["stageApproval"]>;
+  declare readonly stageUnredeemed?: NonNullable<TargetAdapter["stageUnredeemed"]>;
   declare readonly issueRefreshableGrant?: NonNullable<TargetAdapter["issueRefreshableGrant"]>;
   declare readonly reviewExchange?: NonNullable<TargetAdapter["reviewExchange"]>;
   declare readonly reviewedStreams?: NonNullable<TargetAdapter["reviewedStreams"]>;

@@ -124,7 +124,15 @@ export type ApiDecision =
   /** The product refused the approval on its decision route; nothing was redeemed. */
   | { readonly kind: "approval-refused"; readonly decided: RouteReply }
   /** Only for `proveVerifier`: the product refused a redemption with another verifier. The code is spent; nothing was granted. */
-  | { readonly kind: "verifier-enforced" };
+  | { readonly kind: "verifier-enforced" }
+  /** Only for `withhold`: the owner approved and the product sent a code; the client has not redeemed it. */
+  | {
+      readonly kind: "unredeemed";
+      /** The grant the approval created, when the product's decision answer names it. */
+      readonly grantId?: string;
+      /** The ordinary code exchange with the request's verifier. It may be sent more than once; each answer is the product's own. */
+      readonly exchange: () => Promise<RouteReply>;
+    };
 
 /** What a decision may ask for beyond the owner's choice. */
 export interface DecideOptions {
@@ -133,6 +141,11 @@ export interface DecideOptions {
    * Only the case that decides the PKCE rules asks; every other decision redeems once with the right verifier.
    */
   readonly proveVerifier?: boolean;
+  /**
+   * Stop after the owner's approval: return the unredeemed code and its exchange instead of redeeming it. For a fixture that
+   * must act between the approval and the redemption (end the grant, put back an earlier copy of the history).
+   */
+  readonly withhold?: boolean;
 }
 
 /** A request the suite started and whose review it read and compared, before any decision. */
@@ -262,10 +275,26 @@ export async function stageByApi(selection: readonly ResourceStreamSelection[], 
     }
     jsonObjectOf(decided.reply, "issueGrant");
     const code = mappedText(decided.returned, "code", "reviewDecision");
+    if (decideOptions.withhold) {
+      return unredeemed({ run, base, code, verifier, context }, text(decided.returned.grantId) ?? text(plainObject(decided.reply.json).grant_id));
+    }
 
     return redeemCode({ run, base, code, verifier, selection, handlesOf: options.handlesOf, context, ...(decideOptions.proveVerifier && { proveVerifier: true }) });
   };
   return { sessionId, read, ...(reviewDigest !== undefined && { reviewDigest }), decide };
+}
+
+/** An approved code the client has not redeemed: its exchange is the kit's `tokenExchange` route with the request's verifier. */
+export function unredeemed(input: Pick<RedeemInput, "run" | "base" | "code" | "verifier" | "context">, grantId?: string): Extract<ApiDecision, { kind: "unredeemed" }> {
+  const tokenExchange = input.run.parameters.routes?.tokenExchange;
+  if (!tokenExchange) {
+    throw stop.control("owner-review", "the route tokenExchange");
+  }
+  return {
+    kind: "unredeemed",
+    ...(grantId !== undefined && { grantId }),
+    exchange: () => callRoute(tokenExchange, { ...input.base, code: input.code, codeVerifier: input.verifier }, input.context),
+  };
 }
 
 /** What a redemption needs: the run, the values every route of the request carries, the code and the request's verifier. */
@@ -340,6 +369,10 @@ export async function approveByApi(selection: readonly ResourceStreamSelection[]
   const decided = await staged.decide(options.decision, undefined, options.proveVerifier ? { proveVerifier: true } : {});
   if (decided.kind === "approval-refused") {
     throw new ProductAnswer("issueGrant", { status: decided.decided.reply.status, body: decided.decided.reply.json });
+  }
+  if (decided.kind === "unredeemed") {
+    // approveByApi never asks to withhold.
+    throw new ProductAnswer("issueGrant", { status: 0, body: { unredeemed: true } });
   }
   return decided.kind === "granted" ? { kind: "granted", grant: decided.grant } : decided;
 }

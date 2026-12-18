@@ -12,7 +12,7 @@
 // self-test fixture would, never a grant of another kind.
 
 import { CaseStop, stop } from "../case-stop.ts";
-import type { GrantRequest, IssuedGrant } from "../adapter.ts";
+import type { GrantRequest, IssuedGrant, TargetAdapter } from "../adapter.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
@@ -424,4 +424,31 @@ export async function clientRevocation(
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId }).toString(),
   });
+}
+
+/**
+ * `stageSingleUseCode` and `stageAuthorizationCode`: the owner's ordinary approval of a fresh request, stopping before the
+ * client redeems the code (the target's `stageUnredeemed`). The attempt is the kit's own code exchange, sent as often as the
+ * case asks; every answer is the product's. A product whose decision answer names no grant leaves `stageAuthorizationCode`
+ * unable to hand the owner the grant to end, so it stops naming the route value the kit would have to map.
+ */
+export function stagedCodeMembers(
+  stage: ((request: GrantRequest) => ReturnType<NonNullable<TargetAdapter["stageUnredeemed"]>>) | undefined
+): Pick<ProductLifecycleMembers, "stageAuthorizationCode" | "stageSingleUseCode"> {
+  if (stage === undefined) return {};
+  const wanted = (accessMode: "continuous" | "single_use"): GrantRequest => {
+    const stream = castStream();
+    return { streams: [{ name: stream.name, fields: [...stream.fields] }], accessMode };
+  };
+  return {
+    stageSingleUseCode: async () => (await stage(wanted("single_use")))?.attempt ?? null,
+    stageAuthorizationCode: async () => {
+      const staged = await stage(wanted("continuous"));
+      if (staged === null) return null;
+      if (staged.grantId === undefined) {
+        throw stop.control("routes.reviewDecision.returns.grantId", "The grant the owner's approval created, in the product's decision answer, so the owner can end it before the code is redeemed");
+      }
+      return { grantId: staged.grantId, attempt: staged.attempt };
+    },
+  };
 }

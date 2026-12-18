@@ -32,7 +32,7 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly queryBase?: () => string | undefined;
 }
 
-const GRANT_MEMBERS = ["issueGrant", "issueRefreshableGrant", "stageApproval", "reviewExchange", "reviewedStreams", "revokeGrant", "grantWithSchemaVersion"] as const;
+const GRANT_MEMBERS = ["issueGrant", "issueRefreshableGrant", "stageApproval", "stageUnredeemed", "reviewExchange", "reviewedStreams", "revokeGrant", "grantWithSchemaVersion"] as const;
 const SELECTION_MEMBERS = ["submitSelection", "submitRetentionSelection", "selectionFixture"] as const;
 const FIXTURE_MEMBERS = [
   "blobFixture",

@@ -12,7 +12,7 @@ import { type KitParameters, type KitRun, secretOf, validateKit } from "../harne
 import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
-import { type LifecycleRouteParts, lifecycleMembersFromRoutes } from "../harness/families/flip-life-members.ts";
+import { type LifecycleRouteParts, lifecycleMembersFromRoutes, stagedCodeMembers } from "../harness/families/flip-life-members.ts";
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerReviewFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 // flip:pages
@@ -150,6 +150,7 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     const product: ProductLifecycleMembers = run
       ? {
           ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...this.protocolWhere(run), ...(introspection && { introspect: introspection as NonNullable<LifecycleRouteParts["introspect"]> }) }),
+          ...stagedCodeMembers(this.stageUnredeemed && ((request) => this.stageUnredeemed?.(request) ?? Promise.resolve(null))),
           ...(reviewed && { ownerReview: reviewed }),
           ...(recovery && { recover: recovery.recover }),
         }

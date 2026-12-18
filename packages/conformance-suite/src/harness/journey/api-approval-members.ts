@@ -35,6 +35,11 @@ export interface ApiApprovalMembers {
   readonly issueGrant: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
   readonly issueRefreshableGrant: (wanted: GrantRequest) => Promise<RefreshableGrant | null>;
   readonly stageApproval: (wanted: GrantRequest) => Promise<StagedApproval | null>;
+  /**
+   * The owner's ordinary approval of a fresh request, stopping before the code is redeemed: the grant the approval created
+   * (when the product's decision answer names it) and the ordinary code exchange.
+   */
+  readonly stageUnredeemed: (wanted: GrantRequest) => Promise<{ readonly grantId?: string; readonly attempt: () => Promise<{ readonly status: number; readonly body: unknown; readonly request: CapturedRequest }> } | null>;
   readonly reviewExchange: (handle: string) => { readonly request: CapturedRequest; readonly status: number } | undefined;
   readonly reviewedStreams: (handle: string) => Promise<readonly { readonly name: string; readonly fields: readonly string[] }[] | null>;
   readonly revokeGrant?: (grantId: string) => Promise<void>;
@@ -244,6 +249,22 @@ export function approvalMembersOver(parts: {
           const accessToken = text(body.access_token);
           const errorCode = text(body.error);
           return { status: again.reply.status, ...(accessToken && { accessToken }), ...(errorCode && { errorCode }) };
+        },
+      };
+    },
+    stageUnredeemed: async (wanted) => {
+      const staged = await stage(wanted);
+      if (staged === null) return null;
+      const decided = await staged.staged.decide("approve", undefined, { withhold: true });
+      if (decided.kind !== "unredeemed") {
+        const reply = decided.kind === "approval-refused" ? decided.decided.reply : undefined;
+        throw new ProductAnswer("issueGrant", { status: reply?.status ?? 0, body: reply?.json ?? decided });
+      }
+      return {
+        ...(decided.grantId !== undefined && { grantId: decided.grantId }),
+        attempt: async () => {
+          const reply = await decided.exchange();
+          return { status: reply.reply.status, body: reply.reply.json, request: reply.reply.evidence.request };
         },
       };
     },

@@ -19,6 +19,7 @@ import type { GrantRequest } from "../src/harness/adapter.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "../src/harness/journey/api-approval-members.ts";
 import type { KitParameters, KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
+import { stagedCodeMembers } from "../src/harness/families/flip-life-members.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 
@@ -376,3 +377,39 @@ describe("target members for a product whose owner approves by its own routes", 
     });
   });
 });
+
+describe("stageUnredeemed: the owner's approval without the redemption", () => {
+  it("approves, redeems nothing, and hands back the ordinary exchange the case sends itself", () =>
+    withMembers({}, {}, async (members, live) => {
+      const staged = await members.stageUnredeemed(WANTED);
+      assert.ok(staged);
+      assert.equal(live.seen.refreshes, 0);
+      const first = await staged.attempt();
+      assert.equal(first.status, 200);
+      assert.match(String((first.body as { access_token?: string }).access_token), /^at-/u);
+      assert.equal(first.request.method, "POST");
+      // The product's own answer to a second redemption of the same code.
+      assert.equal((await staged.attempt()).status, 400);
+    }));
+
+  it("names the grant when the decision answer carries it, and the staged members hand it to the case", () =>
+    withMembers({}, { reviewDecision: { ...(ROUTES.reviewDecision as RouteTemplate), returns: { code: "$.code", grantId: "$.state" } } }, async (members) => {
+      const staged = stagedCodeMembers((request) => members.stageUnredeemed({ ...request, streams: WANTED.streams }));
+      const authorization = await staged.stageAuthorizationCode?.();
+      assert.ok(authorization?.grantId);
+      assert.equal((await authorization.attempt()).status, 200);
+      const single = await staged.stageSingleUseCode?.();
+      assert.equal((await single?.())?.status, 200);
+    }));
+
+  it("stops naming the route value when the decision answer names no grant, instead of guessing one", () =>
+    withMembers({}, {}, async (members) => {
+      const staged = stagedCodeMembers((request) => members.stageUnredeemed({ ...request, streams: WANTED.streams }));
+      await assert.rejects(() => staged.stageAuthorizationCode?.() ?? Promise.reject(new Error("no member")), /decision answer/u);
+    }));
+
+  it("is not offered without a product that approves by routes", () => {
+    assert.deepEqual(stagedCodeMembers(undefined), {});
+  });
+});
+
