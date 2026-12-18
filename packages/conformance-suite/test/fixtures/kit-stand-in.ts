@@ -272,7 +272,9 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         const rows = body
           .split("\n")
           .filter(Boolean)
-          .map((line) => JSON.parse(line) as { key: string; data: Record<string, unknown> })
+          .map((line) => JSON.parse(line) as { key: string | string[]; data: Record<string, unknown> })
+          // A compound key arrives as the array of its parts; the stand-in serves it as the canonical JSON array, as a product does.
+          .map((row) => ({ ...row, key: Array.isArray(row.key) ? JSON.stringify(row.key) : row.key }))
           .filter((row) => !state.dropped.has(row.key))
           .filter((row) => !(state.flags.requiresDataId && (typeof row.data.id !== "string" || row.data.id === "")))
           .map((row) => ({
