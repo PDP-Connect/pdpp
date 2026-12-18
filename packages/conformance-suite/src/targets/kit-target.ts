@@ -157,7 +157,7 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     const journey = run && (run.parameters.routes?.recoveryReview ? (this.journey ??= AuthorizationJourney.open(run)) : undefined);
     const probe = run && journey && recoveryProbeFromKit({ run, owner: () => journey });
     const product: ProductLifecycleMembers = run
-      ? { ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...this.protocolWhere(run) }), ...(reviewed && { ownerReview: reviewed }), ...(evidence && { erasureEvidence: evidence }), ...(probe && { recoveryProbe: probe }), ...(recovery && { recover: recovery.recover }) }
+      ? { ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...(this.confidentialClient && { confidentialClient: this.confidentialClient }), ...this.protocolWhere(run) }), ...(reviewed && { ownerReview: reviewed }), ...(evidence && { erasureEvidence: evidence }), ...(probe && { recoveryProbe: probe }), ...(recovery && { recover: recovery.recover }) }
       : {};
     // flip:pages
     if (this.#pages === undefined || run === undefined) return product;

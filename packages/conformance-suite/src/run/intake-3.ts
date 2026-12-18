@@ -137,8 +137,10 @@ const SELECTOR_FOR: Readonly<Record<string, readonly string[]>> = {
   "elect-identifier": ["decision.identifier"],
 };
 /** The lists a decision task may repeat over (section 6.5): the owner's choices that name several controls. */
-const EACH_FOR: Readonly<Record<string, readonly string[]>> = {
+export const EACH_FOR: Readonly<Record<string, readonly string[]>> = {
   narrow: ["decision.dropStreams", "decision.keepFields", "decision.dropFields", "decision.timeBounds"],
+  // A request that names no connected account of a stream: the owner picks which to share, then presses Continue once.
+  approve: ["decision.pickInstances", "decision.afterPicks"],
 };
 const TEXT_FOR: Readonly<Record<string, readonly string[]>> = {
   "sign-in": ["actor.login", "actor.secret"],

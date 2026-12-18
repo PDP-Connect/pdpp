@@ -20,7 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { CapturedRegion, OwnerDecision, OwnerOutcome, PageDecision } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import type { ResourceStreamSelection } from "./resources.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, kitFault, type RouteReply } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
@@ -65,7 +65,14 @@ export interface PushStageOptions {
   /** The instance a stream that names none asks for (PushedApprovalParts.ownerInstance). */
   readonly instanceId?: string;
   /** The client that asks, when it is not the journey's own. */
-  readonly client?: { readonly id: string; readonly redirectUri: string };
+  readonly client?: RequestingClient;
+}
+
+/** The client that asks. A confidential client also holds the `Authorization` header it presents at the token address. */
+export interface RequestingClient {
+  readonly authorization?: string;
+  readonly id: string;
+  readonly redirectUri: string;
 }
 
 /**
@@ -74,9 +81,19 @@ export interface PushStageOptions {
  */
 export function clientByName(
   owner: Pick<PushedOwner, "client" | "otherClient">,
-  name: string | undefined
-): { readonly id: string; readonly redirectUri: string } {
+  name: string | undefined,
+  run?: KitRun
+): RequestingClient {
   if (name === undefined || name === "client") return owner.client();
+  if (name === "confidential") {
+    // The kit's confidential client is registered by the product that started with its secret: until then the run holds none.
+    const held = run && confidentialClientAuthorization(run);
+    if (held === undefined) {
+      throw stop.control("clients.confidential", "The kit's confidential client (parameters.clients[confidential] and its secret), which the product registers when it starts with the confidentialClient configuration");
+    }
+    // The owner's browser returns to the suite's one listener, whose address every client of the kit registers.
+    return { id: held.clientId, redirectUri: owner.client().redirectUri, authorization: held.authorization };
+  }
   const other = name === "client2" ? owner.otherClient?.() : undefined;
   if (other === undefined) {
     throw stop.control("clients.client2", `The suite's second client app (parameters.clients[${name}]), registered so that the owner's browser can be sent back to the suite's listener`);
@@ -125,7 +142,7 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
     // Nobody read what the owner would approve, so no grant is credited for it (the same bar as the api-approval flow).
     throw stop.control("owner-review", "a review the suite can read and compare with the request (route reviewRead, returning streams and source)");
   }
-  const client = options.client ?? owner.client();
+  const client: RequestingClient = options.client ?? owner.client();
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(12).toString("base64url");
   const sourceAlias = productSourceId(run, sourceId);
@@ -135,6 +152,7 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
     ...options.values,
     ...baseValues(run),
     clientId: client.id,
+    ...(client.authorization !== undefined && { clientAuthorization: client.authorization }),
     redirectUri: client.redirectUri,
     state,
     sourceId,
@@ -261,7 +279,7 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
   }
   return approvalMembersOver({
     run,
-    client: async (name) => clientByName(await parts.owner(), name),
+    client: async (name) => clientByName(await parts.owner(), name, run),
     requestRoute: routes.pushedRequest,
     tokenExchange: routes.tokenExchange,
     ...(parts.storedFault && { storedFault: parts.storedFault }),

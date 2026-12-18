@@ -13,11 +13,13 @@ import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
+import { stageByApi } from "../journey/api-approval.ts";
 import { sourceOfPushedRequest } from "../journey/pushed-request.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
+import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { baseValues, routeContext } from "../kit/kit-config.ts";
-import { text } from "../kit/reply-reading.ts";
+import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute } from "../kit/route-template.ts";
 import { declarationControls } from "../seed/declaration-facts.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
@@ -29,6 +31,15 @@ import { isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
+
+const plainObjectOf = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** True when the kit's routes start a request and read the owner's review of it. */
+const readsByReview = (run: KitRun | undefined): run is KitRun => {
+  const routes = run?.parameters.routes;
+  return routes?.authorizeRequest !== undefined && routes.reviewRead !== undefined && routes.reviewDecision !== undefined && routes.tokenExchange !== undefined;
+};
 
 export interface KitAuthorizationParts {
   /** Open, with the suite's client registered. */
@@ -122,6 +133,18 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   // The source the client's latest request named: the review it opens is the owner's for that source, and the product
   // scopes the owner's credential to one source.
   let requestedSource: string | undefined;
+  // The owner's retained record of what one approval kept, read through the kit's `grantConsent` route. The grant an approval
+  // issued is the one the client's token answer names; the declaration version each review showed comes from the review route.
+  const reviewedVersions = new Map<string, string>();
+  let completedGrantId: string | undefined;
+  let lastReviewedSource: string | undefined;
+  const retainedRecord = async (grantId: string, source: string | undefined): Promise<Record<string, unknown> | null> => {
+    const kit = parts.run;
+    const route = kit?.parameters.routes?.grantConsent;
+    if (kit === undefined || route === undefined) return null;
+    const { reply } = await callRoute(route, { ...baseValues(kit), grantId, ...(source !== undefined && { sourceAlias: source }) }, routeContext(kit, await journey.signedInOwner()));
+    return reply.status === 200 ? plainObject(reply.json) : null;
+  };
   const request = async (outbound: Request): Promise<Response> => {
     requestedSource = (await sourceNamedBy(outbound)) ?? requestedSource;
     if (parts.selection && "failure" in parts.selection) {
@@ -135,7 +158,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       if (entered.played !== undefined) played.set(entered.response, { played: entered.played, sent: entered.sent ?? {} });
       return entered.response;
     }
-    return send(outbound);
+    const sent = await send(outbound);
+    // The grant a token answer names is the one the owner's approval just issued: the record read back after it is that grant's.
+    if (outbound.method === "POST" && sent.status === 200) {
+      const issued = plainObject(await sent.clone().json().catch(() => undefined));
+      if (text(issued.access_token) !== undefined) completedGrantId = text(issued.grant_id) ?? completedGrantId;
+    }
+    return sent;
   };
   /** Played client entries: what the suite sent in place of the product's entry, by the response it answered the case with. */
   const played = new WeakMap<Response, { readonly played: string; readonly sent: SentParameters }>();
@@ -201,6 +230,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
     const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location) ?? requestedSource) : undefined;
     const digest = read?.revision;
+    if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
+    lastReviewedSource = read?.sourceAlias ?? lastReviewedSource;
     const decideByRoute = kit?.parameters.routes?.reviewDecision;
     return {
       artifact: read?.artifact ?? null,
@@ -209,6 +240,33 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       ...(statements !== undefined && { disclosureStatements: statements }),
       ...(shown !== undefined && { renderedHtml: shown }),
       retained: () => Promise.resolve(null),
+      ...(kit?.parameters.routes?.grantConsent !== undefined && {
+        retainedBinding: async () => {
+          const grantId = completedGrantId;
+          const record = grantId === undefined ? null : await retainedRecord(grantId, read?.sourceAlias);
+          const evidence = plainObject(record?.evidence);
+          const revision = text(evidence.review_digest);
+          if (grantId === undefined || revision === undefined) return null;
+          const kept = (Array.isArray(evidence.streams) ? evidence.streams.map(plainObject) : []).find((stream) => Array.isArray(stream.required_fields));
+          return {
+            provenance: "independent-owner-readback" as const,
+            grantId,
+            subjectAlias: "owner",
+            revision,
+            floor: kept === undefined ? null : { stream: String(kept.name), requiredFields: (kept.required_fields as unknown[]).map(String) },
+            terms: null,
+          };
+        },
+        retainedDisplay: async () => {
+          const record = completedGrantId === undefined ? null : await retainedRecord(completedGrantId, read?.sourceAlias);
+          const values = record?.display_values;
+          if (!Array.isArray(values)) return null;
+          return values.flatMap((entry) => {
+            const { id, value, language } = plainObject(entry);
+            return typeof id === "string" && typeof value === "string" ? [{ member: id, language: typeof language === "string" ? language : null, text: value }] : [];
+          });
+        },
+      }),
       finish: async (decision, revision) => {
         const decided =
           // The page sends only the revision it showed. Another revision (a stale one) goes to the product's decision route, as the owner's call.
@@ -266,6 +324,22 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             return admissionClass(await submitDocument(document as Readonly<Record<string, unknown>>));
           },
           ...(submitDocument && { submit: submitDocument }),
+          // What the product serves back for the fixture source's declaration: the review the owner would be shown names the
+          // source's kind and the declaration revision it rests on. The suite reads that review and decides nothing on it.
+          ...(seeded && readsByReview(parts.run) && ((readRun: KitRun) => ({
+            read: async (sourceId: string, revision: string) => {
+              const client = journey.client();
+              const staged = await stageByApi(
+                [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.minimum], instanceIds: [] }],
+                { clientId: client.id, redirectUri: client.redirectUri, run: readRun, session: await journey.signedInOwner(), sourceId, handlesOf: () => undefined }
+              );
+              const data = plainObjectOf(plainObjectOf(staged.read.returned.artifact).data);
+              const source = plainObjectOf(data.source);
+              const version = text(data.source_declaration_version) ?? text(source.declaration_version);
+              if (version !== undefined && version !== revision) return null;
+              return { source: { id: sourceId, ...(text(source.kind) !== undefined && { kind: text(source.kind) }) }, ...(version !== undefined && { declaration_version: version }) };
+            },
+          }))(parts.run)),
           ...(seeded && {
             input: (sourceId: string, revision: string) =>
               Promise.resolve(sourceId === seeded.sourceId && revision === seeded.declaration.declaration_version ? seeded.declaration : null),
@@ -301,6 +375,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(parts.run?.parameters.declarationAcceptance && { declarationAcceptance: parts.run.parameters.declarationAcceptance }),
     request,
     review,
+    ...(parts.run?.parameters.routes?.grantConsent !== undefined && {
+      declarationSnapshots: async (grantId: string, reviewDigest: string) => {
+        const evidence = plainObject(plainObject(await retainedRecord(grantId, lastReviewedSource)).evidence);
+        const declaration = plainObject(evidence.declaration);
+        const [sourceId, version, digest, retainedReview] = [text(declaration.source_id), text(declaration.version), text(declaration.digest), text(evidence.review_digest)];
+        if (sourceId === undefined || version === undefined || digest === undefined || retainedReview === undefined) return null;
+        return { grant: { sourceId, version, digest, reviewDigest: retainedReview }, resolution: { reviewDigest, version: reviewedVersions.get(reviewDigest) ?? null } };
+      },
+    }),
     // The representative sessions are kit actors the suite may send the decision as: the grantor has authority over the
     // owner's request, the second owner has none. Both need an identity in the kit.
     ...(reviewsByRoutes(parts.run) &&

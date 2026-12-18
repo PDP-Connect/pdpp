@@ -448,7 +448,18 @@ one credential reference.
 `clients` lists `client` and, where Core asks for a second client, `client2`, once each, each public or confidential,
 registered `preregistered` (a fixed `clientId`, and a `secret` reference for a confidential client), by the
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
-returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7). `clientTrust` marks a
+returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7).
+
+A case that needs a client with a secret (the token-family and lifecycle cases that judge client authentication) uses a
+third entry, named `confidential`: `type` `confidential`, `registration` `preregistered`, its `clientId` and a `secret`
+reference. The product holds that client only after the suite starts it with the `confidentialClient` configuration
+(section 4.1), so the reference resolves to a private value the launcher writes to the env file then, and the suite
+reads the file again after the start. The suite makes the grant as that client on the same flow routes as `client`
+(the owner's browser returns to the suite's own listener) and sends the client's `Authorization: Basic` header
+(RFC 6749 section 2.3.1, both parts form-urlencoded) on every client-side request it makes as that client: the code
+exchange, a refresh, a revocation, a lifecycle call. A kit never writes that header on a route (`Authorization` stays
+forbidden in route headers). A kit with no `confidential` entry, or a launcher that does not build the configuration,
+leaves the cases that need it `not-run` on `lifecycleDeployment.issue.identity`. `clientTrust` marks a
 client trusted where Core lets an operator do so. `hostedClients.offer` (a purpose code and one stream with its fields) is the
 request the suite pushes on `pushedRequest` to see whether the product fetches and admits a client metadata document
 the suite publishes; the operator gives the run its document host (`PDPP_RUN_DOCUMENT_HOST`), never the kit.
@@ -484,7 +495,7 @@ owner) or `owner` (private, per owner, so the check is deferred to the owner's r
 product says it; a request that only the declaration makes invalid is judged against it. Without it those records are not run.
 
 For the admission cases, `declarationSubmit` also offers a case's candidate declaration, with the case's version and presets in
-`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}`, and a case whose submission sets a member the template does not carry is not run.
+`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}` (each `{id, name, label, streams: [{name, fields}]}`, Core Section 6), and a case whose submission sets a member the template does not carry is not run.
 Where the reply names the version the product admitted, the kit maps it as `returns.declarationVersion`; the suite reads
 that as the product's decoded admission decision, and otherwise judges only the status and the reply's error code.
 
@@ -928,7 +939,9 @@ page has no such control. `["each", list, name, commands]` repeats `commands` on
 supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
 `{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
 the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. Only decision tasks that
-narrow take these lists. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
+narrow take these lists, and `approve` takes two more: `decision.pickInstances` (one item per connected account the owner
+picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
+any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
 cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)
 reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
 (markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the

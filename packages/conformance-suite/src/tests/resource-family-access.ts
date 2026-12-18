@@ -2493,7 +2493,7 @@ async function compareStreamCounts(
       listDecoded
     ),
     `The ${label} listing names exactly the expected streams.`,
-    `The ${label} listing disagrees with the authorized stream set.`
+    `The ${label} listing disagrees with the authorized stream set (listed: ${[...names].sort().join(", ") || "none"}; expected: ${[...expected].sort().join(", ")}).`
   );
   for (const name of expected) {
     const item = streamItems.find((row) => row.name === name);
