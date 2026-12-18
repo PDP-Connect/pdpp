@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { describeDecision } from "../src/harness/families/flip-auth-pushed-selection.ts";
-import { arrivalFromRoute, pageCannotCarryChoice } from "../src/harness/families/flip-auth-review-capture.ts";
+import { answerOfRoute, arrivalFromRoute, pageCannotCarryChoice } from "../src/harness/families/flip-auth-review-capture.ts";
 
 describe("an owner decision the page did not carry out", () => {
   it("says how the page ended, where, and why, without the query", () => {
@@ -36,5 +36,16 @@ describe("the arrival read from the decision route's reply", () => {
     assert.equal(arrivalFromRoute(new URLSearchParams("code=c"), "s1")?.get("state"), "s1");
     assert.equal(arrivalFromRoute(new URLSearchParams("code=c&state=other"), "s1")?.get("state"), "other");
     assert.equal(arrivalFromRoute(undefined, "s1"), undefined);
+  });
+});
+
+describe("the product's refusal on its decision route", () => {
+  it("is the case's answer: its status, body and error code", () => {
+    assert.deepEqual(answerOfRoute({ status: 400, json: { error: "access_denied", error_description: "no streams" } }), {
+      status: 400,
+      body: { error: "access_denied", error_description: "no streams" },
+      errorCode: "access_denied",
+    });
+    assert.deepEqual(answerOfRoute({ status: 500, json: "oops" }), { status: 500, body: {} });
   });
 });

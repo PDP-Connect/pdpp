@@ -108,7 +108,7 @@ const ROUND5_VALUES = new Set([
   "view", "fields", "version",
   // The api-approval owner's choices and the grant version a case asks for (journey/api-approval-members.ts, -review.ts).
   // Both forms: the value check reads a name with its "?", the position check without it (so "reviewDigest" too).
-  "ownerChoices?", "ownerChoicesJson?", "ownerNarrowing?", "ownerExpiresAt?", "ownerLanguage?", "grantVersion", "grantVersion?",
+  "ownerChoices?", "ownerChoicesJson?", "ownerNarrowing?", "ownerReviewQuery", "ownerExpiresAt?", "ownerLanguage?", "grantVersion", "grantVersion?",
   "ownerChoices", "ownerChoicesJson", "ownerNarrowing", "ownerExpiresAt", "ownerLanguage", "reviewDigest",
 ]);
 const FLOW_ROUTES = new Set([
@@ -188,6 +188,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   const app = route.startsWith("app");
   // The owner's credential the suite mints through `ownerTokenMint` travels only in a header, never on the mint route itself.
   if (name === "ownerToken") return position === "header" && route !== "ownerTokenMint";
+  // The owner's choice as the review route's query: only the review route reads it, and only in its address.
+  if (name === "ownerReviewQuery") return route === "reviewRead" && position === "url";
   if (FLOW_ROUTES.has(route) && ROUND5_VALUES.has(name)) return position !== "url-start";
   // One member of the authorization details by its path (`authorizationDetails.0.source.id`), where the whole goes.
   if (name.startsWith("authorizationDetails.")) return FLOW_ROUTES.has(route) && position !== "url-start";
