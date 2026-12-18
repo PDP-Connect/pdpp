@@ -27,7 +27,7 @@ import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
-import { isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
+import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -101,12 +101,7 @@ async function sourceNamedBy(outbound: Request): Promise<string | undefined> {
 
 /** The fields each stream of the suite's own declaration of the seeded source declares: what an owner who keeps some may clear. */
 function declaredFieldsOf(selection: KitAuthorizationParts["selection"]): (stream: string) => readonly string[] | undefined {
-  const streams = selection && "seeded" in selection ? selection.seeded.declaration.streams : undefined;
-  return (name) => {
-    const row = Array.isArray(streams) ? (streams as readonly Record<string, unknown>[]).find((entry) => entry.name === name) : undefined;
-    const properties = (row?.schema as { properties?: Record<string, unknown> } | undefined)?.properties;
-    return properties === undefined ? undefined : Object.keys(properties);
-  };
+  return declaredFieldsOfDeclaration(selection && "seeded" in selection ? (selection.seeded.declaration as { streams?: unknown }) : undefined);
 }
 
 /**
@@ -375,8 +370,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         await parts.eligibility?.restore();
       },
     }),
-    // The family's `introspect` answers with the RFC 7662 body itself, as the cases read it (`subject_id`, the grant's rows).
-    ...(parts.introspect && { introspect: async (token: string) => (await parts.introspect?.(token))?.body }),
+    // The family reads the product's introspection answer itself, not the exchange wrapper around it.
+    ...(parts.introspect && { introspect: async (token: string) => (await (parts.introspect as NonNullable<typeof parts.introspect>)(token)).body }),
     controls: {
       ...(seeded && declarationControls(seeded.streamMetadata)),
       ...(parts.run?.parameters.identityClients !== undefined && { identityClient: identityClientMember(parts.run.parameters.identityClients, target) }),

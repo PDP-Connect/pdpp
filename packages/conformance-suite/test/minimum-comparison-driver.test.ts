@@ -19,7 +19,7 @@ type Condition = "unlinked" | "bad-digest" | "other-request" | "nonempty" | "not
 const clientId = "synthetic-minimum-client";
 const sha = (value: string) => value.repeat(64);
 const requestDigest = sha("a");
-const minimumFields = [FIXTURE.floor, FIXTURE.minimum];
+const minimumFields = [FIXTURE.floor, FIXTURE.instantField];
 const notRunOutcome = "not-run";
 const passingOutcome = "pass";
 
@@ -60,7 +60,7 @@ function fakeFixture(condition?: Condition) {
             source_declaration: { version: FIXTURE.revision },
             streams: [{
               name: FIXTURE.dateTime,
-              fields: condition === "missing-issued-floor" && completed ? [FIXTURE.minimum] : minimumFields,
+              fields: condition === "missing-issued-floor" && completed ? [FIXTURE.instantField] : minimumFields,
               time_constraint: { field: FIXTURE.instantField, type: "date-time", ...ORDINARY_INSTANT_RANGE },
             }],
             purpose_code: PURPOSE_CODE, client: { client_id: clientId }, retention: RETENTION, access_mode: "continuous",
