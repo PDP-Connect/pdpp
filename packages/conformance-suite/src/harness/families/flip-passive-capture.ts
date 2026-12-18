@@ -628,7 +628,8 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
         presentedGrantSha256: record.sha256,
         scope: active ? reportedScope(answer.body) : [],
       });
-      const url = await streamUrl(stream, "/records", new URLSearchParams({ instance_id: given.instanceId }));
+      // The records route's own answer for the grant's token: the grant names its one instance, so the read names none.
+      const url = await streamUrl(stream, "/records", new URLSearchParams({ limit: "100" }));
       const readAt = await stamp();
       const read = await call("GET", url, given.grant.accessToken, { decides: true, section: "grantIntegrity" });
       rsDecisions.push({

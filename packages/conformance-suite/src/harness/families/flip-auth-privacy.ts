@@ -146,7 +146,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
   if (requestUri === undefined) return { events, receipt };
   const opened = await owner.openReview(entryOf(run, values, requestUri));
-  console.error('DBG par: opened', opened.outcome.kind, JSON.stringify(opened.outcome).slice(0, 400));
+  console.error('DBG par: opened', opened.outcome.kind, JSON.stringify(opened.outcome).slice(0, 2500));
   if (opened.outcome.kind !== "awaiting-decision") return undefined;
   events.push({ kind: "owner-authenticated" });
   const explained = explanationOf(opened.outcome);
