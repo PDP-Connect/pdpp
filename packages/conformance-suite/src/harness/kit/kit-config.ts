@@ -159,7 +159,7 @@ export interface KitParameters {
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   /**
    * What the owner's review says about the identifying envelope (Core 4.3-5, 4.3-6), as the product words it. The kit's `show`
-   * task captures `stream.{stream}.envelope` and `envelopeStatement`; each pattern is a regular expression the captured
+   * task captures `envelopeIdentifiers` (the restricted stream's identifier line) and `envelopeStatement`; each pattern is a regular expression the captured
    * text must match. The suite asks for `controlStream` (always granted) and `restrictedStream` with only `restrictedField`.
    */
   readonly envelopeConsent?: {

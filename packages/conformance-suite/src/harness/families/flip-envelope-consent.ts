@@ -56,7 +56,7 @@ export function envelopeConsentFromKit(parts: { readonly journey: () => Promise<
       // Read the review before any decision: the owner declines it, and the page tasks that ran show what it said.
       const previewed = await journey.decide(selection(necessity), { sourceId, decision: "deny" });
       if (previewed.kind !== "refused") return null;
-      const listed = shown(previewed.ran, `stream.${declared.restrictedStream}.envelope`);
+      const listed = shown(previewed.ran, "envelopeIdentifiers");
       const statement = shown(previewed.ran, "envelopeStatement");
       return {
         disclosure: {
@@ -65,7 +65,7 @@ export function envelopeConsentFromKit(parts: { readonly journey: () => Promise<
         },
         decide: async (envelopeAccepted) => {
           const decision = envelopeAccepted ? "approve" : necessity === "optional" ? "narrow" : "deny";
-          const choice = decision === "narrow" ? { lists: { "decision.dropStreams": [{ stream: declared.restrictedStream }] }, values: {} } : undefined;
+          const choice = decision === "narrow" ? { lists: { "decision.dropStreams": [{ stream: declared.restrictedStream }], "decision.keepFields": [], "decision.dropFields": [], "decision.timeBounds": [] }, values: {} } : undefined;
           const decided = await journey.decide(selection(necessity), { sourceId, decision, ...(choice && { choice }) });
           return decided.kind === "granted"
             ? { outcome: "issued", grantedStreams: grantedStreams(decided.grant) }

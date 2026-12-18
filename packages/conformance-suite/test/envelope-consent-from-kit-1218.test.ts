@@ -14,7 +14,7 @@ const declared = { controlStream: "ctl", controlField: "id", restrictedStream: "
 const run = { parameters: { envelopeConsent: declared } } as unknown as KitRun;
 
 const region = (text: string) => ({ found: true, text });
-const ran = (listed: string, statement: string) => [{ address: "a", task: "deny", commands: [], captured: { "stream.res.envelope": region(listed), envelopeStatement: region(statement) } }];
+const ran = (listed: string, statement: string) => [{ address: "a", task: "deny", commands: [], captured: { envelopeIdentifiers: region(listed), envelopeStatement: region(statement) } }];
 
 function journey(calls: unknown[], previewed: "refused" | "granted" = "refused", words = ["record key and stream name", "its value still arrives"]) {
   return async () => ({
@@ -47,7 +47,7 @@ describe("envelopeConsentFromKit", () => {
     const optional = await fixture?.openReview("optional");
     assert.deepEqual(await optional?.decide(false), { outcome: "issued", grantedStreams: ["ctl"] });
     assert.equal(calls.at(-1)?.decision, "narrow");
-    assert.deepEqual(calls.at(-1)?.choice, { lists: { "decision.dropStreams": [{ stream: "res" }] }, values: {} });
+    assert.deepEqual(calls.at(-1)?.choice, { lists: { "decision.dropStreams": [{ stream: "res" }], "decision.keepFields": [], "decision.dropFields": [], "decision.timeBounds": [] }, values: {} });
     const required = await fixture?.openReview("required");
     assert.deepEqual(await required?.decide(false), { outcome: "denied", issuedToken: false });
     assert.equal(calls.at(-1)?.decision, "deny");
