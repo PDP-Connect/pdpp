@@ -401,7 +401,6 @@ export async function seedResourceCast(options: {
   // The product's handle for each instance of the cast: the one read back, or, for a product that keeps two, the
   // handle whose copy of the shared record carries each instance's own title.
   const handleOf = new Map<Role, string>();
-  process.stderr.write(`DBG readback ${JSON.stringify([...readBack].map(([k, v]) => [k, v.map((r) => `${r.id}@${String(r.instance_id).slice(-6)}`)]))}\n`);
   if (run.multiInstance) {
     const primary = planned.cast.streams.primary;
     for (const handle of handles) {
