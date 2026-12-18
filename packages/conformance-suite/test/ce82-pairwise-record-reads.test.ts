@@ -99,11 +99,12 @@ for (const [caseId, opener] of CASES) {
     assert.equal(result?.outcome, "pass", JSON.stringify(result));
   });
 
-  // A grant that names no handle serves the owner's spelling, so the bearer case rightly passes on it.
-  test(`${record} is not a pass on the owner's spelling when the grant names no handle`, {
-    skip: opener === "grant",
-  }, async () => {
-    const result = await pairwiseRun(caseId, opener, false);
-    assert.notEqual(result?.outcome, "pass", JSON.stringify(result));
-  });
+  // A grant that names no handle serves the owner's spelling, so the bearer case rightly passes on it: the check
+  // applies to the two cases that read the client's handle, and is not registered (not skipped) for the bearer case.
+  if (opener !== "grant") {
+    test(`${record} is not a pass on the owner's spelling when the grant names no handle`, async () => {
+      const result = await pairwiseRun(caseId, opener, false);
+      assert.notEqual(result?.outcome, "pass", JSON.stringify(result));
+    });
+  }
 }

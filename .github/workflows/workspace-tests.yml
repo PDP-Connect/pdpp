@@ -64,6 +64,8 @@ jobs:
       - name: Run every accounted suite
         env:
           PDPP_ACCOUNTING_SUITE_CONCURRENCY: "2"
+          # The runner image forbids unprivileged user namespaces, which the suite's browser tests need.
+          PDPP_CONFORMANCE_BROWSER_NO_SANDBOX: "1"
         run: pnpm test-accounting:check
 
       # The runs directory lives in this fresh checkout's git dir, so it holds
