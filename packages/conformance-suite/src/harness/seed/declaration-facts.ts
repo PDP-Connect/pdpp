@@ -32,7 +32,7 @@ export type DeclarationControls = Required<
 
 export type DeclarationFacts = Pick<
   SelectionFixture,
-  "budgetDateMeaning" | "compoundResource" | "instantTimeMeaning" | "statementDeclaration" | "temporalSortDeclarations" | "untaggedLabel"
+  "budgetDateMeaning" | "compoundResource" | "instantTimeMeaning" | "readTwoStreamFloorDeclaration" | "statementDeclaration" | "temporalSortDeclarations" | "untaggedLabel"
 >;
 
 /** The controls for the declared streams that need no new declaration: each reads the stream back and refuses what is not as declared. */
@@ -111,7 +111,24 @@ export async function declarationFacts(read: StreamMetadataRead, declared: Reado
     timeFact(FIXTURE.stream, FIXTURE.timeFieldFormat),
   ]);
 
+  // The two streams the field-floor case binds, as the product's owner metadata keeps them (primary key and schema.required),
+  // under the revision the suite sent: the metadata serves no revision, so the document the product accepted names it.
+  const revision = typeof declared.declaration_version === "string" ? declared.declaration_version : undefined;
+  const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
+  const readTwoStreamFloorDeclaration: NonNullable<SelectionFixture["readTwoStreamFloorDeclaration"]> = async () => {
+    if (revision === undefined) return null;
+    const streams = [];
+    for (const name of [FIXTURE.stream, SEEDS.fieldFloor.stream]) {
+      // biome-ignore lint/performance/noAwaitInLoops: two ordered reads
+      const metadata = await read(name);
+      if (metadata === undefined) return null;
+      streams.push({ name, primaryKey: strings(metadata.primary_key), required: strings(object(metadata.schema)?.required) });
+    }
+    return { source: FIXTURE.source, revision, streams };
+  };
+
   return {
+    readTwoStreamFloorDeclaration,
     ...(statement && { statementDeclaration: { stream: SEEDS.period.stream, field: statement.field, format: "date", meaning: statement.meaning, contentMayExceed: true } }),
     ...(instant && { instantTimeMeaning: instant.meaning }),
     ...(budget && { budgetDateMeaning: budget.meaning }),
