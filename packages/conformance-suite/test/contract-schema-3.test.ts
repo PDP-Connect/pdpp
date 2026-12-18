@@ -251,6 +251,24 @@ describe("the version 3 schemas with the owner-history and approval additions", 
     refused(withRoute("ownerDecommission", { method: "GET", url: "{as}/api/owner/decommission", as: "operator" }));
   });
 
+  it("accept the owner's history read and re-establishment as the owner only, the fault verb, and the detected restore paths from the closed list", () => {
+    accepted(withRoute("lifecycleHistory", { method: "GET", url: "{as}/api/owner/history", as: "owner" }));
+    refused(withRoute("lifecycleHistory", { method: "GET", url: "{as}/api/owner/history", as: "operator" }));
+    refused(withRoute("lifecycleHistory", { method: "POST", url: "{as}/api/owner/history", as: "owner" }));
+    accepted(withRoute("lifecycleReestablish", { method: "POST", url: "{as}/api/owner/reestablish", as: "owner" }));
+    refused(withRoute("lifecycleReestablish", { method: "GET", url: "{as}/api/owner/reestablish", as: "owner" }));
+    const withVerbs = (verbs: string[]) => {
+      const parameters = server();
+      parameters.launcher = { ...parameters.launcher, verbs };
+      return parameters;
+    };
+    accepted(withVerbs(["prepare", "up", "down", "release", "fault"]));
+    refused(withVerbs(["up", "down", "release", "erase-everything"]));
+    accepted({ ...server(), detectedRestorePaths: ["history-loss", "database-only"] });
+    refused({ ...server(), detectedRestorePaths: ["whatever"] });
+    refused({ ...server(), detectedRestorePaths: ["backup", "backup"] });
+  });
+
   it("accept owner lifecycle view decoders as data, and refuse one with a query, no facts or an unknown member", () => {
     const view = { url: "{as}/api/owner/grants", grants: { path: "items", facts: { grantId: "id", stage: { path: "state", map: { done: "ended" } } } } };
     accepted({ ...server(), ownerLifecycleView: [view, { url: "{as}/api/owner/history", top: { complete: "complete" } }] });
