@@ -17,10 +17,11 @@ import { stop } from "../case-stop.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
+import { isUnplayable, type PageChoicePlan, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { createRetrievalCanary } from "../seed/retrieval-canary.ts";
 import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
-import { type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
+import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
@@ -65,6 +66,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const pushedRequest = run.parameters.routes?.pushedRequest;
   const tokenExchange = run.parameters.routes?.tokenExchange;
   const entry = run.parameters.addresses?.consentEntry;
+  const pageTasks: ReadonlySet<string> = new Set((run.parameters.pages ?? []).map(({ task }) => task));
   if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || pushedRequest === undefined) return undefined;
 
   /** Push one request as the client; then, when the product took it, open it on the owner's page for any refusal there. */
@@ -111,16 +113,23 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       ...submission,
       choose: async (selection) => {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
-        if (selection !== undefined && !narrowsNothing(selection, details)) return null;
+        // A narrowing the product's own page tasks can play is played on the page with the approval; any other cannot be taken.
+        let plan: PageChoicePlan | undefined;
+        if (selection !== undefined && !narrowsNothing(selection, details)) {
+          const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
+          const planned = planOwnerPageChoice(choiceOf(selection, requested), pageTasks, () => undefined);
+          if (planned === undefined || isUnplayable(planned)) return null;
+          plan = planned;
+        }
         const review = await readOpenReview(run, owner, outcome);
         return {
           review: {
             shown: review.terms,
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
-              const decided = await owner.decideOpenReview("approve", opened);
+              const decided = await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice);
               let callback = decided.arrival;
-              if (callback === undefined && pageOfferedNoDecision(decided.outcome)) {
+              if (callback === undefined && plan === undefined && pageOfferedNoDecision(decided.outcome)) {
                 // The page offered no way to approve: the owner's call goes to the product's decision route, whose answer is the product's.
                 const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision }, "approve");
                 if (routed !== undefined && routed.arrival === undefined) {
