@@ -111,7 +111,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       choose: async (selection) => {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
         if (selection !== undefined && !narrowsNothing(selection, details)) return null;
-        const review = await readOpenReview(run, owner, outcome);
+        const named = plainObject(details[0]).source;
+        const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id));
         return {
           review: {
             shown: review.terms,
@@ -121,7 +122,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               let callback = decided.arrival;
               if (callback === undefined && pageOfferedNoDecision(decided.outcome)) {
                 // The page offered no way to approve: the owner's call goes to the product's decision route, whose answer is the product's.
-                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision }, "approve");
+                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve");
                 if (routed !== undefined && routed.arrival === undefined) {
                   const body = plainObject(routed.reply.reply.json);
                   const errorCode = text(body.error);
