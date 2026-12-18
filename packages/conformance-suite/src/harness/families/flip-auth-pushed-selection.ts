@@ -14,6 +14,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SelectionOutcome, SelectionRequest } from "../adapter.ts";
 import { stop } from "../case-stop.ts";
+import { requestUrlOnWire } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
@@ -111,8 +112,21 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   /** The client's callback as the browser arrived at it: its registered address with the query the product sent. */
   const redirectOf = (registeredUri: string, query: URLSearchParams) => ({ location: `${registeredUri}?${query.toString()}`, registeredUri });
 
+  /**
+   * The owner's grant listing as the product answered it now: the GET and the whole body, which the suite finds again among
+   * the exchanges it recorded. Read before the client's request and after the outcome, it shows what the transaction issued.
+   */
+  const listing = async (): Promise<{ readonly url: string; readonly body: string } | undefined> => {
+    const route = run.parameters.routes?.ownerGrants;
+    if (route === undefined) return undefined;
+    const { reply } = await callRoute(route, baseValues(run), routeContext(run));
+    const url = requestUrlOnWire(reply.evidence);
+    return reply.status === 200 && url !== undefined ? { url, body: reply.text } : undefined;
+  };
+
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
+    const issuedBefore = await listing();
     const client = owner.client();
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(12).toString("base64url");
@@ -193,15 +207,21 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const error = callback.get("error");
               const code = callback.get("code");
               if (code === null || error !== null) {
-                return { outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }), redirect: redirectOf(values.redirectUri, callback) } };
+                const refusedAfter = issuedBefore && (await listing());
+                return {
+                  outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }), redirect: redirectOf(values.redirectUri, callback) },
+                  ...(issuedBefore && refusedAfter && { issuanceReads: { before: issuedBefore, after: refusedAfter } }),
+                };
               }
               const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
               const outcome = outcomeOf(exchanged);
               const grant = grantOfToken(outcome.status, outcome.body);
               const refreshToken = text(plainObject(outcome.body).refresh_token);
               const retainedTerms = await retainedRecipientTerms(text(plainObject(outcome.body).grant_id), review.sourceAlias);
+              const issuedAfter = issuedBefore && (await listing());
               return {
                 outcome,
+                ...(issuedBefore && issuedAfter && { issuanceReads: { before: issuedBefore, after: issuedAfter } }),
                 ...(retainedTerms && { retainedRecipientTerms: retainedTerms }),
                 ...(grant && { issuance: [{ phase: "approved" as const, grant }] }),
                 ...(refreshToken !== undefined && { refresh: () => refreshGrant(values.clientId, refreshToken) }),

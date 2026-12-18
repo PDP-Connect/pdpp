@@ -72,7 +72,7 @@ import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
-import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
+import type { DeploymentLifetimes, LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
 import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
@@ -341,8 +341,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (!deployment) {
       return {};
     }
-    return {
-      openOwnerLifecycle: async (options) => {
+    const open = async (options?: { readonly lifetimes?: DeploymentLifetimes }) => {
         const fixture = await deployment.open(Date.now(), options?.lifetimes);
         if (fixture === null) {
           throw stop.control("tokens.openOwnerLifecycle", "A lifecycle fixture from the run: the deployment offered none");
@@ -353,9 +352,27 @@ export class HttpTargetAdapter implements TargetAdapter {
         const tokens = this.families?.tokens;
         return ownerLifecycleFromKit(
           { ...fixture, now: fixture.now },
-          { run: kit, metadataUrl, queryBase, ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }) }
+          {
+            run: kit,
+            metadataUrl,
+            queryBase,
+            ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }),
+            // The product's own answer to a token question, as the exchange the case cites (the kit's `introspect` route).
+            ...(kit.parameters.routes?.introspect && {
+              introspect: async (token: string) => {
+                const answer = await this.coLocatedIntrospect(token);
+                if (answer === null) throw stop.control("tokens.openOwnerLifecycle.ownerHistory.introspect", "The product's introspection route, asked with a credential for the seeded source (parameters.routes.introspect)");
+                return answer as PdppResponse;
+              },
+            }),
+          }
         );
-      },
+    };
+    const { movableClock } = deployment;
+    return {
+      openOwnerLifecycle: open,
+      // The same fixture where the run moves the product's own clock (the launcher's clock verb), so a lifetime is not waited out.
+      ...(movableClock && { openOwnerLifecycleMovableClock: async (options?: { readonly lifetimes?: DeploymentLifetimes }) => ({ ...(await open(options)), movableClock }) }),
     };
   }
 
