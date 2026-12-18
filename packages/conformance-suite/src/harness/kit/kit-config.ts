@@ -235,6 +235,16 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   return { credentials, origins, secrets: run.secrets, renew, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
 }
 
+/** The mint route asked for the source alone: the members that name one connection are left out, as the token is for the source. */
+export function sourceWideMint(mint: RouteTemplate): RouteTemplate {
+  return {
+    ...mint,
+    ...(mint.body !== null && typeof mint.body === "object" && !Array.isArray(mint.body) && {
+      body: Object.fromEntries(Object.entries(mint.body).filter(([, member]) => !(typeof member === "string" && /^\{instance(Id)?\??\}$/u.test(member)))),
+    }),
+  };
+}
+
 /**
  * `{ownerToken}`: the owner's credential for the source the request names, minted by the kit's `ownerTokenMint` route with
  * the owner's own credential. The source is the one the values name (`sourceAlias`), else the suite's default source. The
@@ -244,12 +254,7 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
 function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string>>, origins: ReadonlySet<string>): RouteContext["mintOwnerToken"] {
   const mint = run.parameters.routes?.ownerTokenMint;
   if (!mint) return undefined;
-  const sourceWide: RouteTemplate = {
-    ...mint,
-    ...(mint.body !== null && typeof mint.body === "object" && !Array.isArray(mint.body) && {
-      body: Object.fromEntries(Object.entries(mint.body).filter(([, member]) => !(typeof member === "string" && /^\{instance(Id)?\??\}$/u.test(member)))),
-    }),
-  };
+  const sourceWide = sourceWideMint(mint);
   const kept = new Map<string, Promise<string>>();
   return (values) => {
     const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : (run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE);

@@ -21,7 +21,7 @@ import { callRoute, type RouteReply, type RouteTemplate } from "../kit/route-tem
 import { REQUIRED_GRANT_VERSION } from "../grant-schema.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { kitEndGrant } from "../seed/grant-end.ts";
-import { type ApiDecision, type ApiRequestTerms, type ApiStage, sentRequestOf, stageByApi } from "./api-approval.ts";
+import { type ApiDecision, type ApiRequestTerms, type ApiStage, productSourceId, sentRequestOf, stageByApi } from "./api-approval.ts";
 import { grantedHandles } from "./authorization-journey.ts";
 
 /** What the members need from the run: the client the journey registered, the owner's session, the source the suite seeded. */
@@ -109,6 +109,7 @@ export function apiApprovalMembers(parts: ApiApprovalMemberParts): ApiApprovalMe
     requestRoute: routes.authorizeRequest,
     tokenExchange: routes.tokenExchange,
     ...(parts.storedFault && { storedFault: parts.storedFault }),
+    sourceId: parts.sourceId,
     stage: async ({ selection, terms, values, client }) =>
       stageByApi(selection, {
         clientId: client.id,
@@ -146,6 +147,8 @@ export function approvalMembersOver(parts: {
   readonly stage: (input: StageInput) => Promise<ApiStage>;
   /** The launcher's stored-grant fault, for a product that never issues a grant at a version it does not support. */
   readonly storedFault?: ApiApprovalMemberParts["storedFault"];
+  /** The seeded source: an ending the product refuses under the owner's own credential is sent again under one minted for it. */
+  readonly sourceId?: () => Promise<string>;
 }): ApiApprovalMembers {
   const { run, tokenExchange } = parts;
   const reviews = new Map<string, RouteReply>();
@@ -204,7 +207,14 @@ export function approvalMembersOver(parts: {
     return { accessToken, refreshToken, tokenResponseBody: exchanged.reply.json, refresh: (token) => refreshWith(clientId, token) };
   };
 
-  const endGrant = kitEndGrant(run);
+  const endGrant = kitEndGrant(
+    run,
+    parts.sourceId &&
+      (async () => {
+        const source = await (parts.sourceId as () => Promise<string>)();
+        return { source, sourceAlias: productSourceId(run, source) };
+      })
+  );
   return {
     issueGrant: async (wanted) => {
       const decided = await issue(wanted);

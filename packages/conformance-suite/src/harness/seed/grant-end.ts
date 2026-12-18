@@ -6,7 +6,7 @@
 // the conformance case still checks the product's follow-through independently.
 
 import { stop } from "../case-stop.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, type KitRun, routeContext, sourceWideMint } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
 import { routeRefusal } from "./record-writes.ts";
 import { mintSourceCredential } from "./source-connection.ts";
@@ -42,7 +42,17 @@ export function kitEndGrant(
     let sent = await callRoute(route, routeValues, context);
     const mint = run.parameters.routes?.ownerTokenMint;
     if (sent.reply.status === 401 && mint && mintValues) {
-      const minted = await mintSourceCredential(mint, { ...baseValues(run), ...(await mintValues()) }, context);
+      const values = { ...baseValues(run), ...(await mintValues()) };
+      // An ending names a grant, not a connection: when the mint that names the seeded connection is refused, the owner's
+      // credential for the source alone is the one the ending needs.
+      const { instance: connection, instanceId: _instanceId, ...sourceValues } = values;
+      let minted =
+        connection === undefined
+          ? await mintSourceCredential(sourceWideMint(mint), sourceValues, context)
+          : await mintSourceCredential(mint, values, context);
+      if ("refused" in minted && connection !== undefined) {
+        minted = await mintSourceCredential(sourceWideMint(mint), sourceValues, context);
+      }
       if ("token" in minted) {
         const { renew: _renew, ...unrenewed } = context;
         const owned: RouteContext = { ...unrenewed, credentials: { ...context.credentials, owner: minted.token } };

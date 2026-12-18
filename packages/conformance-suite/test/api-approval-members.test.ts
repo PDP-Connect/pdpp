@@ -40,6 +40,8 @@ interface Faults {
   noRefreshToken?: boolean;
   /** The grant ending route refuses. */
   refusesEnd?: boolean;
+  /** The ending route refuses the owner's own credential and takes only the one the mint route issued for the source. */
+  endNeedsMintedCredential?: boolean;
 }
 
 async function product(faults: Faults = {}) {
@@ -55,7 +57,14 @@ async function product(faults: Faults = {}) {
       const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
       const url = new URL(request.url ?? "/", "http://stand-in");
       const owner = request.headers.authorization === `Bearer ${OWNER_TOKEN}`;
-      if (url.pathname.startsWith("/api/") && ["/api/review", "/api/decide", "/api/end"].includes(url.pathname) && !owner) return send(401, {});
+      if (url.pathname === "/api/mint") {
+        const named = JSON.parse(body || "{}") as { instance_id?: string };
+        if (!owner) return send(401, {});
+        return named.instance_id === undefined ? send(200, { access_token: "minted-owner" }) : send(404, { error: "unknown_instance" });
+      }
+      if (url.pathname === "/api/end" && faults.endNeedsMintedCredential) {
+        if (request.headers.authorization !== "Bearer minted-owner") return send(401, {});
+      } else if (url.pathname.startsWith("/api/") && ["/api/review", "/api/decide", "/api/end"].includes(url.pathname) && !owner) return send(401, {});
       if (url.pathname === "/register") return send(201, { client_id: "client-1" });
       if (url.pathname === "/api/authorize") {
         const asked = JSON.parse(body) as Record<string, unknown>;
@@ -336,6 +345,16 @@ describe("target members for a product whose owner approves by its own routes", 
       withMembers({ refusesEnd: true }, {}, async (members) => {
         await assert.rejects(members.revokeGrant?.("grt_s-1") ?? Promise.resolve(), (error: unknown) => error instanceof ProductAnswer);
       }));
+
+    it("sends an ending the product refused under the owner's own credential again under one minted for the seeded source", () =>
+      withMembers(
+        { endNeedsMintedCredential: true },
+        { ownerTokenMint: { method: "POST", url: "{as}/api/mint", as: "owner", body: { source_id: "{sourceAlias}", instance_id: "{instance}" }, returns: { token: "$.access_token" } } },
+        async (members, live) => {
+          await members.revokeGrant?.("grt_s-1");
+          assert.deepEqual(live.seen.ended, ["grt_s-1"]);
+        }
+      ));
 
     it("is not offered when the kit declares no ending route", () =>
       withMembers({}, { grantEnd: undefined }, async (members) => {
