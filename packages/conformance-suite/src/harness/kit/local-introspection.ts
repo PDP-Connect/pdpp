@@ -20,6 +20,7 @@
 // after each answer the product is asked what it says of the bearer, so a case can compare the answer it got with the
 // product's own resolution of that bearer at that moment (`localAuthorization`). Time is never moved: `advance` waits.
 
+import { createHash } from "node:crypto";
 import { stop } from "../case-stop.ts";
 import type {
   IntrospectionAnswerChange,
@@ -71,6 +72,9 @@ const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The stored changes of a token's own kind, which an owner's bearer (no grant) can take too. */
+const TOKEN_KIND_CHANGES: ReadonlySet<string> = new Set(["kind-unknown", "kind-case"]);
 
 export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceIntrospectionFacet {
   const sleep = parts.sleep ?? wait;
@@ -186,7 +190,8 @@ export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceI
           "A launcher `fault` verb that changes the stored record of a grant and brings the product back (contract 6.4)"
         );
       }
-      const grantId = await needGrant(token, change);
+      // An owner's bearer has no grant: the stored token is named by the digest of the bearer instead (contract 6.4).
+      const grantId = TOKEN_KIND_CHANGES.has(change) && (await resolve(token).catch(() => undefined))?.kind === "owner" ? `token:${createHash("sha256").update(token).digest("hex")}` : await needGrant(token, change);
       try {
         const done = await parts.storedFault(change, grantId, selector);
         return { before: done.before, after: done.after };

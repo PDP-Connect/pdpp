@@ -300,6 +300,8 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** Starts the product again with its confidential client registered, once per run; absent when the run cannot start it again (set by buildRunLifecycle). */
   protected confidentialClient: (() => Promise<void>) | undefined;
+  /** The launcher's stored change of a grant (`fault`), when the run offers it: the token-kind control uses it. */
+  private storedKindFault: ((change: string, grantId: string, selector?: string) => Promise<unknown>) | undefined;
 
   /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
   lifecycleDeployment?: LifecycleDeployment;
@@ -404,6 +406,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       await this.takeTheNewBoot();
       return done;
     });
+    this.storedKindFault = storedFault;
     const ending = kitEndGrant(kit, mintValues);
     const mint = kit.parameters.routes?.ownerTokenMint;
     const aliases = kit.parameters.sourceAliases;
@@ -1229,6 +1232,25 @@ export class HttpTargetAdapter implements TargetAdapter {
    * second server the run starts for it, which this server has never issued.
    */
   /** The issuers the resource server names: the one authorization server the kit's `addresses.authorizationServer` gives. */
+  /**
+   * A genuine token whose stored kind the product does not define: the grant is issued ordinarily, then the launcher's
+   * `fault` verb changes its access token's stored kind and brings the product back (contract 6.4). Offered only where the
+   * run offers that verb.
+   */
+  get tokenWithIntrospectedKind(): TargetAdapter["tokenWithIntrospectedKind"] {
+    const fault = this.storedKindFault;
+    if (!fault) return undefined;
+    return async (_kind, request) => {
+      const issued = await this.issueGrant(request);
+      if (!issued) return null;
+      await fault("kind-unknown", issued.grantId);
+      return {
+        accessToken: issued.accessToken,
+        isolatedControl: "the launcher changed the stored kind of this grant's access token to an unrecognized kind and started the product again",
+      };
+    };
+  }
+
   get expectedAuthorizationServers(): readonly string[] | null {
     const issuer = this.advertisedIssuer;
     return issuer === undefined ? null : [issuer];

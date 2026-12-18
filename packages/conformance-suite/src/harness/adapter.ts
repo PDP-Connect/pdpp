@@ -2048,7 +2048,7 @@ export interface TargetAdapter {
    * equivalent Core Section 8 allows. Returns null when the deployment has no
    * such seam, which reports the case Not verified naming this hook.
    */
-  tokenWithIntrospectedKind?: (
+  tokenWithIntrospectedKind?: ((
     kind: string,
     request: GrantRequest
   ) => Promise<{
@@ -2058,7 +2058,7 @@ export interface TargetAdapter {
      * throwaway server): what it did, for the result record, which labels the result "isolated control".
      */
     readonly isolatedControl?: string;
-  } | null>;
+  } | null>) | undefined;
   /**
    * The target's statement of why it supplies no given optional hook, keyed by hook name: the product
    * feature or deployment control it lacks (for example a controllable clock). See unavailableHook.
