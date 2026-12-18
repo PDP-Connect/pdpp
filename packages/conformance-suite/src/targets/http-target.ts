@@ -365,7 +365,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     kit: KitRun,
     fixture: { readonly sourceId: string; readonly cast: { readonly instances: { readonly first: string } } } | undefined,
     queryBase: string
-  ): Promise<Pick<ResourceKitParts, "introspection">> {
+  ): Promise<Pick<ResourceKitParts, "introspection" | "installLegacyAuthorization">> {
     const mintValues = async () => ({
       source: fixture?.sourceId,
       sourceAlias: fixture ? productSourceId(kit, fixture.sourceId) : undefined,
@@ -401,6 +401,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           }
         : undefined;
     return {
+      ...(storedFault && { installLegacyAuthorization: async (grantId: string) => void (await storedFault("floor-absent", grantId)) }),
       introspection: kitLocalIntrospection({
         introspect,
         ...(ownerContexts && { ownerContexts }),

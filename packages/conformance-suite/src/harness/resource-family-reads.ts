@@ -4,7 +4,7 @@
 import type { ControlObservationsV1 } from "../controls/v1.ts";
 import { decidingRun } from "./case-exchanges.ts";
 import { stop } from "./case-stop.ts";
-import type { ResourcesFamily } from "./families/resources.ts";
+import type { ResourceFailureKind, ResourceFailureProbe, ResourceGrant, ResourcesFamily } from "./families/resources.ts";
 import { request } from "./http.ts";
 import { baseValues, type KitRun, routeContext } from "./kit/kit-config.ts";
 import { callRoute, expandAddress, jsonPath } from "./kit/route-template.ts";
@@ -40,6 +40,12 @@ export interface ResourceKitParts {
   readonly authorizationServerInventory?: ResourcesFamily["authorizationServerInventory"];
   /** The owner's list of client grants, from the kit's own `ownerGrants` route (see `ownerGrantListOfKit`). */
   readonly ownerGrantList?: ResourcesFamily["ownerGrantList"];
+  /**
+   * Store a state of the issued grant that no current writer makes: its frozen `required_fields` absent (the launcher's
+   * `fault --change floor-absent`, which brings the product back on the same state). Gives `openFailureProbe` its
+   * `legacy-authorization` kind.
+   */
+  readonly installLegacyAuthorization?: (grantId: string) => Promise<void>;
   /** The sync history of a product whose history no clock prunes (`syncHistoryOfKit`). */
   readonly openSyncHistory?: ResourcesFamily["openSyncHistory"];
   /** The sources the deployment serves, from the kit's `ownerSources` route (see `servedSourcesOfKit`). */
@@ -167,6 +173,7 @@ export async function resourceFamilyFromReads(
     if (token) family.ownerToken = token;
     else delete family.ownerToken;
   };
+  const installLegacy = kit?.installLegacyAuthorization;
   const family: ResourcesFamily & { ownerToken?: string } = {
     ...resourceReadEndpoints(routes),
     kind: "resources",
@@ -189,6 +196,20 @@ export async function resourceFamilyFromReads(
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
     ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
+    ...(installLegacy && {
+      // The probe is the family itself: the stored change is the whole arrangement (the same bearer, the same request). The
+      // product writes no per-request trace of a refused read, so there is none; the case then judges the differential.
+      openFailureProbe: async (kind: ResourceFailureKind): Promise<ResourceFailureProbe> => {
+        if (kind !== "legacy-authorization") {
+          throw stop.control("resources.openFailureProbe", `A ${kind} control: the kit offers the stored change of a grant only`);
+        }
+        return Object.assign(Object.create(family) as ResourcesFamily, {
+          close: async () => {},
+          installLegacyAuthorization: (grant: ResourceGrant) => installLegacy(grant.grantId),
+          traceFor: async () => null,
+        });
+      },
+    }),
     ...(kit?.openSyncHistory && { openSyncHistory: kit.openSyncHistory }),
     ...(kit?.servedSourceProbes && { servedSourceProbes: kit.servedSourceProbes }),
     ...(kit?.wholeStoreBackup && { wholeStoreBackup: kit.wholeStoreBackup }),
