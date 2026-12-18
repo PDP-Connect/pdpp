@@ -209,6 +209,7 @@ export interface KitParameters {
    * time sends them under these names; with none declared the case stops naming the field. See `adapter-parameters-3`
    * `revocationExtension`.
    */
+  readonly revocationEndpoint?: { readonly url: string; readonly source: string };
   readonly revocationExtension?: { readonly disposition?: string; readonly reportedAt?: string };
   /**
    * What removing a connection through `instanceDisconnect` does to its handle. `restorable` (the default): registering

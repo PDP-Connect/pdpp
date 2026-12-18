@@ -35,6 +35,8 @@ export interface RunLifecycleOptions {
   readonly channel: CaseChannelClient;
   /** The health route that reports the product's build; left out when the target does not know it. */
   readonly healthUrl?: string;
+  /** The RFC 7009 endpoint the kit states independently of the discovery document. */
+  readonly revocationUrl?: string;
   readonly metadataUrl: string;
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
   readonly detectedRestorePaths?: readonly RestorePath[];
@@ -166,6 +168,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ...product,
         metadataUrl: options.metadataUrl,
         ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
+        ...(options.revocationUrl !== undefined && { revocationUrl: options.revocationUrl }),
         ...(lifetimes && { lifetimes }),
         now: () => Date.now() + offsetMs,
         // Section 4.8 `clock --set-back`: the product's wall clock moved from outside it, read back from the `Date` header of

@@ -459,6 +459,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       adapterId: this.targetId,
       channel,
       metadataUrl: `${as}/.well-known/oauth-authorization-server`,
+      ...(kit.parameters.revocationEndpoint && { revocationUrl: kit.parameters.revocationEndpoint.url.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole).replace(/([^:])\/\/+/gu, "$1/") }),
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
       ...(kit.parameters.absentCapabilities && { absentCapabilities: kit.parameters.absentCapabilities }),
       product: (time) => this.lifecycleProductMembers(time),

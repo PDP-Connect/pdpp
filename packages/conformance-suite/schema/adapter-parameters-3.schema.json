@@ -519,6 +519,16 @@
         "reportedAt": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" }
       }
     },
+    "revocationEndpoint": {
+      "description": "The product's RFC 7009 revocation endpoint, as the kit states it independently of the discovery document: `url` may use the run's `{as}` base. The cases that judge the authorization server's advertised revocation endpoint (AS-25) compare the discovery document with it. `source` is the product's own statement of where the address comes from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "source"],
+      "properties": {
+        "url": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1}
+      }
+    },
     "absentCapabilities": {
       "description": "Optional product features this product does not offer, each with the product's own statement of why (a published document or the code that omits it). A case that only exists for a feature declared absent here ends Not applicable, after the suite checks what it can observe of the absence (for `packages`, that the authorization server's metadata advertises no package endpoint). A feature left out is judged as offered.",
       "type": "object",
