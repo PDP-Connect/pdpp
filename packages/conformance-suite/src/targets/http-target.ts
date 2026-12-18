@@ -84,6 +84,7 @@ import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
 import { type AbsenceDecision, PROBES_WRITTEN, type ProbeWorld, decideAbsence } from "../run/absence-3.ts";
 import { declProcedures } from "../run/flip-decl-procedures.ts"; // flip:decl
 import type { ReadRepoFile } from "../run/citations-3.ts";
+import type { SubjectPins } from "../report/subject.ts";
 import { probeWorldFor } from "../run/probe-world-3.ts";
 
 /** A grant the operator minted out of band, described so cases can match it. */
@@ -139,6 +140,8 @@ export interface HttpTargetConfig {
   /** Path prefix the Section 8 endpoints extend. Defaults to "/v1". */
   readonly queryBase?: string;
   readonly reviewIdentity?: TargetReviewIdentity;
+  /** The exact party, artifacts and configuration the run assesses; the report records its digest, which signed statements must match. */
+  readonly subject?: SubjectPins;
   readonly roles: readonly Role[];
   /** Streams the operator seeded, with the shape the suite needs to build requests. */
   readonly streams: readonly SeededStream[];
@@ -232,6 +235,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly queryBaseRequired = true;
   readonly wellKnownPath: string | undefined;
   readonly reviewIdentity?: TargetReviewIdentity;
+  readonly subject?: SubjectPins;
   readonly roles: readonly Role[];
   readonly capabilities: TargetCapabilities;
   /** Records the suite observed Not applicable from the declaration's `false` answers (set by setup()). */
@@ -382,6 +386,9 @@ export class HttpTargetAdapter implements TargetAdapter {
     this.wellKnownPath = config.wellKnownPath;
     if (config.reviewIdentity !== undefined) {
       this.reviewIdentity = config.reviewIdentity;
+    }
+    if (config.subject !== undefined) {
+      this.subject = config.subject;
     }
     this.roles = config.roles;
     this.capabilities = config.capabilities;

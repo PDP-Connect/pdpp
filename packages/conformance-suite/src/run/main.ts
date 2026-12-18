@@ -5,7 +5,9 @@
 //   pdpp-conformance compare A B [--json] [--regressions-only]
 //   pdpp-conformance run cleanup --ledger FILE   (the ledger.json named in run.json under `fence`)
 
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { runSubjectPins } from "./subject-pins.ts";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compareFolders, renderComparison } from "./compare.ts";
@@ -60,6 +62,8 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
   --instances K            run the group (or every test) in K product instances at once, 2 to 8: each a run of its own with its own
                            launcher, state folder and ports, in OUT/slot-<n>; OUT holds the joined result folder
   --accept-unoffered       exit 0 when the only records not run need an action the kit does not offer
+  --statements-dir DIR     screen the signed statements \`sign-statements\` wrote in DIR (statements.json, trust-root.json, subject.json)
+                           against this run, only when they were signed for the pins this run computes (subject-pins.json in OUT)
   --keep-state             leave the throwaway state folders for inspection
 
 Exit status: 0 complete pass, 1 a record or control failed, 2 evidence incomplete, 64 contract or usage refused,
@@ -109,6 +113,7 @@ async function runCommand(argv: string[]): Promise<number> {
       fixtures: { type: "string" },
       help: { type: "boolean", short: "h" },
       "keep-state": { type: "boolean" },
+      "statements-dir": { type: "string" },
       "pass-env": { type: "string", multiple: true },
       pin: { type: "string", multiple: true },
       "launcher-cwd": { type: "string" },
@@ -179,7 +184,7 @@ async function runCommand(argv: string[]): Promise<number> {
   const executor: Executor =
     // flip:collect — a kit that claims only collection roles has no product to send cases to: the collect executor runs it.
     collectExecutorFor({ declarationFile: resolve(declarationFile), executor: values.executor, target: values.target }) ??
-    (kind === "suite" ? suiteExecutor({ ...(values.target && { target: resolve(values.target) }), extraArgs: values["suite-arg"] ?? [] }) : sessionExecutor());
+    (kind === "suite" ? suiteExecutor({ ...(values.target && { target: resolve(values.target) }), extraArgs: values["suite-arg"] ?? [], ...(values["statements-dir"] && { statementsDir: resolve(values["statements-dir"]) }) }) : sessionExecutor());
   const toMs = (value: string | undefined) => {
     const s = seconds(value);
     return s === undefined ? undefined : Math.round(s * 1000);
@@ -212,6 +217,35 @@ async function runCommand(argv: string[]): Promise<number> {
     writeMeasure({ folders: [values.out], ids: [...list(values.select), ...groupIds], ...(values.before ? { before: resolve(values.before) } : {}), out: values.out, exit });
   }
   return exit;
+}
+
+// `pins --product DIR [--pin NAME=VALUE]... [--out FILE]`: the pins `run` would write to OUT/subject-pins.json, without a run.
+function pinsCommand(argv: string[]): number {
+  const { values } = parseArgs({
+    args: argv,
+    options: { help: { type: "boolean", short: "h" }, out: { type: "string" }, pin: { type: "string", multiple: true }, product: { type: "string" } },
+  });
+  if (values.help || !values.product) {
+    printOut("pdpp-conformance pins --product DIR [--pin NAME=VALUE]... [--out FILE] — the build and configuration pins `run` records in subject-pins.json (stdout, or FILE).\n");
+    return values.help ? 0 : EXIT.usage;
+  }
+  const product = resolve(values.product);
+  const assembled = parametersForRun({ product, parametersFile: join(product, "parameters.json"), pins: values.pin ?? [] });
+  try {
+    const parametersFile = assembled?.file ?? join(product, "parameters.json");
+    const declarationText = readFileSync(join(product, "declaration.json"), "utf8");
+    const pins = runSubjectPins(JSON.parse(readFileSync(parametersFile, "utf8")), `sha256:${createHash("sha256").update(declarationText).digest("hex")}`);
+    if (!pins) {
+      printErr("the kit's parameters pin no product (subject.pins.product): there is nothing to compute.\n");
+      return EXIT.usage;
+    }
+    const text = `${JSON.stringify(pins, null, 2)}\n`;
+    if (values.out) writeFileSync(resolve(values.out), text);
+    else printOut(text);
+    return 0;
+  } finally {
+    assembled?.dispose();
+  }
 }
 
 function compareCommand(argv: string[]): number {
@@ -292,6 +326,9 @@ export async function main(argv: string[]): Promise<number> {
   try {
     if (command === "run") {
       return await runCommand(rest);
+    }
+    if (command === "pins") {
+      return pinsCommand(rest);
     }
     if (command === "compare") {
       return compareCommand(rest);
