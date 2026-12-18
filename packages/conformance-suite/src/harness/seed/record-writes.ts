@@ -23,10 +23,24 @@ function object(value: unknown): Record<string, unknown> {
 
 const accepted = (status: number) => status >= 200 && status < 300;
 
-/** Every member the suite sent is held as sent. A product may add members of its own (a blob reference's `fetch_url`). */
+/**
+ * A reference to a record of a stream (`source_id`, `stream`, `record_id`). A product that cannot reach the target
+ * serves the reference redacted (Core 589): the same `source_id` and `stream` and `redacted: true`, no record id.
+ */
+const isReference = (value: Record<string, unknown>) =>
+  typeof value.source_id === "string" && typeof value.stream === "string" && typeof value.record_id === "string";
+
+/**
+ * Every member the suite sent is held as sent. A product may add members of its own (a blob reference's `fetch_url`),
+ * and serves a reference to a record its reader cannot reach redacted, which is the reference held, not altered.
+ */
 export function holds(sent: unknown, got: unknown): boolean {
   if (typeof sent === "object" && sent !== null && !Array.isArray(sent)) {
     const held = object(got);
+    if (isReference(sent as Record<string, unknown>) && held.redacted === true) {
+      const reference = sent as Record<string, unknown>;
+      return held.source_id === reference.source_id && held.stream === reference.stream;
+    }
     return Object.entries(sent).every(([field, value]) => holds(value, held[field]));
   }
   return isDeepStrictEqual(sent, got);
@@ -173,7 +187,8 @@ export function kitResourceControls(options: {
       }
       return;
     }
-    let data = change.data;
+    // A product admits a row only when its key is a member of its data, so a record the suite adds carries its own key.
+    let data: Record<string, unknown> = change.kind === "upsert" ? { id: change.id, ...change.data } : change.data;
     if (change.kind === "patch") {
       const current = check(await ownerRead(change.stream, change.id, change.instanceId));
       if (current.status !== 200) {

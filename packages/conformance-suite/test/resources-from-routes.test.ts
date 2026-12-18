@@ -346,3 +346,41 @@ test("a withdrawal route that acknowledges and changes nothing leaves the stream
   assert.equal(result.list.outcome, "not-run");
   assert.equal(result.single.outcome, "not-run");
 });
+
+test("a view change sends the source-level view list with the changed fields, for a product that publishes views from it", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const server = createServer((incoming, response) => {
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+    incoming.on("end", () => {
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown>);
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const declaration: SentDeclaration = {
+      source: { id: "https://fixture.invalid/source", name: "Fixture", version: "1" },
+      streams: [{ name: "notes", views: [{ id: "title", label: "Titles", fields: ["id", "title"] }] } as { name: string }],
+    };
+    const run = kit(origin, ["declarationSubmit", "viewChange"]);
+    const routes = run.parameters.routes as Record<string, { body: Record<string, unknown> }>;
+    const changeRoute = routes.viewChange as { body: Record<string, unknown> };
+    changeRoute.body = { ...changeRoute.body, views: "{declaration.views?}" };
+    const built = declarationControlsFromRoutes({
+      declaration,
+      ownerReadScope: {},
+      ownerToken: () => Promise.resolve("owner-credential"),
+      primary: "notes",
+      queryBase: `${origin}/v1`,
+      run,
+      sourceAlias: "https://fixture.invalid/source",
+      view: { id: "title", stream: "notes" },
+    });
+    await built.changeView?.(["id", "title", "body"]);
+    assert.deepEqual(bodies[0]?.views, [{ id: "title", label: "Titles", fields: ["id", "title", "body"] }]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

@@ -13,6 +13,7 @@ import { stop } from "../case-stop.ts";
 import { request } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import { withSourceViews } from "../kit/source-views.ts";
 import { routeRefusal } from "../seed/record-writes.ts";
 import type { ResourceTimeRevision, ResourcesFamily } from "./resources.ts";
 
@@ -93,7 +94,7 @@ export function declarationControlsFromRoutes(options: {
     source: sent.source.id,
     sourceAlias,
     streams: sent.streams,
-    declaration: sent,
+    declaration: withSourceViews(sent),
     ...(sent.source.version !== undefined && { version: sent.source.version }),
   });
   /** A route that writes the whole declaration (`$each` over `streams`) cannot also be given `stream`: the loop's own name. */

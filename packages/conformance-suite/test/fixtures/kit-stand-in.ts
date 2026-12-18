@@ -35,6 +35,10 @@ export interface StandIn {
     /** HTTP status the product answers the declaration with (default 201 when signed in). */
     declarationStatus?: number;
     ingestStatus?: number;
+    /** Admit a row only when its data carries the key (`id`), as a product that checks the primary key as a member of the data does. */
+    requiresDataId?: boolean;
+    /** Serve a reference held by the second instance redacted (`{ source_id, stream, redacted: true }`): that instance does not hold its target. */
+    redactsReferencesInSecond?: boolean | "names-another-stream";
     blobStatus?: number;
     /** Require the stored instance handle for blob reads, as Core §8 requires. */
     blobRequiresInstance?: boolean;
@@ -266,10 +270,20 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
           .filter(Boolean)
           .map((line) => JSON.parse(line) as { key: string; data: Record<string, unknown> })
           .filter((row) => !state.dropped.has(row.key))
+          .filter((row) => !(state.flags.requiresDataId && (typeof row.data.id !== "string" || row.data.id === "")))
           .map((row) => ({
             id: `${stream}\u0000${row.key}`,
             handle,
-            data: state.changed.has(row.key) ? { ...row.data, title: "changed by the product" } : row.data,
+            data: state.changed.has(row.key)
+              ? { ...row.data, title: "changed by the product" }
+              : state.flags.redactsReferencesInSecond && handle === "cin_b"
+                ? Object.fromEntries(
+                    Object.entries(row.data).map(([field, value]) => {
+                      const ref = value as { source_id?: string; stream?: string; record_id?: string } | null;
+                      return [field, ref && typeof ref === "object" && typeof ref.record_id === "string" ? { source_id: ref.source_id, stream: state.flags.redactsReferencesInSecond === "names-another-stream" ? "elsewhere" : ref.stream, redacted: true } : value];
+                    })
+                  )
+                : row.data,
           }));
         for (const row of rows) {
           const at = stored.findIndex((old) => old.id === row.id && old.handle === row.handle);

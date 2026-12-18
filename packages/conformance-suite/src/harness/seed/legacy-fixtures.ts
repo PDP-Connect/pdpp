@@ -23,7 +23,7 @@ import { ProductAnswer } from "../product-answer.ts";
 import { compareCodePoints } from "../record-order.ts";
 import type { SeededResources } from "./cast-seed.ts";
 import type { DeclaredFieldControl } from "./legacy-declaration.ts";
-import { BLOB_RECORDS, expectedOwnerOrders, FIELD_REFUSAL, LEGACY_STREAMS, REFERENCE_TARGET, REFERRING_ID } from "./legacy-extras.ts";
+import { BLOB_RECORDS, expectedOwnerOrders, FIELD_REFUSAL, LEGACY_STREAMS, REFERENCE_TARGET, REFERRING_FILLER_ID, REFERRING_ID } from "./legacy-extras.ts";
 
 type Role = "first" | "second";
 
@@ -177,9 +177,15 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     const related = cast.streams.related;
     need("first", related, REFERENCE_TARGET, "reference target");
     need("first", LEGACY_STREAMS.referrers, REFERRING_ID, "referring record");
+    need("first", LEGACY_STREAMS.referrers, REFERRING_FILLER_ID, "second record of the referring stream");
     const target = dataOf("first", related, REFERENCE_TARGET);
     if (!(target && write)) return null;
-    const selection = [{ name: LEGACY_STREAMS.referrers, instanceIds: [first], fields: ["id", "ref"] }];
+    // One grant reads the referring stream and its target (Core 589: a reference resolves when the same token may read
+    // its target), so the target can be read directly with the very token that lists the referring rows.
+    const selection = [
+      { name: LEGACY_STREAMS.referrers, instanceIds: [first], fields: ["id", "ref"] },
+      { name: related, instanceIds: [first], fields: ["id"] },
+    ];
     const given = await grant(selection);
     // Two owner credentials that read the same referring record and differ only in whether they reach the target:
     // the second instance holds a copy of the referring record and not the target. They exist where the product keeps two.
@@ -209,7 +215,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
           return true;
         },
       },
-      target: { sourceId: seeded.fixture.sourceId, stream: related, recordId: REFERENCE_TARGET, instanceId: first },
+      target: { sourceId: seeded.fixture.sourceId, stream: related, recordId: REFERENCE_TARGET, instanceId: clientHandle(given, "first") },
     };
   };
 
