@@ -772,6 +772,24 @@ export class HttpTargetAdapter implements TargetAdapter {
     });
   }
 
+  /**
+   * Every stream the suite's own declaration names, whether or not the run seeded records into it: the suite wrote the
+   * declaration, so the names are known without asking the product (Core "Request resolution": a wildcard expands against
+   * the retained declaration). Null until setup() has seeded the source.
+   */
+  declaredStreams: NonNullable<TargetAdapter["declaredStreams"]> = async () => {
+    const streams = this.seededDeclared?.declaration.streams;
+    return streams ? streams.map(({ name }) => name) : null;
+  };
+
+  /** The fields a wildcard on each declared stream expands to: every field the suite's declaration gives the stream. */
+  declaredStreamFields: NonNullable<TargetAdapter["declaredStreamFields"]> = async () => {
+    const streams = this.seededDeclared?.declaration.streams;
+    return streams
+      ? streams.map((stream) => ({ name: stream.name, fields: Object.keys((stream as { properties?: Record<string, unknown> }).properties ?? {}) }))
+      : null;
+  };
+
   /** Evolve one declared view by one field, as a new revision of the suite's own declaration (Core 946). */
   widenView: NonNullable<TargetAdapter["widenView"]> = async (stream, view, addField) =>
     (await this.seeding)?.declarationControls?.widenView?.(stream, view, addField) ?? null;

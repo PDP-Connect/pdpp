@@ -107,7 +107,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
       : undefined;
   const projectionMeaningFixture =
     recordOperatorFixture && parts.grant ? kitProjectionMeaning({ open: recordOperatorFixture, grant: parts.grant }) : undefined;
-  const flip = flipAuthMembers(parts);
+  const flip = flipAuthMembers(parts, introspect);
   const multiInstance =
     recordOperatorFixture && parts.grant
       ? kitMultiInstance({
@@ -205,11 +205,11 @@ export interface FlipAuthParts {
 
 const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture"] as const;
 
-function flipAuthMembers(parts: KitTargetMemberParts): KitTargetMembers {
+function flipAuthMembers(parts: KitTargetMemberParts, introspect: ReturnType<typeof kitIntrospect>): KitTargetMembers {
   const owner = parts.pushedOwner;
   if (owner === undefined || parts.run.parameters.authorizationEntry?.flow !== "pushed-authorization-request") return {};
   const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
-  const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource, ...(parts.revisionHooks && { revisionHooks: parts.revisionHooks }) });
+  const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource, ...(introspect && { introspectToken: introspect }), ...(parts.revisionHooks && { revisionHooks: parts.revisionHooks }) });
   const authorizationPrivacyFixture = pushedPrivacyFixture({ run: parts.run, owner, selectionSource: parts.selectionSource });
   return { ...grants, ...selection, ...(authorizationPrivacyFixture && { authorizationPrivacyFixture }) };
 }

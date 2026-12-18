@@ -78,6 +78,8 @@ export const TIME_FIELD_DECLARATIONS: ReadonlyMap<string, TimeFieldDeclaration> 
 /** Stable kit stream names for the controls with no ordinary fixture stream. */
 export const KIT_SELECTION_FIXTURE = {
   fieldsOnly: { stream: "fixture_fields_only", field: "title" },
+  /** A stream whose schema requires no field: the empty required floor the owner review must show explicitly. */
+  emptyFloor: { stream: "fixture_empty_floor", field: "title" },
   nullableTime: { stream: "fixture_nullable_time", field: "reported_day" },
 } as const;
 

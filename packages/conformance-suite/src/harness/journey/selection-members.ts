@@ -53,7 +53,7 @@ export interface SelectionSourceRead {
  * put to the product's introspection, which lists its instance bindings. Nothing is mapped by position or by what the
  * request said; a product that answers no binding gives none.
  */
-async function instanceBindingsOf(
+export async function instanceBindingsOf(
   introspect: SelectionMemberParts["introspectToken"],
   tokenBody: unknown,
   grant: unknown,

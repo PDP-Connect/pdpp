@@ -29,7 +29,7 @@ import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { narrowingByKind } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
-import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
+import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
 import { arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
@@ -39,6 +39,8 @@ export interface PushedSelectionParts {
   readonly owner: () => Promise<PushedOwner>;
   readonly sourceId: () => Promise<string>;
   readonly selectionSource: () => Promise<SelectionSourceRead | undefined>;
+  /** The product's own introspection of a token (the kit's `introspect` route): the independent owner-to-client instance mapping of an issued grant. */
+  readonly introspectToken?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** The selection fixture's declaration revision hook, from the run's one record of the fixture source's revisions. */
   readonly revisionHooks?: () => Pick<SelectionFixture, "publishNextDeclaration"> | undefined;
 }
@@ -229,8 +231,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const grant = grantOfToken(outcome.status, outcome.body);
               const refreshToken = text(plainObject(outcome.body).refresh_token);
               const retainedTerms = await retainedRecipientTerms(text(plainObject(outcome.body).grant_id), review.sourceAlias);
+              const bindings = await instanceBindingsOf(parts.introspectToken, outcome.body, grant, values.clientId);
               return {
                 outcome,
+                ...(bindings.length > 0 && { instanceBindings: bindings }),
                 ...(retainedTerms && { retainedRecipientTerms: retainedTerms }),
                 ...(grant && { issuance: [{ phase: "approved" as const, grant }] }),
                 ...(refreshToken !== undefined && { refresh: () => refreshGrant(values.clientId, refreshToken) }),
