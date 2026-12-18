@@ -2732,7 +2732,8 @@
               "grants",
               "declarationVersion",
               "streams",
-              "retainedDigest"
+              "retainedDigest",
+              "instanceIds"
             ]
           },
           "additionalProperties": {
@@ -2821,7 +2822,7 @@
     "path": {
       "description": "A plain JSONPath: $ then .name or [n] steps; [*] only as the last step. No filters.",
       "type": "string",
-      "pattern": "^\\$(\\.[A-Za-z_][A-Za-z0-9_]*|\\[[0-9]+\\])*(\\[\\*\\](\\.[A-Za-z_][A-Za-z0-9_]*)?)?$"
+      "pattern": "^\\$(\\.[A-Za-z_][A-Za-z0-9_]*|\\[[0-9]+\\])*(\\[\\*\\](\\.[A-Za-z_][A-Za-z0-9_]*)*)?$"
     },
     "textCommand": {
       "type": "array",
@@ -3046,7 +3047,13 @@
               "clientDisplay",
               "requesterLabel",
               "clientClaims",
-              "redirectUri"
+              "redirectUri",
+              "clientIds",
+              "sourceIds",
+              "issuedAts",
+              "purposeDescriptions",
+              "purposeCodes",
+              "statement"
             ]
           },
           "additionalProperties": {
