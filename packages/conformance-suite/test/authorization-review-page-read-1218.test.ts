@@ -186,6 +186,18 @@ describe("the owner's review read for a product that plays the decision on its p
     }
   });
 
+  it("reads the retention the page states, even when a note runs on from it with no separator", async () => {
+    const live = await product();
+    try {
+      const { journey } = journeyOn(live.origin, PAGE, { retention: { found: true, text: "Deleted after 30 daysThis is the app's declared policy." } });
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      assert.deepEqual(review?.shown?.retention, { max_duration: "P30D", on_expiry: "delete" });
+    } finally {
+      await live.close();
+    }
+  });
+
   it("reads an expiry region the page did not draw as an observed absence, and a drawn day it cannot read as unread", async () => {
     const live = await product();
     try {

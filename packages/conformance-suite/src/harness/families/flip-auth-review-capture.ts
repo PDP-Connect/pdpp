@@ -11,7 +11,8 @@ import type { SelectionReviewTerms } from "../selection-fixture.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 
 function retentionOf(words: string | undefined): SelectionReviewTerms["retention"] {
-  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))(?:$|\s)/iu.exec(words ?? "");
+  // What follows the duration (a note on the same element) may run on with no separator: the text of a block child.
+  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))/iu.exec(words ?? "");
   if (!match?.[1] || !match[2]) return undefined;
   const amount = /^(\d+) ([dmy])/iu.exec(match[2]);
   return {
