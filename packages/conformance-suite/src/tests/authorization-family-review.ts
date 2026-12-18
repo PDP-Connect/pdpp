@@ -3003,9 +3003,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
             "Captured rendered owner disclosure for the grant without a retention limit"
           )
         );
-        console.error('DBG AS45 shown', !!limited.shown, !!unlimited.shown, !!unlimited.shown?.disclosureStatements, !!unlimited.disclosureStatements, JSON.stringify(unlimited.shown?.retention));
-        console.error('DBG AS45 limited', JSON.stringify(limitedRows));
-        console.error('DBG AS45 unlimited', JSON.stringify(unlimitedRows));
         const limitedWording = limitedRetentionWording(limitedRows);
         const unlimitedWording = unlimitedRetentionWording(unlimitedRows);
         const held = HELD_WORDING.map((rule) => {

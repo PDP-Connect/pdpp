@@ -146,7 +146,6 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
   if (requestUri === undefined) return { events, receipt };
   const opened = await owner.openReview(entryOf(run, values, requestUri));
-  console.error('DBG par: opened', opened.outcome.kind, JSON.stringify(opened.outcome).slice(0, 2500));
   if (opened.outcome.kind !== "awaiting-decision") return undefined;
   events.push({ kind: "owner-authenticated" });
   const explained = explanationOf(opened.outcome);
@@ -199,7 +198,7 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
     // runs no matched comparison at these entry points, so a row that claims one is left to fail.
     const record = run.parameters.privacyRecord;
     const archive = record && { supportedEntryPoints: record.supportedEntryPoints, published: record.published, observations: [] };
-    if ((await parts.selectionSource()) === undefined) { console.error('DBG par: selectionSource undefined'); return archive ? { archive } : null; }
+    if ((await parts.selectionSource()) === undefined) return archive ? { archive } : null;
     const owner = await parts.owner();
     const second = await channel.secondInstance();
     const ineligibleRun = secondRunOf(run, second);
@@ -218,7 +217,6 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       journey = await AuthorizationJourney.open(ineligibleRun);
       const eligible = await reviewFlow(run, owner, state, details);
       const ineligible = await reviewFlow(ineligibleRun, journey, state, details);
-      console.error('DBG par: eligible', JSON.stringify(eligible && {events: eligible.events.map((e) => e.kind), receipt: eligible.receipt.status, cb: !!eligible.callback}), 'ineligible', JSON.stringify(ineligible && {events: ineligible.events.map((e) => e.kind), receipt: ineligible.receipt.status, cb: !!ineligible.callback}));
       return {
         ...(archive && { archive }),
         ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt } }),
