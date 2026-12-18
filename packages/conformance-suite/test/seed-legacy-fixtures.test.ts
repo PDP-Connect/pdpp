@@ -523,3 +523,17 @@ describe("the owner-delete records", () => {
     });
   });
 });
+
+describe("what the suite knows from its own declaration", () => {
+  it("an unnarrowed wildcard request is permitted every field the suite declared for the stream, and a view is one the suite declared", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { seeded } = await built(product, runFor(product.origin));
+      const { seededStreamsOf } = await import("../src/harness/seed/cast-seed.ts");
+      const notes = seededStreamsOf(seeded).find((stream) => stream.name === "notes");
+      assert.deepEqual(notes?.expectedUnnarrowedWildcardFields, notes?.fields);
+      assert.ok((notes?.expectedUnnarrowedWildcardFields ?? []).length > 1);
+      const views = seeded.declaration.streams.find(({ name }) => name === "notes")?.views;
+      assert.equal(views?.length, 1);
+    });
+  });
+});

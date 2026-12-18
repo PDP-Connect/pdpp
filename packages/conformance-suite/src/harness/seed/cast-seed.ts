@@ -639,6 +639,9 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
       primaryKey: [...(declared?.primaryKey ?? ["id"])],
       recordCount: heldIn(stream.name).length,
       ...(declared?.cursorField && { cursorField: declared.cursorField }),
+      // The suite wrote the declaration, so what an unnarrowed `["*"]` request is permitted is known without asking the
+      // product: every field the declared schema names (Core Section 6, a wildcard expands to the stream's declared fields).
+      expectedUnnarrowedWildcardFields: [...stream.fields],
       ...(stream.consentTime && { consentTimeField: stream.consentTime.field, consentTimeFieldFormat: stream.consentTime.type }),
       ...(stream.expectedOwnerMetadata && { expectedOwnerMetadata: structuredClone(stream.expectedOwnerMetadata) }),
     } satisfies SeededStream;

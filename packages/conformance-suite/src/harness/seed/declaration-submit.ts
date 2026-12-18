@@ -47,6 +47,11 @@ export function uncarried(template: string, submission: SourceDeclarationSubmiss
   return [...set];
 }
 
+/** A preset in Core Section 6 shape: its id and label, each stream a member naming the stream and its fields. */
+function presetOf(preset: { readonly name: string; readonly streams: readonly string[] }) {
+  return { id: preset.name, name: preset.name, label: preset.name, streams: preset.streams.map((name) => ({ name, fields: ["*"] })) };
+}
+
 /** The stream descriptors the seed's templates take, from one submitted stream. Fields not in a schema are plain strings. */
 function descriptorOf(stream: SourceDeclarationSubmission["streams"][number]) {
   const schema = plainObject(stream.schema);
@@ -86,7 +91,7 @@ export function declarationSubmitMember(input: {
       declaration: {
         source: { id: sourceId, kind: submission.source.kind, name: sourceId, version: submission.declarationVersion },
         streams,
-        ...(submission.selectionPresets && { presets: submission.selectionPresets.map((preset) => ({ id: preset.name, streams: [...preset.streams] })) }),
+        ...(submission.selectionPresets && { presets: submission.selectionPresets.map(presetOf) }),
       },
     };
     const sent = await callRoute(route, values, routeContext(run, await input.session?.()));
