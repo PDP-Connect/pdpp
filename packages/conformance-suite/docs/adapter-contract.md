@@ -484,7 +484,7 @@ owner) or `owner` (private, per owner, so the check is deferred to the owner's r
 product says it; a request that only the declaration makes invalid is judged against it. Without it those records are not run.
 
 For the admission cases, `declarationSubmit` also offers a case's candidate declaration, with the case's version and presets in
-`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}`, and a case whose submission sets a member the template does not carry is not run.
+`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}` (each `{id, name, label, streams: [{name, fields}]}`, Core Section 6), and a case whose submission sets a member the template does not carry is not run.
 Where the reply names the version the product admitted, the kit maps it as `returns.declarationVersion`; the suite reads
 that as the product's decoded admission decision, and otherwise judges only the status and the reply's error code.
 
