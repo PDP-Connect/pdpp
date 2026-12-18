@@ -293,6 +293,8 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** The run's whole-store copy and restore, when its case channel offers a state copy (set by setup()). */
   private wholeStore: WholeStoreBackup | undefined;
+  /** The run's read-only search of the product's state folder, when a run offers one. */
+  private searchState: ((values: readonly string[]) => Promise<{ readonly files: number; readonly found: readonly boolean[] }>) | undefined;
 
   /** The run's one record of the fixture source's declaration revisions (set by setup(); the family and the selection fixture share it). */
   private revisions: DeclarationRevisionMembers | undefined;
@@ -448,6 +450,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
+    this.searchState = abilities.state && channel.searchState ? (values) => (channel.searchState as NonNullable<typeof channel.searchState>)(values) : undefined;
     if (abilities.startAgain) {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
@@ -712,6 +715,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...introspectOf(kit, mintValues),
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
+              searchState: (values) => (this.searchState ? this.searchState(values) : Promise.resolve({ files: 0, found: [] })),
               ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
               fixture: {
                 sourceId: seeded.fixture.sourceId,
