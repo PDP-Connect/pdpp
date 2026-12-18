@@ -7,6 +7,7 @@ import type { ResourceGrant } from "../harness/families/resources.ts";
 import { judgeMetadataRevision, withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { producerKept } from "./resource-family-producer.ts";
 import {
   dataOf,
   decodedListReply,
@@ -93,14 +94,10 @@ export const DECLARATION_REVISION_CASE = {
         { instance: instances.second, id: original, created_at: IN, body: IN },
       ]) {
         // biome-ignore lint/performance/noAwaitInLoops: seed each explicit witness through the producer.
-        const result = await submit(row.instance, {
-          stream,
-          key: row.id,
-          emitted_at: IN,
-          data: { id: row.id, title: row.id, body: row.body, created_at: row.created_at },
-        });
+        const data = { id: row.id, title: row.id, body: row.body, created_at: row.created_at };
+        const result = await submit(row.instance, { stream, key: row.id, emitted_at: IN, data });
         established(
-          result.status === 200 && object(result.json).records_accepted === 1,
+          await producerKept(family, stream, row.instance, result, { key: row.id, data }),
           reason.fixture("producer-accepted-revision-witness", "The producer accepted each revision witness")
         );
       }

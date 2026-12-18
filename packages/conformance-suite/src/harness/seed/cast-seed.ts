@@ -333,7 +333,10 @@ export async function seedResourceCast(options: {
     const bytes = Buffer.from(spec.text, "utf8");
     const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, blob: { text: spec.text, bytes, contentType: spec.contentType, path: `/${spec.field}` } }, await writerFor(owner));
     const blobId = object(sent.reply.json).blob_id;
-    if (!accepted(sent.reply.status) || typeof blobId !== "string") continue;
+    if (!accepted(sent.reply.status) || typeof blobId !== "string") {
+      process.stderr.write(`[seed] extra blob ${spec.stream}/${spec.id}.${spec.field} not uploaded: HTTP ${sent.reply.status}\n`);
+      continue;
+    }
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     uploadedExtra.push({
       blobId,
@@ -504,6 +507,15 @@ export async function seedResourceCast(options: {
   });
   const fixture: Fixture = {
     ...(Object.keys(authorized).length > 0 && { ownerAuthorizedInstances: authorized }),
+    // The records of the primary stream the owner may export, each one the suite wrote and read back as written.
+    ownerExportRecords: {
+      [seeded.cast.streams.primary]: [
+        ["first", seeded.cast.records.blobbed],
+        ["second", seeded.cast.records.secondOnly],
+      ].flatMap(([role, id]) => (present.has(itemKey(role as Role, seeded.cast.streams.primary, id as string)) ? [id as string] : [])),
+    },
+    // The streams the owner's store holds are the ones the suite declared for its source (the product lists no other).
+    ownerStreams: caseValues.declaration.streams.map(({ name }) => name),
     blobs: storedBlob
       ? [
           {
@@ -524,6 +536,8 @@ export async function seedResourceCast(options: {
     }),
     ownerQuery: {
       view: seeded.ownerView,
+      // The relations and related records the suite declared and wrote, so a product need not describe them.
+      expansion: structuredClone(seeded.expansion),
       ...(declarationControls.changeView && { changeView: declarationControls.changeView }),
       // A product that mints an owner credential per connection gives a narrower owner session: the first connection's own.
       ...(minted && run.multiInstance && handleOf.has("second") && { sessionScope: { token: await minted.instanceReader(first), excludedInstance: names.instances.second } }),
@@ -539,7 +553,10 @@ export async function seedResourceCast(options: {
   // Each extra blob is asked for under the name its upload returned, and counts only when it is served as it was sent.
   const extraBlobs: SeededResources["extraBlobs"][number][] = [];
   for (const { reference: _reference, ...blob } of uploadedExtra) {
-    if (!present.has(itemKey(roleOf(blob.instanceId), blob.stream, blob.recordId))) continue;
+    if (!present.has(itemKey(roleOf(blob.instanceId), blob.stream, blob.recordId))) {
+      process.stderr.write(`[seed] extra blob ${blob.stream}/${blob.recordId}.${blob.field} dropped: its record was not read back\n`);
+      continue;
+    }
     const instanceId = handleOf.get(roleOf(blob.instanceId)) as string;
     const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(blob.blobId)}`, {
       token: reader,
@@ -548,6 +565,8 @@ export async function seedResourceCast(options: {
     const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (fetched.status === 200 && createHash("sha256").update(fetched.body).digest("hex") === blob.sha256 && mediaType === blob.contentType.toLowerCase()) {
       extraBlobs.push({ ...blob, instanceId });
+    } else {
+      process.stderr.write(`[seed] extra blob ${blob.stream}/${blob.recordId}.${blob.field} not served as sent: HTTP ${fetched.status}, ${mediaType ?? "no media type"}\n`);
     }
   }
   return { declaration: caseValues.declaration, declarationControls, extraBlobs, fixture, freshDeclaration, freshOwnerReader, readback, handle, originals, ownerReadScope: scope };
@@ -643,6 +662,9 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
       primaryKey: [...(declared?.primaryKey ?? ["id"])],
       recordCount: heldIn(stream.name).length,
       ...(declared?.cursorField && { cursorField: declared.cursorField }),
+      // The suite wrote the declaration, so what an unnarrowed `["*"]` request is permitted is known without asking the
+      // product: every field the declared schema names (Core Section 6, a wildcard expands to the stream's declared fields).
+      expectedUnnarrowedWildcardFields: [...stream.fields],
       ...(stream.consentTime && { consentTimeField: stream.consentTime.field, consentTimeFieldFormat: stream.consentTime.type }),
       ...(stream.expectedOwnerMetadata && { expectedOwnerMetadata: structuredClone(stream.expectedOwnerMetadata) }),
     } satisfies SeededStream;
