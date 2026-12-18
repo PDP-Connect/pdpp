@@ -30,6 +30,7 @@
 
 // biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this adapter reads operator-supplied config.
 
+import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type {
   GrantRequest,
@@ -48,6 +49,7 @@ import { authorizationKitMembers } from "../harness/families/authorization-kit-m
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers, viewWidenMember } from "../harness/kit-target-members.ts";
+import { ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
@@ -351,8 +353,33 @@ export class HttpTargetAdapter implements TargetAdapter {
       metadataUrl: `${as}/.well-known/oauth-authorization-server`,
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
       ...(kit.parameters.absentCapabilities && { absentCapabilities: kit.parameters.absentCapabilities }),
+      afterRestart: () => this.afterProductRestart(),
       product: (time) => this.lifecycleProductMembers(time),
     });
+  }
+
+  /**
+   * The run started the instance again, and its bring-up may have given the owner new values (Account makes a new page
+   * session on every start). The run rewrote the context file; the kit's secrets and signer take its values, and the owner's
+   * browser that held the old session is dropped, so the next page task presents the new one.
+   */
+  protected async afterProductRestart(): Promise<void> {
+    const kit = this.config.kit;
+    const path = process.env.PDPP_RUN_CONTEXT;
+    if (!(kit && path)) {
+      return;
+    }
+    const env = (JSON.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> }).env ?? {};
+    const secrets = kit.secrets as Record<string, string>;
+    for (const name of Object.keys(secrets)) {
+      delete secrets[name];
+    }
+    Object.assign(secrets, env);
+    const { signer } = ownerSignerEntry(kit.parameters, secrets);
+    if (signer) {
+      Object.assign(kit, { signer });
+    }
+    await (await this.journey?.catch(() => undefined))?.renewOwnerSession();
   }
 
   constructor(config: HttpTargetConfig) {

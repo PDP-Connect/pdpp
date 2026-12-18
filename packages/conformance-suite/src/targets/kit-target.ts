@@ -172,6 +172,12 @@ class LifecycleKitTarget extends HttpTargetAdapter {
   }
 
   // flip:pages
+  protected override async afterProductRestart(): Promise<void> {
+    await this.#pages?.close();
+    await super.afterProductRestart();
+  }
+
+  // flip:pages
   override async teardown(): Promise<void> {
     await this.#pages?.close();
     await super.teardown();

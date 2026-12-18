@@ -648,6 +648,18 @@ export class AuthorizationJourney {
     }
   }
 
+  /**
+   * The product's bring-up gave the owner a new page session (a restart): forget the browser that holds the old one, so the
+   * next use opens one with the run's current values. Waits for the request being played, if any.
+   */
+  async renewOwnerSession(): Promise<void> {
+    await this.queue;
+    await this.browser?.close();
+    this.browser = undefined;
+    this.signedIn = undefined;
+    this.#ownerPresented = undefined;
+  }
+
   async close(): Promise<void> {
     await this.browser?.close();
     this.browser = undefined;

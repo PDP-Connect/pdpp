@@ -292,3 +292,19 @@ test("the product's wall clock is movable through the launcher's clock verb: a r
     server.close();
   }
 });
+
+test("whoever holds values from the first start is told after each start the run makes for a case, once the start has answered", async () => {
+  const { calls, channel } = recordingChannel();
+  const told: string[] = [];
+  const deployment = runLifecycleDeployment({
+    abilities: ALL,
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    afterRestart: async () => void told.push(`told after ${calls.length} calls`),
+  });
+  const fixture = await deployment.open(Date.now(), { accessTokenSeconds: 30 });
+  assert.ok(fixture);
+  await fixture.restartAfterCrash?.();
+  assert.equal(told.length, 2, "once for the start with the asked lifetimes and once for the restart after the crash");
+});
