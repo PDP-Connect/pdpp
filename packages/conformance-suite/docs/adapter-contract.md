@@ -448,7 +448,18 @@ one credential reference.
 `clients` lists `client` and, where Core asks for a second client, `client2`, once each, each public or confidential,
 registered `preregistered` (a fixed `clientId`, and a `secret` reference for a confidential client), by the
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
-returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7). `clientTrust` marks a
+returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7).
+
+A case that needs a client with a secret (the token-family and lifecycle cases that judge client authentication) uses a
+third entry, named `confidential`: `type` `confidential`, `registration` `preregistered`, its `clientId` and a `secret`
+reference. The product holds that client only after the suite starts it with the `confidentialClient` configuration
+(section 4.1), so the reference resolves to a private value the launcher writes to the env file then, and the suite
+reads the file again after the start. The suite makes the grant as that client on the same flow routes as `client`
+(the owner's browser returns to the suite's own listener) and sends the client's `Authorization: Basic` header
+(RFC 6749 section 2.3.1, both parts form-urlencoded) on every client-side request it makes as that client: the code
+exchange, a refresh, a revocation, a lifecycle call. A kit never writes that header on a route (`Authorization` stays
+forbidden in route headers). A kit with no `confidential` entry, or a launcher that does not build the configuration,
+leaves the cases that need it `not-run` on `lifecycleDeployment.issue.identity`. `clientTrust` marks a
 client trusted where Core lets an operator do so. `hostedClients.offer` (a purpose code and one stream with its fields) is the
 request the suite pushes on `pushedRequest` to see whether the product fetches and admits a client metadata document
 the suite publishes; the operator gives the run its document host (`PDPP_RUN_DOCUMENT_HOST`), never the kit.

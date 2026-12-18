@@ -392,7 +392,7 @@
         "required": ["name", "type", "registration"],
         "properties": {
           "name": {
-            "enum": ["client", "client2"]
+            "enum": ["client", "client2", "confidential"]
           },
           "type": {
             "enum": ["public", "confidential"]
@@ -438,7 +438,7 @@
           }
         ]
       },
-      "maxItems": 2,
+      "maxItems": 3,
       "allOf": [
         {
           "contains": {
@@ -456,6 +456,17 @@
             "properties": {
               "name": {
                 "const": "client2"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "name": {
+                "const": "confidential"
               }
             }
           },

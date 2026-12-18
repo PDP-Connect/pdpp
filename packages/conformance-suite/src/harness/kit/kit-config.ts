@@ -98,7 +98,7 @@ export interface KitIdentity {
 
 export interface KitClient {
   readonly clientId?: string;
-  readonly name: "client" | "client2";
+  readonly name: "client" | "client2" | "confidential";
   readonly redirectUris?: readonly string[];
   readonly registration: "preregistered" | "route" | "metadata-document";
   readonly secret?: string;
@@ -202,6 +202,21 @@ export interface KitRun {
 /** The one `${NAME}` reference pattern, shared with intake: a name starts with a letter. */
 export const REFERENCE_NAME = "[A-Z][A-Z0-9_]*";
 const REFERENCE = new RegExp(`^\\$\\{(${REFERENCE_NAME})\\}$`, "u");
+
+/**
+ * RFC 6749 section 2.3.1: the `Authorization` header a confidential client sends, both parts form-urlencoded. Undefined
+ * when the kit declares no `confidential` client, or the run holds no secret for it yet (the product that registers it
+ * has not started with it).
+ */
+export function confidentialClientAuthorization(run: KitRun): { readonly clientId: string; readonly authorization: string } | undefined {
+  const client = run.parameters.clients?.find(({ name }) => name === "confidential");
+  const secret = secretOf(client?.secret, run.secrets);
+  if (client?.clientId === undefined || secret === undefined) {
+    return undefined;
+  }
+  const basic = Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(secret)}`).toString("base64");
+  return { clientId: client.clientId, authorization: `Basic ${basic}` };
+}
 
 /** Resolve a credential reference against the run's private values. */
 export function secretOf(reference: string | undefined, secrets: Readonly<Record<string, string>>): string | undefined {

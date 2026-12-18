@@ -150,7 +150,7 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     const tokens = this.families?.tokens;
     const recovery = tokens && recoveryFromFamily(tokens);
     const product: ProductLifecycleMembers = run
-      ? { ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...this.protocolWhere(run) }), ...(reviewed && { ownerReview: reviewed }), ...(recovery && { recover: recovery.recover }) }
+      ? { ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...(this.confidentialClient && { confidentialClient: this.confidentialClient }), ...this.protocolWhere(run) }), ...(reviewed && { ownerReview: reviewed }), ...(recovery && { recover: recovery.recover }) }
       : {};
     // flip:pages
     if (this.#pages === undefined || run === undefined) return product;

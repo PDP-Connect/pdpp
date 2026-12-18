@@ -287,6 +287,9 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** The run's one record of the fixture source's declaration revisions (set by setup(); the family and the selection fixture share it). */
   private revisions: DeclarationRevisionMembers | undefined;
 
+  /** Starts the product again with its confidential client registered, once per run; absent when the run cannot start it again (set by buildRunLifecycle). */
+  protected confidentialClient: (() => Promise<void>) | undefined;
+
   /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
   lifecycleDeployment?: LifecycleDeployment;
 
@@ -425,6 +428,11 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
+    if (abilities.startAgain) {
+      // The product registers the kit's confidential client only when it starts with that configuration: once per run.
+      let started: Promise<void> | undefined;
+      this.confidentialClient = () => (started ??= channel.startAgain({ confidentialClient: true }));
+    }
     if (!runOffersLifecycle(abilities)) {
       return;
     }
@@ -444,7 +452,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     this.members = kit
       ? kitTargetMembers({
           run: kit,
-          client: async (name) => clientByName(await this.openJourney(kit), name),
+          client: async (name) => clientByName(await this.openJourney(kit), name, kit),
           session: async () => (await this.openJourney(kit)).ownerSession(),
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
