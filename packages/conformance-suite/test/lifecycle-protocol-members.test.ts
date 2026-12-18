@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
+import type { PdppResponse } from "../src/harness/http.ts";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { lifecycleMembersFromRoutes } from "../src/harness/families/flip-life-members.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
@@ -62,6 +63,7 @@ async function product(noTokenEndpoint = false, revocationExtension?: { disposit
       accessToken: "live",
       grantId: "grt_1",
       streams: [],
+      issuanceCapture: ISSUANCE,
       tokenResponseBody: { access_token: "live", refresh_token: "refresh-1", expires_in: 3600, authorization_details: [{ grant: { grant_id: "grt_1", client: { client_id: "public-client" } } }] },
     }),
     protocol: { metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin },
@@ -70,6 +72,7 @@ async function product(noTokenEndpoint = false, revocationExtension?: { disposit
   return { members, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
+const ISSUANCE = { status: 200 } as unknown as PdppResponse;
 const stopped = (error: unknown) => error instanceof CaseStop && error.outcome.outcome === "not-run";
 
 describe("lifecycle protocol members from the kit", () => {
@@ -120,6 +123,15 @@ describe("lifecycle protocol members from the kit", () => {
       await assert.rejects(Promise.resolve(p.members.revokeToken?.("tok", "access_token", { disposition: "delete" })), stopped);
       await assert.rejects(Promise.resolve(p.members.revokeToken?.("tok", "access_token", { clientAuthentication: "confidential" })), stopped);
       assert.equal(p.seen.length, 0);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("carries the token endpoint's captured reply into the issued grant, which the issuance cases cite", async () => {
+    const p = await product();
+    try {
+      assert.equal(((await p.members.issue?.({})) as { issuanceCapture?: unknown } | null)?.issuanceCapture, ISSUANCE);
     } finally {
       await p.close();
     }

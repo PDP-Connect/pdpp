@@ -245,6 +245,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       }),
       ...(issued.tokenRequest && { tokenRequest: issued.tokenRequest }),
       tokenResponseBody: issued.tokenResponseBody,
+      ...(issued.issuanceCapture && { issuanceCapture: issued.issuanceCapture }),
       ...(Array.isArray(fields) && fields.every((field) => typeof field === "string") && { fields: fields as string[] }),
       ...(refreshToken !== undefined && { refreshToken }),
     };

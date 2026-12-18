@@ -90,6 +90,10 @@ describe("the owner lifecycle fixture from a kit", () => {
         parameters: { ...p.parts.run.parameters, clients: [{ name: "client", registration: "preregistered", clientId: "a" }, { name: "client2", registration: "preregistered", clientId: "b" }] },
       } as typeof p.parts.run;
       assert.deepEqual(ownerHistoryFromKit({ ...p.parts, run }, {}).clients, ["a", "b"]);
+      // The issuance capture is bound to the route on which the client redeems its code.
+      const exchanging = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, tokenExchange: { method: "POST", url: "{as}/token" } } } } as typeof run;
+      assert.equal(ownerHistoryFromKit({ ...p.parts, run: exchanging }, {}).captures?.endpoints.issuance, `${run.bases.as}/token`);
+      assert.equal(ownerHistoryFromKit(p.parts, {}).captures?.endpoints.issuance, undefined);
     } finally {
       await p.close();
     }

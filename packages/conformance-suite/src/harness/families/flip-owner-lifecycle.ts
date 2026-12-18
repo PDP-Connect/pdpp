@@ -68,6 +68,8 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     unrequested: listing,
     decommission: endpointOf(run, routes.ownerDecommission) ?? endpointOf(run, routes.decommission),
     offer: endpointOf(run, routes.ownerOffer),
+    // The client redeems its code here: the capture that shows what the product issued.
+    issuance: endpointOf(run, routes.tokenExchange),
     securityEnd: endpointOf(run, routes.securityEnd),
   };
   const views = endings.ownerLifecycleView;

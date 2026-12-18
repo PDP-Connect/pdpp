@@ -417,6 +417,11 @@ export interface IssuedGrant {
    */
   readonly tokenResponseHeaders?: Readonly<Record<string, string>>;
   readonly tokenResponseStatus?: number;
+  /**
+   * The token endpoint's reply as the suite captured it on the wire, for cases that must cite the exact exchange that
+   * issued this token (owner-lifecycle issuance). Absent when the adapter did not exchange the code itself.
+   */
+  readonly issuanceCapture?: PdppResponse;
 }
 
 /**
