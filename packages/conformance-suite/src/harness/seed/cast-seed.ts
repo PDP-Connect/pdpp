@@ -516,7 +516,12 @@ export async function seedResourceCast(options: {
       const capabilities = seeded.declared[stream.name];
       return capabilities ? { ...stream, expectedOwnerMetadata: structuredClone(capabilities) } : stream;
     }),
-    ownerQuery: { view: seeded.ownerView, ...(declarationControls.changeView && { changeView: declarationControls.changeView }) },
+    ownerQuery: {
+      view: seeded.ownerView,
+      ...(declarationControls.changeView && { changeView: declarationControls.changeView }),
+      // A product that mints an owner credential per connection gives a narrower owner session: the first connection's own.
+      ...(minted && run.multiInstance && handleOf.has("second") && { sessionScope: { token: await minted.instanceReader(first), excludedInstance: names.instances.second } }),
+    },
     // The instances the seed read back as held: both handles for a product that keeps two (confirmed above), else the one.
     storedInstances: run.multiInstance ? [names.instances.first, names.instances.second] : [handle],
   };

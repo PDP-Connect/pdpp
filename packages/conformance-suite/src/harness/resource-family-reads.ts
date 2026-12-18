@@ -6,6 +6,8 @@ import { decidingRun } from "./case-exchanges.ts";
 import { stop } from "./case-stop.ts";
 import type { ResourcesFamily } from "./families/resources.ts";
 import { request } from "./http.ts";
+import { baseValues, type KitRun } from "./kit/kit-config.ts";
+import { expandAddress, jsonPath } from "./kit/route-template.ts";
 
 export function suiteBuildsResourceFamily(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PDPP_CONFORMANCE_SUITE_RESOURCES === "suite";
@@ -36,6 +38,8 @@ export interface ResourceKitParts {
   readonly declarationControls?: Pick<ResourcesFamily, "publishTimeRevision" | "withdrawStream">;
   /** The issuers the deployment is configured with, as the product's own kit states them (never the metadata under test). */
   readonly authorizationServerInventory?: ResourcesFamily["authorizationServerInventory"];
+  /** The owner's list of client grants, from the kit's own `ownerGrants` route (see `ownerGrantListOfKit`). */
+  readonly ownerGrantList?: ResourcesFamily["ownerGrantList"];
   /** `[]` when the kit's declaration answers that the resource implements no extension profile, so no profile token kind. */
   readonly profileTokenKindProbes?: ResourcesFamily["profileTokenKindProbes"];
   readonly fixture: () => ResourcesFamily["fixture"];
@@ -62,6 +66,27 @@ export function resourceStatementsOfKit(
   return {
     ...(issuer && { authorizationServerInventory: [issuer] }),
     ...(profiles?.answer === false && { profileTokenKindProbes: [] }),
+  };
+}
+
+/**
+ * The owner's own list of the client grants held for this store, from the kit's `ownerGrants` route: the address the route
+ * names and the identifiers its `returns.grantIds` path reads from the reply. A case that must show an owner read made no
+ * grant reads this list before and after the read. A kit with no such route, or one that maps no `grantIds`, states none, and
+ * the case stays Not run naming it.
+ */
+export function ownerGrantListOfKit(run: KitRun): Pick<ResourceKitParts, "ownerGrantList"> {
+  const route = run.parameters.routes?.ownerGrants;
+  const path = route?.returns?.grantIds;
+  if (route === undefined || path === undefined || route.method !== "GET") return {};
+  return {
+    ownerGrantList: {
+      url: expandAddress(route.url, baseValues(run), run.secrets),
+      idsOf: (body) => {
+        const ids = jsonPath(body, path);
+        return Array.isArray(ids) && ids.every((id): id is string => typeof id === "string") ? ids : undefined;
+      },
+    },
   };
 }
 
@@ -97,6 +122,7 @@ export async function resourceFamilyFromReads(
     }),
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
+    ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
     ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
     ...(kit?.disconnectOwnerInstance && { disconnectOwnerInstance: kit.disconnectOwnerInstance }),

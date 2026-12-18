@@ -53,7 +53,7 @@ import type { TemplateValues } from "../harness/kit/route-template.ts";
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
-import { type ResourceKitParts, resourceFamilyFromReads, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
@@ -405,6 +405,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
+              ...ownerGrantListOfKit(kit),
               fixture: () => {
                 if (seeded.error) {
                   throw seeded.error;

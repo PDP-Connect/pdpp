@@ -12,7 +12,9 @@ import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { kitIntrospect } from "../seed/token-introspect.ts";
 import { routeRefusal } from "../seed/record-writes.ts";
-import { connectSelectionInstance, SELECTION_CONNECTION } from "../seed/selection-seed.ts";
+import { declarationDocumentMember } from "../seed/declaration-submit.ts";
+import { connectSelectionInstance, SELECTION_CONNECTION, selectionDescriptors } from "../seed/selection-seed.ts";
+import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { IdentityClient, IdentityState } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import type { AuthorizationControls, AuthorizationFamily, OwnerEligibility } from "./authorization.ts";
@@ -125,6 +127,78 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
   return { controls: { setEligibility, setSecondInstance }, restore };
 }
 
+export interface DeclarationRevisionMembers {
+  readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel">;
+  /** Publish the fixture source's first content again, under a fresh version, when a case revised it. A no-op otherwise. */
+  readonly restore: () => Promise<void>;
+}
+
+const NEXT_FIELD = "next_revision_field";
+const object = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/**
+ * New revisions of the suite's fixture source, sent whole through the kit's `declarationDocumentSubmit` route: the next
+ * declaration (one more required field on the fixture stream) and a new display label. Each is the suite's own document under
+ * a version no earlier send used; the product's answer is its own, and a refusal stops the case naming the route. A product
+ * cannot be pointed back at an earlier revision, so `restore` sends the first content again under a fresh version before the
+ * next case. Undefined when the kit declares no such route.
+ */
+export function declarationRevisionsFromKit(parts: EligibilityParts): DeclarationRevisionMembers | undefined {
+  const submit = declarationDocumentMember({ run: parts.run, session: async () => parts.session });
+  if (submit === undefined) return undefined;
+  const first = selectionDescriptors().document;
+  let current: Record<string, unknown> = first;
+  let changed = false;
+  let sent = 0;
+  const run = randomUUID().slice(0, 8);
+  const nextVersion = (kind: string) => `${kind}-${run}-${(sent += 1)}`;
+
+  const publish = async (control: string, document: Record<string, unknown>): Promise<void> => {
+    const outcome = await submit(document);
+    if (outcome === null || !outcome.accepted) {
+      throw stop.control(control, `The kit's declarationDocumentSubmit route, which the product admits a revision of the fixture source through (it answered ${outcome?.status ?? "nothing"})`);
+    }
+    current = document;
+  };
+
+  const withNextField = (document: Record<string, unknown>): Record<string, unknown> => ({
+    ...document,
+    streams: (Array.isArray(document.streams) ? document.streams : []).map((row) => {
+      const stream = object(row);
+      if (stream.name !== SELECTION_FIXTURE.stream) return row;
+      const schema = object(stream.schema);
+      const required = Array.isArray(schema.required) ? (schema.required as string[]) : [];
+      return {
+        ...stream,
+        schema: { ...schema, properties: { ...object(schema.properties), [NEXT_FIELD]: { type: "string" } }, required: [...required, NEXT_FIELD] },
+      };
+    }),
+  });
+
+  return {
+    controls: {
+      publishNextDeclaration: async () => {
+        const version = nextVersion("selection-next");
+        changed = true;
+        await publish("controls.publishNextDeclaration", { ...withNextField(current), declaration_version: version });
+        return { version, addedField: NEXT_FIELD };
+      },
+      setDeclarationLabel: async (label) => {
+        changed = true;
+        // A language-tagged name: the owner's page marks the language of only a tagged declaration name.
+        const display = { ...object(current.display), name: { en: label }, default_language: "en" };
+        await publish("controls.setDeclarationLabel", { ...current, declaration_version: nextVersion("selection-label"), display });
+      },
+    },
+    restore: async () => {
+      if (!changed) return;
+      await publish("controls.publishNextDeclaration", { ...first, declaration_version: nextVersion("selection-base") });
+      changed = false;
+    },
+  };
+}
+
 /** The parts of the kit's authorization family that come from the run's journey and the kit's own declarations. */
 export async function authorizationKitMembers(
   journey: {
@@ -137,7 +211,9 @@ export async function authorizationKitMembers(
 ) {
   const otherClient = journey.otherClient();
   const hostedClients = journey.hostedIdentities();
-  const eligibility = run && seeded ? eligibilityFromKit({ run, session: await journey.ownerSession() }) : undefined;
+  const session = run && seeded ? await journey.ownerSession() : undefined;
+  const eligibility = run && seeded ? eligibilityFromKit({ run, session }) : undefined;
+  const revisions = run && seeded ? declarationRevisionsFromKit({ run, session }) : undefined;
   // The grants the cases issue are the selection source's, held on its first connection: the question is asked under a credential minted for that scope.
   const first = run && seeded ? connectionOf(run, SELECTION_SOURCE.id, SELECTION_CONNECTION) : undefined;
   const introspect =
@@ -155,5 +231,6 @@ export async function authorizationKitMembers(
     ...(hostedClients && { hostedClients }),
     ...(eligibility && { eligibility }),
     ...(introspect && { introspect }),
+    ...(revisions && { revisions }),
   };
 }
