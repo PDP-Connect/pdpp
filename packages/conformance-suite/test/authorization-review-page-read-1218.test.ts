@@ -48,7 +48,7 @@ async function product(refuses = false) {
       if (url.pathname === "/api/decide") {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         decided.push(body);
-        return body.digest === "d-1" ? send(200, { redirect_uri: "http://127.0.0.1:9/callback?code=c" }) : send(409, { error: "stale_review" });
+        return body.digest === "d-1" || body.decision === "deny" ? send(200, { redirect_uri: "http://127.0.0.1:9/callback?code=c" }) : send(409, { error: "stale_review" });
       }
       return send(404, {});
     });
@@ -188,6 +188,23 @@ describe("the owner's review read for a product that plays the decision on its p
         () => family.review?.(`${live.origin}/review/s-1`) ?? Promise.resolve(),
         (error: unknown) => error instanceof ProductAnswer && error.member === "authorization.review" && error.status === 400
       );
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("declines a review the product refused, on the same session, so the client's callback is seen", async () => {
+    const live = await product(true);
+    try {
+      const { journey } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const location = `${live.origin}/review/s-1`;
+      await assert.rejects(() => family.review?.(location) ?? Promise.resolve(), ProductAnswer);
+      const concluded = await family.observeReviewEntry?.(location);
+      assert.ok(concluded instanceof Response, `got ${String(concluded)} decided ${JSON.stringify(live.decided)}`);
+      assert.equal(concluded.status, 302);
+      assert.equal(live.decided[0]?.decision, "deny");
+      assert.equal(live.decided[0]?.session, "s-1");
     } finally {
       await live.close();
     }

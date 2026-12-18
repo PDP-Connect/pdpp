@@ -195,6 +195,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }
     return fetch(new Request(outbound, { redirect: "manual", signal }));
   };
+  const kit0: KitRun | undefined = parts.run;
+  const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
   const review = async (location: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
     const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {
@@ -244,6 +246,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource) : undefined;
     const digest = read?.revision;
     if (read?.refusal !== undefined) {
+      // The review the owner was refused: the owner's only offered action is to decline it, on the session this page opened.
+      refusedReviews.set(location, { sessionId: read.sessionId, sourceAlias: read.sourceAlias });
       throw new ProductAnswer("authorization.review", { status: read.refusal.status, body: read.refusal.body, request: { method: "GET", url: location } });
     }
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
@@ -418,6 +422,17 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(parts.run?.parameters.privacyStatusChannels && { privacyStatusChannels: parts.run.parameters.privacyStatusChannels }),
     request,
     review,
+    // The owner's follow-up to a review the product refused: declining it, on the same session, so the client's callback is seen.
+    ...(kit0?.parameters.routes?.reviewDecision !== undefined && {
+      observeReviewEntry: async (location: string) => {
+        const refused = refusedReviews.get(location);
+        if (refused === undefined || kit0 === undefined) return review(location);
+        refusedReviews.delete(location);
+        const routed = await decideOnRoute(kit0, journey, { sessionId: refused.sessionId, revision: undefined, sourceAlias: refused.sourceAlias }, "deny");
+        if (routed?.arrival === undefined) return null;
+        return new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } });
+      },
+    }),
     ...(parts.run?.parameters.routes?.grantConsent !== undefined && {
       declarationSnapshots: async (grantId: string, reviewDigest: string) => {
         const evidence = plainObject(plainObject(await retainedRecord(grantId, lastReviewedSource)).evidence);
