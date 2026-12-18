@@ -251,7 +251,11 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
         jsonObjectOf(decided.reply, "issueGrant");
         return arrived(new URLSearchParams({ state, code: mappedText(decided.returned, "code", "reviewDecision") }), decision, decideOptions, named);
       }
-      return arrived(new URL(location).searchParams, decision, decideOptions, named);
+      // The decision route's own redirect names the code and not the client's state, which only the owner's page carries
+      // back: the suite's state stands for it, as when the route names no redirect at all.
+      const arrival = new URL(location).searchParams;
+      if (!arrival.has("state")) arrival.set("state", state);
+      return arrived(arrival, decision, decideOptions, named);
     }
     const played = await owner.decideOpenReview(decision, opened);
     if (played.arrival === undefined) {

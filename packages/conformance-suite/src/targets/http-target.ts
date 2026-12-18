@@ -753,6 +753,21 @@ export class HttpTargetAdapter implements TargetAdapter {
   widenView: NonNullable<TargetAdapter["widenView"]> = async (stream, view, addField) =>
     (await this.seeding)?.declarationControls?.widenView?.(stream, view, addField) ?? null;
 
+  /**
+   * Change one field of one seeded record through the kit's own record-write route, as the product's operator would. The
+   * record is the cast's, held by its first instance. Without a write route or a seeded cast the member says it cannot.
+   */
+  writeRecordField: NonNullable<TargetAdapter["writeRecordField"]> = async (stream, recordId, field, value) => {
+    const kit = this.config.kit;
+    if (!(kit && this.queryBase && isQueryBasePath(this.queryBase))) return false;
+    const seeded = await this.seedOnce(kit, new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, ""));
+    const write = seeded.controls?.write;
+    const instanceId = seeded.fixture?.cast.instances.first;
+    if (!(write && instanceId)) return false;
+    await write({ kind: "patch", stream, instanceId, id: recordId, data: { [field]: value } });
+    return true;
+  };
+
   /** The probe rows setup() sent, joined by the report to the records they confirm; undefined when none was sent. */
   absenceProbes = (): readonly AbsenceProbeRow[] | undefined => this.probeRows;
 

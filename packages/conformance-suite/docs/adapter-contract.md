@@ -839,7 +839,7 @@ percent-encoded.
 | `{reason}` | the operator's plain-text reason for a security ending |
 | `{document}` | the exact declaration document a case wrote (section 4.4) |
 | `{version}`, `{declaration.source.version}`, `{sourceMethod}` | the declaration version the suite sends, and the product's method for a source |
-| `{stream.selection?}`, `{stream.query?}`, `{stream.relationships?}`, `{stream.views?}` | a stream descriptor's declared capabilities |
+| `{stream.selection?}`, `{stream.query?}`, `{stream.relationships?}`, `{stream.views?}`, `{stream.semantics}` (`append_only` or `mutable_state`) | a stream descriptor's declared capabilities |
 | `{declaration.presets?}` | the selection presets of a declaration revision the suite sends (Core 1387: a grant issued from a preset keeps its fields when the preset later changes); absent in the seed's own declaration |
 | `{timing}`, `{advance}` | an erasure's timing: the case's word (`now`, `at-end`) or the same choice as a boolean |
 | `{view}`, `{fields}` | the view and fields a `viewChange` sets |

@@ -62,19 +62,15 @@ export interface ApiApprovalMembers {
 export const routeCarries = (route: RouteTemplate | undefined, name: string): boolean =>
   route !== undefined && (JSON.stringify(route).includes(`{${name}}`) || JSON.stringify(route).includes(`{${name}?}`));
 
-/**
- * The request a case asked for, as the shared steps send it, or the part of it they cannot send. A grant asked by view, with
- * client claims would be a different request from the one the case judges, so none is sent.
- */
-function requestOf(wanted: GrantRequest): { readonly selection: ResourceStreamSelection[]; readonly terms: ApiRequestTerms } | { readonly unsent: string } {
-  if (wanted.clientClaims?.commitments?.length) return { unsent: "client claims" };
-  if (wanted.streams.some((stream) => stream.view !== undefined)) return { unsent: "a view" };
+/** The request a case asked for, as the shared steps send it: streams (by fields or by view), time window, terms and the client's claims. */
+function requestOf(wanted: GrantRequest): { readonly selection: ResourceStreamSelection[]; readonly terms: ApiRequestTerms } {
   return {
     selection: wanted.streams.map((stream) => ({
       name: stream.name,
       fields: [...stream.fields],
       instanceIds: [],
       ...(stream.resources && { resources: [...stream.resources] }),
+      ...(stream.view !== undefined && { view: stream.view }),
       // The window the case asked for, on the stream's own declared consent-time field (the product freezes that field into the grant).
       ...(wanted.timeConstraint && (wanted.timeConstraint.from !== undefined || wanted.timeConstraint.to !== undefined) && {
         timeRange: { ...(wanted.timeConstraint.from !== undefined && { since: wanted.timeConstraint.from }), ...(wanted.timeConstraint.to !== undefined && { until: wanted.timeConstraint.to }) },
@@ -84,6 +80,7 @@ function requestOf(wanted: GrantRequest): { readonly selection: ResourceStreamSe
       ...(wanted.accessMode && { accessMode: wanted.accessMode }),
       ...(wanted.purposeCode && { purposeCode: wanted.purposeCode }),
       ...(wanted.retention && { retention: wanted.retention }),
+      ...(wanted.clientClaims?.commitments?.length && { clientClaims: { commitments: [...wanted.clientClaims.commitments] } }),
     },
   };
 }
@@ -167,10 +164,6 @@ export function approvalMembersOver(parts: {
 
   const stage = async (wanted: GrantRequest, values?: Readonly<Record<string, unknown>>): Promise<{ readonly staged: ApiStage; readonly clientId: string } | null> => {
     const asked = requestOf(wanted);
-    if ("unsent" in asked) {
-      process.stderr.write(`grant members: no grant asked; the shared steps cannot send ${asked.unsent} as the case asked it\n`);
-      return null;
-    }
     const client = await parts.client(wanted.client);
     const staged = await parts.stage({ selection: asked.selection, terms: asked.terms, client, ...(values && { values }) });
     reviews.set(staged.sessionId, staged.read);
