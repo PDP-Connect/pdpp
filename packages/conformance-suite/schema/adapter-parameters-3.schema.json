@@ -3098,7 +3098,9 @@
               "issuedAts",
               "purposeDescriptions",
               "purposeCodes",
-              "statement"
+              "statement",
+              "sourceKind",
+              "declarationVersion"
             ]
           },
           "additionalProperties": {
