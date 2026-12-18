@@ -18,6 +18,8 @@ import { RUN_DEADLINE_VARIABLE } from "../harness/case-time-limit.ts";
 import { CASE_CHANNEL_VARIABLE, openCaseChannel } from "./case-channel.ts";
 import { DOCUMENT_HOST_ENV } from "./flip-hosted-document-host.ts";
 import { writePrivate } from "./output.ts";
+import { statementScreening } from "./subject-pins.ts";
+import type { SubjectPins } from "../report/subject.ts";
 import type { RecordRow } from "./result-folder.ts";
 
 const SUITE_DIR = new URL("../../", import.meta.url).pathname;
@@ -41,6 +43,8 @@ export interface SuiteExecutorOptions {
   /** Extra arguments for the suite's command line, after the ones this executor sets. */
   readonly extraArgs: readonly string[];
   readonly suiteDir?: string;
+  /** A folder `sign-statements` wrote (statements.json, trust-root.json, subject.json): screened when signed for this run's pins. */
+  readonly statementsDir?: string;
   /** A module path or a JSON target config, as the suite's `--target` takes. Absent: the suite's own target for a /3 kit. */
   readonly target?: string;
 }
@@ -74,7 +78,16 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       const assessment = join(work, `${randomBytes(8).toString("hex")}.json`);
       const markdown = join(work, `${randomBytes(8).toString("hex")}.md`);
       const evidence = join(work, `${randomBytes(8).toString("hex")}-evidence`);
-      const own = options.target === undefined ? handOverKit(context, work, suiteDir) : undefined;
+      const notes: string[] = [];
+      // Signed statements are screened only against the pins this run computed (subject-pins.ts), and only for the kit target,
+      // which records the signed subject as the run's subject.
+      const screening = options.statementsDir === undefined ? undefined : statementScreening(options.statementsDir, context.subjectPins);
+      if (screening) notes.push(...screening.notes);
+      if (screening && screening.args.length > 0 && options.target !== undefined) {
+        notes.push("--statements-dir applies to the suite's own target built from a version 3 kit, not to --target: no signed statement was screened");
+      }
+      const screenArgs = options.target === undefined ? (screening?.args ?? []) : [];
+      const own = options.target === undefined ? handOverKit(context, work, suiteDir, screening?.subject) : undefined;
       if (own && "failed" in own) {
         return { exit: 2, rows: [], notes: [own.failed], failed: own.failed };
       }
@@ -83,6 +96,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       const args = [
         "--import", "tsx", join(suiteDir, "src/cli.ts"),
         ...options.extraArgs,
+        ...screenArgs,
         "--target", target,
         "--assessment-json", assessment,
         "--assessment-markdown", markdown,
@@ -113,7 +127,6 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       if (child.pid) {
         context.protect(child.pid);
       }
-      const notes: string[] = [];
       const stop = (note: string) => {
         notes.push(note);
         killGroup("SIGTERM");
@@ -205,12 +218,12 @@ export function suiteChildSettings(env: NodeJS.ProcessEnv): Record<string, strin
  * Hand a version 3 kit to the suite's own target: the declaration and parameters as intake checked them (not the files
  * again, which the product could have changed since), and the product's checkout, written to a private file of the run.
  */
-function handOverKit(context: ExecContext, work: string, suiteDir: string): { target: string; env: Record<string, string> } | { failed: string } {
+function handOverKit(context: ExecContext, work: string, suiteDir: string, subject?: SubjectPins): { target: string; env: Record<string, string> } | { failed: string } {
   if (context.parameters.contract !== V3 || !context.declaration || !context.kitDir) {
     return { failed: `the suite builds its own target only from a ${V3} kit; give --target for this one` };
   }
   const kit = join(work, `${randomBytes(8).toString("hex")}-kit.json`);
-  writePrivate(kit, JSON.stringify({ declaration: context.declaration, parameters: context.parameters, productRoot: productRootOf(context.kitDir) }));
+  writePrivate(kit, JSON.stringify({ declaration: context.declaration, parameters: context.parameters, productRoot: productRootOf(context.kitDir), ...(subject && { subject }) }));
   return { target: join(suiteDir, "src/targets/kit-target.ts"), env: { ...SUITE_BUILT, PDPP_RUN_KIT: kit } };
 }
 
