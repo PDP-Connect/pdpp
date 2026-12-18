@@ -364,7 +364,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         this.journey ??= AuthorizationJourney.open(this.config.kit);
         const journey = await this.journey;
         const selection = await this.selectionSeed(journey);
-        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...(await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection)), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit }) };
+        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...(await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection)), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }) };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;
@@ -825,6 +825,12 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
  * The same origin, or (departure, local throwaway runs only) two loopback names of one server: equal scheme and port,
  * both hosts loopback. Only the advertised query base is read this way; issuer, redirect and audience checks stay exact.
  */
+/** Whether the kit's declaration lists `action` in `notOffered`: the product says it has no such control. */
+export function declaresNotOffered(declaration: Readonly<Record<string, unknown>> | undefined, action: string): boolean {
+  const listed = declaration?.notOffered;
+  return Array.isArray(listed) && listed.some((entry) => (entry as { action?: unknown } | null)?.action === action);
+}
+
 function sameServer(url: URL, base: URL): boolean {
   if (url.origin === base.origin) return true;
   return url.protocol === base.protocol && url.port === base.port && LOOPBACK_HOSTS.has(url.hostname) && LOOPBACK_HOSTS.has(base.hostname);

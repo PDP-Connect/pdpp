@@ -13,6 +13,18 @@ import type { BrowserPage } from "./cdp-browser.ts";
 export type PageCommand =
   | readonly ["text", string, string, string]
   | readonly ["click", string, string]
+  /**
+   * Put a checkbox in the stated state and check that it took: `check` ticks it, `uncheck` clears it, and neither presses a
+   * control that already is. A control the page has disabled cannot be changed, which stops the task. `if-offered` as a
+   * fourth member leaves the command out when the page has no such control (a field the page never lets the owner share).
+   */
+  | readonly ["check" | "uncheck", string, string, ...string[]]
+  /**
+   * Repeat `commands` once for each item of a list the case supplies (`decision.dropFields`, ...). In the commands
+   * `{<name>.<key>}` is the item's own value: `["each", "decision.dropFields", "f", [["uncheck", "css", "#{f.stream}-{f.field}"]]]`.
+   * The repeat is written out before the task runs; it nests no repeat.
+   */
+  | readonly ["each", string, string, readonly PageCommand[]]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
   | readonly ["capture", string, string, "text" | "render" | "content"];
@@ -74,6 +86,79 @@ export function fillSelector(selector: string, values: Readonly<Record<string, s
 /** A text command a decision task may carry: it types the owner's own choice, a `{decision.*}` value, and nothing else. */
 const typesChoice = (command: PageCommand) => command[0] === "text" && /^\{decision\.[A-Za-z][A-Za-z0-9]*\}$/u.test(String(command[3]));
 
+/** The lists a case supplies to a repeat: each item is a set of plain values the repeat's commands name as `{<as>.<key>}`. */
+export type PageLists = Readonly<Record<string, readonly Readonly<Record<string, string>>[]>>;
+
+/** Whether `command` types something other than the owner's own choice (a `{decision.*}` value, or the item of a repeat over one). */
+function typesMore(command: PageCommand): boolean {
+  if (command[0] === "each") {
+    const own = (text: string) => text.startsWith(`{${command[2]}.`) && /^\{[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*\}$/u.test(text);
+    return command[3].some((inner) => inner[0] === "text" && !own(String(inner[3])) && !typesChoice(inner));
+  }
+  return command[0] === "text" && !typesChoice(command);
+}
+
+/** Write the repeats of a task out: one copy of the repeat's commands per item, with the item's values in place. */
+export function expandCommands(commands: readonly PageCommand[], lists: PageLists): PageCommand[] {
+  const out: PageCommand[] = [];
+  for (const command of commands) {
+    if (command[0] !== "each") {
+      out.push(command);
+      continue;
+    }
+    const [, listName, name, inner] = command;
+    const items = lists[listName];
+    if (items === undefined) {
+      throw new Error(`The page task repeats over ${listName}, which this case does not supply.`);
+    }
+    for (const item of items) {
+      const put = (text: string, selector: boolean) =>
+        text.replace(/\{([A-Za-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9]*)\}/gu, (whole, owner: string, key: string) => {
+          if (owner !== name) return whole;
+          const value = item[key];
+          if (value === undefined) throw new Error(`The item of ${listName} has no value named ${key}.`);
+          if (selector && !SELECTOR_VALUE.test(value)) {
+            throw new Error(`The value ${key} of ${listName} cannot go in a selector: it holds characters that would change the selector.`);
+          }
+          return value;
+        });
+      for (const one of inner) {
+        if (one[0] === "each") throw new Error("A repeat in a page task nests no repeat.");
+        if (one[0] === "text") out.push(["text", one[1], put(one[2], true), put(one[3], false)]);
+        else if (one[0] === "capture") out.push(one);
+        else out.push([...one.slice(0, 2), put(one[2] as string, true), ...one.slice(3)] as unknown as PageCommand);
+      }
+    }
+  }
+  return out;
+}
+
+const two = (value: number) => String(value).padStart(2, "0");
+
+/**
+ * What a date or date-time control holds for an instant the case names, or null when the control cannot hold that instant
+ * as it is (a date control cannot keep a time of day; the control shows no more than three decimal digits of a second).
+ * A value that is no instant, or a control of another kind, is left as written.
+ */
+export function controlValue(value: string, type: string): string | null {
+  if (type !== "date" && type !== "datetime-local") return value;
+  const fraction = /[Tt]\d{2}:\d{2}:\d{2}\.(\d+)/u.exec(value)?.[1];
+  if (fraction !== undefined && /[^0]/u.test(fraction.slice(3))) return null;
+  const at = new Date(/^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T00:00:00Z` : value);
+  if (Number.isNaN(at.getTime())) return null;
+  const date = `${at.getUTCFullYear()}-${two(at.getUTCMonth() + 1)}-${two(at.getUTCDate())}`;
+  if (type === "date") return at.getTime() % 86_400_000 === 0 ? date : null;
+  // The shortest form the control itself keeps: no seconds when they are zero, no fraction when it is zero.
+  const head = `${date}T${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`;
+  const seconds = at.getUTCSeconds();
+  const millis = at.getUTCMilliseconds();
+  if (millis !== 0) return `${head}:${two(seconds)}.${String(millis).padStart(3, "0")}`;
+  return seconds === 0 ? head : `${head}:${two(seconds)}`;
+}
+
+/** The instant a control's own bound (`min`, `max`) names; the control reads it as UTC. */
+const boundAt = (value: string) => new Date(/[zZ]|[+-]\d{2}:?\d{2}$/u.test(value) ? value : /^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T00:00:00Z` : `${value}Z`).getTime();
+
 /** What the suite saw of the owner's pages: each page as shown just before a task ran on it, and after a decision. */
 export interface PageCapture {
   readonly html: string;
@@ -134,6 +219,8 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 }
 
 const WAIT_MS = 10_000;
+/** How long a control the kit marks `if-offered` is given to appear before it counts as not offered. */
+const OPTIONAL_MS = 1_500;
 const MAX_TASKS = 12;
 
 // Address patterns such as "<star>/consent?<star>": a star matches any run of characters.
@@ -220,24 +307,56 @@ async function runCommand(
     captured[command[1]] = await captureRegion(page, fillSelector(command[2], values), command[3]);
     return;
   }
+  if (command[0] === "each") {
+    throw new Error("A repeat was not written out before the task ran.");
+  }
   const [action, by, selector] = command;
   const find = finder(by, fillSelector(selector, values));
-  const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : WAIT_MS;
+  const optional = (action === "check" || action === "uncheck") && command[3] === "if-offered";
+  const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? OPTIONAL_MS : WAIT_MS;
   const deadline = Date.now() + limit;
   const exists = () => page.evaluate<boolean>(`${find} !== null`);
   while (!(await exists())) {
     if (Date.now() > deadline) {
+      if (optional) return;
       throw new Error(`The page offers nothing matching ${selector}.`);
     }
     // biome-ignore lint/performance/noAwaitInLoops: polling the page until its control appears.
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (action === "text") {
-    const value = fill(command[3] as string, secrets, values);
+    const control = await page.evaluate<{ type: string; min: string; max: string }>(
+      `(() => { const el = ${find}; return { type: el instanceof HTMLInputElement ? el.type : "", min: el.min ?? "", max: el.max ?? "" }; })()`
+    );
+    const typed = fill(command[3] as string, secrets, values);
+    const value = controlValue(typed, control.type);
+    if (value === null) {
+      throw new Error(`The page's ${control.type} control cannot hold ${typed} as it is, so the owner's choice would change.`);
+    }
+    if (control.type === "date" || control.type === "datetime-local") {
+      const at = boundAt(value);
+      if ((control.min && at < boundAt(control.min)) || (control.max && at > boundAt(control.max))) {
+        throw new Error(`The page's control allows ${control.min || "any"} to ${control.max || "any"}, which does not take ${typed}.`);
+      }
+    }
+    // The element's own setter, so a control the page keeps in its own state (a React input) sees the owner's value.
     await page.evaluate(
-      `(() => { const el = ${find}; el.focus(); el.value = ${JSON.stringify(value)};
+      `(() => { const el = ${find}; el.focus();
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")?.set;
+        if (setter) setter.call(el, ${JSON.stringify(value)}); else el.value = ${JSON.stringify(value)};
         el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`
     );
+  } else if (action === "check" || action === "uncheck") {
+    const wanted = action === "check";
+    const state = await page.evaluate<{ checked: boolean; disabled: boolean }>(`(() => { const el = ${find}; return { checked: el.checked === true, disabled: el.disabled === true }; })()`);
+    if (state.checked !== wanted) {
+      if (state.disabled) {
+        throw new Error(`The page keeps ${selector} ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`);
+      }
+      await page.evaluate(`${find}.click()`);
+      const after = await page.evaluate<boolean>(`${find}.checked === true`);
+      if (after !== wanted) throw new Error(`The page did not keep ${selector} ${wanted ? "ticked" : "unticked"} after the owner pressed it.`);
+    }
   } else if (action === "click") {
     await page.evaluate(`${find}.click()`);
   }
@@ -300,10 +419,13 @@ export async function playOwner(options: {
   readonly secrets: Readonly<Record<string, string>>;
   /** Where the owner starts; absent: carry on from the page the browser is on. */
   readonly startUrl?: string;
+  /** The lists a task's repeats run over, for a decision that names several controls (the fields to clear, the streams to drop). */
+  readonly lists?: PageLists;
   /** Case values a task may name: `actor.login`, `actor.secret`, and the addresses the task `match` patterns use. */
   readonly values: Readonly<Record<string, string>>;
 }): Promise<OwnerOutcome> {
   const { decision, origins, page, returned, script, secrets, startUrl, values } = options;
+  const lists = options.lists ?? {};
   const captures: PageCapture[] = [];
   const ran = new Map<string, number>();
   const tasksRun: RanTask[] = [];
@@ -343,15 +465,21 @@ export async function playOwner(options: {
     // The consent page is captured before the task runs. A task that types into it could change what is approved
     // after the capture, so only the sign-in task may type a value of its own; a decision task may type only the
     // owner's choice the case asked for (`{decision.*}`), which is the decision itself.
-    if (task.task !== "sign-in" && task.commands.some((command) => command[0] === "text" && !typesChoice(command))) {
+    if (task.task !== "sign-in" && task.commands.some(typesMore)) {
       return stuck(url, `The "${task.task}" task types into a page. Only the sign-in task may; a page the owner decides on is clicked, or given the owner's own choice, never edited.`);
     }
-    if (!DISPLAY_TASKS.has(task.task) && task.commands.some(([action]) => action === "capture")) {
+    if (!DISPLAY_TASKS.has(task.task) && task.commands.some((command) => command[0] === "capture" || (command[0] === "each" && command[3].some((inner) => inner[0] === "capture")))) {
       return stuck(url, `The "${task.task}" task carries a capture. Only a display task (${[...DISPLAY_TASKS].join(", ")}) may read a region; a task that decides or signs in does not.`);
+    }
+    let commands: PageCommand[];
+    try {
+      commands = expandCommands(task.commands, lists);
+    } catch (error) {
+      return stuck(url, error instanceof Error ? error.message : String(error));
     }
     ran.set(`${url}\n${task.task}`, 1);
     const captured: Record<string, CapturedRegion> = {};
-    const ranTask: RanTask = { address: addressOf(url), task: task.task, commands: task.commands };
+    const ranTask: RanTask = { address: addressOf(url), task: task.task, commands };
     tasksRun.push(ranTask);
     // biome-ignore lint/performance/noAwaitInLoops: the owner's steps are sequential by nature.
     const html = await page.html().catch(() => "");
@@ -359,7 +487,7 @@ export async function playOwner(options: {
       captures.push({ url, task: task.task, phase: "before", html });
     }
     try {
-      await runCommands(page, task.commands, origins, secrets, values, captured);
+      await runCommands(page, commands, origins, secrets, values, captured);
     } catch (error) {
       return stuck(url, `${error instanceof Error ? error.message : String(error)}${await said(page)}`);
     }

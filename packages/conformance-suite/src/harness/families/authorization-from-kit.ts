@@ -19,22 +19,9 @@ import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
+import { isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
-
-/** An owner's choice that changes what the review shows or approves. Only the plain approval is playable from page tasks alone. */
-function needsOwnerChoice(choice: AuthorizationOwnerChoice | undefined): string | undefined {
-  if (choice === undefined) {
-    return undefined;
-  }
-  if (choice.streams !== undefined && Object.keys(choice.streams).length > 0) return "owner-review.narrow";
-  if (choice.expiresAt !== undefined) return "owner-review.set-expiry";
-  if (choice.language !== undefined) return "owner-review.set-language";
-  if (choice.representativeSessions !== undefined && choice.representativeSessions.length > 0) {
-    return "owner-review.approve-as-grantor";
-  }
-  return undefined;
-}
 
 export interface KitAuthorizationParts {
   /** Open, with the suite's client registered. */
@@ -55,6 +42,21 @@ export interface KitAuthorizationParts {
   readonly hostedClients?: AuthorizationFamily["hostedClients"] | undefined;
   /** The owner's eligibility made through the kit's owner routes. */
   readonly eligibility?: EligibilityMembers | undefined;
+  /**
+   * The product keeps no owner language preference: the kit lists `owner-review.set-language` as not offered. The cases then
+   * judge the request-language and default vectors and leave out the one that needs an owner preference (Core, Display language).
+   */
+  readonly ownerLanguageUnsupported?: boolean;
+}
+
+/** The fields each stream of the suite's own declaration of the seeded source declares: what an owner who keeps some may clear. */
+function declaredFieldsOf(selection: KitAuthorizationParts["selection"]): (stream: string) => readonly string[] | undefined {
+  const streams = selection && "seeded" in selection ? selection.seeded.declaration.streams : undefined;
+  return (name) => {
+    const row = Array.isArray(streams) ? (streams as readonly Record<string, unknown>[]).find((entry) => entry.name === name) : undefined;
+    const properties = (row?.schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+    return properties === undefined ? undefined : Object.keys(properties);
+  };
 }
 
 /** True when the owner's review of this run is read from the product's routes rather than played on its pages. */
@@ -68,6 +70,7 @@ export const reviewsByRoutes = (run: KitRun | undefined): run is KitRun =>
 export function authorizationFamilyFromKit(parts: KitAuthorizationParts): AuthorizationFamily {
   const { journey } = parts;
   const disclosureDeclaration = parts.run?.parameters.disclosure;
+  const pageTasks: ReadonlySet<string> = new Set((parts.run?.parameters.pages ?? []).map(({ task }) => task));
   const target = journey.client();
   const authorizationEndpoint = new URL(journey.authorizationEndpoint());
   const request = async (outbound: Request): Promise<Response> => {
@@ -111,9 +114,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       }
       return reviewBySession({ run: parts.run, sessionId, session: await journey.signedInOwner(), ...(choice && { choice }) });
     }
-    const unplayable = needsOwnerChoice(choice);
-    if (unplayable !== undefined) {
-      throw stop.control(unplayable, "A page task for this owner choice, which the product's page tasks do not offer");
+    const plan = choice === undefined ? undefined : planOwnerPageChoice(choice, pageTasks, declaredFieldsOf(parts.selection));
+    if (plan !== undefined && isUnplayable(plan)) {
+      throw stop.control(plan.control, plan.needs);
     }
     const opened = await journey.openReview(location);
     if (opened.outcome.kind === "returned") {
@@ -151,9 +154,14 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       ...(shown !== undefined && { renderedHtml: shown }),
       retained: () => Promise.resolve(null),
       finish: async (decision) => {
-        const decided = await journey.decideOpenReview(decision === "approve" ? "approve" : "deny", opened);
+        // The owner's choice goes with an approval only: a decline needs no narrowing.
+        const taking = decision === "approve" && plan !== undefined ? plan : undefined;
+        const decided = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
         if (decided.arrival === undefined) {
           const reason = decided.outcome.kind === "stuck" ? decided.outcome.reason : "The owner was never sent back to the client";
+          if (taking !== undefined) {
+            throw stop.control(`owner-review.${taking.decision === "narrow" ? "narrow" : taking.decision}`, `The product's own pages did not take this owner choice: ${reason}`);
+          }
           throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);
         }
         const callback = new URL(target.redirectUri);
@@ -177,6 +185,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     },
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
+    ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
     ...(parts.selection && "seeded" in parts.selection && {
       // The declaration as a test input only: the suite's own copy, which names the presets and views. It is not something the

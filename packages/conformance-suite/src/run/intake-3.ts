@@ -136,6 +136,10 @@ const SELECTOR_FOR: Readonly<Record<string, readonly string[]>> = {
   "set-language": ["decision.language"],
   "elect-identifier": ["decision.identifier"],
 };
+/** The lists a decision task may repeat over (section 6.5): the owner's choices that name several controls. */
+const EACH_FOR: Readonly<Record<string, readonly string[]>> = {
+  narrow: ["decision.dropStreams", "decision.keepFields", "decision.dropFields", "decision.timeBounds"],
+};
 const TEXT_FOR: Readonly<Record<string, readonly string[]>> = {
   "sign-in": ["actor.login", "actor.secret"],
   "set-expiry": ["decision.expiresAt"],
@@ -247,13 +251,28 @@ function contextRefusals(parameters: Json): string[] {
   const pages = list(parameters.pages).map(obj);
   for (const page of pages) {
     const task = str(page.task);
+    // A repeat's commands are read as the commands they will be, with the repeat's own `{name.key}` values allowed.
+    const flat: { command: unknown[]; own?: string }[] = [];
     for (const command of list(page.commands).map(list)) {
+      if (command[0] === "each") {
+        const [, listName, name, inner] = command;
+        if (!(EACH_FOR[task] ?? []).includes(str(listName))) bad.push(`a repeat over ${str(listName)} not allowed in task ${task} (section 6.5)`);
+        if (str(name) === "record") bad.push(`a repeat in task ${task} is named record, which a route's loop owns (section 6.5)`);
+        for (const one of list(inner).map(list)) {
+          if (one[0] === "each") bad.push(`a repeat in task ${task} holds a repeat (section 6.5)`);
+          else flat.push({ command: one, own: str(name) });
+        }
+      } else flat.push({ command });
+    }
+    for (const { command, own } of flat) {
+      const names = (value: unknown) => caseNames(value).filter((name) => own === undefined || !name.startsWith(`${own}.`));
       if (command[0] === "text") {
-        for (const value of caseNames(command[3])) {
+        for (const value of names(command[3])) {
           if (!(TEXT_FOR[task] ?? []).includes(value)) bad.push(`text value {${value}} not allowed in task ${task} (section 6.3)`);
         }
+        if (own !== undefined && !DECISION_TASKS.includes(task)) bad.push(`task ${task} types a repeat's value, which only a decision task may (section 6.5)`);
       }
-      for (const value of caseNames(command[2])) {
+      for (const value of names(command[2])) {
         if (!(SCOPE.has(value) || (SELECTOR_FOR[task] ?? []).includes(value))) {
           bad.push(`selector value {${value}} not allowed in task ${task} (section 6.3)`);
         }
