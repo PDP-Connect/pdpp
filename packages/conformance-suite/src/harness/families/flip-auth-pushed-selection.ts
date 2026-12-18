@@ -30,7 +30,7 @@ import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
-import { decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -186,7 +186,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                   const errorCode = text(body.error);
                   return { outcome: { status: routed.reply.reply.status, body, ...(errorCode !== undefined && { errorCode }) } };
                 }
-                callback = routed?.arrival;
+                callback = arrivalFromRoute(routed?.arrival, state);
                 routedNote = routed === undefined ? "; the product's decision route was not available" : `; the product's decision route answered ${routed.reply.reply.status}${callback === undefined ? " with no redirect" : ` with a redirect carrying ${[...callback.keys()].join(", ") || "no parameters"}`}`;
               }
               if (callback?.get("state") !== state) {

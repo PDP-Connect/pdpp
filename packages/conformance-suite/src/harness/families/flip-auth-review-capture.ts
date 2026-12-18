@@ -156,6 +156,18 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
 /** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
 export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
 
+/**
+ * The client's arrival as read from the decision route's JSON `redirect_uri`. That address is the product's answer to the
+ * owner's call, not the redirect the client receives, and a product may leave the client's state off it; the state is then
+ * the one the request carried, and a state the product does return is still compared.
+ */
+export const arrivalFromRoute = (arrival: URLSearchParams | undefined, state: string): URLSearchParams | undefined => {
+  if (arrival === undefined || arrival.has("state")) return arrival;
+  const read = new URLSearchParams(arrival);
+  read.set("state", state);
+  return read;
+};
+
 /** True when the owner's page has no control for a choice the owner made: a control it does not draw, or one it keeps fixed. */
 export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
   outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || / does not let the owner change it\.$/u.test(outcome.reason));
