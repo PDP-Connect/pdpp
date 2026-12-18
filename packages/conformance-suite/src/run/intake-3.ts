@@ -91,7 +91,7 @@ const CASE_VALUES = new Set([
   "record.key", "record.data", "record.emittedAt", "record.op?", "stream.name", "stream.properties", "stream.required",
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
   "grantId", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
-  "decision.language", "decision.identifier", "reason",
+  "decision.language", "decision.identifier", "reason", "ownerToken",
   // flip:res — the product's method for a source, the declaration version the suite sends, and the stream descriptors'
   // declared capabilities (docs/flip-needs/res.md item 1).
   "sourceMethod", "version", "declaration.source.version", "stream.selection?", "stream.query?", "stream.relationships?",
@@ -184,6 +184,8 @@ function pointer(document: unknown, path: string): unknown {
 /** Where a case value may appear (section 6.3). */
 function allowedAt(name: string, route: string, position: "url-start" | "url" | "body" | "header"): boolean {
   const app = route.startsWith("app");
+  // The owner's credential the suite mints through `ownerTokenMint` travels only in a header, never on the mint route itself.
+  if (name === "ownerToken") return position === "header" && route !== "ownerTokenMint";
   if (FLOW_ROUTES.has(route) && ROUND5_VALUES.has(name)) return position !== "url-start";
   // One member of the authorization details by its path (`authorizationDetails.0.source.id`), where the whole goes.
   if (name.startsWith("authorizationDetails.")) return FLOW_ROUTES.has(route) && position !== "url-start";

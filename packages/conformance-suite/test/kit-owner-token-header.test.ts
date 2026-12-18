@@ -11,10 +11,12 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { type KitRun, routeContext } from "../src/harness/kit/kit-config.ts";
 import { callRoute, type RouteTemplate } from "../src/harness/kit/route-template.ts";
+import { reviewContract3 } from "../src/run/intake-3.ts";
 
 async function product(mintStatus = 200) {
   const seen = { mintBodies: [] as string[], mintAuth: [] as (string | undefined)[], reviewHeaders: [] as (string | undefined)[] };
@@ -119,5 +121,24 @@ describe("an owner token the suite mints for a header the kit names", () => {
     } finally {
       await live.close();
     }
+  });
+});
+
+describe("intake of the owner credential a route header carries", () => {
+  const declaration = JSON.parse(readFileSync(new URL("../examples/adapter-3/server/declaration.json", import.meta.url), "utf8"));
+  const base = JSON.parse(readFileSync(new URL("../examples/adapter-3/server/parameters.json", import.meta.url), "utf8"));
+  const refusals = (route: Record<string, unknown>) =>
+    reviewContract3(declaration, { ...base, routes: { ...base.routes, reviewRead: route } }, {
+      suitePin: "0000000000000000000000000000000000000001",
+      probesWritten: new Set(),
+      statementList: new Set(),
+      isKitFile: () => true,
+      resultSummaryError: () => undefined,
+    }).refusals.join("\n");
+  const read = { as: "owner", method: "GET", url: "{app}/api/consent/{sessionId}/review" };
+
+  it("accepts {ownerToken} in a header and refuses it anywhere else", () => {
+    assert.doesNotMatch(refusals({ ...read, headers: { "x-owner-token": "{ownerToken}" } }), /ownerToken/u);
+    assert.match(refusals({ ...read, url: "{app}/api/consent/{sessionId}/review?t={ownerToken}" }), /ownerToken/u);
   });
 });
