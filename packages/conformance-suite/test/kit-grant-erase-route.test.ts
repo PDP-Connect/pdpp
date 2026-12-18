@@ -19,6 +19,7 @@ function kit(origin: string, routes: NonNullable<KitRun["parameters"]["routes"]>
   return {
     bases: { as: origin, rs: origin },
     multiInstance: false,
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the kit names a secret with this literal placeholder; it is not a template.
     parameters: { ...parametersFor(), identities: { owner: { credential: "${FIXTURE_OWNER}" } }, routes },
     secrets: { FIXTURE_OWNER: "synthetic-owner" },
   };

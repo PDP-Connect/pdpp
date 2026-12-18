@@ -103,6 +103,7 @@ test("eligibility is the owner's connection: removed for no-instance, registered
     multiInstance: true,
     parameters: {
       ...parametersFor(),
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the kit names a secret with this literal placeholder; it is not a template.
       identities: { owner: { credential: "${OWNER}" } },
       sourceAliases: { "https://pdpp-conformance.invalid/source/selection": "https://pdpp-conformance.invalid/source/selection" },
       connectionAliases: { "https://pdpp-conformance.invalid/source/selection": "selection:owner" },
@@ -160,6 +161,7 @@ test("the second instance's declaration goes the way the seed's went: as the doc
   t.after(() => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())); });
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const kit = (routes: NonNullable<KitRun["parameters"]["routes"]>) =>
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the kit names a secret with this literal placeholder; it is not a template.
     ({ bases: { rs: origin }, multiInstance: false, parameters: { ...parametersFor(), identities: { operator: { credential: "${OP}" } }, routes }, secrets: { OP: "operator" } }) as unknown as KitRun;
   const thin = { method: "POST", url: "{rs}/d", as: "operator", body: { source: "{sourceAlias}" } } as const;
   const document = { method: "POST", url: "{rs}/d", as: "operator", body: "{document}" } as const;
