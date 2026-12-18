@@ -13,6 +13,7 @@
 
 import { CaseStop, stop } from "../case-stop.ts";
 import type { GrantRequest, IssuedGrant, TargetAdapter } from "../adapter.ts";
+import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
@@ -335,6 +336,21 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
     const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
     return reply.status;
   };
+  // The same ordinary read, as the status of the answer and whether its body is the resource server's own decision (Core RS).
+  const readObservation: NonNullable<ProductLifecycleMembers["readObservation"]> = async (accessToken) => {
+    const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
+    return { status: reply.status, evidence: [reply.evidence], decodedDecision: bodyDecided(reply), request: reply.evidence.request };
+  };
+  // The read as an introspection probe: the product's answer to the ordinary records read, with no cache claim (a probe that declares `cached` claims a positive cache this kit does not state).
+  const introspectionProbe: NonNullable<ProductLifecycleMembers["introspectionProbe"]> = {
+    read: async (accessToken, surface) => {
+      if (surface !== "records") {
+        throw stop.control("lifecycleDeployment.introspectionProbe.read.signed-blob", "A signed-blob read: the kit declares no signed blob route");
+      }
+      const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
+      return { status: reply.status, request: reply.evidence.request, authorized: reply.status === 200 };
+    },
+  };
   const revokeToken: NonNullable<ProductLifecycleMembers["revokeToken"]> = async (token, hint, options) => {
     if (options?.clientAuthentication === "confidential") {
       throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation by a separately provisioned confidential client (parameters.clients)");
@@ -374,7 +390,7 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
       ...(refresh !== undefined && { refreshToken: refresh }),
     };
   };
-  return { read, revokeToken, exchangeRefresh };
+  return { read, readObservation, introspectionProbe, revokeToken, exchangeRefresh };
 }
 
 /**

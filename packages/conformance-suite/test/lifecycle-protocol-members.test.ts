@@ -32,7 +32,7 @@ async function product(noTokenEndpoint = false) {
       };
       if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { revocation_endpoint: `${origin}/revoke`, ...(noTokenEndpoint ? {} : { token_endpoint: `${origin}/token` }) });
       else if (incoming.url === "/token") reply(200, { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 3600 });
-      else if (incoming.url?.startsWith("/streams/")) reply(incoming.headers.authorization === "Bearer live" ? 200 : 401, {});
+      else if (incoming.url?.startsWith("/streams/")) incoming.headers.authorization === "Bearer live" ? reply(200, { data: [] }) : reply(401, { error: "invalid_token" });
       else reply(200, {});
     });
   });
@@ -72,6 +72,21 @@ async function product(noTokenEndpoint = false) {
 const stopped = (error: unknown) => error instanceof CaseStop && error.outcome.outcome === "not-run";
 
 describe("lifecycle protocol members from the kit", () => {
+  it("observes the ordinary read as the resource server's decision and offers it as an introspection probe that claims no cache", async () => {
+    const p = await product();
+    try {
+      const served = await p.members.readObservation?.("live");
+      const refused = await p.members.readObservation?.("dead");
+      assert.deepEqual([served?.status, served?.decodedDecision, refused?.status, refused?.decodedDecision], [200, true, 401, true]);
+      assert.equal(p.members.introspectionProbe?.cached, undefined);
+      assert.equal((await p.members.introspectionProbe?.read("live", "records"))?.authorized, true);
+      assert.equal((await p.members.introspectionProbe?.read("dead", "records"))?.authorized, false);
+      await assert.rejects(async () => p.members.introspectionProbe?.read("live", "signed-blob"), stopped);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("reads the records with the credential and Core's version, and returns the product's status", async () => {
     const p = await product();
     try {

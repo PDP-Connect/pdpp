@@ -269,3 +269,26 @@ test("a kit that declares packages absent gives the deployment that claim with i
   );
   assert.equal(runLifecycleDeployment(base).capabilities, undefined);
 });
+
+test("the product's wall clock is movable through the launcher's clock verb: a rewind is a set-back, the wall time is the `Date` header of the product's answer, and a kit with no clock verb has no rsClock", async () => {
+  const server = createServer((_request, response) => {
+    response.setHeader("date", new Date(1_700_000_000_000).toUTCString());
+    response.end("{}");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+  try {
+    const metadataUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/m`;
+    const { calls, channel } = recordingChannel();
+    const fixture = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl }).open(Date.now());
+    assert.ok(fixture?.rsClock);
+    calls.length = 0;
+    await fixture.rsClock.rewindWallBy(3_600_000);
+    assert.deepEqual(calls, ['clock {"setBack":3600}']);
+    const sampled = await fixture.rsClock.sample();
+    assert.equal(sampled?.wallTimeMs, 1_700_000_000_000);
+    const without = await runLifecycleDeployment({ abilities: { ...ALL, clock: false }, adapterId: "t", channel, metadataUrl }).open(Date.now());
+    assert.equal(without?.rsClock, undefined);
+  } finally {
+    server.close();
+  }
+});

@@ -159,6 +159,24 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
         ...(lifetimes && { lifetimes }),
         now: () => Date.now() + offsetMs,
+        // Section 4.8 `clock --set-back`: the product's wall clock moved from outside it, read back from the `Date` header of
+        // its own answer. The elapsed clock is the run's own monotonic one, which no launcher move touches.
+        ...(abilities.clock && {
+          rsClock: {
+            control: "the launcher's clock verb",
+            rewindWallBy: async (milliseconds: number) => {
+              const move = Math.ceil(milliseconds / 1000);
+              await channel.moveClock({ setBack: move });
+              offsetMs -= move * 1000;
+            },
+            sample: async () => {
+              const reply = await fetch(options.metadataUrl);
+              await reply.arrayBuffer();
+              const wallTimeMs = Date.parse(reply.headers.get("date") ?? "");
+              return Number.isFinite(wallTimeMs) ? { wallTimeMs, elapsedMs: performance.now() } : null;
+            },
+          },
+        }),
         advanceTo: async (at) => {
           const ahead = at - (Date.now() + offsetMs);
           if (ahead <= 0) {
