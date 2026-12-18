@@ -521,6 +521,13 @@ redirect, and reads the reply itself. A reply is recognised as the product's sig
 whether the reply repeats the client's callback, state, challenge or selected data outside that continuation. A push
 answered 429 is sent again after `retry-after` (at most 65 s, three times).
 
+Disclosure statements. Core 6.16 has the final review state what happens to held data. A product whose pages do not mark
+each statement by its meaning declares `disclosure`: `regions` (names of `capture` regions of the `show` task, each read as
+text), `language`, and `facets` (for each facet, case-insensitive regular expressions that match the sentences stating it).
+The suite splits each region into sentences and tags a sentence with the first facet whose pattern matches; a sentence no
+pattern matches stays untagged. A page that showed no region gives an empty list, an observed absence. The patterns say what
+a wording is about; whether it states the duty is the case's judgement.
+
 ### 4.7 `lifecycle`
 
 Owner and operator actions on an existing grant, by route or page task, with the actor the route table allows (section

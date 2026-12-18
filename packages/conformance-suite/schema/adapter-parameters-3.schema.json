@@ -1916,6 +1916,35 @@
         }
       }
     },
+    "disclosure": {
+      "description": "Where the owner's final review states what happens to held data and what the app may do with it onward (Core 6.16), and which wording states which facet. The `show` page task captures each named region as text; the suite splits it into sentences and tags a sentence with the first facet whose pattern it matches. A sentence no pattern matches is kept without a facet. The suite judges the wording; this only says where it is and what it is about.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["regions", "facets"],
+      "properties": {
+        "regions": {
+          "description": "Names of `capture` regions of the `show` task that hold statements.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "language": {
+          "description": "The language the review is written in, as a BCP 47 tag.",
+          "type": "string",
+          "minLength": 2
+        },
+        "facets": {
+          "description": "For each facet, case-insensitive regular expressions (Unicode mode) that match the sentences stating it.",
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": { "enum": ["independent-recipient-restriction", "processor-acting-for-client", "keep-use-for-purpose", "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited", "deletion-any-time", "learns-on-answer", "attempt-not-answer", "not-running-does-not-check", "outage-keeps-indefinitely", "erasure-scope", "offered-deletion-instruction"] },
+          "patternProperties": {
+            "^.+$": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+          }
+        }
+      }
+    },
     "passive": {
       "description": "How the suite names the disposable instances it registers for the passive operator records. The suite sends `instanceRegister`, `ownerTokenMint` and `ingest` for each instance itself; it needs no other answer from the product.",
       "type": "object",
@@ -2754,7 +2783,7 @@
       }
     },
     "captureCommand": {
-      "description": "[\"capture\", region, selector, \"text\" | \"render\"]: a region of a display page the suite captures itself. The selector says where, never what counts.",
+      "description": "[\"capture\", region, selector, \"text\" | \"render\" | \"content\"]: a region of a display page the suite captures itself (`content` includes text the page keeps collapsed). The selector says where, never what counts.",
       "type": "array",
       "minItems": 4,
       "maxItems": 4,
@@ -2774,7 +2803,7 @@
           }
         },
         {
-          "enum": ["text", "render"]
+          "enum": ["text", "render", "content"]
         }
       ],
       "items": false

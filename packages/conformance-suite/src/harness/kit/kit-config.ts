@@ -7,6 +7,7 @@
 
 import { stop } from "../case-stop.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
+import type { DisclosureDeclaration } from "../families/flip-auth-disclosure.ts";
 import type { PageTask } from "../browser/owner-pages.ts";
 import type { OwnerSigner } from "../browser/owner-signer.ts";
 import type { OwnerViewDeclaration } from "../owner-view-decoder.ts";
@@ -113,6 +114,8 @@ export interface KitParameters {
     readonly pkce?: boolean;
   };
   readonly clients?: readonly KitClient[];
+  /** Where the owner's final review states what happens to held data, and which wording states which facet (flip:auth). */
+  readonly disclosure?: DisclosureDeclaration;
   readonly identities?: Readonly<Partial<Record<KitActorName, KitIdentity>>>;
   /** Decoders for owner lifecycle views that are not the built-in shapes; each `url` starts at {as}, {rs} or {app}. */
   readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];

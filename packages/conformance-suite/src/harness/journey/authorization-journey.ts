@@ -633,7 +633,7 @@ export function namesWord(text: string, name: string): boolean {
 /**
  * The handle a client is served for a cast instance (Core 1429, 2183), read from the grant the product itself issued:
  * a stream the suite selected with exactly one instance whose issued detail lists exactly one handle names that
- * instance. Nothing is matched by position, so a selection of several instances, or two streams that disagree on the
+ * instance. The streams are read from the detail's `grant` member (Core) or from the detail itself. Nothing is matched by position, so a selection of several instances, or two streams that disagree on the
  * handle of one instance, leaves that instance without an entry and the cases fall back to the cast's own handle.
  */
 export function grantedHandles(
@@ -647,7 +647,8 @@ export function grantedHandles(
       continue;
     }
     for (const detail of issuedDetails) {
-      const streams = object(detail).streams;
+      // Core returns the complete grant as the detail's `grant` member; a stand-in may list the streams on the detail itself.
+      const streams = object(detail).streams ?? object(object(detail).grant).streams;
       for (const stream of Array.isArray(streams) ? streams : []) {
         const listed = object(stream);
         const ids = Array.isArray(listed.instance_ids) ? listed.instance_ids : [];

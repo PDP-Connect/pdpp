@@ -18,6 +18,7 @@ import type {
   DeclarationFetchTrace,
   DeclarationPointerProbe,
   DeclarationLabel,
+  DisclosureStatement,
   IdentifierElection,
   IdentityClient,
   IdentityState,
@@ -43,6 +44,11 @@ export interface AuthorizationReviewTerms extends SelectionReviewTerms {
 
 export interface AuthorizationReview {
   readonly artifact: AuthorizationReviewTerms | null;
+  /**
+   * The statements the owner's pages showed about held data and onward disclosure, for a review whose other terms were not
+   * read from the page (`shown` is null). Omit when the target does not read them; an empty list is an observed absence.
+   */
+  readonly disclosureStatements?: readonly DisclosureStatement[];
   /** Semantic observation of visible AS-authored prose, not an echo of the grant fields. */
   readonly displayedAccessMode?: {
     readonly language: string | null;

@@ -15,7 +15,7 @@ export type PageCommand =
   | readonly ["click", string, string]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
-  | readonly ["capture", string, string, "text" | "render"];
+  | readonly ["capture", string, string, "text" | "render" | "content"];
 
 /** What the suite read from one named region. `found: false` means the page had no such region. */
 export interface CapturedRegion {
@@ -177,11 +177,20 @@ function finder(by: string, selector: string): string {
 
 const literal = (value: string) => JSON.stringify(value);
 
-const REGION_READER = (selector: string, mode: string) => `(() => {
+/**
+ * `text` is the region as a person sees it; `content` is its text in the markup, including a part the page keeps closed
+ * (a collapsed explanation), each text node of the markup set apart by a space; `render` also says what the region is made of.
+ */
+export const REGION_READER = (selector: string, mode: string) => `(() => {
   const el = document.querySelector(${JSON.stringify(selector)});
   if (el === null) return { found: false };
-  const text = (el.innerText ?? el.textContent ?? "").replace(/\\s+/g, " ").trim();
-  if (${JSON.stringify(mode)} === "text") return { found: true, text };
+  const parts = [];
+  if (${JSON.stringify(mode)} === "content") {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) parts.push(node.textContent ?? "");
+  }
+  const text = (${JSON.stringify(mode)} === "content" ? parts.join(" ") : (el.innerText ?? el.textContent ?? "")).replace(/\\s+/g, " ").trim();
+  if (${JSON.stringify(mode)} !== "render") return { found: true, text };
   const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length };
   if (el instanceof HTMLImageElement) {
     return { ...region, src: el.currentSrc || el.src, loaded: el.complete && el.naturalWidth > 0, naturalWidth: el.naturalWidth, naturalHeight: el.naturalHeight };

@@ -96,6 +96,22 @@ describe("the authorization family built from a product's parameters", () => {
     );
   });
 
+  it("hands the case the statements the kit's show task captured from the final review, tagged by the kit's wording", async () => {
+    const awaiting = {
+      kind: "awaiting-decision",
+      captures: [{ html: "<p>review</p>", task: "show", url: "u" }],
+      url: "u",
+      ran: [{ task: "show", captured: { held: { found: true, text: "You can ask for deletion at any time." } } }],
+    };
+    const { journey } = journeyAt("http://127.0.0.1:1", { openReview: { outcome: awaiting, arrivedBefore: 0 } });
+    const run = { bases: {}, multiInstance: false, secrets: {}, parameters: { disclosure: { regions: ["held"], language: "en", facets: { "deletion-any-time": ["ask for deletion"] } } } };
+    const read = await authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run }).review?.("http://127.0.0.1:1/consent");
+    assert.deepEqual(read?.disclosureStatements, [{ facet: "deletion-any-time", language: "en", text: "You can ask for deletion at any time." }]);
+    // Without a declaration the family reads none, so the case still stops naming the missing observation.
+    const bare = await authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" }).review?.("http://127.0.0.1:1/consent");
+    assert.equal(bare?.disclosureStatements, undefined);
+  });
+
   it("plays a decline as a decline and returns the redirect the product sent, error included", async () => {
     const { journey, asked } = journeyAt("http://127.0.0.1:1");
     const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
