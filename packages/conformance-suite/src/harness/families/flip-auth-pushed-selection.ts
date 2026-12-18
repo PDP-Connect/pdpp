@@ -18,6 +18,8 @@ import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/k
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import { isUnplayable, type PageChoicePlan, planOwnerPageChoice } from "./owner-page-choice.ts";
+import { eligibilityFromKit } from "./authorization-kit-members.ts";
+import { publicEntryFromKit } from "../journey/public-entry.ts";
 import { createRetrievalCanary } from "../seed/retrieval-canary.ts";
 import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
@@ -194,6 +196,31 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const acceptance = run.parameters.routes?.sourceAcceptance;
   const canary = acceptance && createRetrievalCanary(async (named) => (await callRoute(acceptance, { ...baseValues(run), source: named, sourceAlias: named }, routeContext(run))).reply.status !== 404);
 
+  /**
+   * The signed-out entry the client sees with the owner's connection present and removed (AS-52, public capability
+   * decision). The suite removes and restores the connection through the kit's owner routes (`eligibilityFromKit`), and reads
+   * the instances the owner may read from the kit's `instanceList` route.
+   */
+  const instanceList = run.parameters.routes?.instanceList;
+  const publicEntry = async (): Promise<SelectionFixture["publicEntry"]> => {
+    const eligibility = instanceList && entry !== undefined ? eligibilityFromKit({ run }) : undefined;
+    if (eligibility === undefined || instanceList === undefined) return undefined;
+    const owner = await parts.owner();
+    const client = owner.client();
+    const named = productSourceId(run, await parts.sourceId());
+    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, named);
+    return publicEntryFromKit({
+      eligibleInstances: async () => {
+        const listed = await callRoute(instanceList, { ...baseValues(run), source: named, sourceAlias: named }, routeContext(run, await owner.ownerSession()));
+        const ids = listed.returned.instanceIds;
+        return (Array.isArray(ids) ? ids : ids === undefined ? [] : [ids]).flatMap((id) => (typeof id === "string" ? [id] : []));
+      },
+      request: { authorizationDetails: [detail], authorizeUrl: "about:blank", clientId: client.id, redirectUri: client.redirectUri },
+      run,
+      setEligible: (eligible) => eligibility.controls.setEligibility(eligible ? "eligible" : "no-instance"),
+    });
+  };
+
   return {
     submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()))])).outcome,
     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
@@ -204,7 +231,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
         return send(details, options);
       };
-      return { redirectValidation, ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      const entryOfOwner = await publicEntry();
+      return { redirectValidation, ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }

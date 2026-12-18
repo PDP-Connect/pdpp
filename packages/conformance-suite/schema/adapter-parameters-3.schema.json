@@ -990,6 +990,24 @@
             }
           ]
         },
+        "instanceList": {
+          "description": "The instances the owner may read for the source the suite names ({source}), listed by the product; the route's `returns` names them as `instanceIds`.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["GET"]
+                }
+              }
+            }
+          ]
+        },
         "sourceAcceptance": {
           "description": "Whether the product holds an accepted declaration for the source the suite names ({source}): the product answers 404 for a source it has not accepted, and any other status for one it holds.",
           "allOf": [

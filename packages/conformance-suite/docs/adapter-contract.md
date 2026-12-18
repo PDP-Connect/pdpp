@@ -698,6 +698,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `introspect` | `owner` | POST |
 | `ownerOffer`, `ownerDecommission` | `owner` | GET |
 | `sourceAcceptance` | `none`, `owner`, `operator` | GET |
+| `instanceList` | `owner` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
@@ -989,6 +990,7 @@ filled from the request or a default):
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
 | `recoveryReview` | parallel lists `grantIds`, `clientIds`, `sourceIds`, `issuedAts`, `purposeDescriptions`, `purposeCodes` (one entry per grant the lifecycle recovery lists, from one path each), `reviewDigest` and `statement` (the review's words on what recovery permits). A review is a row only when its grant has all of grant, client, source, issue date and a purpose |
+| `instanceList` | `instanceIds` (the handles the owner may read for the source, from one path with `[*]`) |
 | `recoveryApprove` | `redirectUri` (the product's own redirect to the client, carrying the code) |
 
 Case values these routes may carry, each only as a whole optional value except `{grantVersion}`:
