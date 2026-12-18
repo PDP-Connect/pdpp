@@ -391,7 +391,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             for (const source of sources) {
               const credential = await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: productSourceId(kit, source) }, routeContext(kit));
               if ("token" in credential) {
-                answers.push({ source, ...(await introspect(credential.token)) });
+                answers.push({ source, ...(await introspect(credential.token, credential.token)) });
               }
             }
             return answers;
@@ -971,6 +971,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const fixture = {
         ...cast.fixture,
         ...(internalSubjectId !== undefined && { internalSubjectId }),
+        ...(productSourceId(kit, cast.fixture.sourceId) !== cast.fixture.sourceId && { productSourceId: productSourceId(kit, cast.fixture.sourceId) }),
         get ownerQuery() {
           const order = legacy.ownerOrder();
           return { ...cast.fixture.ownerQuery, ...scopes?.current(), ...(order && { order }) };
