@@ -21,3 +21,16 @@ import { readFileSync } from "node:fs";
 test("a kit may use {stream.semantics} as a case value", () => {
   assert.match(readFileSync(new URL("../src/run/intake-3.ts", import.meta.url), "utf8"), /"stream\.semantics"/);
 });
+
+import { LEGACY_STREAMS } from "../src/harness/seed/legacy-extras.ts";
+test("a disposable stream carries its semantics and the required fields its declaration states", () => {
+  const name = LEGACY_STREAMS.disposable;
+  const streams = seededStreamsOf({
+    fixture: { cast: { streams: { primary: "notes" }, instances: { first: "i1", second: "i2" } }, streams: [] },
+    declaration: { streams: [{ name, semantics: "mutable_state", properties: { id: { type: "string" }, label: { type: "string" } }, required: ["id"], primaryKey: ["id"] }] },
+    readback: { present: new Set<string>([`first/${name}/d1`]) },
+  } as unknown as Parameters<typeof seededStreamsOf>[0]);
+  const stream = streams.find((entry) => entry.name === name);
+  assert.equal(stream?.semantics, "mutable_state");
+  assert.deepEqual(stream?.expectedOwnerMetadata?.schemaRequired, ["id"]);
+});

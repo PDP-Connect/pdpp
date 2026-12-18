@@ -690,9 +690,12 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
             {
               name: declared.name,
               fields: Object.keys(object(declared.properties)),
+              semantics: declared.semantics,
               primaryKey: [...(declared.primaryKey ?? ["id"])],
               recordCount: records.length,
               disposableOwnerRecords: records,
+              // The suite wrote the declaration, so the fields the owner's schema must name as required are its own.
+              expectedOwnerMetadata: { schemaRequired: [...declared.required] },
               ...(declared.cursorField && { cursorField: declared.cursorField }),
               ...(declared.consentTimeField && (format === "date" || format === "date-time") && { consentTimeField: declared.consentTimeField, consentTimeFieldFormat: format }),
             },
