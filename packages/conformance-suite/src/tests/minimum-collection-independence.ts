@@ -23,7 +23,7 @@ import { finish, grantFrom, INSTANT_MINIMUM_CEILING, object, select, selectionCa
 
 const STREAM = {
   name: FIXTURE.dateTime,
-  fields: [FIXTURE.minimum],
+  fields: [FIXTURE.instantField],
   time_range: INSTANT_MINIMUM_CEILING,
   minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
   necessity: "required",

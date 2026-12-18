@@ -85,7 +85,7 @@ test("without a clock verb a long move is a missing input, and the product's mem
   assert.equal(await notRunCode(() => fixture.ownerErase("g", "now")), "control:lifecycleDeployment.open.ownerErase");
 });
 
-test("a product on its real clock refuses an instant before the fixture opened, and a clock verb moves to it as before", async () => {
+test("a product refuses an instant before the fixture opened, whether or not the launcher has a clock verb", async () => {
   const { channel } = recordingChannel();
   const fixedPast = Date.UTC(2026, 6, 1);
   const real = await runLifecycleDeployment({ abilities: { ...ALL, clock: false }, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
@@ -95,7 +95,10 @@ test("a product on its real clock refuses an instant before the fixture opened, 
   assert.equal(await notRunCode(() => real.advanceTo(Date.now() - 500)), "no stop");
   const movable = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
   assert.ok(movable);
-  assert.equal(await notRunCode(() => movable.advanceTo(fixedPast)), "no stop");
+  // A clock verb that only advances cannot take the product back to an instant that has passed either; taking it as reached would be a lie.
+  assert.equal(await notRunCode(() => movable.advanceTo(fixedPast)), "control:lifecycleDeployment.open.advanceTo");
+  // It still moves the clock forward.
+  assert.equal(await notRunCode(() => movable.advanceTo(Date.now() + 10_000)), "no stop");
 });
 
 test("with no lifetime control (no lifetimes build, no clock verb) every expiry case is not-run for that one reason, and nothing is restarted", async () => {

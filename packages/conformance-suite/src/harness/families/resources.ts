@@ -65,6 +65,8 @@ export interface ResourceStreamSelection {
   readonly name: string;
   readonly resources?: readonly string[];
   readonly timeRange?: { readonly since?: string; readonly until?: string };
+  /** A named view of the stream the AS defines (Core section 5): the request names it instead of listing fields. */
+  readonly view?: string;
 }
 
 export interface ResourceGrant {

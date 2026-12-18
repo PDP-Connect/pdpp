@@ -191,10 +191,10 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           // A product on its real clock cannot be taken back to an instant before the fixture opened: the case then
           // starts at now and waits in real time (`lifecycleClock`). Taking the instant as already reached would let
           // a case keep its fixed instants against a clock that never read them.
-          if (!abilities.clock && at < openedAt - REAL_START_TOLERANCE_MS) {
+          if (at < openedAt - REAL_START_TOLERANCE_MS) {
             throw stop.control(
               "lifecycleDeployment.open.advanceTo",
-              `A clock the suite can move back: the launcher offers no clock verb, and the product's clock reads now, not ${new Date(at).toISOString()}`,
+              `A clock the suite can move back: the launcher's clock verb only advances, and the product's clock reads now, not ${new Date(at).toISOString()}`,
             );
           }
           if (ahead <= 0) {

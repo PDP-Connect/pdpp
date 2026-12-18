@@ -238,13 +238,6 @@ describe("target members for a product whose owner approves by its own routes", 
         assert.deepEqual(detail?.streams[0]?.time_range, { since: "2026-01-01", until: "2026-02-01" });
       }));
 
-    it("asks for no grant when the case asks by view or client claims, and sends nothing", () =>
-      withMembers({}, {}, async (members, live) => {
-        assert.equal(await members.issueGrant({ streams: [{ name: "notes", fields: ["id"], view: "summary" }] }), null);
-        assert.equal(await members.issueGrant({ ...WANTED, clientClaims: { commitments: ["no resale"] } }), null);
-        assert.equal(live.seen.authorize.length, 0);
-      }));
-
     it("passes the product's refusal of an approval through as its answer", () =>
       withMembers({}, { reviewDecision: { ...(ROUTES.reviewDecision as RouteTemplate), body: { session: "{sessionId}", decision: "{decision}", digest: "never-issued" } } }, async (members) => {
         await assert.rejects(members.issueGrant(WANTED), (error: unknown) => error instanceof ProductAnswer && error.member === "issueGrant");
@@ -489,3 +482,25 @@ describe("stageUnredeemed: the owner's approval without the redemption", () => {
   });
 });
 
+
+describe("a grant asked by view", () => {
+  it("names the view and lists no fields in the request, as Core section 5 has it", async () => {
+    const { requestDetails } = await import("../src/harness/journey/api-approval.ts");
+    const [details] = requestDetails([{ name: "notes", fields: ["title"], instanceIds: [], view: "titles" }], "src-1");
+    assert.deepEqual(details?.streams, [{ name: "notes", view: "titles" }]);
+    // A stream with no view is still asked by its fields.
+    const [plain] = requestDetails([{ name: "notes", fields: ["title"], instanceIds: [] }], "src-1");
+    assert.deepEqual(plain?.streams, [{ name: "notes", fields: ["title"] }]);
+  });
+});
+
+describe("a grant asked with client claims", () => {
+  it("carries the commitments in the request's authorization details, as Core section 5 has it, and omits them otherwise", async () => {
+    const { requestDetails } = await import("../src/harness/journey/api-approval.ts");
+    const stream = [{ name: "notes", fields: ["title"], instanceIds: [] }];
+    const [claimed] = requestDetails(stream, "src-1", { clientClaims: { commitments: ["no resale"] } });
+    assert.deepEqual((claimed as Record<string, unknown>).client_claims, { commitments: ["no resale"] });
+    const [plain] = requestDetails(stream, "src-1", {});
+    assert.equal("client_claims" in (plain as Record<string, unknown>), false);
+  });
+});
