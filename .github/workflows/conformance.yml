@@ -111,10 +111,8 @@ jobs:
         env:
           # The runner image forbids unprivileged user namespaces, which the browser sandbox needs.
           PDPP_CONFORMANCE_BROWSER_NO_SANDBOX: "1"
-        run: >-
-          node --import tsx ../../scripts/test-scratch/run-command.ts --
-          node ../../scripts/run-node-tests.mjs --test --test-shard=${{ matrix.shard }}/24 --test-concurrency=2 --test-timeout=420000
-          --import tsx "test/*.test.ts"
+        # One line: the scratch-owner ratchet reads each line of a run as its own command.
+        run: node --import tsx ../../scripts/test-scratch/run-command.ts -- node ../../scripts/run-node-tests.mjs --test --test-shard=${{ matrix.shard }}/24 --test-concurrency=2 --test-timeout=420000 --import tsx "test/*.test.ts"
 
   self-test:
     name: suite self-test
