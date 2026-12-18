@@ -1696,6 +1696,9 @@
                         "$ref": "#/$defs/waitCommand"
                       },
                       {
+                        "$ref": "#/$defs/openCommand"
+                      },
+                      {
                         "$ref": "#/$defs/captureCommand"
                       }
                     ]

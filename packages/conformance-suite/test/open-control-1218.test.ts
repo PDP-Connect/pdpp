@@ -70,3 +70,15 @@ describe("the parameters schema takes the open command", () => {
     assert.equal(accepts(["open", "css", "#r"]), false);
   });
 });
+
+describe("a display task may open a closed list", () => {
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  ajv.addSchema(read("../schema/adapter-io-3.schema.json"));
+  const valid = ajv.compile(read("../schema/adapter-parameters-3.schema.json"));
+  const base = read("../examples/adapter-3/server/parameters.json");
+  const accepts = (commands: unknown[]) => valid({ ...base, pages: [...(base.pages as Json[]).filter(({ task }) => task !== "history"), { task: "history", match: "{app}/apps*", commands }] });
+  it("takes open and still refuses a click", () => {
+    assert.equal(accepts([OPEN, ["capture", "x", "#x", "text"]]), true, JSON.stringify(valid.errors));
+    assert.equal(accepts([["click", "css", "#go"], ["capture", "x", "#x", "text"]]), false);
+  });
+});
