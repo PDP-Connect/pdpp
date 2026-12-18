@@ -7,9 +7,8 @@ name: react-doctor
 # when a PR introduces *new* findings against main. Owner can promote to a
 # score floor later once the baseline is paid down.
 #
-# apps/console (the operator dashboard) was removed by Move B — the
-# reference implementation and its React surface now live canonically in
-# PDP-Connect/data-connect. Only apps/site remains in this repo.
+# apps/console (the operator dashboard) was removed by Move B; it lives in
+# its product's own repository now. Only apps/site remains in this repo.
 
 on:
   pull_request:

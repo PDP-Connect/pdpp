@@ -9,8 +9,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SeededStream } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { declaredRelationNames, RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SERVED_INSTEAD_OF_REJECTED_PATTERN = /served \(200\) instead of rejected/u;
 
@@ -25,7 +26,7 @@ assert.ok(maybeCase, `No case with id ${CASE_ID}`);
 const theCase = maybeCase;
 
 async function run(defects: readonly ("ignore-owner-expand-undeclared-relation" | "deny-owner-records")[]) {
-  const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
+  const adapter = new SelfTestAdapter(undefined, new Set(defects));
   const { streams } = await adapter.setup();
   try {
     return await runCase(theCase, makeContext(adapter, streams));
@@ -35,24 +36,28 @@ async function run(defects: readonly ("ignore-owner-expand-undeclared-relation" 
 }
 
 describe("RS-10/owner-expand-undeclared-relation-rejected", () => {
-  it("passes against a clean reference target: valid read then undeclared expand both behave", async () => {
+  it("passes against a clean self-test target: valid read then undeclared expand both behave", async () => {
     const result = await run([]);
-    assert.equal(result.outcome, "pass", result.detail ?? "unexpected non-pass");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("fails a server that silently serves an undeclared expand[] and returns 200", async () => {
     const result = await run(["ignore-owner-expand-undeclared-relation"]);
-    assert.equal(result.outcome, "fail", `expected fail, got ${result.outcome}: ${result.detail ?? ""}`);
-    assert.match(result.detail ?? "", SERVED_INSTEAD_OF_REJECTED_PATTERN);
+    assert.equal(
+      legacyOutcomeName(result.outcome),
+      "fail",
+      `expected fail, got ${result.outcome}: ${legacyDetail(result)}`
+    );
+    assert.match(legacyDetail(result), SERVED_INSTEAD_OF_REJECTED_PATTERN);
   });
 
   it("fails a server that denies record reads despite a valid owner token (deny-everything cannot pass)", async () => {
     const result = await run(["deny-owner-records"]);
-    assert.equal(result.outcome, "fail");
+    assert.equal(legacyOutcomeName(result.outcome), "fail");
   });
 
   it("fails when the adapter supplies an invalid owner token", async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const original = adapter.ownerToken.bind(adapter);
     adapter.ownerToken = async () => {
       const token = await original();
@@ -61,19 +66,19 @@ describe("RS-10/owner-expand-undeclared-relation-rejected", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(theCase, makeContext(adapter, streams));
-      assert.equal(result.outcome, "fail");
+      assert.equal(legacyOutcomeName(result.outcome), "fail");
     } finally {
       await adapter.teardown();
     }
   });
 
   it("reports incomplete (skip) rather than pass when owner tokens are declared but the adapter produces none", async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     adapter.ownerToken = async () => null;
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(theCase, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip", `expected skip, got ${result.outcome}`);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `expected skip, got ${result.outcome}`);
     } finally {
       await adapter.teardown();
     }
@@ -94,7 +99,7 @@ describe("RS-10/owner-expand-undeclared-relation-rejected", () => {
       { ...base, relationships: [{ id: CANDIDATE_SEED_NAME, targetStream: base.name, type: "has_many" }] },
       ...rest,
     ];
-    const adapter = new ReferenceTargetAdapter(fixtures);
+    const adapter = new SelfTestAdapter(fixtures);
     const originalSetup = adapter.setup.bind(adapter);
     adapter.setup = async () => {
       const { streams } = await originalSetup();
@@ -106,7 +111,7 @@ describe("RS-10/owner-expand-undeclared-relation-rejected", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(theCase, makeContext(adapter, streams));
-      assert.equal(result.outcome, "pass", result.detail ?? "unexpected non-pass");
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     } finally {
       await adapter.teardown();
     }

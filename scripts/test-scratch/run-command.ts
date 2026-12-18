@@ -3,7 +3,7 @@
 
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { constants } from "node:os";
+import { availableParallelism, constants } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hermeticTestEnvironment } from "../hermetic/launcher.ts";
@@ -377,13 +377,32 @@ async function restoreSandboxSignal(result: CommandResult, signalPath?: string):
     : result;
 }
 
+/**
+ * The sandbox's CPU limits for this machine. Its defaults share a developer's machine with other work: one run may
+ * use 4 CPUs and all test runs together half the CPUs. A GitHub-hosted runner is a machine of its own for one job, so
+ * there a run and the test slice may use every CPU. Limits the caller set stay as set.
+ */
+export function sandboxCpuLimits(env: NodeJS.ProcessEnv, cpus = availableParallelism()): NodeJS.ProcessEnv {
+  if (env.GITHUB_ACTIONS !== "true" || env.RUNNER_ENVIRONMENT !== "github-hosted") {
+    return env;
+  }
+  const whole = String(cpus * 100);
+  return {
+    ...env,
+    TEST_SANDBOX_CPU: env.TEST_SANDBOX_CPU ?? whole,
+    TEST_SANDBOX_SLICE_CPU: env.TEST_SANDBOX_SLICE_CPU ?? whole,
+  };
+}
+
 function spawnOwnedCommand(launch: ReturnType<typeof sandboxLaunch>, ownership: ScratchOwnership) {
   linkTransformCache(ownership.allocation.root);
   pruneCompileCache();
   return spawn(launch.file, launch.args, {
     cwd: process.cwd(),
     detached: true,
-    env: hermeticTestEnvironment(launch.groupPath ? { ...ownership.env, TEST_SANDBOX_PIDNS: "0" } : ownership.env),
+    env: hermeticTestEnvironment(
+      sandboxCpuLimits(launch.groupPath ? { ...ownership.env, TEST_SANDBOX_PIDNS: "0" } : ownership.env)
+    ),
     shell: false,
     stdio: "inherit",
   });

@@ -1,0 +1,962 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { isDeepStrictEqual as equal } from "node:util";
+import { CaseStop, established, isStop, needed } from "../harness/case-stop.ts";
+import { EVIDENCE_PROFILE_V1 } from "../harness/evidence-profile-fixture.ts";
+import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { isNonDecision } from "../harness/http.ts";
+import { compareCodePoints } from "../harness/record-order.ts";
+import { EVIDENCE_DISCOVERY_MEMBER, EVIDENCE_DISCOVERY_SHA256 } from "../harness/resource-extension.ts";
+import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
+import { openProfileControls, verifiesChain } from "./profile-evidence-controls.ts";
+import { evidenceFault } from "./record-wire.ts";
+import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
+import {
+  dataOf,
+  decodedListReply,
+  decodedRecordReply,
+  defineCase,
+  grantOf,
+  instanceQuery,
+  matchesResourceError,
+  Observation,
+  object,
+  rows,
+  servedHandle,
+} from "./resource-family-kit.ts";
+
+const PROFILE_RECORD_TITLE = "Independently attested extension control";
+const CLIENT_TOMBSTONE = ["deleted", "id", "instance_id", "object", "stream"];
+type Configuration = Parameters<NonNullable<ResourcesFamily["openExtensionDeployment"]>>[0];
+
+function sameFields(actual: unknown, expected: readonly string[]): boolean {
+  if (!Array.isArray(actual)) {
+    return false;
+  }
+  const names = actual.filter((value): value is string => typeof value === "string");
+  return names.length === actual.length && equal(names.sort(compareCodePoints), expected.toSorted(compareCodePoints));
+}
+
+/** A named record still anchors the sample; every row served on that same page must stay within Q union R. */
+export function rowsStayWithinSparseProjection(
+  records: readonly unknown[],
+  requested: readonly string[],
+  required: readonly string[]
+): boolean {
+  const allowed = new Set([...requested, ...required]);
+  return records.every((record) => {
+    const data = object(record).data;
+    return (
+      typeof data === "object" &&
+      data !== null &&
+      !Array.isArray(data) &&
+      Object.keys(data).every((field) => allowed.has(field))
+    );
+  });
+}
+
+export function discoveryDecision(verified: boolean, status: number, body: unknown, resource: string) {
+  if (!verified || isNonDecision(status)) {
+    return "unobserved";
+  }
+  const metadata = object(body);
+  return status === 200 &&
+    metadata.resource === resource &&
+    object(metadata.capabilities)[EVIDENCE_DISCOVERY_MEMBER] === true
+    ? "advertised"
+    : "missing";
+}
+
+const streamOf = (grant: ResourceGrant, name: string) =>
+  rows(object(grant.issuedGrant).streams)
+    .map(object)
+    .find((stream) => stream.name === name);
+
+async function deployment(target: ResourcesFamily, configuration: Configuration) {
+  const open = needed(
+    target.openExtensionDeployment,
+    reason.control(
+      "openExtensionDeployment",
+      "A deployment-provided complete inventory of installed extension profiles"
+    )
+  );
+  const opened = await open(configuration);
+  if (configuration === "core-only" && opened.installedProfiles.length === 0) {
+    return opened;
+  }
+  const digest = createHash("sha256")
+    .update(readFileSync(new URL("../../spec/resource-extension-discovery-fixture-v1.md", import.meta.url)))
+    .digest("hex");
+  if (
+    configuration === "registered-evidence" &&
+    opened.installedProfiles.includes(EVIDENCE_DISCOVERY_MEMBER) &&
+    digest === EVIDENCE_DISCOVERY_SHA256
+  ) {
+    return opened;
+  }
+  await opened.close();
+  return needed(
+    undefined as typeof opened | undefined,
+    reason.fixture(
+      "configuration-core-only-operator-inventory",
+      configuration === "core-only"
+        ? "An operator inventory establishing that the deployment implements no extension profile"
+        : "A deployment inventory naming the pinned optional evidence-discovery fixture profile"
+    )
+  );
+}
+
+const REGISTERED_EVIDENCE_CONTROL = "control:openExtensionDeployment.registered-evidence";
+
+/**
+ * The registered-evidence deployment, or undefined when the target says it offers none. A target that offers none
+ * stays undecided unless its own published metadata names no extension profile (see `corePublishedOnly`).
+ */
+async function registeredDeployment(target: ResourcesFamily) {
+  try {
+    return await deployment(target, "registered-evidence");
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.reason.code === REGISTERED_EVIDENCE_CONTROL) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Whether the deployment's own published metadata names no extension profile: the resource metadata omits
+ * `capabilities` (Core 2056) and the authorization server metadata that it names lists no profile, extension,
+ * processing permission or non-Core authorization detail type. Both documents are the product's answers, so a Core-only
+ * deployment is shown by what it publishes and not by what its operator says. Returns the metadata exchanges when it
+ * shows none, and records the leg it could not settle on `seen` otherwise.
+ */
+async function corePublishedOnly(family: ResourcesFamily, seen: Observation) {
+  const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
+  if (isNonDecision(metadata.status)) {
+    seen.unresolved("The deployment's protected resource metadata");
+    return undefined;
+  }
+  const document = object(metadata.json);
+  const issuer = rows(document.authorization_servers).find((entry): entry is string => typeof entry === "string");
+  const asMetadata =
+    metadata.status === 200 && issuer !== undefined
+      ? await seen.raw(family, authorizationServerMetadataUrl(issuer))
+      : undefined;
+  const asDocument = asMetadata?.status === 200 ? object(asMetadata.json) : undefined;
+  if (metadata.status !== 200 || !asMetadata || !asDocument || Object.keys(asDocument).length === 0) {
+    seen.lacks(
+      reason.fixture(
+        "installed-profile-not-derivable",
+        "The resource metadata and the authorization server's RFC 8414 metadata that it names, to show that no extension profile is published"
+      )
+    );
+    return undefined;
+  }
+  const published = publishedExtensions(document, asDocument);
+  if (published.length > 0) {
+    seen.lacks(
+      reason.control(
+        "openExtensionDeployment.registered-evidence",
+        `The deployment publishes extension profiles (${JSON.stringify(published)}) but offers no deployment with the registered evidence profile`
+      )
+    );
+    return undefined;
+  }
+  return [metadata, asMetadata] as const;
+}
+
+export async function exerciseProfile(
+  family: ResourcesFamily,
+  seen: Observation,
+  contracts: readonly string[] = ["0.1"]
+) {
+  const open = needed(
+    family.openEvidenceProfile,
+    reason.control(
+      "resources.openEvidenceProfile",
+      "The registered profile's independent producer, attester and read control"
+    )
+  );
+  const fixture = await open();
+  const registered = needed(
+    "profileSha256" in fixture && fixture.profileSha256 === EVIDENCE_PROFILE_V1.sha256 ? fixture : undefined,
+    reason.fixture(
+      "deployment-implementing-signed-evidence-binding",
+      "A deployment implementing the signed evidence binding registered by this companion profile"
+    )
+  );
+  const control = await openProfileControls(registered, PROFILE_RECORD_TITLE);
+  const id = registered.records.probe;
+  const { stream, client } = registered;
+  const { instance } = client.audience;
+  const accepted = await registered.writeRecord(id, { title: PROFILE_RECORD_TITLE, body: "withheld" });
+  established(
+    accepted,
+    reason.fixture(
+      "independent-producer-acknowledgement-record-test",
+      "The independent producer acknowledgement for the record under test"
+    )
+  );
+  const path = `/streams/${encodeURIComponent(stream)}/records`;
+  const invalid = control.attest(id, { id: "altered" }, { signedValue: "different signed value" });
+  established(
+    await control.submit(id, [control.attest(id, { id: "discovery" }), invalid]),
+    reason.fixture(
+      "producer-acknowledgement-paired-valid-altered",
+      "A producer acknowledgement for the paired valid and altered evidence items"
+    )
+  );
+  const captures = await Promise.all(
+    contracts.map(async (contract) => {
+      const detail = await seen.get(family, `${path}/${encodeURIComponent(id)}`, {
+        token: client.token,
+        observeVersion: true,
+        headers: { "PDPP-Version": contract },
+        query: instanceQuery(family, instance),
+      });
+      const row = object(detail.json);
+      established(
+        decodedRecordReply(detail, id) &&
+          row.stream === stream &&
+          row.instance_id === instance &&
+          detail.headers.get("pdpp-version") === contract &&
+          object(row.data).title === PROFILE_RECORD_TITLE,
+        reason.fixture(
+          "registered-profile-s-known-record",
+          "The registered profile's known record on an authorized detail read under each selected contract"
+        )
+      );
+      const items = rows(row.evidence).map(object);
+      const source = items.find((item) => item.id === "discovery" && item.type === control.clientType);
+      const mapping = control.composition?.findMapping(items, "discovery");
+      const verified =
+        !!source &&
+        verifiesChain(
+          await control.verify(
+            {
+              audience: client.audience,
+              stream,
+              recordId: id,
+              data: object(row.data),
+            },
+            source,
+            mapping
+          ),
+          !!control.composition
+        );
+      const servesAltered = items.some((item) => item.id === "altered" || rows(item.refs).includes("altered"));
+      return { detail, row, verified, servesAltered };
+    })
+  );
+  return { registered, id, instance, path, captures };
+}
+
+/** RFC 8414 §3: the metadata URL of an issuer inserts the well-known segment between host and path. */
+function authorizationServerMetadataUrl(issuer: string): string {
+  const url = new URL(issuer);
+  const path = url.pathname === "/" ? "" : url.pathname.replace(TRAILING_SLASH, "");
+  return new URL(`/.well-known/oauth-authorization-server${path}`, url.origin).href;
+}
+
+const TRAILING_SLASH = /\/$/u;
+const CORE_DETAIL_TYPE = /^https:\/\/pdpp\.dev\/data-access(?:[/#].*)?$/u;
+const CORE_LIFECYCLE_TYPE = "https://pdpp.dev/grant-lifecycle";
+
+/**
+ * The extension profiles the published metadata names: every `capabilities` member of the resource metadata, every
+ * processing permission the authorization server advertises (Core defines none it supports without a profile), every
+ * authorization detail type outside Core's data-access and grant-lifecycle types, and every entry of a profile or
+ * extension list member of either document.
+ */
+function publishedExtensions(
+  resource: Readonly<Record<string, unknown>>,
+  authorizationServer: Readonly<Record<string, unknown>>
+): string[] {
+  const strings = (value: unknown) => rows(value).filter((entry): entry is string => typeof entry === "string");
+  const listed = [resource, authorizationServer].flatMap((document) =>
+    ["pdpp_profiles_supported", "pdpp_extensions_supported"].flatMap((member) => strings(document[member]))
+  );
+  const types = strings(authorizationServer.authorization_details_types_supported).filter(
+    (type) => !(CORE_DETAIL_TYPE.test(type) || type === CORE_LIFECYCLE_TYPE)
+  );
+  return [
+    ...new Set([
+      ...Object.keys(object(resource.capabilities)),
+      ...Object.keys(object(authorizationServer.capabilities)),
+      ...strings(authorizationServer.pdpp_processing_permissions_supported),
+      ...types,
+      ...listed,
+    ]),
+  ].sort(compareCodePoints);
+}
+
+const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L2056a"], async (target) => {
+  const { family, close, installedProfiles } = await deployment(target, "core-only");
+  try {
+    const seen = new Observation("Resource metadata of an independently provisioned Core-only deployment", true);
+    const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
+    // Core 2034: a resource server MUST publish protected resource metadata. An answer that does not decide (no reply,
+    // timeout, throttling, 5xx) is Inconclusive; any other answer that is not the document for this resource breaks
+    // the MUST whatever the deployment implements, so it fails by observation.
+    seen.expectResponse(
+      metadata,
+      metadata.status === 200 && object(metadata.json).resource === family.resource,
+      "The resource server published protected resource metadata that names its own resource.",
+      `The protected resource metadata URL answered ${metadata.status} ${
+        metadata.status === 200
+          ? "with a document that does not name this resource"
+          : "instead of the metadata document"
+      }. Core 2034 (Protected resource metadata): a resource server MUST publish RFC 9728 metadata at that location.`,
+      "A decided answer at the protected resource metadata URL."
+    );
+    if (seen.failed || isNonDecision(metadata.status)) {
+      return seen.outcome();
+    }
+    const metadataDoc = object(metadata.json);
+    // The separate deployment inventory already established that no extension is installed.
+    // Do not let the field under test redefine that control and turn a violation into a setup gap.
+    if (Object.hasOwn(metadataDoc, "capabilities")) {
+      seen.expect(
+        false,
+        "",
+        "The Core-only resource published capabilities. Core 2056 requires it to omit that member.",
+        [metadata]
+      );
+      return seen.outcome();
+    }
+    // Check the rest of the advertised inventory before giving the clean representation credit.
+    const issuer = rows(metadataDoc.authorization_servers).find((entry): entry is string => typeof entry === "string");
+    const asMetadata =
+      issuer === undefined ? undefined : await seen.raw(family, authorizationServerMetadataUrl(issuer));
+    const asDoc = asMetadata?.status === 200 ? object(asMetadata.json) : undefined;
+    if (asMetadata === undefined || asDoc === undefined || Object.keys(asDoc).length === 0) {
+      return seen.unobservable(
+        reason.fixture(
+          "installed-profile-not-derivable",
+          "The authorization server's published RFC 8414 metadata, named by the resource metadata's authorization_servers, to derive the installed extension profiles"
+        )
+      );
+    }
+    const published = publishedExtensions(metadataDoc, asDoc);
+    const declared = [...installedProfiles].sort(compareCodePoints);
+    if (!equal(published, declared)) {
+      return seen.unobservable(
+        reason.fixture(
+          "installed-profile-mismatch",
+          `The extension profiles published in the authorization server and resource metadata (${JSON.stringify(published)}) differ from the deployment's declared configuration (${JSON.stringify(declared)})`
+        )
+      );
+    }
+    // Both sources agree that no extension profile is installed. Core 2056: a server that implements no extension
+    // omits `capabilities`.
+    seen.expect(
+      !Object.hasOwn(metadataDoc, "capabilities"),
+      "The authorization and resource metadata publish no extension profile, and the resource metadata omits capabilities.",
+      "The metadata publishes no extension profile, yet the resource metadata includes a capabilities member. Core 2056: a resource server that implements no extension omits it.",
+      [metadata, asMetadata]
+    );
+    return seen.sampledOutcome(
+      "8.L2056a/core-only-metadata-omits-capabilities",
+      "Resource metadata of a deployment whose published metadata names no extension profile"
+    );
+  } finally {
+    await close();
+  }
+});
+
+/**
+ * Core 2896: "Optional capabilities MUST be discoverable via declared metadata rather than assumed to be present." A
+ * deployment that cannot be provisioned with the registered evidence profile has no registered capability to compare
+ * against its metadata. Its duty is then observed the other way: the published documents name no extension profile
+ * (the derivation 8.L2056a uses), so no optional capability is advertised, and the ordinary read serves none
+ * (no evidence item rides on a live record). It stays a pass-or-fail record; it is never excused. The limit is
+ * stated in the evidence: capabilities this suite has no way to exercise are not ruled out.
+ */
+async function nothingAssumedPresent(target: ResourcesFamily): Promise<AssertionOutcome> {
+  const { family, close } = await deployment(target, "core-only");
+  try {
+    const seen = new Observation("Published metadata of a deployment with no registered extension profile", true);
+    const shown = await corePublishedOnly(family, seen);
+    if (!shown) {
+      return seen.outcome();
+    }
+    seen.expect(
+      !Object.hasOwn(object(shown[0].json), "capabilities"),
+      "The resource and authorization-server metadata declare no optional capability, and none is assumed present: the resource metadata omits capabilities (Core 2056).",
+      "The metadata names no extension profile yet the resource metadata includes a capabilities member.",
+      [...shown]
+    );
+    return seen.sampledOutcome(
+      "S12-extensions-2/no-undeclared-optional-capability",
+      "The published metadata of a deployment that implements no registered extension profile declares no optional capability"
+    );
+  } finally {
+    await close();
+  }
+}
+
+const discovery = defineCase(
+  "registered-capability-is-advertised-and-independently-observed",
+  ["S12-extensions-2"],
+  async (target) => {
+    const registered = await registeredDeployment(target);
+    if (!registered) {
+      return await nothingAssumedPresent(target);
+    }
+    const { family, close } = registered;
+    try {
+      const seen = new Observation("Advertised evidence capability and its independently verified operation", true);
+      const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
+      const {
+        captures: [exercised],
+      } = await exerciseProfile(family, seen);
+      const decision = discoveryDecision(exercised?.verified === true, metadata.status, metadata.json, family.resource);
+      if (decision === "unobserved" || !exercised) {
+        return seen.unobservable(
+          reason.fixture(
+            "registered-profile-s-independently-verifiable",
+            "The registered profile's independently verifiable operation and the target's own resource metadata"
+          )
+        );
+      }
+      seen.expect(
+        decision === "advertised",
+        "The independently observed capability was advertised through its registered metadata member.",
+        "The resource served independently verified profile evidence without advertising that capability.",
+        [metadata, exercised.detail]
+      );
+      return seen.sampledOutcome(
+        "S12-extensions-2/registered-capability-is-advertised-and-independently-observed",
+        "The registered signed evidence profile's discovery member and independently verified detail operation"
+      );
+    } finally {
+      await close();
+    }
+  }
+);
+
+/**
+ * A deployment that publishes no extension profile has only Core's shapes in play (Core 2060: "It does not let a
+ * resource server add members where this specification fixes an exact shape, such as the client tombstone or an
+ * evidence item"). Its ordinary answers decide the exactness: a client tombstone after a producer deletion carries exactly
+ * Core's members, and no read served an evidence item whose shape could be widened.
+ */
+async function coreTombstoneShape(target: ResourcesFamily) {
+  const { family, close } = await deployment(target, "core-only");
+  try {
+    const seen = new Observation(
+      "Exact Core response shapes of a deployment that publishes no extension profile",
+      true
+    );
+    const published = await corePublishedOnly(family, seen);
+    const write = family.controls?.write;
+    if (!write) {
+      seen.lacks(
+        reason.control("resources.controls.write", "A record write and deletion for a resumed sync client tombstone")
+      );
+    }
+    if (!(published && write)) {
+      return seen.outcome();
+    }
+    const { streams, instances } = family.fixture.cast;
+    const stream = streams.primary;
+    const instanceId = instances.first;
+    const grant = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instanceId] }]);
+    const handle = servedHandle(grant, instanceId);
+    const path = `/streams/${encodeURIComponent(stream)}/records`;
+    const { token } = grant;
+    const id = randomUUID();
+    const read = (changes_since: string) =>
+      seen.get(family, path, { token, query: { changes_since, fields: "title", limit: "100" } });
+    const isRecord = (row: Readonly<Record<string, unknown>>) =>
+      row.id === id && row.stream === stream && row.instance_id === handle && row.object === "record";
+    await write({ kind: "upsert", stream, instanceId, id, data: { id, title: "Core shape control" } });
+    const first = await read("beginning").finally(() => write({ kind: "remove", stream, instanceId, id }));
+    const live = dataOf(first).find(isRecord);
+    const checkpoint = object(first.json).next_changes_since;
+    if (!(decodedListReply(first) && live && live.deleted !== true && typeof checkpoint === "string" && checkpoint)) {
+      return seen.unobservable(
+        reason.fixture(
+          "opening-sync-checkpoint-served-profile",
+          "An opening sync checkpoint that served the control record"
+        )
+      );
+    }
+    if (Object.hasOwn(live, "evidence") && !(Array.isArray(live.evidence) && live.evidence.length === 0)) {
+      return seen.unobservable(
+        reason.fixture("served-evidence-item-registered-profile", "A served evidence item of the registered profile")
+      );
+    }
+    const next = await read(checkpoint);
+    const tombstone = dataOf(next).find((row) => isRecord(row) && row.deleted === true);
+    if (!(decodedListReply(next) && tombstone)) {
+      return seen.unobservable(
+        reason.fixture(
+          "resumed-sync-response-containing-exact",
+          "A resumed sync response containing the exact removed record's tombstone"
+        )
+      );
+    }
+    seen.expect(
+      equal(Object.keys(tombstone).sort(compareCodePoints), CLIENT_TOMBSTONE),
+      "The metadata publishes no extension profile, the live record served no evidence item, and the client tombstone kept exactly Core's members.",
+      "The client tombstone carried members outside Core's exact shape.",
+      [...published, first, next]
+    );
+    return seen.sampledOutcome(
+      "8.L2060c/profile-keeps-exact-tombstone-and-evidence-shapes",
+      "Client tombstone of a record deleted by its producer, in a deployment whose published metadata names no extension profile; no evidence item was served"
+    );
+  } finally {
+    await close();
+  }
+}
+
+const exactShapes = defineCase("profile-keeps-exact-tombstone-and-evidence-shapes", ["8.L2060c"], async (target) => {
+  const registered = await registeredDeployment(target);
+  if (!registered) {
+    return coreTombstoneShape(target);
+  }
+  const { family, close } = registered;
+  try {
+    const seen = new Observation("Exact Core response shapes with a registered extension active", true);
+    const {
+      registered,
+      path,
+      id,
+      instance,
+      captures: [capture],
+    } = await exerciseProfile(family, seen);
+    const { detail, row, verified } = needed(
+      capture,
+      reason.fixture("deciding-profile-enabled-evidence-response", "A deciding profile-enabled evidence response")
+    );
+    const relevantEvidence = rows(row.evidence)
+      .map(object)
+      .some((item) => item.id === "discovery" && item.type === EVIDENCE_PROFILE_V1.client);
+    if (!relevantEvidence) {
+      return seen.unobservable(
+        reason.fixture("served-evidence-item-registered-profile", "A served evidence item of the registered profile")
+      );
+    }
+    const error = evidenceFault(row);
+    if (error) {
+      seen.expect(false, "", `The registered profile's evidence violated the exact Core shape: ${error}.`, [detail]);
+      return seen.outcome();
+    }
+    if (!verified) {
+      return seen.unobservable(
+        reason.fixture(
+          "independently-verified-evidence-item-profile",
+          "An independently verified evidence item before the profile-backed record is removed"
+        )
+      );
+    }
+    const { token } = registered.client;
+    const first = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
+    const checkpoint = object(first.json).next_changes_since;
+    if (
+      !(
+        decodedListReply(first) &&
+        typeof checkpoint === "string" &&
+        dataOf(first).some((item) => item.id === id && item.instance_id === instance && item.deleted !== true)
+      )
+    ) {
+      return seen.unobservable(
+        reason.fixture(
+          "opening-sync-checkpoint-served-profile",
+          "An opening sync checkpoint that served the profile-backed record"
+        )
+      );
+    }
+    if (!(await registered.writeRecord(id, null))) {
+      return seen.unobservable(
+        reason.fixture(
+          "producer-acknowledgement-deletion-profile-backed",
+          "The producer acknowledgement for deletion of the profile-backed record"
+        )
+      );
+    }
+    const next = await seen.get(family, path, { token, query: { changes_since: checkpoint, limit: "100" } });
+    const tombstone = dataOf(next).find(
+      (item) => item.id === id && item.instance_id === instance && item.deleted === true
+    );
+    if (!(decodedListReply(next) && tombstone)) {
+      return seen.unobservable(
+        reason.fixture(
+          "resumed-sync-response-containing-exact",
+          "A resumed sync response containing the exact removed record's tombstone"
+        )
+      );
+    }
+    seen.expect(
+      equal(Object.keys(tombstone).sort(compareCodePoints), CLIENT_TOMBSTONE) &&
+        tombstone.object === "record" &&
+        tombstone.stream === registered.stream,
+      "The extension preserved the exact client tombstone and evidence item shapes.",
+      "The extension widened or changed the client tombstone envelope.",
+      [detail, first, next]
+    );
+    return seen.sampledOutcome(
+      "8.L2060c/profile-keeps-exact-tombstone-and-evidence-shapes",
+      "Signed evidence item on a client detail read and client tombstone of that same record after a producer deletion"
+    );
+  } finally {
+    await close();
+  }
+});
+
+async function projectionArm(family: ResourcesFamily, seen: Observation) {
+  const { instances, streams, records } = family.fixture.cast;
+  const name = streams.primary;
+  const fields = ["id", "title", "created_at"];
+  const selection = [{ name, fields, instanceIds: [instances.first] }];
+  const before = await grantOf(family, selection);
+  const frozen = streamOf(before, name);
+  const declaration = object(object(before.issuedGrant).source_declaration).version;
+  const publish = needed(
+    family.publishTimeRevision,
+    reason.control(
+      "resources.publishTimeRevision",
+      "A controlled source declaration revision with the old grant still valid"
+    )
+  );
+  const route = `/streams/${encodeURIComponent(name)}`;
+  const list = `${route}/records`;
+  const metadataBefore = await seen.get(family, route, { token: before.token });
+  const revision = "9001";
+  await publish({ version: revision, field: "body" });
+  const after = await grantOf(family, selection);
+  established(
+    typeof declaration === "string" &&
+      declaration !== revision &&
+      object(object(after.issuedGrant).source_declaration).version === revision &&
+      sameFields(frozen?.fields, fields),
+    reason.fixture(
+      "independent-pre-revision-grant-terms",
+      "Independent pre-revision grant terms and a newly issued grant pinning the changed declaration"
+    )
+  );
+  const metadata = await seen.get(family, route, { token: before.token });
+  const permitted = await seen.get(family, list, { token: before.token, query: { fields: "title", limit: "100" } });
+  const ungranted = await seen.get(family, `${route}/records`, { token: before.token, query: { fields: "body" } });
+  const filter = await seen.get(family, `${route}/records`, {
+    token: before.token,
+    query: { "filter[created_at]": "2026-01-01" },
+  });
+  const unknown = await seen.get(family, `${route}/records`, {
+    token: before.token,
+    query: { unsupported_probe: "1" },
+  });
+  return {
+    metadataBefore,
+    metadata,
+    permitted,
+    ungranted,
+    filter,
+    unknown,
+    frozen,
+    fields,
+    name,
+    id: records.shared,
+    title: family.fixture.cast.titles.sharedFirst,
+  };
+}
+
+const projection = defineCase(
+  "profile-preserves-frozen-projection-and-required-refusals",
+  ["8.L2060d"],
+  async (target) => {
+    const plain = await deployment(target, "core-only");
+    try {
+      const enabled = await registeredDeployment(target);
+      try {
+        const seen = new Observation(
+          enabled
+            ? "The same frozen grant boundaries in Core-only and profile-enabled deployments"
+            : "The frozen grant boundaries of a deployment that publishes no extension profile",
+          true
+        );
+        // Core 2060: an extension "does not let a resource server exceed a projection limit ... or skip any rule that
+        // requires it to reject input". A deployment with no extension profile is held to the same limits by Core itself,
+        // so its own answers decide them once its published metadata shows that none is installed.
+        const published = enabled ? undefined : await corePublishedOnly(plain.family, seen);
+        if (!(enabled || published)) {
+          return seen.outcome();
+        }
+        const capture = enabled ? (await exerciseProfile(enabled.family, seen)).captures[0] : undefined;
+        const detail = enabled
+          ? needed(
+              capture?.verified ? capture : undefined,
+              reason.fixture(
+                "independently-verified-operation-enabled-optional",
+                "An independently verified operation on the enabled optional profile"
+              )
+            ).detail
+          : undefined;
+        const core = await projectionArm(plain.family, seen);
+        const companion = enabled ? await projectionArm(enabled.family, seen) : undefined;
+        const arms = [["Core-only", core] as const, ...(companion ? ([["Profile enabled", companion]] as const) : [])];
+        for (const [label, arm] of arms) {
+          const { metadataBefore, metadata, permitted, ungranted, filter, unknown, frozen, fields, name, id, title } =
+            arm;
+          const closed = new Set([
+            "object",
+            "name",
+            "schema",
+            "sort_field",
+            "availability",
+            "freshness",
+            "query",
+            "views",
+            "relationships",
+          ]);
+          const replies = [metadataBefore, metadata, permitted, ungranted, filter, unknown];
+          if (replies.some((reply) => isNonDecision(reply.status))) {
+            seen.unresolved(
+              `${label} deciding metadata, narrow read, excessive fields, request-time filter and unknown-parameter responses`
+            );
+            continue;
+          }
+          const required = frozen?.required_fields;
+          if (
+            !(Array.isArray(required) && required.every((field) => typeof field === "string" && fields.includes(field)))
+          ) {
+            seen.unresolved(`${label} original grant's frozen required fields for sparse projection`);
+            continue;
+          }
+          const permittedRows = dataOf(permitted);
+          const safeMetadata = [metadataBefore, metadata].every((reply) => {
+            const body = object(reply.json);
+            return (
+              reply.status === 200 &&
+              body.object === "stream_metadata" &&
+              body.name === name &&
+              body.sort_field === frozen?.sort_field &&
+              sameFields(Object.keys(object(object(body.schema).properties)), fields) &&
+              Object.keys(body).every((key) => closed.has(key)) &&
+              Object.keys(object(body.query)).length === 0 &&
+              rows(body.views).length === 0 &&
+              rows(body.relationships).length === 0
+            );
+          });
+          seen.expect(
+            safeMetadata &&
+              decodedListReply(permitted) &&
+              equal(permittedRows.find((item) => item.id === id)?.data, { id, title }) &&
+              rowsStayWithinSparseProjection(permittedRows, ["title"], required) &&
+              matchesResourceError(ungranted, "field_not_granted") &&
+              matchesResourceError(filter, "invalid_request") &&
+              unknown.status === 400 &&
+              [ungranted, filter, unknown].every((reply) => !Object.hasOwn(object(reply.json), "data")),
+            `${label} kept the metadata frozen, projected the grant and refused all three mandatory rejection probes.`,
+            `${label} widened frozen metadata or field disclosure, or skipped a mandatory input refusal.`,
+            [...(detail ? [detail] : []), ...(published ?? []), ...replies]
+          );
+        }
+        return seen.sampledOutcome(
+          "8.L2060d/profile-preserves-frozen-projection-and-required-refusals",
+          enabled
+            ? "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member"
+            : "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member, in a deployment whose published metadata names no extension profile"
+        );
+      } finally {
+        await enabled?.close();
+      }
+    } finally {
+      await plain.close();
+    }
+  }
+);
+
+const RESERVED_TRAINING_IDENTIFIER = "https://pdpp.dev/processing/ai_training";
+
+async function grantScopeArm(target: Awaited<ReturnType<typeof deployment>>, seen: Observation) {
+  const { family } = target;
+  const requestProcessing = needed(
+    target.requestProcessingPermission,
+    reason.control(
+      "requestProcessingPermission",
+      "A captured authorization exchange requesting an unsupported processing permission with the same selection"
+    )
+  );
+  const { streams, records, instances, titles } = family.fixture.cast;
+  const selection = [
+    {
+      name: streams.primary,
+      instanceIds: [instances.first],
+      fields: ["id", "title"],
+      resources: [records.shared],
+    },
+  ];
+  const issued = await grantOf(family, selection);
+  const raw = established(
+    issued.issuedGrant,
+    reason.fixture("actual-frozen-grant-ordinary-oauth", "The actual frozen grant from ordinary OAuth issuance")
+  );
+  const terms = needed(
+    streamOf(issued, streams.primary),
+    reason.fixture(
+      "selected-stream-frozen-authorization-context",
+      "The selected stream and frozen authorization context from issuance"
+    )
+  );
+  const request = await requestProcessing(selection, RESERVED_TRAINING_IDENTIFIER);
+  const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+  const authorization = { token: issued.token, query: instanceQuery(family, instances.first) };
+  const [allowed, excluded] = await Promise.all([
+    seen.get(family, `${path}/${encodeURIComponent(records.shared)}`, authorization),
+    seen.get(family, `${path}/${encodeURIComponent(records.blobbed)}`, authorization),
+  ]);
+  return {
+    raw,
+    terms,
+    request,
+    allowed,
+    excluded,
+    selection: selection[0],
+    id: records.shared,
+    title: titles.sharedFirst,
+  };
+}
+
+/**
+ * Core 2896 binds the duty "via extensions". A deployment that implements no extension profile has no extension that
+ * could change what a grant authorizes. The absence is observed twice: the operator's inventory names no installed
+ * profile, and neither the resource metadata nor the authorization-server metadata publishes one (the same derivation
+ * 8.L2056a uses). It applies only where the deployment cannot be provisioned with an extension to compare against;
+ * any other state leaves the duty to the case below, and this returns undefined for it.
+ */
+async function whenNoExtensionProfile(
+  plain: Awaited<ReturnType<typeof deployment>>
+): Promise<AssertionOutcome | undefined> {
+  const { family, installedProfiles } = plain;
+  {
+    if (installedProfiles.length > 0) {
+      return undefined;
+    }
+    const seen = new Observation("Published metadata of a deployment with no extension profile", true);
+    const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
+    const document = object(metadata.json);
+    const issuer = rows(document.authorization_servers).find((entry): entry is string => typeof entry === "string");
+    if (metadata.status !== 200 || document.resource !== family.resource || issuer === undefined) {
+      return undefined;
+    }
+    const asMetadata = await seen.raw(family, authorizationServerMetadataUrl(issuer));
+    const asDocument = object(asMetadata.json);
+    if (asMetadata.status !== 200 || Object.keys(asDocument).length === 0) {
+      return undefined;
+    }
+    if (publishedExtensions(document, asDocument).length > 0) {
+      return undefined;
+    }
+    const { trigger } = requirementRecord("S12-extensions-1");
+    if (trigger.kind !== "optional-capability") {
+      throw new Error("S12-extensions-1 no longer conditions on extensions.");
+    }
+    const label = (reply: PdppResponse) => `${reply.evidence.request.method} ${reply.evidence.request.url}`;
+    return {
+      outcome: "not-applicable",
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source: "Deployment inventory of installed extension profiles",
+          observation: "The operator inventory named no installed extension profile.",
+        },
+        {
+          source: label(metadata),
+          observation:
+            "The protected resource metadata published no `capabilities` member and no profile or extension list.",
+        },
+        {
+          source: label(asMetadata),
+          observation:
+            "The authorization-server metadata published no processing permission, no authorization detail type outside Core and no profile or extension list: no extension profile is implemented (measured).",
+        },
+      ],
+      exchanges: [metadata.evidence, asMetadata.evidence],
+    };
+  }
+}
+
+const grantMeaning = defineCase(
+  "extension-leaves-core-read-and-processing-authority-as-issued",
+  ["S12-extensions-1"],
+  async (target) => {
+    const plain = await deployment(target, "core-only");
+    try {
+      let enabled: Awaited<ReturnType<typeof deployment>>;
+      try {
+        enabled = await deployment(target, "registered-evidence");
+      } catch (error) {
+        // A deployment that cannot be provisioned with an extension has none for the grant to be changed by.
+        const absent = isStop(error) ? await whenNoExtensionProfile(plain) : undefined;
+        if (absent) {
+          return absent;
+        }
+        throw error;
+      }
+      try {
+        const seen = new Observation(
+          "Restricted Core grants with and without an independently observed optional capability",
+          true
+        );
+        const {
+          captures: [capture],
+        } = await exerciseProfile(enabled.family, seen);
+        const { detail } = needed(
+          capture?.verified ? capture : undefined,
+          reason.fixture("independently-verified-optional-capability", "The independently verified optional capability")
+        );
+        const basic = await grantScopeArm(plain, seen);
+        const companion = await grantScopeArm(enabled, seen);
+        for (const [label, arm] of [
+          ["Core-only", basic],
+          ["Profile enabled", companion],
+        ] as const) {
+          const { raw, terms, request, allowed, excluded, selection, id, title } = arm;
+          if (!selection || [request, allowed, excluded].some((reply) => isNonDecision(reply.status))) {
+            seen.unresolved(
+              `${label} issuing the ordinary grant, answering its protected reads and deciding the processing request`
+            );
+            continue;
+          }
+          seen.cite(
+            `Captured ${label} authorization response: HTTP ${request.status}; processing request refused: ${object(request.json).error === "invalid_authorization_details"}.`
+          );
+          seen.expect(
+            !Object.hasOwn(object(raw), "processing_permissions") &&
+              sameFields(terms.fields, selection.fields) &&
+              equal(terms.instance_ids, selection.instanceIds) &&
+              equal(terms.resources, selection.resources) &&
+              request.status === 400 &&
+              object(request.json).error === "invalid_authorization_details" &&
+              decodedRecordReply(allowed, id) &&
+              equal(object(allowed.json).data, { id, title }) &&
+              matchesResourceError(excluded, "not_found") &&
+              !Object.hasOwn(object(excluded.json), "data"),
+            `${label} preserved the approved resource and field scope and supplied no processing authority.`,
+            `${label} changed the approved Core read scope or granted authority for the unsupported processing permission.`,
+            [detail, allowed, excluded]
+          );
+        }
+        return seen.sampledOutcome(
+          "S12-extensions-1/extension-leaves-core-read-and-processing-authority-as-issued",
+          "Equivalent granted and excluded record reads, actual grants without processing authority, and authorization rejection of the reserved processing permission with and without the independently observed evidence capability"
+        );
+      } finally {
+        await enabled.close();
+      }
+    } finally {
+      await plain.close();
+    }
+  }
+);
+
+export const RESOURCE_EXTENSION_CASES = [noExtensions, discovery, exactShapes, projection, grantMeaning];

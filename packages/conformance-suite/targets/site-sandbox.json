@@ -1,9 +1,9 @@
 {
   "_comment": [
-    "The PDP-Connect reference operations, served over HTTP by apps/site's sandbox",
-    "routes. This is a real, runnable PDPP resource server in this repository today:",
-    "the routes under apps/site/src/app/sandbox/v1/ mount the same operations that",
-    "packages/reference-operations-sandbox vendors from the reference implementation.",
+    "The operations packages/reference-operations-sandbox vendors, served over HTTP",
+    "by apps/site's sandbox routes. This is a real, runnable PDPP resource server in",
+    "this repository today: the routes under apps/site/src/app/sandbox/v1/ mount those",
+    "operations.",
     "",
     "Start it with:  cd apps/site && npx next dev -p 3211",
     "Then run:       tsx src/cli.ts --target targets/site-sandbox.json",
