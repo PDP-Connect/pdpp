@@ -95,7 +95,7 @@ const CASE_VALUES = new Set([
   // flip:res — the product's method for a source, the declaration version the suite sends, and the stream descriptors'
   // declared capabilities (docs/flip-needs/res.md item 1).
   "sourceMethod", "version", "declaration.source.version", "stream.selection?", "stream.query?", "stream.relationships?",
-  "stream.views?", "declaration.views?",
+  "stream.views?", "declaration.views?", "declaration.presets?",
   // flip:pages — the grant an owner ends or erases on a page, and the disposition and timing the case chose.
   "decision.grantId", "decision.disposition", "decision.timing",
   // flip:life — an erasure's timing in a grantErase body: the case's word (`now`, `at-end`) or the same choice as a boolean.
@@ -213,7 +213,7 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
     // A blob upload names the record the blob belongs to by its key, and carries none of the record's other values.
     return (position === "url" || position === "body") && (route === "ingest" || route === "ingestDelete" || (route === "blobUpload" && name === "record.key"));
   }
-  if (name === "declaration" || name === "declaration.source.name" || name === "declaration.views" || name.startsWith("stream.")) return position === "body" && DECLARATION_ROUTES.has(route);
+  if (name === "declaration" || name === "declaration.source.name" || name === "declaration.views" || name === "declaration.presets" || name.startsWith("stream.")) return position === "body" && DECLARATION_ROUTES.has(route);
   if (name.startsWith("blob.")) return (position === "url" || position === "body" || (position === "header" && name === "blob.contentType")) && route === "blobUpload";
   if (name === "grantId") return (position === "url" || position === "body") && LIFECYCLE_GRANT.has(route);
   if (name === "connectionId" || name === "cursor") return (position === "url" || position === "body") && app;
