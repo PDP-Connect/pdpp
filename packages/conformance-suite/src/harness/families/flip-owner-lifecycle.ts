@@ -9,9 +9,11 @@
 import { randomBytes } from "node:crypto";
 import { stop } from "../case-stop.ts";
 import { requestCore } from "../http.ts";
-import { baseValues, type KitRun } from "../kit/kit-config.ts";
+import { baseValues, type KitRun, ownerLifecycleViewsOf } from "../kit/kit-config.ts";
 import { expandAddress, type RouteTemplate } from "../kit/route-template.ts";
-import type { LifecycleFixture } from "../lifecycle-deployment.ts";
+import { requestUrlOnWire } from "../http.ts";
+import type { LifecycleFixture, LifecycleOwnerView } from "../lifecycle-deployment.ts";
+import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
 import type { OwnerHistoryView, OwnerLifecycleFixture, OwnerLifecycleHistory } from "../owner-lifecycle.ts";
 import { ownerEndingsFromKit } from "../seed/owner-ending-routes.ts";
 import { DEFAULT_NAMES } from "../standins/resources-data.ts";
@@ -90,7 +92,106 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
   };
 }
 
+type ReviewRow = LifecycleOwnerView["grants"][number];
+
+const textOf = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+const instantOf = (value: unknown): number | undefined => {
+  const parsed = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(parsed) ? undefined : parsed;
+};
+
+/** Core names the stages, not their spelling: the same words joined by "_" or "-". Any other word is no stage. */
+function stageOf(value: unknown): ReviewRow["stage"] | undefined {
+  switch (typeof value === "string" ? value.replaceAll("_", "-") : value) {
+    case "requested":
+    case "recorded":
+      return "recorded";
+    case "receipt reported":
+    case "receipt-reported":
+      return "receipt-reported";
+    case "completion reported":
+    case "completion-reported":
+    case "completed":
+      return "completed";
+    case "exception reported":
+    case "exception-reported":
+    case "retained":
+      return "retained";
+    case "offered":
+    case "sent":
+    case "pending":
+      return value as ReviewRow["stage"];
+    default:
+      return undefined;
+  }
+}
+
+/** One decoded owner row in the lifecycle fixture's own words. Only what the product's answer carried is set. */
+function reviewRowOf(raw: Readonly<Record<string, unknown>>): ReviewRow | undefined {
+  const grantId = textOf(raw.grantId);
+  if (grantId === undefined) {
+    return undefined;
+  }
+  const stage = stageOf(raw.stage);
+  const effect = raw.effect === "end-grant" ? "end" : raw.effect === "record-disposition" ? "record" : undefined;
+  const receipt = instantOf(raw.receipt);
+  const deletionDate = instantOf(raw.deletionDate);
+  const selected = textOf(raw.selected);
+  const reason = textOf(raw.reason);
+  const retainedUntil = textOf(raw.retainedUntil);
+  const deliveryWarning = textOf(raw.deliveryWarning);
+  return {
+    grantId,
+    choices: Array.isArray(raw.choices) ? raw.choices.filter((choice): choice is string => typeof choice === "string") : [],
+    ...(selected !== undefined && { selected }),
+    ...(reason !== undefined && { reason }),
+    ...(effect && { effect }),
+    ...(stage && { stage }),
+    ...(receipt !== undefined && { receipt }),
+    ...(retainedUntil !== undefined && { retainedUntil }),
+    ...(deletionDate !== undefined && { deletionDate }),
+    ...(deliveryWarning !== undefined && { deliveryWarning }),
+  };
+}
+
+/**
+ * The owner's review of grants as the product's grant list shows it, read through the kit's `ownerGrants` route and the
+ * kit's own decoder for that answer (data, never code). An answer with no declared decoder and not the built-in shape, or
+ * with a declared fact missing, stops the case naming the decoder: the suite reads no fact the kit did not say where to find.
+ * The review a person reaches on a page (a disconnect or narrowing choice) has no route form and is not built here.
+ */
+export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): NonNullable<LifecycleFixture["ownerReview"]> | undefined {
+  const { run } = parts;
+  const view = ownerEndingsFromKit(run).view;
+  if (!view) {
+    return undefined;
+  }
+  return async (action, grantIds) => {
+    if (action !== "erasure" && action !== "security" && action !== "ending") {
+      throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's ${action} review, which is a page the kit's routes do not serve`);
+    }
+    const reply = await view(action === "security" ? "security" : "erasure");
+    if (reply.status !== 200) {
+      throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's grant list answered ${reply.status}, so there is nothing to read the review from`);
+    }
+    const declaration = declarationFor(ownerLifecycleViewsOf(run), requestUrlOnWire(reply.evidence));
+    const decoded = declaration ? decodeOwnerView(declaration, reply.json) : undefined;
+    if (decoded && (decoded.invalidBinding || decoded.missing.length > 0)) {
+      throw stop.control("ownerLifecycleView", `The kit's decoder for the owner's grant list found no ${decoded.invalidBinding ? "usable binding" : decoded.missing.join(", ")} in the answer`);
+    }
+    const body = decoded?.json ?? (typeof reply.json === "object" && reply.json !== null ? (reply.json as Record<string, unknown>) : {});
+    if (!decoded && !Array.isArray(body.grants)) {
+      throw stop.control("ownerLifecycleView", "A declared decoder (parameters.ownerLifecycleView) for the owner's grant list, whose answer is not the built-in { grants: [{ grantId, … }] } shape");
+    }
+    const rows = (body.grants as readonly unknown[])
+      .map((row) => reviewRowOf(typeof row === "object" && row !== null ? (row as Record<string, unknown>) : {}))
+      .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));
+    return { grants: rows };
+  };
+}
+
 /** The run's lifecycle fixture with the owner's history the kit's routes serve. */
 export function ownerLifecycleFromKit(fixture: LifecycleFixture & { readonly now: () => number }, parts: OwnerLifecycleParts): OwnerLifecycleFixture {
-  return { ...fixture, ownerHistory: ownerHistoryFromKit(parts, fixture) };
+  const ownerReview = fixture.ownerReview ?? ownerReviewFromKit(parts);
+  return { ...fixture, ...(ownerReview && { ownerReview }), ownerHistory: ownerHistoryFromKit(parts, fixture) };
 }

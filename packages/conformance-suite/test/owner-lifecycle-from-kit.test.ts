@@ -12,12 +12,12 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import type { CaseChannelAbilities, CaseChannelClient } from "../src/harness/case-channel-client.ts";
-import { ownerHistoryFromKit, ownerLifecycleFromKit } from "../src/harness/families/flip-owner-lifecycle.ts";
+import { ownerHistoryFromKit, ownerLifecycleFromKit, ownerReviewFromKit } from "../src/harness/families/flip-owner-lifecycle.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { runLifecycleDeployment } from "../src/harness/run-lifecycle-deployment.ts";
 import { OWNER_TOKEN, runFor } from "./fixtures/kit-stand-in.ts";
 
-async function product(declare: { readonly listing: boolean; readonly securityEnd: boolean }) {
+async function product(declare: { readonly listing: boolean; readonly securityEnd: boolean; readonly decoder?: boolean; readonly flat?: boolean }) {
   const seen: { method: string | undefined; url: string | undefined; authorization: string | undefined; body: string }[] = [];
   let origin = "";
   const server = createServer((incoming, outgoing) => {
@@ -27,7 +27,12 @@ async function product(declare: { readonly listing: boolean; readonly securityEn
     });
     incoming.on("end", () => {
       seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, body });
-      const json = incoming.url === "/.well-known/oauth-authorization-server" ? { revocation_endpoint: `${origin}/revoke` } : { grants: [{ grant_id: "grt_1" }] };
+      const json = declare.flat ? { data: [{ id: "grt_1" }] } : incoming.url === "/.well-known/oauth-authorization-server" ? { revocation_endpoint: `${origin}/revoke` } : {
+        grants: [
+          { grant_id: "grt_1", erasure: { latest_stage: "receipt_reported", receipt: "2027-01-02T03:04:05.000Z" } },
+          { grant_id: "grt_2", erasure: { latest_stage: "sent" } },
+        ],
+      };
       outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(json));
     });
   });
@@ -42,7 +47,17 @@ async function product(declare: { readonly listing: boolean; readonly securityEn
       clients: [{ name: "client", registration: "preregistered", clientId: "public-client" }],
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a credential reference, filled from the run's secrets
       identities: { ...base.parameters.identities, operator: { credential: "${OPERATOR_TOKEN}", presentation: { kind: "bearer" } } },
-      ownerLifecycleView: [{ url: "{as}/grants", grants: { path: "grants", facts: { grantId: "grant_id" } } }],
+      ownerLifecycleView: declare.decoder
+        ? [
+            {
+              url: "{as}/grants",
+              grants: {
+                path: "grants",
+                facts: { grantId: "grant_id", stage: { path: "erasure.latest_stage", optional: true }, receipt: { path: "erasure.receipt", optional: true } },
+              },
+            },
+          ]
+        : [],
       routes: {
         ...base.parameters.routes,
         grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" },
@@ -67,11 +82,11 @@ const codeOf = async (action: () => unknown): Promise<string> => {
 
 describe("the owner lifecycle fixture from a kit", () => {
   it("serves the owner's views and ending from the kit's routes, bound to the exact URL of each", async () => {
-    const p = await product({ listing: true, securityEnd: true });
+    const p = await product({ listing: true, securityEnd: true, decoder: true });
     try {
       const history = ownerHistoryFromKit(p.parts, {});
       const view = await history.view("erasure");
-      assert.deepEqual(view.json, { grants: [{ grant_id: "grt_1" }] });
+      assert.equal((view.json as { grants: unknown[] }).grants.length, 2);
       assert.equal(p.seen.at(-1)?.authorization, `Bearer ${OWNER_TOKEN}`);
       assert.equal(history.captures?.endpoints.erasure, `${p.parts.run.bases.as}/grants`);
       assert.equal(history.captures?.endpoints.securityEnd, `${p.parts.run.bases.as}/security-endings`);
@@ -137,6 +152,29 @@ describe("the owner lifecycle fixture from a kit", () => {
       assert.ok(fixture.now() - before >= 3_599_000, "the fixture's clock moved with advanceTo");
       assert.ok(fixture.ownerHistory);
       assert.equal(typeof fixture.restartAfterCrash, "function");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("reads the owner's erasure review from the grant list through the kit's decoder, for the grants asked about only", async () => {
+    const p = await product({ listing: true, securityEnd: false, decoder: true });
+    try {
+      const review = ownerReviewFromKit(p.parts);
+      assert.ok(review);
+      const shown = await review("erasure", ["grt_1"]);
+      assert.deepEqual(shown.grants, [{ grantId: "grt_1", choices: [], stage: "receipt-reported", receipt: Date.parse("2027-01-02T03:04:05.000Z") }]);
+      // A review the owner reaches on a page has no route form, so the suite makes none up.
+      assert.equal(await codeOf(() => review("disconnect", ["grt_1"])), "control:lifecycleDeployment.open.ownerReview");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops naming the decoder when the grant list is not the built-in shape and the kit declared none (broken twin)", async () => {
+    const p = await product({ listing: true, securityEnd: false, flat: true });
+    try {
+      assert.equal(await codeOf(() => ownerReviewFromKit(p.parts)?.("erasure", ["grt_1"])), "control:ownerLifecycleView");
     } finally {
       await p.close();
     }
