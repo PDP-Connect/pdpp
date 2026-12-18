@@ -1026,6 +1026,24 @@
             }
           ]
         },
+        "lookupTrace": {
+          "description": "The product's trace of its own lookups for one request, read with the operator's credential (the trace is the product's, served only to its operator). {requestId} names the request in the URL; the suite takes the id from the X-Pdpp-Request-Id header of its own request.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["operator"]
+                },
+                "method": {
+                  "enum": ["GET"]
+                }
+              }
+            }
+          ]
+        },
         "introspect": {
           "description": "The product's answer to a token question, asked with the owner's credential (the resource server's channel). {token} names the token in the body.",
           "allOf": [

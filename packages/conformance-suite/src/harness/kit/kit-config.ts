@@ -54,6 +54,7 @@ export const KIT_ROUTE_NAMES = [
   "introspect",
   "ownerOffer",
   "ownerDecommission",
+  "lookupTrace",
   "decommission",
   "appAuthorize",
   "appSync",

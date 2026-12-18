@@ -52,8 +52,8 @@ import { AuthorizationJourney } from "../harness/journey/authorization-journey.t
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
-import { type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
-import type { TemplateValues } from "../harness/kit/route-template.ts";
+import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
+import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts";
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
@@ -680,8 +680,10 @@ export class HttpTargetAdapter implements TargetAdapter {
   }) {
     const { queryBase, seeded, grant } = options;
     const ownerRead = await this.ownerReadToken();
+    const serverTrace = await this.lookupTraceOf(this.config.kit);
     try {
       const { notes, receipts } = await observerReceipts({
+        ...(serverTrace && { serverTrace }),
         queryBase,
         fixture: seeded.fixture,
         grant,
@@ -698,6 +700,22 @@ export class HttpTargetAdapter implements TargetAdapter {
       // The observers changed fields outside every credential's scope; each case starts from the seeded cast.
       await seeded.restore?.();
     }
+  }
+
+  /** The product's lookup trace, read through the kit's `lookupTrace` route with the operator's credential; absent when the kit declares none. */
+  private async lookupTraceOf(kit: KitRun | undefined) {
+    const route = kit?.parameters.routes?.lookupTrace;
+    if (!(kit && route)) return undefined;
+    const run = kit;
+    const session = await this.openJourney(run).then((journey) => journey.ownerSession()).catch(() => undefined);
+    const pins = (run.parameters as { readonly subject?: { readonly pins?: { readonly product?: unknown } } }).subject?.pins;
+    return {
+      build: typeof pins?.product === "string" ? pins.product : this.baseUrl,
+      read: async (requestId: string): Promise<unknown> => {
+        const sent = await callRoute(route, { ...baseValues(run), requestId }, routeContext(run, session));
+        return sent.reply.status === 200 ? sent.reply.json : undefined;
+      },
+    };
   }
 
   /** The cast is put into the product once per run, whichever family asks first. */

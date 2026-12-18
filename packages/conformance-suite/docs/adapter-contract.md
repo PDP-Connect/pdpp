@@ -713,6 +713,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
 | `ownerOffer`, `ownerDecommission` | `owner` | GET |
+| `lookupTrace` | `operator` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
@@ -726,7 +727,11 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 
 An owner action bound as `operator` is refused: a record about what the owner can do passes only through an owner path.
 `grantConsent` reads the owner's retained record of what one grant approved (its URL carries `{grantId}`); the suite
-reads the request digest, review digest and approved minimum from its answer. `ownerClientEnd` is the owner's ending of
+reads the request digest, review digest and approved minimum from its answer. `lookupTrace` reads the product's own trace of the lookups it made for one request (its URL carries `{requestId}`, the
+`X-Pdpp-Request-Id` of the suite's own request); the product must run with that trace on. The suite sends an ordinary
+refusal and a control that does look up, reads the trace of each, and judges where the first stored-data lookup falls
+against the refusal decision (Core 4.7-15, 8.12-11, 8.13-3). A trace that is open, out of order, or from another request
+is not used, and the rule stays not run. `ownerClientEnd` is the owner's ending of
 every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner.
 `introspect` is the product's answer to a token question when the owner's credential asks it (the resource server's
 channel, Core 1957); the token goes in the body as `{token}`. A product whose owner credential only mints scoped
