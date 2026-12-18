@@ -14,6 +14,7 @@ import { kitMultiInstance } from "./seed/multi-instance.ts";
 import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
 import { kitProjectionMeaning } from "./seed/projection-meaning.ts";
 import { kitOwnerReads } from "./families/tokens-owner-controls.ts";
+import { kitIntrospect } from "./seed/token-introspect.ts";
 import { productSourceId } from "./journey/api-approval.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
@@ -86,7 +87,11 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
       }).grantRow
     : undefined;
   const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(ownerGrantRow && { ownerGrantRow }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
-  const selection = selectionMembers(parts);
+  const introspect = kitIntrospect(run, async () => {
+    const source = await parts.sourceId();
+    return { source, sourceAlias: productSourceId(run, source) };
+  });
+  const selection = selectionMembers({ ...parts, ...(introspect && { introspect }) });
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
   const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
