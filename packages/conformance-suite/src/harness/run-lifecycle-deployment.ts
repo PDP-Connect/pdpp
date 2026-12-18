@@ -279,6 +279,18 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             if (seen === undefined) return null;
             return parseChildWrite(await channel.fault("child-write-observe", JSON.stringify(seen)), seen);
           },
+          // Section 4.12 `pending-action-write-arm` and `pending-action-write-observe`: the record of the next owner action taken
+          // while history is unavailable fails to write once; the machine's own trace says whether it did.
+          failNextPendingActionWrite: async () => {
+            await channel.fault("pending-action-write-arm");
+          },
+          observePendingActionWriteFailure: async () => {
+            try {
+              return (JSON.parse(await channel.fault("pending-action-write-observe")) as { failed?: unknown }).failed === true;
+            } catch {
+              return false;
+            }
+          },
           // Section 4.12 `evidence-write-arm`: the next write of terminal-event currency evidence fails once; the write
           // after the next terminal-event request answers is made as before.
           failNextTerminalEvidenceWrite: async () => {

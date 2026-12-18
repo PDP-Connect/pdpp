@@ -544,6 +544,10 @@
       "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
       "enum": ["restorable", "retires-handle"]
     },
+    "syncRetention": {
+      "description": "How long the product keeps the history a sync checkpoint names: `unbounded` means no clock ever prunes it, so the suite never advances a horizon, and the only history loss it arranges is the operator's whole-store restore (Core 315, 2599). A product with a finite window declares none and gives the suite a clock instead.",
+      "enum": ["unbounded"]
+    },
     "internalSubject": {
       "description": "A `${NAME}` launcher value holding the subject the product keeps the owner under (an address, for a product that keys the owner by one). The launcher computes it outside the product. The suite compares what the product's introspection answers say of a client token, and of an owner token, with it; it is not taken from those answers.",
       "$ref": "#/$defs/reference"
@@ -1134,6 +1138,24 @@
         },
         "instanceList": {
           "description": "The instances the owner may read for the source the suite names ({source}), listed by the product; the route's `returns` names them as `instanceIds`.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["GET"]
+                }
+              }
+            }
+          ]
+        },
+        "ownerSources": {
+          "description": "The sources the deployment serves, listed by the product to the owner; the route's `returns` names them as `sourceIds`. The suite then sends each a tokenless protected read.",
           "allOf": [
             {
               "$ref": "#/$defs/route"
@@ -2945,7 +2967,8 @@
               "declarationVersion",
               "streams",
               "retainedDigest",
-              "instanceIds"
+              "instanceIds",
+              "sourceIds"
             ]
           },
           "additionalProperties": {

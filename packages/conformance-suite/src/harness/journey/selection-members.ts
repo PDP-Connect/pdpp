@@ -184,7 +184,7 @@ export function selectionMembers(parts: SelectionMemberParts) {
       const seeded = await parts.selectionSource();
       if (seeded === undefined) return null;
       const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
-      const approvalLink = approvalLinkFromKit(run);
+      const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, await parts.sourceId()));
       return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit, ...completion, ...(approvalLink && { approvalLink }), ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };

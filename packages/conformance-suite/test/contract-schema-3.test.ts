@@ -273,6 +273,8 @@ describe("the version 3 schemas with the owner-history and approval additions", 
     accepted(withRoute("lifecycleHistory", { method: "GET", url: "{as}/api/owner/history", as: "owner" }));
     refused(withRoute("lifecycleHistory", { method: "GET", url: "{as}/api/owner/history", as: "operator" }));
     refused(withRoute("lifecycleHistory", { method: "POST", url: "{as}/api/owner/history", as: "owner" }));
+    accepted(withRoute("ownerSources", { method: "GET", url: "{as}/sources", as: "owner", returns: { sourceIds: "$.sources[*].source_id" } }));
+    refused(withRoute("ownerSources", { method: "POST", url: "{as}/sources", as: "owner" }));
     accepted(withRoute("lifecycleReestablish", { method: "POST", url: "{as}/api/owner/reestablish", as: "owner" }));
     refused(withRoute("lifecycleReestablish", { method: "GET", url: "{as}/api/owner/reestablish", as: "owner" }));
     const withVerbs = (verbs: string[]) => {

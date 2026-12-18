@@ -56,6 +56,7 @@ export const KIT_ROUTE_NAMES = [
   "ownerOffer",
   "sourceAcceptance",
   "instanceList",
+  "ownerSources",
   "ownerDecommission",
   "lifecycleHistory",
   "lifecycleReestablish",
@@ -236,6 +237,8 @@ export interface KitParameters {
     }[];
   };
   readonly instanceRemoval?: "restorable" | "retires-handle";
+  /** The product keeps sync history with no clock that prunes it (`syncRetention`, adapter-parameters-3). */
+  readonly syncRetention?: "unbounded";
   /**
    * The subject the product holds the owner under, as a `${NAME}` launcher value the launcher computed outside the product (for a
    * product that keys the owner by an address, that address). The suite compares the product's own answers about tokens with it.

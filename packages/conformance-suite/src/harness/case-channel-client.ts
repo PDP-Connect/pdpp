@@ -46,6 +46,8 @@ export const STORED_CHANGES: ReadonlySet<string> = new Set([
   "floor-duplicate",
   "declaration-revision",
   "grant-major",
+  // The grant's record loses the member that binds it to its client (the integrity record is made again).
+  "binding-absent",
   // The grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): read what is stored for a grant (`grant-read`, the
   // stored record's SHA-256 and scope) and widen the stored copy of a grant to the fields `selector` lists, leaving its
   // integrity record as issued (`grant-widen`). Each prints `{before, after}`.
