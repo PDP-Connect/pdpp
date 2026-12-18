@@ -8,6 +8,8 @@
 // then never runs), or accepting a grant on an ordinary client whose ending differs from the request.
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import type { GrantRequest, IssuedGrant } from "../src/harness/adapter.ts";
@@ -78,5 +80,46 @@ describe("a pushed request as a kit client registered before the run", () => {
     const base = runFor("http://127.0.0.1:1");
     const run: KitRun = { ...base, parameters: { ...base.parameters, clients } };
     assert.throws(() => clientByName({ client: () => first }, "nobody", run), CaseStop);
+  });
+});
+
+describe("the owner's narrowing, from the routes the kit declares for ending a grant", () => {
+  it("declares the wider and the narrower fields, and ends the wider grant before the narrower one is issued", async () => {
+    const ends: string[] = [];
+    const server = createServer((request, response) => {
+      ends.push(`${request.method} ${request.url}`);
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const asked: GrantRequest[] = [];
+      const kit = runFor(base);
+      const run: KitRun = { ...kit, parameters: { ...kit.parameters, clients, routes: { ...kit.parameters.routes, grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" } } } };
+      const built = lifecycleMembersFromRoutes({
+        run,
+        issueGrant: async (wanted): Promise<IssuedGrant> => {
+          asked.push(wanted);
+          return { accessToken: "at", grantId: "narrow", streams: [], tokenResponseBody: { access_token: "at", expires_in: 3600, authorization_details: [{ grant: { grant_id: "narrow", client: { client_id: "music_recommendations" }, expires_at: new Date(Date.now() + 86_400_000).toISOString() } }] } };
+        },
+        protocol: { metadataUrl: `${base}/.well-known/oauth-authorization-server`, queryBase: base },
+      });
+      const fixture = built.narrowingFixture;
+      assert.ok(fixture && fixture.narrower.length > 0 && fixture.narrower.length < fixture.wider.length && fixture.narrower.every((field) => fixture.wider.includes(field)));
+      const grant = await built.ownerNarrow?.("old-grant", fixture.narrower, "keep");
+      assert.equal(grant?.grantId, "narrow");
+      assert.ok(ends.some((line) => line.includes("/grants/old-grant/end")));
+      assert.deepEqual(asked.at(-1)?.streams?.[0]?.fields, fixture.narrower);
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
+  it("broken twin: a kit that declares no route to end a grant gives no narrowing", () => {
+    const kit = runFor("http://127.0.0.1:1");
+    const run: KitRun = { ...kit, parameters: { ...kit.parameters, clients, routes: {} } };
+    const built = lifecycleMembersFromRoutes({ run, issueGrant: async () => { throw new Error("none"); }, protocol: { metadataUrl: "http://127.0.0.1:1/x", queryBase: "http://127.0.0.1:1" } });
+    assert.equal(built.ownerNarrow, undefined);
+    assert.equal(built.narrowingFixture, undefined);
   });
 });

@@ -39,6 +39,8 @@ case "$verb" in
     ;;
   release|down) exit 0 ;;
   clock)
+    # Like a real launcher's `clock`, which writes the instance's tokens back into the env file: it must be told where that is.
+    : "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"
     offset=0
     if [ -f "$PDPP_STATE_DIR/clock-offset" ]; then offset="$(cat "$PDPP_STATE_DIR/clock-offset")"; fi
     if [ "$clock_wrong" = 1 ]; then seconds=$((seconds + 10)); fi

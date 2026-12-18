@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { type CapturedRegion, isStreamRegion, REGION_READER, runCommands } from "../src/harness/browser/owner-pages.ts";
 import type { BrowserPage } from "../src/harness/browser/cdp-browser.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
 import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
@@ -23,7 +24,7 @@ const OWNER_TOKEN = "owner-token";
 const EXPIRES = "2026-06-30T00:00:00Z";
 const WINDOW = { field: "day", type: "date", since: "2026-01-01", until: "2026-06-30" } as const;
 
-async function product() {
+async function product(refuses = false) {
   const decided: Record<string, unknown>[] = [];
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
@@ -31,6 +32,7 @@ async function product() {
     request.on("end", () => {
       const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
       const url = new URL(request.url ?? "/", "http://stand-in");
+      if (url.pathname === "/api/review" && refuses) return send(400, { error: "access_denied", error_description: "stream x: fields outside the field ceiling" });
       if (url.pathname === "/api/review") {
         return send(200, {
           review: {
@@ -46,7 +48,7 @@ async function product() {
       if (url.pathname === "/api/decide") {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         decided.push(body);
-        return body.digest === "d-1" ? send(200, { redirect_uri: "http://127.0.0.1:9/callback?code=c" }) : send(409, { error: "stale_review" });
+        return body.digest === "d-1" || body.decision === "deny" ? send(200, { redirect_uri: "http://127.0.0.1:9/callback?code=c" }) : send(409, { error: "stale_review" });
       }
       return send(404, {});
     });
@@ -70,7 +72,7 @@ const COMMANDS: readonly PageCommand[] = [
   ["capture", "stream.{stream}.instances", '[data-testid="instances-{stream}"]', "text"],
 ];
 
-function kitRun(origin: string): KitRun {
+function kitRun(origin: string, narrowsOnRoute = false): KitRun {
   return {
     bases: { as: origin, rs: origin },
     multiInstance: false,
@@ -97,7 +99,7 @@ function kitRun(origin: string): KitRun {
           url: "{as}/api/decide",
           as: "owner",
           headers: { "content-type": "application/json" },
-          body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}" },
+          body: { session: "{sessionId}", decision: "{decision}", digest: "{reviewDigest?}", ...(narrowsOnRoute && { owner_choices: "{ownerNarrowing?}" }) },
           returns: { redirectUri: "$.redirect_uri" },
         },
       },
@@ -172,6 +174,37 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.deepEqual(review?.shown?.streams, [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"], time_constraint: WINDOW }]);
       assert.equal(review?.shown?.purposeDescription, undefined, "a term the page did not show is not filled from the route");
       assert.equal(review?.renderedHtml, "<p>review</p>");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("hands the product's own refusal on its review route to the case as the owner's review refusing the request", async () => {
+    const live = await product(true);
+    try {
+      const { journey } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      await assert.rejects(
+        () => family.review?.(`${live.origin}/review/s-1`) ?? Promise.resolve(),
+        (error: unknown) => error instanceof ProductAnswer && error.member === "authorization.review" && error.status === 400
+      );
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("declines a review the product refused, on the same session, so the client's callback is seen", async () => {
+    const live = await product(true);
+    try {
+      const { journey } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const location = `${live.origin}/review/s-1`;
+      await assert.rejects(() => family.review?.(location) ?? Promise.resolve(), ProductAnswer);
+      const concluded = await family.observeReviewEntry?.(location);
+      assert.ok(concluded instanceof Response, `got ${String(concluded)} decided ${JSON.stringify(live.decided)}`);
+      assert.equal(concluded.status, 302);
+      assert.equal(live.decided[0]?.decision, "deny");
+      assert.equal(live.decided[0]?.session, "s-1");
     } finally {
       await live.close();
     }
@@ -274,6 +307,23 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.equal(answer?.status, 302);
       assert.equal(live.decided[0]?.digest, "d-1");
       assert.equal(live.decided[0]?.decision, "approve");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("sends the owner's narrowing on the decision route that carries it, not on a page that cannot take it", async () => {
+    const live = await product();
+    try {
+      const { journey, played } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin, true) });
+      const review = await family.review?.(`${live.origin}/review/s-1`, { streams: { notes: { fields: ["id"] } } });
+      const answer = await review?.finish("approve", "d-1");
+      assert.equal(answer?.status, 302);
+      assert.deepEqual(played, [], "the page was not asked to take the narrowing");
+      assert.equal(live.decided[0]?.digest, "d-1");
+      assert.ok(live.decided[0]?.owner_choices !== undefined, "the route carries the narrowing");
+      assert.deepEqual((live.decided[0]?.owner_choices as { fields?: unknown }).fields, { notes: ["id"] });
     } finally {
       await live.close();
     }
