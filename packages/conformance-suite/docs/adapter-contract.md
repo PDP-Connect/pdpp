@@ -853,8 +853,9 @@ every case that shares it; with no special need it is the default configuration.
 
 `fault --change <name> --grant <grant id> [--selector <value>]` (a test-only control, in the way WebDriver and Web Platform
 Tests let a vendor declare one) changes the stored record of one grant of the running instance, as a writer of another kind or
-version would have left it, and brings the product back on the same state, the same listeners and the same credentials, before
-it exits 0. The suite never learns a file name or a schema: it names the change and the grant, and it reads the grant id from
+version would have left it, and brings the product back on the same state and the same listeners before it exits 0. A product that makes
+its credentials again at each boot says so by writing `$PDPP_ENV_FILE` again (the suite gives this verb the file `up` wrote)
+before it exits: the suite reads the names the kit declared back, and the cases that follow use the new values. The suite never learns a file name or a schema: it names the change and the grant, and it reads the grant id from
 the product's own `introspect` answer (`grant_id`). `<name>` is one of a closed list, in Core's words for what a co-located
 resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind of the grant's access tokens is an absolute URI
 no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
