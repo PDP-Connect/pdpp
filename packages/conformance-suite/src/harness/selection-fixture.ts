@@ -16,7 +16,7 @@ import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./
  */
 export const SELECTION_FIXTURE = {
   source: "https://pdpp-conformance.invalid/source/selection",
-  revision: "selection-v1",
+  revision: "selection-v2",
   stream: "fixture_items",
   optional: "fixture_optional",
   dateTime: "fixture_events",
