@@ -329,7 +329,10 @@ export async function seedResourceCast(options: {
     const bytes = Buffer.from(spec.text, "utf8");
     const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, blob: { text: spec.text, bytes, contentType: spec.contentType, path: `/${spec.field}` } }, await writerFor(owner));
     const blobId = object(sent.reply.json).blob_id;
-    if (!accepted(sent.reply.status) || typeof blobId !== "string") continue;
+    if (!accepted(sent.reply.status) || typeof blobId !== "string") {
+      process.stderr.write(`[seed] extra blob ${spec.stream}/${spec.id}.${spec.field} not uploaded: HTTP ${sent.reply.status}\n`);
+      continue;
+    }
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     uploadedExtra.push({
       blobId,
@@ -546,7 +549,10 @@ export async function seedResourceCast(options: {
   // Each extra blob is asked for under the name its upload returned, and counts only when it is served as it was sent.
   const extraBlobs: SeededResources["extraBlobs"][number][] = [];
   for (const { reference: _reference, ...blob } of uploadedExtra) {
-    if (!present.has(itemKey(roleOf(blob.instanceId), blob.stream, blob.recordId))) continue;
+    if (!present.has(itemKey(roleOf(blob.instanceId), blob.stream, blob.recordId))) {
+      process.stderr.write(`[seed] extra blob ${blob.stream}/${blob.recordId}.${blob.field} dropped: its record was not read back\n`);
+      continue;
+    }
     const instanceId = handleOf.get(roleOf(blob.instanceId)) as string;
     const fetched = await requestBytes(queryBase, `${queryBase}/blobs/${encodeURIComponent(blob.blobId)}`, {
       token: reader,
@@ -555,6 +561,8 @@ export async function seedResourceCast(options: {
     const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (fetched.status === 200 && createHash("sha256").update(fetched.body).digest("hex") === blob.sha256 && mediaType === blob.contentType.toLowerCase()) {
       extraBlobs.push({ ...blob, instanceId });
+    } else {
+      process.stderr.write(`[seed] extra blob ${blob.stream}/${blob.recordId}.${blob.field} not served as sent: HTTP ${fetched.status}, ${mediaType ?? "no media type"}\n`);
     }
   }
   return { declaration: caseValues.declaration, declarationControls, extraBlobs, fixture, freshDeclaration, freshOwnerReader, readback, handle, originals, ownerReadScope: scope };

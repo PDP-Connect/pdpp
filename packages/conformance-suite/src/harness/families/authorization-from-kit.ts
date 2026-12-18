@@ -13,7 +13,9 @@ import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
+import { stageByApi } from "../journey/api-approval.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
+import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { baseValues, routeContext } from "../kit/kit-config.ts";
 import { text } from "../kit/reply-reading.ts";
@@ -28,6 +30,15 @@ import { isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
+
+const plainObjectOf = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** True when the kit's routes start a request and read the owner's review of it. */
+const readsByReview = (run: KitRun | undefined): run is KitRun => {
+  const routes = run?.parameters.routes;
+  return routes?.authorizeRequest !== undefined && routes.reviewRead !== undefined && routes.reviewDecision !== undefined && routes.tokenExchange !== undefined;
+};
 
 export interface KitAuthorizationParts {
   /** Open, with the suite's client registered. */
@@ -233,6 +244,22 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             return admissionClass(await submitDocument(document as Readonly<Record<string, unknown>>));
           },
           ...(submitDocument && { submit: submitDocument }),
+          // What the product serves back for the fixture source's declaration: the review the owner would be shown names the
+          // source's kind and the declaration revision it rests on. The suite reads that review and decides nothing on it.
+          ...(seeded && readsByReview(parts.run) && ((readRun: KitRun) => ({
+            read: async (sourceId: string, revision: string) => {
+              const client = journey.client();
+              const staged = await stageByApi(
+                [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.minimum], instanceIds: [] }],
+                { clientId: client.id, redirectUri: client.redirectUri, run: readRun, session: await journey.signedInOwner(), sourceId, handlesOf: () => undefined }
+              );
+              const data = plainObjectOf(plainObjectOf(staged.read.returned.artifact).data);
+              const source = plainObjectOf(data.source);
+              const version = text(data.source_declaration_version) ?? text(source.declaration_version);
+              if (version !== undefined && version !== revision) return null;
+              return { source: { id: sourceId, ...(text(source.kind) !== undefined && { kind: text(source.kind) }) }, ...(version !== undefined && { declaration_version: version }) };
+            },
+          }))(parts.run)),
           ...(seeded && {
             input: (sourceId: string, revision: string) =>
               Promise.resolve(sourceId === seeded.sourceId && revision === seeded.declaration.declaration_version ? seeded.declaration : null),
