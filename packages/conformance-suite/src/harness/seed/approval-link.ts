@@ -54,7 +54,9 @@ function minimumOf(value: unknown): readonly Minimum[] | null | undefined {
  */
 export function approvalLinkFromKit(
   declared: KitRun,
-  current: () => Promise<KitRun> = () => Promise.resolve(declared)
+  current: () => Promise<KitRun> = () => Promise.resolve(declared),
+  /** The source the grant is for: an owner credential the product scopes to one source is minted for it, not for the default one. */
+  sourceAlias?: string
 ): ((grantId: string) => Promise<ApprovalLinkRead | null>) | undefined {
   if (!declared.parameters.routes?.grantConsent) {
     return undefined;
@@ -64,7 +66,7 @@ export function approvalLinkFromKit(
     const run = await current();
     const route = run.parameters.routes?.grantConsent;
     if (!route) return null;
-    const { reply } = await callRoute(route, { ...baseValues(run), grantId }, routeContext(run));
+    const { reply } = await callRoute(route, { ...baseValues(run), grantId, ...(sourceAlias !== undefined && { sourceAlias }) }, routeContext(run));
     if (reply.status !== 200 || reply.body.byteLength > MAX_BYTES) return null;
     const found = object(reply.json);
     if (!found || found.grant_id !== grantId || !hex(found.requestDigest) || !hex(found.reviewDigest)) return null;

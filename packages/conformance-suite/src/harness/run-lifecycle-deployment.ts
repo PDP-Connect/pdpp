@@ -130,6 +130,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         Object.entries(options.absentCapabilities).map(([name, claim]) => [name, { supported: false, source: claim.source }])
       ),
     }),
+    ...(abilities.clock && { movableClock: { control: "the launcher's clock verb (the product's clock moved inside its own process)" } }),
     adapterId: options.adapterId,
     failureDomains: ["product process", "state folder"],
     operationSurfaces: ["run command: crash, stop, start again, state copy, clock"],

@@ -349,7 +349,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     ? { narrowingFixture: { wider: [...cast.fields], narrower: cast.fields.slice(0, -1) }, ownerNarrow }
     : {};
 
-  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, grantOfToken, confidentialClientAuthorization);
+  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, grantOfToken, confidentialClientAuthorization, parts.introspect);
 
   return {
     ...protocol,
@@ -375,7 +375,8 @@ function protocolMembers(
   where: { readonly metadataUrl: string; readonly queryBase: string },
   clientOfToken: Map<string, string>,
   grantOfToken: Map<string, string>,
-  confidentialHeld: typeof confidentialClientAuthorization
+  confidentialHeld: typeof confidentialClientAuthorization,
+  introspect?: LifecycleRouteParts["introspect"]
 ): ProductLifecycleMembers {
   const stream = castStream().name;
   const read: NonNullable<ProductLifecycleMembers["read"]> = async (accessToken, clientId) => {
@@ -389,6 +390,30 @@ function protocolMembers(
   const readObservation: NonNullable<ProductLifecycleMembers["readObservation"]> = async (accessToken) => {
     const reply = await requestCore(where.queryBase, `${where.queryBase}/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
     return { status: reply.status, evidence: [reply.evidence], decodedDecision: bodyDecided(reply), request: reply.evidence.request };
+  };
+  // The read of five records, with the grant and client the product's own introspection reports for the presented token
+  // (Core RS): only a token the product reports active is named; any other answer leaves the identity unobserved. The read
+  // carries no client claim, so the `clientId` argument is not sent: another client's identity asked with this client's
+  // token reports this client's own, which is what the case compares.
+  const readAsRecipient: NonNullable<ProductLifecycleMembers["readAsRecipient"]> = async (accessToken) => {
+    const reply = await requestCore(where.queryBase, `${where.queryBase}/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "5" } });
+    const data = plainObject(reply.json).data;
+    if (reply.status !== 200 || !Array.isArray(data)) return { status: reply.status, evidence: [reply.evidence], request: reply.evidence.request };
+    const recordIds = data.flatMap((row) => {
+      const id = plainObject(row).id;
+      return typeof id === "string" ? [id] : [];
+    });
+    const asked = introspect && (await introspect(accessToken));
+    const resolved = asked?.status === 200 ? plainObject(asked.body) : {};
+    const active = resolved.active === true;
+    return {
+      status: reply.status,
+      evidence: [reply.evidence],
+      request: reply.evidence.request,
+      ...(active && typeof resolved.grant_id === "string" && { grantId: resolved.grant_id }),
+      ...(active && typeof resolved.client_id === "string" && { clientId: resolved.client_id }),
+      recordIds,
+    };
   };
   // The read as an introspection probe: the product's answer to the ordinary records read, with no cache claim (a probe that declares `cached` claims a positive cache this kit does not state).
   const introspectionProbe: NonNullable<ProductLifecycleMembers["introspectionProbe"]> = {
@@ -452,7 +477,7 @@ function protocolMembers(
       ...(refresh !== undefined && { refreshToken: refresh }),
     };
   };
-  return { read, readObservation, introspectionProbe, revokeToken, exchangeRefresh };
+  return { read, readObservation, ...(introspect && { readAsRecipient }), introspectionProbe, revokeToken, exchangeRefresh };
 }
 
 /**

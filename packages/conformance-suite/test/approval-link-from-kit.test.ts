@@ -80,4 +80,43 @@ describe("the approval link read through the kit's route", () => {
       await p.close();
     }
   });
+
+  it("reads with the owner credential minted for the grant's source, not the default source", async () => {
+    const minted: string[] = [];
+    const server = createServer((incoming, outgoing) => {
+      let body = "";
+      incoming.on("data", (chunk) => {
+        body += chunk;
+      });
+      incoming.on("end", () => {
+        if (incoming.url === "/owner/token") {
+          const source = (JSON.parse(body) as { source_id: string }).source_id;
+          minted.push(source);
+          return outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ access_token: `tok-${source}` }));
+        }
+        const grantId = new URL(incoming.url ?? "/", "http://x").searchParams.get("grant_id");
+        if (incoming.headers.authorization !== "Bearer tok-sel") return outgoing.writeHead(401).end("{}");
+        return outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ grant_id: grantId, requestDigest: DIGEST, reviewDigest: "b".repeat(64), approvedMinimum: null }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const base = runFor(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      const run: KitRun = {
+        ...base,
+        parameters: {
+          ...base.parameters,
+          routes: {
+            ...base.parameters.routes,
+            ownerTokenMint: { method: "POST", url: "{as}/owner/token", as: "owner", body: { source_id: "{sourceAlias}" }, returns: { token: "$.access_token" } },
+            grantConsent: { method: "GET", url: "{as}/owner/grants/consent?grant_id={grantId}", as: "owner" },
+          },
+        },
+      };
+      assert.equal((await approvalLinkFromKit(run, undefined, "sel")?.("grt_1"))?.requestDigest, DIGEST);
+      assert.deepEqual(minted, ["sel"]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
