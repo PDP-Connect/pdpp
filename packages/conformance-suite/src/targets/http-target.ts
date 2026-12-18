@@ -61,7 +61,7 @@ import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
-import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, servedSourcesOfKit, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
@@ -72,7 +72,7 @@ import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
-import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
+import type { DeploymentLifetimes, LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
 import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
@@ -82,6 +82,7 @@ import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
+import { syncHistoryOfKit } from "../harness/seed/sync-history.ts";
 import { seedResourceCast, seededStreamsOf, type StreamDescriptor } from "../harness/seed/cast-seed.ts";
 import type { SentDeclaration } from "../harness/families/resources-from-routes.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
@@ -293,6 +294,8 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** The run's whole-store copy and restore, when its case channel offers a state copy (set by setup()). */
   private wholeStore: WholeStoreBackup | undefined;
+  /** The run's read-only search of the product's state folder, when a run offers one. */
+  private searchState: ((values: readonly string[]) => Promise<{ readonly files: number; readonly found: readonly boolean[] }>) | undefined;
 
   /** The run's one record of the fixture source's declaration revisions (set by setup(); the family and the selection fixture share it). */
   private revisions: DeclarationRevisionMembers | undefined;
@@ -341,8 +344,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (!deployment) {
       return {};
     }
-    return {
-      openOwnerLifecycle: async (options) => {
+    const open = async (options?: { readonly lifetimes?: DeploymentLifetimes }) => {
         const fixture = await deployment.open(Date.now(), options?.lifetimes);
         if (fixture === null) {
           throw stop.control("tokens.openOwnerLifecycle", "A lifecycle fixture from the run: the deployment offered none");
@@ -353,9 +355,27 @@ export class HttpTargetAdapter implements TargetAdapter {
         const tokens = this.families?.tokens;
         return ownerLifecycleFromKit(
           { ...fixture, now: fixture.now },
-          { run: kit, metadataUrl, queryBase, ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }) }
+          {
+            run: kit,
+            metadataUrl,
+            queryBase,
+            ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }),
+            // The product's own answer to a token question, as the exchange the case cites (the kit's `introspect` route).
+            ...(kit.parameters.routes?.introspect && {
+              introspect: async (token: string) => {
+                const answer = await this.coLocatedIntrospect(token);
+                if (answer === null) throw stop.control("tokens.openOwnerLifecycle.ownerHistory.introspect", "The product's introspection route, asked with a credential for the seeded source (parameters.routes.introspect)");
+                return answer as PdppResponse;
+              },
+            }),
+          }
         );
-      },
+    };
+    const { movableClock } = deployment;
+    return {
+      openOwnerLifecycle: open,
+      // The same fixture where the run moves the product's own clock (the launcher's clock verb), so a lifetime is not waited out.
+      ...(movableClock && { openOwnerLifecycleMovableClock: async (options?: { readonly lifetimes?: DeploymentLifetimes }) => ({ ...(await open(options)), movableClock }) }),
     };
   }
 
@@ -367,7 +387,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     kit: KitRun,
     fixture: { readonly sourceId: string; readonly cast: { readonly instances: { readonly first: string } } } | undefined,
     queryBase: string
-  ): Promise<Pick<ResourceKitParts, "introspection">> {
+  ): Promise<Pick<ResourceKitParts, "introspection" | "installLegacyAuthorization">> {
     const mintValues = async () => ({
       source: fixture?.sourceId,
       sourceAlias: fixture ? productSourceId(kit, fixture.sourceId) : undefined,
@@ -403,6 +423,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           }
         : undefined;
     return {
+      ...(storedFault && { installLegacyAuthorization: async (grantId: string) => void (await storedFault("floor-absent", grantId)) }),
       introspection: kitLocalIntrospection({
         introspect,
         ...(ownerContexts && { ownerContexts }),
@@ -448,6 +469,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
+    this.searchState = abilities.state && channel.searchState ? (values) => (channel.searchState as NonNullable<typeof channel.searchState>)(values) : undefined;
     if (abilities.startAgain) {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
@@ -638,6 +660,10 @@ export class HttpTargetAdapter implements TargetAdapter {
       }
       const runChannel = caseChannelFromEnv();
       const wholeStoreBackup = runChannel && channelWholeStore(runChannel, await runChannel.abilities());
+      const openSyncHistory =
+        kit && seeded?.fixture
+          ? syncHistoryOfKit(kit, { instances: seeded.fixture.cast.instances, streams: seeded.fixture.streams.map(({ name }) => name), originals: seeded.originals, storedInstances: seeded.fixture.storedInstances ?? [seeded.fixture.cast.instances.first] }, wholeStoreBackup)
+          : undefined;
       this.families = {
         ...this.families,
         resources: await resourceFamilyFromReads(
@@ -651,6 +677,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...(wholeStoreBackup && { wholeStoreBackup }),
+              ...(openSyncHistory && { openSyncHistory }),
               ...(kit.parameters.ownerSubjects === "single" && {
                 ownerSubjects: "single" as const,
                 openOtherOwnerServer: otherOwnerServerOpener({
@@ -670,6 +697,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
+              ...servedSourcesOfKit(kit, () => (seeded.fixture as NonNullable<typeof seeded.fixture>).cast.streams.primary),
               ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
               fixture: () => {
                 if (seeded.error) {
@@ -712,6 +740,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...introspectOf(kit, mintValues),
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
+              searchState: (values) => (this.searchState ? this.searchState(values) : Promise.resolve({ files: 0, found: [] })),
               ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
               fixture: {
                 sourceId: seeded.fixture.sourceId,
@@ -1006,6 +1035,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId, ...(instancePicks && { instancePicks }) });
         },
         multiInstance: kit.multiInstance,
+        wholeStore: () => this.wholeStore,
         ownerToken: cast.freshOwnerReader,
         ownerScope: () => scopes?.current().scope,
         queryBase,

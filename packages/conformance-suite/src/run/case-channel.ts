@@ -12,7 +12,7 @@
 // bearer credential. One action at a time. The protocol is in docs/run-command.md, "The case channel".
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { CaseChannelAbilities } from "../harness/case-channel-client.ts";
@@ -27,6 +27,16 @@ const STOPPED_FAULTS: ReadonlySet<string> = new Set(["history-loss", "database-c
 const RUNNING_FAULTS: ReadonlySet<string> = new Set(["child-write-arm", "child-write-observe", "evidence-write-arm", "evidence-write-release", "serving-instance", "stream-completeness", "stream-complete"]);
 const ANY_STATE_FAULTS: ReadonlySet<string> = new Set(["history-devices"]);
 const MAX_BODY = 64 * 1024;
+const MAX_SEARCH_VALUES = 64;
+const MAX_SEARCH_LENGTH = 512;
+
+/** Every regular file under a folder, links not followed. */
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(path) : entry.isFile() ? [path] : [];
+  });
+}
 const UNIX_PATH_MAX = 100;
 
 /** What the run offers a case. Read by the child before it builds a member, so a missing verb stays a missing input. */
@@ -146,6 +156,24 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
       await expectDown("the suite was asked to restore the state folder");
       context.restoreState(from);
       return {};
+    },
+    "search-state": async (body) => {
+      // Read only: whether each value occurs in any file of the instance's state folder. Counts and booleans come back, never bytes.
+      const values = body.values;
+      if (!Array.isArray(values) || values.length === 0 || values.length > MAX_SEARCH_VALUES || !values.every((value) => typeof value === "string" && value.length > 0 && value.length <= MAX_SEARCH_LENGTH)) {
+        throw new ChannelError(400, `search-state takes 1 to ${MAX_SEARCH_VALUES} non-empty strings of at most ${MAX_SEARCH_LENGTH} characters`);
+      }
+      const files = filesUnder(context.instance().stateDir);
+      const found = values.map(() => false);
+      for (const file of files) {
+        const bytes = readFileSync(file);
+        values.forEach((value, index) => {
+          if (!found[index] && bytes.includes(value as string)) {
+            found[index] = true;
+          }
+        });
+      }
+      return { files: files.length, found };
     },
     "operator-events": async () => {
       const file = context.instance().operatorEvents;

@@ -5652,8 +5652,16 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   );
 });
 
+/** The suite issues two grants' credentials itself and has the run search the product's stored state for them (token-storage.ts). */
+async function inspectIssuedCredentials(family: CapturingTokenFamily) {
+  if (!family.inspectCredentialStorage) return undefined;
+  const as = await oauth(family);
+  const issued = [await issue(family, as), await issue(family, as)];
+  return family.inspectCredentialStorage(issued.flatMap(({ token, refresh }) => (refresh === undefined ? [token] : [token, refresh])));
+}
+
 const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (family) => {
-  const storage = (await family.capturedLifecycleDuties?.())?.storage;
+  const storage = (await family.capturedLifecycleDuties?.())?.storage ?? (await inspectIssuedCredentials(family));
   if (storage) family.capture.storageInspection(storage);
   return capturedTokenDigestStorage(storage);
 });
