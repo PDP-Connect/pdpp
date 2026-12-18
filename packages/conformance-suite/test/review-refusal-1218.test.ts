@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-import { listsSeveralAccounts, reviewRefusalAfterPage, sessionIdOfPage } from "../src/harness/journey/review-refusal.ts";
+import { listsSeveralAccounts, reviewRefusalAfterPage, sessionIdOfPage, sessionOfRequestUrl } from "../src/harness/journey/review-refusal.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 
 const pick = (instanceIds: readonly string[]) => [{ name: "notes", fields: ["id"], instanceIds }];
@@ -60,6 +60,28 @@ describe("reading a refused request back through the review route", () => {
     });
     await withProduct({ status: 400, body: { message: "Request could not be completed" } }, async (run) => {
       assert.equal(await reviewRefusalAfterPage({ run, selection: pick(["a", "b"]), pagePath: "/data-access-requests/abcDEF123456", session: undefined }), undefined);
+    });
+  });
+});
+
+describe("the session the browser's own review request names", () => {
+  it("is read against the kit's review address, ignoring the query", () => {
+    const run = { bases: { app: "http://x" }, secrets: {}, parameters: { addresses: { reviewEntry: "{app}/api/pdpp-consent/{sessionId}/review" } } } as unknown as KitRun;
+    assert.equal(sessionOfRequestUrl(run, "http://x/api/pdpp-consent/abc123XYZ/review?choices=1"), "abc123XYZ");
+    assert.equal(sessionOfRequestUrl(run, "http://x/pdpp/authorize?request_uri=u"), undefined);
+  });
+
+  it("is used over the page path, and Account's invalid_request with the server's message is the fan-in refusal", async () => {
+    const requested = await withProduct(
+      { status: 400, body: { error: "invalid_request", error_description: "Select one connection per stream" } },
+      async (run) => {
+        const answer = await reviewRefusalAfterPage({ run, selection: pick(["a", "b"]), pagePath: "/pdpp/authorize", observedSessions: ["sess-12345678"], session: undefined });
+        assert.equal(answer?.errorCode, "unsupported_instance_fan_in");
+      }
+    );
+    assert.deepEqual(requested, ["/api/review/sess-12345678"]);
+    await withProduct({ status: 400, body: { error: "invalid_request", error_description: "Something else" } }, async (run) => {
+      assert.equal(await reviewRefusalAfterPage({ run, selection: pick(["a", "b"]), pagePath: undefined, observedSessions: ["sess-12345678"], session: undefined }), undefined);
     });
   });
 });

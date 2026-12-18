@@ -22,6 +22,9 @@ import { eligibilityFromKit } from "./authorization-kit-members.ts";
 import { publicEntryFromKit } from "../journey/public-entry.ts";
 import { createRetrievalCanary } from "../seed/retrieval-canary.ts";
 import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
+import { caseChannelFromEnv } from "../case-channel-client.ts";
+import { approvalLinkFromKit } from "../seed/approval-link.ts";
+import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
@@ -41,6 +44,10 @@ const outcomeOf = (sent: RouteReply): SelectionOutcome => {
   const errorCode = text(plainObject(sent.reply.json).error);
   return { status: sent.reply.status, body: sent.reply.json, request: sentRequestOf(sent), ...(errorCode !== undefined && { errorCode }) };
 };
+
+/** What the owner's page did with the decision, in words: the kind of end, where it ended and why. */
+export const describeDecision = (outcome: { readonly kind: string; readonly url?: string; readonly reason?: string }): string =>
+  [outcome.kind, outcome.url === undefined ? undefined : `at ${outcome.url.split("?")[0]}`, outcome.reason].filter((part) => part !== undefined).join(" ").slice(0, 400);
 
 /**
  * Whether an owner choice leaves the review as the push presented it: it names every stream the pushed details named, no other,
@@ -172,7 +179,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 callback = routed?.arrival;
               }
               if (callback?.get("state") !== state) {
-                throw stop.control("owner-review", "The product's response to this owner review, with the client's state");
+                throw stop.control("owner-review", `The product's response to this owner review, with the client's state (${describeDecision(decided.outcome)})`);
               }
               const error = callback.get("error");
               const code = callback.get("code");
@@ -272,7 +279,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       // The requester identity states the kit registered clients for: the same members `controls.identityClient` answers from.
       const identityClient = run.parameters.identityClients !== undefined ? identityClientMember(run.parameters.identityClients, main) : undefined;
       const entryOfOwner = await publicEntry();
-      return { redirectValidation, ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
+      const approvalLink = approvalLinkFromKit(run);
+      return { redirectValidation, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }
