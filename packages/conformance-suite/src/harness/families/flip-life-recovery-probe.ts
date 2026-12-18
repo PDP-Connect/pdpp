@@ -182,7 +182,7 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
 }
 
 /** The ids of the grants the owner's list shows for one client; a list the kit does not return as rows is a control the kit lacks. */
-function grantsOfClient(run: KitRun, route: RouteTemplate): NonNullable<LifecycleRecoveryProbe["inventory"]> {
+export function grantsOfClient(run: KitRun, route: RouteTemplate): NonNullable<LifecycleRecoveryProbe["inventory"]> {
   return async (_ownerId, clientId) => {
     const sent = await callRoute(route, baseValues(run), routeContext(run));
     if (sent.reply.status !== 200) {
