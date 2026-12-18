@@ -85,6 +85,19 @@ test("without a clock verb a long move is a missing input, and the product's mem
   assert.equal(await notRunCode(() => fixture.ownerErase("g", "now")), "control:lifecycleDeployment.open.ownerErase");
 });
 
+test("a product on its real clock refuses an instant before the fixture opened, and a clock verb moves to it as before", async () => {
+  const { channel } = recordingChannel();
+  const fixedPast = Date.UTC(2026, 6, 1);
+  const real = await runLifecycleDeployment({ abilities: { ...ALL, clock: false }, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.ok(real);
+  assert.equal(await notRunCode(() => real.advanceTo(fixedPast)), "control:lifecycleDeployment.open.advanceTo");
+  // An instant at or after the opening is not refused: the case waits, or has nothing to wait for.
+  assert.equal(await notRunCode(() => real.advanceTo(Date.now() - 500)), "no stop");
+  const movable = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.ok(movable);
+  assert.equal(await notRunCode(() => movable.advanceTo(fixedPast)), "no stop");
+});
+
 test("with no lifetime control (no lifetimes build, no clock verb) every expiry case is not-run for that one reason, and nothing is restarted", async () => {
   const { calls, channel } = recordingChannel();
   const deployment = runLifecycleDeployment({ abilities: { ...ALL, clock: false, lifetimes: false }, adapterId: "t", channel, metadataUrl: "http://as/m" });

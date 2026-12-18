@@ -27,6 +27,21 @@ import { BLOB_RECORDS, expectedOwnerOrders, FIELD_REFUSAL, LEGACY_STREAMS, REFER
 
 type Role = "first" | "second";
 
+/** One grant of the trial: the grant, the instance handle the client reads it under, and the fields it was approved for. */
+export interface TrialGrant {
+  readonly fields: readonly string[];
+  readonly grant: IssuedGrant;
+  readonly instanceId: string;
+}
+
+export interface GrantIntegrityGrants {
+  /** The grant covering exactly the stream's required fields plus the granted one. */
+  readonly narrow: TrialGrant;
+  readonly stream: string;
+  /** An independent grant of the same stream with one more declared field. */
+  readonly wide: TrialGrant;
+}
+
 export interface LegacyFixtureInput {
   /** Whether the product keeps two instances of the suite's source. */
   readonly multiInstance: boolean;
@@ -59,6 +74,8 @@ export type LegacyFixtures = Pick<
   | "singleInstanceOwnerReadFixture"
   | "sparseProjectionFixture"
 > & {
+  /** Two grants of one stream, one narrower than the other, for the grant-integrity trial (Core 10.3-1). Null when the seed holds no such stream. */
+  readonly grantIntegrityGrants: () => Promise<GrantIntegrityGrants | null>;
   /** The owner list orders for `ownerQuery.order`; absent when the seed did not confirm the records they name. */
   readonly ownerOrder: () => OwnerQueryFixture["order"] | undefined;
   /** Put the declaration back as the seed sent it, after a fixture changed it. Call it with the target's other restores. */
@@ -404,7 +421,23 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
     };
   };
 
+  const grantIntegrityGrants = async (): Promise<GrantIntegrityGrants | null> => {
+    const stream = LEGACY_STREAMS.fieldRefusal;
+    need("first", stream, FIELD_REFUSAL.recordId, "record for the grant-integrity trial");
+    const narrow = ["id", FIELD_REFUSAL.granted];
+    const wide = [...narrow, FIELD_REFUSAL.denied[0] as string];
+    const issue = async (fields: readonly string[]): Promise<TrialGrant> => {
+      const selection = [{ name: stream, instanceIds: [first], fields }];
+      const given = await grant(selection);
+      return { fields, grant: issued(given, selection), instanceId: clientHandle(given, "first") };
+    };
+    const original = await issue(narrow);
+    const wider = await issue(wide);
+    return { narrow: original, stream, wide: wider };
+  };
+
   return {
+    grantIntegrityGrants,
     blobFixture,
     exactInstantListFixture,
     fieldRefusalFixture,
