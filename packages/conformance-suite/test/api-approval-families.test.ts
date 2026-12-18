@@ -18,6 +18,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { authorizationFamilyFromKit, reviewsByRoutes } from "../src/harness/families/authorization-from-kit.ts";
+import { namingInstance } from "../src/harness/families/flip-auth-pushed-approval.ts";
 import { tokensFamilyFromKit } from "../src/harness/families/tokens-from-kit.ts";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import { reviewBySession } from "../src/harness/journey/api-approval-review.ts";
@@ -309,6 +310,15 @@ describe("the token family for a product whose owner approves by its own routes"
       const single = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture, queryBase: `${live.origin}/v1`, run });
       assert.equal(streamOf(single.ordinaryDetail)?.instance_ids, undefined);
     }));
+
+  it("asks a pushed grant for the owner's instance only where the case named none", () => {
+    const asked = [
+      { name: "notes", fields: ["id"], instanceIds: [] },
+      { name: "files", fields: ["id"], instanceIds: ["conn_second"] },
+    ];
+    assert.deepEqual(namingInstance(asked, "conn_first").map(({ instanceIds }) => instanceIds), [["conn_first"], ["conn_second"]]);
+    assert.equal(namingInstance(asked, undefined), asked);
+  });
 
   it("keeps today's expiry stop when the kit names no review address", () =>
     withFamily({}, { reviewEntry: null }, async (_family, live, journey, run) => {

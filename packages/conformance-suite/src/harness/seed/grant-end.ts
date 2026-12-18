@@ -7,10 +7,19 @@
 
 import { stop } from "../case-stop.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
-import { callRoute } from "../kit/route-template.ts";
+import { callRoute, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
 import { routeRefusal } from "./record-writes.ts";
+import { mintSourceCredential } from "./source-connection.ts";
 
-export function kitEndGrant(run: KitRun): ((grantId: string, disposition: "keep" | "delete") => Promise<void>) | undefined {
+/**
+ * `mintValues`: the seeded source's values (`source`, `sourceAlias`, `instance`) for the kit's `ownerTokenMint` route. A
+ * product whose own owner credential is proof of the owner only refuses it on the ending routes (401); the route is then
+ * sent once more under an owner credential the product minted, as the seed writes records under one.
+ */
+export function kitEndGrant(
+  run: KitRun,
+  mintValues?: () => Promise<TemplateValues>
+): ((grantId: string, disposition: "keep" | "delete") => Promise<void>) | undefined {
   const { grantEnd, grantErase } = run.parameters.routes ?? {};
   if (!grantEnd && !grantErase) {
     return undefined;
@@ -29,7 +38,17 @@ export function kitEndGrant(run: KitRun): ((grantId: string, disposition: "keep"
       throw stop.control("identities.owner", "An owner credential, to end the grant");
     }
     const values = { ...baseValues(run), grantId };
-    const sent = await callRoute(route, erase ? { ...values, timing: "now", advance: false } : values, context);
+    const routeValues = erase ? { ...values, timing: "now", advance: false } : values;
+    let sent = await callRoute(route, routeValues, context);
+    const mint = run.parameters.routes?.ownerTokenMint;
+    if (sent.reply.status === 401 && mint && mintValues) {
+      const minted = await mintSourceCredential(mint, { ...baseValues(run), ...(await mintValues()) }, context);
+      if ("token" in minted) {
+        const { renew: _renew, ...unrenewed } = context;
+        const owned: RouteContext = { ...unrenewed, credentials: { ...context.credentials, owner: minted.token } };
+        sent = await callRoute(route, routeValues, owned);
+      }
+    }
     if (sent.reply.status < 200 || sent.reply.status >= 300) {
       throw routeRefusal(member, erase ? "grant erasure route" : "grant ending route", sent.reply);
     }

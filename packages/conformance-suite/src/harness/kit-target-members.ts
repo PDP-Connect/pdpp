@@ -90,6 +90,8 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
 export interface FlipAuthParts {
   /** The owner's browser for a pushed-request entry: the run's authorization journey. */
   readonly pushedOwner?: () => Promise<PushedOwner>;
+  /** The instance a pushed grant asks for when the case names none and the product holds several (PushedApprovalParts). */
+  readonly ownerInstance?: () => Promise<string>;
 }
 
 const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture"] as const;
@@ -97,7 +99,7 @@ const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture"] as const;
 function flipAuthMembers(parts: KitTargetMemberParts): KitTargetMembers {
   const owner = parts.pushedOwner;
   if (owner === undefined || parts.run.parameters.authorizationEntry?.flow !== "pushed-authorization-request") return {};
-  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId });
+  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }) });
   const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource });
   const authorizationPrivacyFixture = pushedPrivacyFixture({ run: parts.run, owner, selectionSource: parts.selectionSource });
   return { ...grants, ...selection, ...(authorizationPrivacyFixture && { authorizationPrivacyFixture }) };

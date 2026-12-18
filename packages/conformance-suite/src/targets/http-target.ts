@@ -48,6 +48,8 @@ import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/familie
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import { type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
+import type { TemplateValues } from "../harness/kit/route-template.ts";
+import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
 import { type ResourceKitParts, resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
@@ -295,6 +297,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
           sourceId: () => this.seededSourceId(kit),
+          ...(kit.multiInstance && { ownerInstance: () => this.seededFirstInstance(kit) }),
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));
             if (seeded && "failure" in seeded) throw seeded.failure;
@@ -428,7 +431,12 @@ export class HttpTargetAdapter implements TargetAdapter {
               metadataUrl: journey.metadataUrl(),
               ...(kit.parameters.authorizationEntry && kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: kit.parameters.authorizationEntry.flow }),
               queryBase,
-              ...endGrantOf(kit),
+              ...endGrantOf(kit, async () => ({
+                source: seeded.fixture?.sourceId,
+                sourceAlias: productSourceId(kit, seeded.fixture?.sourceId as string),
+                instance: seeded.fixture?.cast.instances.first,
+                instanceId: seeded.fixture?.cast.instances.first,
+              })),
               run: kit,
               fixture: {
                 sourceId: seeded.fixture.sourceId,
@@ -534,6 +542,13 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** The seeded source a subclass's members list grants under (kit-target.ts, flip:pages). */
   protected async seededSourceIdFor(kit: KitRun): Promise<string> {
     return await this.seededSourceId(kit);
+  }
+
+  /** The seeded source's first instance as the product names it: what a grant asks for when the product holds several. */
+  private async seededFirstInstance(kit: KitRun): Promise<string> {
+    await this.seededSourceId(kit);
+    const seeded = await this.seedOnce(kit, new URL(this.queryBase as string, this.baseUrl).href.replace(/\/$/u, ""));
+    return (seeded.fixture as NonNullable<typeof seeded.fixture>).cast.instances.first;
   }
 
   private async seededSourceId(kit: KitRun): Promise<string> {
@@ -891,7 +906,10 @@ export function httpTargetFromConfig(config: HttpTargetConfig): HttpTargetAdapte
   return new HttpTargetAdapter(config);
 }
 
-function endGrantOf(kit: KitRun): { readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void> } {
-  const endGrant = kitEndGrant(kit);
+function endGrantOf(
+  kit: KitRun,
+  mintValues?: () => Promise<TemplateValues>
+): { readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void> } {
+  const endGrant = kitEndGrant(kit, mintValues);
   return endGrant ? { endGrant } : {};
 }

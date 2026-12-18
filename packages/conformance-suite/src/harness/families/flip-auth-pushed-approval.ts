@@ -58,6 +58,8 @@ export interface PushStageOptions {
   readonly values?: Readonly<Record<string, unknown>>;
   /** What the review must show, when the owner's choice changes it from the request. Defaults to the request. */
   readonly shows?: readonly ResourceStreamSelection[];
+  /** The instance a stream that names none asks for (PushedApprovalParts.ownerInstance). */
+  readonly instanceId?: string;
 }
 
 /** The session the owner's page opened, by the kit's `reviewEntry` address: the newest address the page fetched, then its location. */
@@ -90,8 +92,9 @@ async function notReviewed(owner: PushedOwner, outcome: OwnerOutcome): Promise<n
  * and compare it with the request, then stop before any decision. The review must show what was asked; a review that shows
  * something else is the product's answer and no decision is taken on it.
  */
-export async function stageByPush(selection: readonly ResourceStreamSelection[], options: PushStageOptions): Promise<ApiStage> {
+export async function stageByPush(asked: readonly ResourceStreamSelection[], options: PushStageOptions): Promise<ApiStage> {
   const { run, owner, sourceId } = options;
+  const selection = namingInstance(asked, options.instanceId);
   const { reviewRead, reviewDecision, tokenExchange } = run.parameters.routes ?? {};
   if (!tokenExchange) {
     throw stop.control("owner-review", "the route tokenExchange, on which the client redeems the code the owner's approval sent it");
@@ -207,11 +210,22 @@ export async function stageByPush(selection: readonly ResourceStreamSelection[],
   return { sessionId, read, ...(reviewDigest !== undefined && { reviewDigest }), decide };
 }
 
+/** A stream that names no instance asks for `instanceId`, when there is one; other streams are sent as asked. */
+export function namingInstance(selection: readonly ResourceStreamSelection[], instanceId: string | undefined): readonly ResourceStreamSelection[] {
+  if (instanceId === undefined) return selection;
+  return selection.map((stream) => (stream.instanceIds.length === 0 ? { ...stream, instanceIds: [instanceId] } : stream));
+}
+
 /** What the members need: the run, the owner's browser (the run's one authorization journey) and the seeded source. */
 export interface PushedApprovalParts {
   readonly run: KitRun;
   readonly owner: () => Promise<PushedOwner>;
   readonly sourceId: () => Promise<string>;
+  /**
+   * The instance a grant asks for when the case names none, given when the product holds more than one: a request that
+   * names none leaves the owner to pick among the connected instances, a page the cases have no task for.
+   */
+  readonly ownerInstance?: () => Promise<string>;
 }
 
 /** The grant members for a pushed-request entry, or undefined when the kit's entry is not that flow or lacks its routes. */
@@ -227,6 +241,13 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
     requestRoute: routes.pushedRequest,
     tokenExchange: routes.tokenExchange,
     stage: async ({ selection, terms, values }) =>
-      stageByPush(selection, { run, owner: await parts.owner(), sourceId: await parts.sourceId(), terms, ...(values && { values }) }),
+      stageByPush(selection, {
+        run,
+        owner: await parts.owner(),
+        sourceId: await parts.sourceId(),
+        terms,
+        ...(values && { values }),
+        ...(parts.ownerInstance && { instanceId: await parts.ownerInstance() }),
+      }),
   });
 }
