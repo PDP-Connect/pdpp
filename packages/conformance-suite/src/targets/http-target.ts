@@ -68,6 +68,7 @@ import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
+import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
@@ -521,7 +522,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             if (seeded && "failure" in seeded) throw seeded.failure;
             if (seeded === undefined) return undefined;
             const { instanceId, countRecords, declaration, streamMetadata } = seeded.seeded;
-            return { instanceId, countRecords, declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
+            return { instanceId, countRecords, declaredFields: declaredFieldsOfDeclaration(declaration as { streams?: unknown }), declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
           },
           legacy: () => this.legacy(),
           revisionHooks: () => this.revisions?.selectionHooks,

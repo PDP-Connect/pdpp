@@ -155,7 +155,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         let plan: PageChoicePlan | undefined;
         if (selection !== undefined && !narrowsNothing(selection, details)) {
           const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
-          const planned = planOwnerPageChoice(choiceOf(selection, requested), pageTasks, () => undefined);
+          const planned = planOwnerPageChoice(choiceOf(selection, requested), pageTasks, (await parts.selectionSource())?.declaredFields ?? (() => undefined));
           if (planned === undefined || isUnplayable(planned)) return null;
           plan = planned;
         }
