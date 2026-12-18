@@ -22,6 +22,8 @@ export const CASE_TIME_LIMIT_MS = 400_000;
 
 const caseSignals = new AsyncLocalStorage<AbortSignal>();
 let timedOutCount = 0;
+/** The run deadline (epoch ms) that has already stopped a case, so no later case starts under it. */
+let endedRunDeadline: number | undefined;
 
 /**
  * How many cases of this process ran over their limit. Their abandoned work (a real wait, a timer) can keep the
@@ -101,13 +103,23 @@ export function startCaseTimeLimit(
   const deadline = runDeadlineMs();
   // The case never runs past the run's deadline: a case that would is stopped there, and a case that starts after it
   // is stopped before it runs. Each is an Error of its own; the cases the run can still reach keep their verdicts.
-  const runLeftMs = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - startedAt);
+  // A timer can fire up to a millisecond before Date.now() reaches the deadline it was set for, so a deadline that
+  // already stopped one case is over for the cases after it, whatever the clock reads.
+  const runLeftMs =
+    deadline === undefined
+      ? Number.POSITIVE_INFINITY
+      : deadline === endedRunDeadline
+        ? 0
+        : Math.max(0, deadline - startedAt);
   const runOut = runLeftMs < ownLimitMs;
   const limitMs = runOut ? runLeftMs : ownLimitMs;
   const controller = new AbortController();
   const seconds = Math.round(limitMs / 100) / 10;
   const expire = () => {
     timedOutCount += 1;
+    if (runOut) {
+      endedRunDeadline = deadline;
+    }
     controller.abort(
       stop.suiteError(
         runOut
