@@ -39,6 +39,7 @@ function recordingChannel(): { readonly calls: string[]; readonly channel: CaseC
     moveClock: async (move) => void calls.push(`clock ${JSON.stringify(move)}`),
     fault: async (name, argument) => {
       calls.push(`fault ${name}${argument === undefined ? "" : ` ${argument}`}`);
+      if (name === "pending-action-write-observe") return JSON.stringify({ failed: true });
       return name === "history-devices" ? JSON.stringify({ files: [{ name: "database", device: "64768", read: "st_dev of x" }] }) : "";
     },
     secondInstance: async () => {
@@ -274,6 +275,16 @@ test("a terminal-evidence write failure is armed on the machine and released onc
   fail = false;
   await fixture.ownerEnd(["g1"], {});
   assert.deepEqual(calls, [], "released once: a later ending is not touched");
+});
+
+test("the record of an owner action is failed once through the launcher and the machine's trace is read back", async () => {
+  const { calls, channel } = recordingChannel();
+  const fixture = await runLifecycleDeployment({ abilities: { ...ALL, fault: true }, adapterId: "t", channel, metadataUrl: "http://as/m", product: async () => ({}) as never }).open(Date.now());
+  assert.ok(fixture?.failNextPendingActionWrite && fixture.observePendingActionWriteFailure);
+  calls.length = 0;
+  await fixture.failNextPendingActionWrite();
+  assert.equal(await fixture.observePendingActionWriteFailure(), true);
+  assert.deepEqual(calls, ["fault pending-action-write-arm", "fault pending-action-write-observe"]);
 });
 
 test("a kit that declares packages absent gives the deployment that claim with its source, and a kit that declares none gives no capabilities", () => {

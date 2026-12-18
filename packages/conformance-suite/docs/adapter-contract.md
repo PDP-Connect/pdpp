@@ -685,11 +685,16 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | Name | Instance when called | What the launcher does | Stdout |
 |---|---|---|---|
 | `history-loss` | stopped | discard the authorization history (the ordered change record) while grants and records remain | none |
+| `store-version-unsupported` | stopped | change the version the authorization store records for itself to one no build of the product supports | none |
+| `store-shape-malformed` | stopped | put text where the store's version record belongs | none |
+| `store-emptied` | stopped | replace the authorization store (database, sidecars, anchor and journal) with an empty one | none |
 | `database-copy` `--arg <id>` | stopped | keep a copy of the authorization database and its sidecars only, named `<id>` | none |
 | `database-restore` `--arg <id>` | stopped | put that copy back, leaving every other file as it is (the restore path `database-only`) | none |
 | `serving-instance` | running | read, from the machine, the identity of the process now answering | the identity, one line |
 | `child-write-arm` `--arg <n>` | running | make the product's `n`th write of the authorization anchor, counted from now, fail once with an I/O error (the suite sends one owner ending whose grants are written one by one, so the grant at index `i` is write `i+1`) | none |
 | `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen |
+| `pending-action-write-arm` | running | make the next open of the file the product records an owner action taken while its history is unavailable in fail once with an I/O error, from outside the product | none |
+| `pending-action-write-observe` | running | read, from the machine's own trace, whether that open failed as made; detach the fault, and be safe to repeat | `{"failed":true\|false}` |
 | `evidence-write-arm` | running | make the next write of the terminal-event evidence file fail before it is acknowledged | none |
 | `evidence-write-release` | running | undo `evidence-write-arm`; called when the request that met it has been answered, and safe to repeat | none |
 | `history-devices` | either | read, from the machine, the device each file the history is kept in is on | `{"files":[{"name","device","read"}]}` |
@@ -699,7 +704,7 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
 and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
-`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `stream-completeness` with `stream-complete` gives `readStreamCompleteness`, `streamCompletenessReads` and `recordStreamComplete` (Core 1270, minimum independent of collection state); `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
+`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `stream-completeness` with `stream-complete` gives `readStreamCompleteness`, `streamCompletenessReads` and `recordStreamComplete` (Core 1270, minimum independent of collection state); `pending-action-write-arm` with `pending-action-write-observe` give `failNextPendingActionWrite` and `observePendingActionWriteFailure`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
 own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
 list and never the durability statement's prose. The kit declares the optional features the product does not offer in
 `absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
@@ -953,7 +958,7 @@ resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind 
 no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
 `floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
 string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
-and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). Two more names serve the grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): `grant-read` changes nothing and prints the stored grant's SHA-256 and scope as `before` and `after`, and `grant-widen` rewrites the stored copy of the grant to the comma-separated field list in the selector while the grant's integrity record stays as issued. The verb prints
+and `binding-absent` (the stored record of the grant loses the member that binds it to its client, and is sealed again) and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). Two more names serve the grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): `grant-read` changes nothing and prints the stored grant's SHA-256 and scope as `before` and `after`, and `grant-widen` rewrites the stored copy of the grant to the comma-separated field list in the selector while the grant's integrity record stays as issued. The verb prints
 one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
 Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
 reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through
