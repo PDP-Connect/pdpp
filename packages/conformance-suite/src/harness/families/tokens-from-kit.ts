@@ -39,6 +39,8 @@ export interface KitTokensParts {
   readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** The run, when its owner approves by the product's own routes (see authorization-from-kit.ts `reviewsByRoutes`). */
   readonly run?: KitRun;
+  /** The owner lifecycle fixture, when the run offers a lifecycle deployment (flip-owner-lifecycle.ts). */
+  readonly openOwnerLifecycle?: TokenLifecycleFamily["openOwnerLifecycle"];
 }
 
 /** The per-family switch: the tokens family comes from the suite, not the kit, when the run says so. */
@@ -101,6 +103,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     ],
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
     ...(parts.endGrant && { controls: { endGrant: parts.endGrant } }),
+    ...(parts.openOwnerLifecycle && { openOwnerLifecycle: parts.openOwnerLifecycle }),
     approve,
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
     introspect:

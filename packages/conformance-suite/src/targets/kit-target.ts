@@ -13,6 +13,8 @@ import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
 import { lifecycleMembersFromRoutes } from "../harness/families/flip-life-members.ts";
+import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
+import { ownerReviewFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 // flip:pages
 import { OwnerPages, ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
 import { withOwnerPages } from "../harness/families/flip-pages-owner-members.ts";
@@ -140,7 +142,12 @@ class LifecycleKitTarget extends HttpTargetAdapter {
 
   protected override async lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
     const run = this.#kit;
-    const product: ProductLifecycleMembers = run ? lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted) }) : {};
+    const reviewed = run && ownerReviewFromKit({ run });
+    const tokens = this.families?.tokens;
+    const recovery = tokens && recoveryFromFamily(tokens);
+    const product: ProductLifecycleMembers = run
+      ? { ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...this.protocolWhere(run) }), ...(reviewed && { ownerReview: reviewed }), ...(recovery && { recover: recovery.recover }) }
+      : {};
     // flip:pages
     if (this.#pages === undefined || run === undefined) return product;
     const scope = async () => {
@@ -148,6 +155,13 @@ class LifecycleKitTarget extends HttpTargetAdapter {
       return { source, sourceAlias: run.parameters.sourceAliases?.[source] ?? source };
     };
     return withOwnerPages(product, { pages: this.#pages, scope });
+  }
+
+  /** The authorization server's discovery document and the records base, once the product's query base is known. */
+  private protocolWhere(run: KitRun): { readonly protocol?: { readonly metadataUrl: string; readonly queryBase: string } } {
+    if (this.queryBase === undefined || run.bases.as === undefined) return {};
+    const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
+    return { protocol: { metadataUrl: `${run.bases.as.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`, queryBase } };
   }
 
   // flip:pages

@@ -100,6 +100,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         metadataUrl: options.metadataUrl,
         ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
         ...(lifetimes && { lifetimes }),
+        now: () => Date.now() + offsetMs,
         advanceTo: async (at) => {
           const ahead = at - (Date.now() + offsetMs);
           if (ahead <= 0) {
