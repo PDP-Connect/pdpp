@@ -154,7 +154,9 @@ export async function recordMinimumComparison(fixture: SelectionFixture): Promis
   const readAndApprove = async (phase: "before" | "after"): Promise<
     { readonly legs: readonly PreliminaryLeg[]; readonly approval: IndependentApproval } | MissingMinimum
   > => {
-    const count = await observed("countRecords", () => countRecords.call(fixture, STREAM.name));
+    const counted = await observed("countRecords", () => countRecords.call(fixture, STREAM.name));
+    // A kit's owner read answers with its count and the exchanges it read; an older member answers the bare count.
+    const count = counted && typeof counted === "object" ? counted.count : counted;
     if (count !== 0) return missing("seed", `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} ${phase} authorization.`);
     const owner = { ...legAt(phase, "owner"), provenance: "owner-list-readback", liveCount: count } as const;
     const state = await observed("readStreamCompleteness", () => readStreamCompleteness.call(fixture, STREAM.name));
