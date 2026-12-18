@@ -544,6 +544,19 @@ test("AS-31a rejects changed issued retention independently from retention gramm
   assert.equal(await outcome("7.24-3", family, "AS-31b"), "pass");
 });
 
+test("AS-4: a review whose terms the suite could not read leaves the expansion unobserved, not failed", async () => {
+  const unread = reviewing((review) => ({ ...review, shown: null }));
+  assert.equal(await outcome("AS-4", unread), "not-verified");
+  // What the grants alone show still decides: a grant that carries an extra stream fails with no review to compare.
+  const extra = regranting((streams) => {
+    const [first] = streams;
+    if (streams.length === 1 && first) {
+      streams.push({ ...first, name: "fixture_optional" });
+    }
+  }, unread);
+  assert.equal(await outcome("AS-4", extra), "fail");
+});
+
 test("AS-4 accepts a reordered explicit wildcard expansion", async () => {
   const family = rewriting(async (request, response) => {
     if (!(isToken(request) && response.ok)) {
