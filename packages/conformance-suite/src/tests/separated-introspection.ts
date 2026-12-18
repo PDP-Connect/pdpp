@@ -98,17 +98,15 @@ function ownerAcrossSources(first: IntrospectionExchange, second: IntrospectionE
     return inconclusive("The second source's owner introspection did not return a decision.", exchanges);
   }
   const context = object(second.body);
-  if (
-    !(
-      second.status === 200 &&
-      context?.active === true &&
-      context.pdpp_token_kind === "owner" &&
-      context.subject_id === subject &&
-      context.grant_id === undefined &&
-      Array.isArray(context.pdpp_instance_bindings)
-    )
-  ) {
-    return fail("The second source's owner context was not a grantless owner context for the same subject.", exchanges);
+  const wrong = [
+    ["it was not an active 200", second.status === 200 && context?.active === true],
+    ["it did not name an owner token", context?.pdpp_token_kind === "owner"],
+    ["its subject_id was not the first source's", context?.subject_id === subject],
+    ["it carried a grant_id", context?.grant_id === undefined],
+    ["it carried no pdpp_instance_bindings list", Array.isArray(context?.pdpp_instance_bindings)],
+  ].flatMap(([what, held]) => (held ? [] : [what as string]));
+  if (wrong.length > 0) {
+    return fail(`The second source's owner context was not a grantless owner context for the same subject: ${wrong.join("; ")}.`, exchanges);
   }
   const listed: Json[] = [first, second].flatMap(({ body }) => {
     const bindings = object(body)?.pdpp_instance_bindings;
@@ -988,7 +986,7 @@ async function localClientContext(adapter: TargetAdapter): Promise<CaseVerdict> 
       clientId,
       ...(family.fixture.internalSubjectId ? { internalSubject: family.fixture.internalSubjectId } : {}),
       revision,
-      sourceId: family.fixture.sourceId,
+      sourceId: family.fixture.productSourceId ?? family.fixture.sourceId,
       streams: [{ name: streams.primary, requiredFields, instances: [{ handle, stored: instances.first }] }],
     },
     introspection,
@@ -1019,7 +1017,8 @@ async function localRecordsOmitInternalSubject(adapter: TargetAdapter): Promise<
   }
   const list = await requestCore(
     family.queryBase,
-    `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`,
+    // The query base is a URL with its own path (`/v1`); a bare `/streams/...` would resolve against the origin and lose it.
+    `${family.queryBase}/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`,
     { token: grant.token, query: { limit: "100" } }
   );
   const evidence = evidenceOf(list);

@@ -30,6 +30,13 @@ export interface PushedRequestInput {
 /** The source each pushed request named, by the product's own reference to it, so a later read of its review is for that source. */
 const pushedSources = new Map<string, string>();
 let lastPushedSource: string | undefined;
+/** Orders the requests the suite sends, so a source named by a later request is not overruled by an earlier push. */
+let requestOrder = 0;
+let lastPushedOrder = 0;
+export function nextRequestOrder(): number {
+  requestOrder += 1;
+  return requestOrder;
+}
 const PUSHED_SOURCES_LIMIT = 4096;
 
 /**
@@ -37,9 +44,13 @@ const PUSHED_SOURCES_LIMIT = 4096;
  * that answers the owner's start with a redirect to a session page no longer shows the reference in the address; the
  * review is then of the request the suite pushed last (the suite decides one review before it pushes the next).
  */
-export function sourceOfPushedRequest(address: string): string | undefined {
+export function sourceOfPushedRequest(address: string, named?: { readonly source: string | undefined; readonly order: number }): string | undefined {
   const reference = URL.parse(address, "https://pushed.invalid/")?.searchParams.get("request_uri") ?? address;
-  return pushedSources.get(reference) ?? lastPushedSource;
+  const exact = pushedSources.get(reference);
+  if (exact !== undefined) return exact;
+  // The review is of the latest request: a direct request that named a source after the last push is that request.
+  if (named?.source !== undefined && named.order > lastPushedOrder) return named.source;
+  return lastPushedSource;
 }
 
 /** Push the request and return the address the owner's browser starts at. */
@@ -84,6 +95,7 @@ export async function pushedStartUrl(input: PushedRequestInput): Promise<string>
     }
     pushedSources.set(requestUri, sourceName);
     lastPushedSource = sourceName;
+    lastPushedOrder = nextRequestOrder();
   }
   const entry = run.parameters.addresses?.consentEntry;
   if (entry === undefined) {

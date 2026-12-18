@@ -391,7 +391,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             for (const source of sources) {
               const credential = await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: productSourceId(kit, source) }, routeContext(kit));
               if ("token" in credential) {
-                answers.push({ source, ...(await introspect(credential.token)) });
+                answers.push({ source, ...(await introspect(credential.token, credential.token)) });
               }
             }
             return answers;
@@ -973,8 +973,12 @@ export class HttpTargetAdapter implements TargetAdapter {
         withdrawStream: cast.declarationControls.withdrawStream,
         ...(store?.controls.write && { write: store.controls.write }),
       });
+      // The owner's internal subject, as the kit states it: independent of any answer a case judges (Core 7.4-6, 8.3-2b).
+      const internalSubjectId = secretOf(kit.parameters.identities?.owner?.subject, kit.secrets);
       const fixture = {
         ...cast.fixture,
+        ...(internalSubjectId !== undefined && { internalSubjectId }),
+        ...(productSourceId(kit, cast.fixture.sourceId) !== cast.fixture.sourceId && { productSourceId: productSourceId(kit, cast.fixture.sourceId) }),
         get ownerQuery() {
           const order = legacy.ownerOrder();
           return { ...cast.fixture.ownerQuery, ...scopes?.current(), ...(order && { order }) };

@@ -599,7 +599,7 @@ export class AuthorizationJourney {
       if (named !== undefined) throw named;
       // Otherwise the kit's page tasks did not take the decision on the product's own pages: an arrangement fault.
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
-      throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason} (browser ended on ${outcome.finalOrigin}).`);
+      throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason} (browser ended on ${outcome.finalOrigin}${outcome.finalPath ?? ""}).`);
     }
     const error = arrival.get("error");
     const code = arrival.get("code");
@@ -633,7 +633,7 @@ export class AuthorizationJourney {
     // something else leaves no issued grant, and the cases that read it say so.
     const issuedDetails = Array.isArray(body.authorization_details) ? body.authorization_details : [];
     const issuedGrant = issuedDetails.map((detail) => object(detail).grant).find((grant) => Object.keys(object(grant)).length > 0);
-    const handles = grantedHandles(selection, issuedDetails);
+    const handles = grantedHandles(selection.length === 0 ? pickedSelection(options.instancePicks) : selection, issuedDetails);
     return {
       kind: "granted",
       grant: {
@@ -753,6 +753,10 @@ export function namesWord(text: string, name: string): boolean {
  * instance. The streams are read from the detail's `grant` member (Core) or from the detail itself. Nothing is matched by position, so a selection of several instances, or two streams that disagree on the
  * handle of one instance, leaves that instance without an entry and the cases fall back to the cast's own handle.
  */
+/** The accounts a preset request's owner picked, as a selection, so the grant's handle for each is read from the issued grant. */
+export const pickedSelection = (picks: readonly InstancePick[] = []): readonly ResourceStreamSelection[] =>
+  picks.map(({ stream, instance }) => ({ name: stream, fields: [], instanceIds: [instance] }));
+
 export function grantedHandles(
   selection: readonly ResourceStreamSelection[],
   issuedDetails: readonly unknown[]

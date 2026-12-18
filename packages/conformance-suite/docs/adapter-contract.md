@@ -441,7 +441,7 @@ sign-in starts at `addresses.signIn`. `presentation` says how the suite sends th
 cookie (named) or header (named). A product that shows its user a key after sign-in binds `revealKey`, which returns
 `appKey`; the key addresses the product's own routes only (R5). At setup the suite resolves every actor to a Core
 subject and ends the case `error` when two actors resolve to one subject. Intake refuses two actors with one login or
-one credential reference.
+one credential reference. The owner may also carry `subject`, a reference to the owner's internal (storage) subject id, for the cases that check a record or an introspection answer carries the internal subject (AS-9 client context, 7.4-6) and need it independently of the product's own answer.
 
 ### 4.3 `clients`
 
@@ -489,6 +489,8 @@ with its own error code is `rejected`, and any other answer (a refused credentia
 document. `declarationWithdraw` may map `returns.streams`, the stream names the product says its declaration retains after the
 change; the suite uses that list for the withdrawn-stream arrangement instead of Core's owner roster, which lists the streams
 that hold records and so still lists a withdrawn stream whose records the product keeps.
+
+`internalSubject` (`${NAME}`) names the launcher value holding the subject the product keeps the owner under, which the launcher computes outside the product; the cases that judge what a product's introspection says of a client or owner token compare it with that value, never with the answer itself.
 
 `recipientTerms` (`{ id, source }`) is the id the product names recipient terms with when it keeps no standing terms and the request's own terms stand (Core 1274); the suite takes the version from the declaration revision it last sent, and compares both with the `recipient_terms` of the retained consent record read through `grantConsent` (case AS-45). `source` says where the id comes from.
 
