@@ -114,7 +114,7 @@ test("a review reads the monogram, the declaration's name with its language, the
 
 test("a time explanation's language is the one the page marks, or else the page's own", async () => {
   const read = async (region: Record<string, unknown>) =>
-    (await readOpenReview(run, owner, withRegions({ accessMode: { found: true, text: "Ongoing access" }, timeExplanation: region } as Record<string, { found: boolean; text?: string }>))).terms as Record<string, unknown>;
+    (await readOpenReview(run, owner, withRegions({ accessMode: { found: true, text: "Ongoing access" }, timeExplanation: region } as unknown as Record<string, { found: boolean; text?: string }>))).terms as Record<string, unknown>;
   assert.equal((await read({ found: true, text: "Until March.", pageLang: "en" })).timeExplanationLanguage, "en");
   assert.equal((await read({ found: true, text: "Hasta marzo.", lang: "es", pageLang: "en" })).timeExplanationLanguage, "es");
 });
