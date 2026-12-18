@@ -61,6 +61,12 @@ export async function readOpenReview(
   const context = routeContext(run, sessionId !== undefined && route !== undefined ? await owner.ownerSession() : undefined);
   const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId, ...(sourceAlias !== undefined && { sourceAlias }) }, context) : undefined;
   const returned = read?.reply.status === 200 ? read.returned : {};
+  // The product's review route refusing the session with an OAuth error is the owner's review refusing the request (the
+  // signed adapter read the same answer): nothing of it is released to the client, whatever the page drew beside it.
+  const refusal =
+    read?.reply.status === 400 && typeof plainObject(read.reply.json).error === "string"
+      ? { status: 400, body: plainObject(read.reply.json) }
+      : undefined;
   const artifact = reviewTermsOf(returned);
   // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
   if (regions && onePage && owner.readRegion) {
@@ -141,6 +147,7 @@ export async function readOpenReview(
     ...(sourceAlias !== undefined && { sourceAlias }),
     declarationVersion: text(returned.declarationVersion),
     sourceKind: text(returned.sourceKind),
+    ...(refusal !== undefined && { refusal }),
   };
 }
 
@@ -157,6 +164,22 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
 export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
 
 /**
+ * The client's arrival as read from the decision route's JSON `redirect_uri`. That address is the product's answer to the
+ * owner's call, not the redirect the client receives, and a product may leave the client's state off it; the state is then
+ * the one the request carried, and a state the product does return is still compared.
+ */
+export const arrivalFromRoute = (arrival: URLSearchParams | undefined, state: string): URLSearchParams | undefined => {
+  if (arrival === undefined || arrival.has("state")) return arrival;
+  const read = new URLSearchParams(arrival);
+  read.set("state", state);
+  return read;
+};
+
+/** True when the owner's page has no control for a choice the owner made: a control it does not draw, or one it keeps fixed. */
+export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
+  outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || / does not let the owner change it\.$/u.test(outcome.reason));
+
+/**
  * The owner's decision on the product's own decision route, for a review whose page offered none (a disabled Approve, a
  * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
  * revision the page showed, so the product answers what it would answer the page: a redirect to the client, or its refusal.
@@ -165,13 +188,15 @@ export async function decideOnRoute(
   run: KitRun,
   owner: Pick<PushedOwner, "ownerSession">,
   read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
-  decision: "approve" | "deny"
+  decision: "approve" | "deny",
+  /** The case values that carry the owner's choice, for a choice the page does not offer a control for (`ownerChoiceValues`). */
+  choice: Readonly<Record<string, unknown>> = {}
 ): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
   const route = run.parameters.routes?.reviewDecision;
   if (route === undefined || read.sessionId === undefined) return undefined;
   const reply = await callRoute(
     route,
-    { ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+    { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
     routeContext(run, await owner.ownerSession())
   );
   const redirect = text(reply.returned.redirectUri);

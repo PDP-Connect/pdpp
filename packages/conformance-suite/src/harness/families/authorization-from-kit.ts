@@ -15,7 +15,8 @@ import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { stageByApi } from "../journey/api-approval.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
-import { reviewBySession } from "../journey/api-approval-review.ts";
+import { narrowingByKind, reviewBySession } from "../journey/api-approval-review.ts";
+import { routeCarries } from "../journey/api-approval-members.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { baseValues, routeContext } from "../kit/kit-config.ts";
@@ -27,7 +28,7 @@ import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
-import { isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
+import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -101,12 +102,7 @@ async function sourceNamedBy(outbound: Request): Promise<string | undefined> {
 
 /** The fields each stream of the suite's own declaration of the seeded source declares: what an owner who keeps some may clear. */
 function declaredFieldsOf(selection: KitAuthorizationParts["selection"]): (stream: string) => readonly string[] | undefined {
-  const streams = selection && "seeded" in selection ? selection.seeded.declaration.streams : undefined;
-  return (name) => {
-    const row = Array.isArray(streams) ? (streams as readonly Record<string, unknown>[]).find((entry) => entry.name === name) : undefined;
-    const properties = (row?.schema as { properties?: Record<string, unknown> } | undefined)?.properties;
-    return properties === undefined ? undefined : Object.keys(properties);
-  };
+  return declaredFieldsOfDeclaration(selection && "seeded" in selection ? (selection.seeded.declaration as { streams?: unknown }) : undefined);
 }
 
 /**
@@ -190,6 +186,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }
     return fetch(new Request(outbound, { redirect: "manual", signal }));
   };
+  const kit0: KitRun | undefined = parts.run;
+  const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
   const review = async (location: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
     const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {
@@ -200,7 +198,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       return reviewBySession({ run: parts.run, sessionId, session: await journey.signedInOwner(), ...(choice && { choice }) });
     }
     const plan = choice === undefined ? undefined : planOwnerPageChoice(choice, pageTasks, declaredFieldsOf(parts.selection));
-    if (plan !== undefined && isUnplayable(plan)) {
+    const decideRoute = kit?.parameters.routes?.reviewDecision;
+    // A narrowing alone, on a decision route that carries it, is the owner's call on that route; no page task need play it.
+    const narrowsOnRoute = choice?.streams !== undefined && Object.keys(choice.streams).length > 0 && choice.expiresAt === undefined && choice.language === undefined && (choice.representativeSessions?.length ?? 0) === 0 && routeCarries(decideRoute, "ownerNarrowing");
+    if (plan !== undefined && isUnplayable(plan) && !narrowsOnRoute) {
       throw stop.control(plan.control, plan.needs);
     }
     const opened = await journey.openReview(location);
@@ -235,6 +236,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
     const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource) : undefined;
     const digest = read?.revision;
+    if (read?.refusal !== undefined) {
+      // The review the owner was refused: the owner's only offered action is to decline it, on the session this page opened.
+      refusedReviews.set(location, { sessionId: read.sessionId, sourceAlias: read.sourceAlias });
+      throw new ProductAnswer("authorization.review", { status: read.refusal.status, body: read.refusal.body, request: { method: "GET", url: location } });
+    }
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
     lastReviewedSource = read?.sourceAlias ?? lastReviewedSource;
     if (read?.sourceKind !== undefined) lastReviewedDeclaration = { kind: read.sourceKind, ...(read.declarationVersion !== undefined && { version: read.declarationVersion }) };
@@ -289,8 +295,22 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             ? new Response(null, { status: 302, headers: { location: redirect } })
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
+        // A narrowing the decision route declares it carries is the owner's call on that route, with the digest the review showed
+        // (the product's own page need not have a control for every stream, field or window).
+        const narrows = narrowsOnRoute;
+        if (decision === "approve" && narrows && choice?.streams && kit && read && decideByRoute && routeCarries(decideByRoute, "ownerNarrowing") && read.sessionId !== undefined && digest !== undefined) {
+          const routed = await callRoute(
+            decideByRoute,
+            { ...baseValues(kit), sessionId: read.sessionId, decision: "approve", reviewDigest: digest, ownerNarrowing: narrowingByKind(choice.streams), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+            routeContext(kit, await journey.signedInOwner())
+          );
+          const redirect = text(routed.returned.redirectUri);
+          return redirect !== undefined && routed.reply.status >= 200 && routed.reply.status < 300
+            ? new Response(null, { status: 302, headers: { location: redirect } })
+            : new Response(routed.reply.text === "" ? null : routed.reply.text, { status: routed.reply.status, headers: routed.reply.headers });
+        }
         // The owner's choice goes with an approval only: a decline needs no narrowing.
-        const taking = decision === "approve" && plan !== undefined ? plan : undefined;
+        const taking = decision === "approve" && plan !== undefined && !isUnplayable(plan) ? plan : undefined;
         const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
         if (played.arrival === undefined && taking === undefined && kit && read && pageOfferedNoDecision(played.outcome)) {
           // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.
@@ -393,6 +413,17 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(parts.run?.parameters.privacyStatusChannels && { privacyStatusChannels: parts.run.parameters.privacyStatusChannels }),
     request,
     review,
+    // The owner's follow-up to a review the product refused: declining it, on the same session, so the client's callback is seen.
+    ...(kit0?.parameters.routes?.reviewDecision !== undefined && {
+      observeReviewEntry: async (location: string) => {
+        const refused = refusedReviews.get(location);
+        if (refused === undefined || kit0 === undefined) return review(location);
+        refusedReviews.delete(location);
+        const routed = await decideOnRoute(kit0, journey, { sessionId: refused.sessionId, revision: undefined, sourceAlias: refused.sourceAlias }, "deny");
+        if (routed?.arrival === undefined) return null;
+        return new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } });
+      },
+    }),
     ...(parts.run?.parameters.routes?.grantConsent !== undefined && {
       declarationSnapshots: async (grantId: string, reviewDigest: string) => {
         const evidence = plainObject(plainObject(await retainedRecord(grantId, lastReviewedSource)).evidence);

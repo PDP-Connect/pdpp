@@ -18,6 +18,7 @@ import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, kitFault, type RouteContext, type RouteReply } from "../kit/route-template.ts";
 import { requestUrlOnWire } from "../http.ts";
+import { compareConsentTimes } from "../../source/consent-time.ts";
 import { ProductAnswer } from "../product-answer.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -79,11 +80,24 @@ export function reviewDifference(
     // (AS-4, AS-32), so here the review need only show a non-empty list.
     const wildcard = asked.fields.length === 1 && asked.fields[0] === "*";
     if (wildcard && Array.isArray(shown.fields) && shown.fields.length === 0) return { differs: `the fields of ${asked.name}` };
-    if (!wildcard && Array.isArray(shown.fields) && !sameSet(shown.fields.map(String), asked.fields)) return { differs: `the fields of ${asked.name}` };
+    // A review also lists the fields the product always grants with a stream (its required fields, the primary key); a
+    // listed field the request did not ask for is no difference when the review itself marks it required.
+    const alwaysGranted = new Set((Array.isArray(shown.required_fields) ? shown.required_fields : []).map(String));
+    const shownFields = Array.isArray(shown.fields) ? shown.fields.map(String).filter((field) => asked.fields.includes(field) || !alwaysGranted.has(field)) : [];
+    if (!wildcard && Array.isArray(shown.fields) && !sameSet(shownFields, asked.fields)) return { differs: `the fields of ${asked.name}` };
     if (asked.resources && !Array.isArray(shown.resources)) return { unreadable: `the resources of ${asked.name}` };
     if (Array.isArray(shown.resources) && !sameSet(shown.resources.map(String), asked.resources ?? [])) return { differs: `the resources of ${asked.name}` };
-    if (asked.timeRange && !("time_range" in shown)) return { unreadable: `the time range of ${asked.name}` };
+    // A review shows the window as `time_range` (what the request asked) or as `time_constraint` (the grant's own shape, with
+    // the field and its type). The second is read as the instants or dates it names, as the product may write them differently.
+    const constraint = plainObject(shown.time_constraint);
+    const constrained = typeof constraint.since === "string" || typeof constraint.until === "string";
+    if (asked.timeRange && !("time_range" in shown) && !constrained) return { unreadable: `the time range of ${asked.name}` };
     if ("time_range" in shown && JSON.stringify(plainObject(shown.time_range)) !== JSON.stringify(asked.timeRange ?? {})) return { differs: `the time range of ${asked.name}` };
+    if (!("time_range" in shown) && constrained && asked.timeRange) {
+      const format = constraint.type === "date" ? "date" : "date-time";
+      const same = (bound: "since" | "until") => (asked.timeRange?.[bound] === undefined && constraint[bound] === undefined) || compareConsentTimes(constraint[bound], asked.timeRange?.[bound], format) === 0;
+      if (!same("since") || !same("until")) return { differs: `the time range of ${asked.name}` };
+    }
   }
   return {};
 }

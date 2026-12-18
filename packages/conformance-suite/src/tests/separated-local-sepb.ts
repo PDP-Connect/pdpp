@@ -343,7 +343,7 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
       const facet = localFacet(family);
       const { cast } = family.fixture;
       const spoiled = needed(
-        family.fixture.ownerQuery?.pageCursor?.narrowerScope.token,
+        (family.fixture.ownerQuery?.pageCursor?.narrowerScope ?? family.fixture.ownerQuery?.sessionScope)?.token,
         reason.fixture(
           "owner-query-page-cursor-narrower-scope-token",
           "An owner bearer the suite may spoil for good (its stored kind changed), with its own scope"

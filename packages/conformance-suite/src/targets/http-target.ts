@@ -30,6 +30,7 @@
 
 // biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this adapter reads operator-supplied config.
 
+import { withBeginningSyncInventory } from "../harness/grant-inventory.ts";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -69,6 +70,7 @@ import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
+import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
@@ -283,6 +285,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly resourceSelection?: NonNullable<TargetAdapter["resourceSelection"]>;
   private selectionSeeded?: ReturnType<HttpTargetAdapter["seedSelection"]>;
   /** The suite's own seeded declaration and cast, kept once setup() has seeded them: the facts the members below read. */
+  /** The streams the suite's seed loaded, set once setup has read them back. */
+  private seededStreams: readonly SeededStream[] = [];
   private seededDeclared?: { readonly declaration: SentDeclaration<StreamDescriptor>; readonly fixture: NonNullable<Awaited<ReturnType<HttpTargetAdapter["seed"]>>["fixture"]> };
   /** What the product's own metadata showed of the declared streams: read once per run. */
   private declaredFacts?: ReturnType<typeof declarationFacts>;
@@ -494,6 +498,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           session: async () => (await this.openJourney(kit)).ownerSession(),
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
+          envelopeOwner: () => this.openJourney(kit),
           sourceId: () => this.seededSourceId(kit),
           // contract 6.4: the grant at a schema version the product does not issue is an ordinary grant whose stored version the launcher rewrites.
           storedFault: async () => {
@@ -522,7 +527,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             if (seeded && "failure" in seeded) throw seeded.failure;
             if (seeded === undefined) return undefined;
             const { instanceId, countRecords, declaration, streamMetadata } = seeded.seeded;
-            return { instanceId, countRecords, declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
+            return { instanceId, countRecords, declaredFields: declaredFieldsOfDeclaration(declaration as { streams?: unknown }), declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
           },
           legacy: () => this.legacy(),
           revisionHooks: () => this.revisions?.selectionHooks,
@@ -727,7 +732,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       if (seeded.fixture && "readback" in seeded) {
         this.seededDeclared = { declaration: seeded.declaration, fixture: seeded.fixture };
         this.offerSeededMembers();
-        return { streams: seededStreamsOf(seeded) };
+        this.seededStreams = seededStreamsOf(seeded);
+        return { streams: this.seededStreams };
       }
     }
     return { streams: this.config.streams };
@@ -1079,6 +1085,11 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
+    const issued = await this.issueGrantAsKit(wanted);
+    return issued === null ? null : withBeginningSyncInventory(issued, wanted, this.seededStreams);
+  }
+
+  private async issueGrantAsKit(wanted: GrantRequest): Promise<IssuedGrant | null> {
     const preprovisioned = this.config.grants?.preprovisioned?.find((g) => satisfies(g, wanted, this.config.streams));
     if (preprovisioned) {
       return {
@@ -1179,9 +1190,35 @@ export class HttpTargetAdapter implements TargetAdapter {
     return fresh ? await fresh() : ((kit && secretOf(kit.parameters.identities?.owner?.credential, kit.secrets)) ?? this.config.ownerToken);
   }
 
-  async foreignSubjectOwnerToken(): Promise<string | null> {
-    return this.config.foreignSubjectOwnerToken ?? null;
+  get advertisedIssuer(): string | undefined {
+    return this.config.kit?.bases.as?.replace(/\/+$/u, "");
   }
+
+  /**
+   * Another subject's owner token: the config's, else (a product that serves one owner per server) the owner token of the
+   * second server the run starts for it, which this server has never issued.
+   */
+  /** The issuers the resource server names: the one authorization server the kit's `addresses.authorizationServer` gives. */
+  get expectedAuthorizationServers(): readonly string[] | null {
+    const issuer = this.advertisedIssuer;
+    return issuer === undefined ? null : [issuer];
+  }
+
+  async foreignSubjectOwnerToken(): Promise<string | null> {
+    if (this.config.foreignSubjectOwnerToken) return this.config.foreignSubjectOwnerToken;
+    const open = this.families?.resources?.openOtherOwnerServer;
+    if (this.families?.resources?.ownerSubjects !== "single" || !open) return null;
+    this.otherOwnerToken ??= (async () => {
+      const other = await open();
+      try {
+        return other?.ownerToken ?? null;
+      } finally {
+        await other?.close?.();
+      }
+    })();
+    return await this.otherOwnerToken;
+  }
+  private otherOwnerToken: Promise<string | null> | undefined;
 
   async expiredGrantToken(stream: string): Promise<string | null> {
     return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;

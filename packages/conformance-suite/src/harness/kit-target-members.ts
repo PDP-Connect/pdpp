@@ -24,6 +24,8 @@ import { kitRecordOperatorFixture } from "./seed/operator-fixture.ts";
 import { type PushedOwner, pushedApprovalMembers } from "./families/flip-auth-pushed-approval.ts";
 import { pushedSelectionMembers } from "./families/flip-auth-pushed-selection.ts";
 import { pushedPrivacyFixture } from "./families/flip-auth-privacy.ts";
+import { envelopeConsentFromKit } from "./families/flip-envelope-consent.ts";
+import type { AuthorizationJourney } from "./journey/authorization-journey.ts";
 import type { LegacyFixtures } from "./seed/legacy-fixtures.ts";
 // flip:hosted
 import { hostedClientMembers } from "./families/flip-hosted-clients.ts";
@@ -38,6 +40,8 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly legacy?: () => Promise<LegacyFixtures | undefined>;
   /** The product's Core query base path, where discovery gave one (flip:passive). */
   readonly queryBase?: () => string | undefined;
+  /** The run's authorization journey, for the envelope consent fixture (the owner's decisions on the product's pages). */
+  readonly envelopeOwner?: () => Promise<AuthorizationJourney>;
   /** The run's launcher `fault` verb, resolved when the run says whether it offers it (see ApiApprovalMemberParts). */
   readonly storedFault?: ApiApprovalMemberParts["storedFault"];
   /** The product's own introspection of a token, from the kit's `introspect` route (the grant-integrity trial). */
@@ -61,7 +65,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "projectionMeaningFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "projectionMeaningFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "envelopeConsentFixture" | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -114,8 +118,10 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
           submit: async () => (await (flip.selectionFixture ?? selection?.selectionFixture)?.())?.submit,
         })
       : undefined;
+  const envelopeConsentFixture = parts.envelopeOwner && envelopeConsentFromKit({ journey: parts.envelopeOwner, run });
   const members: KitTargetMembers = {
     ...(approval && { ...approval }),
+    ...(envelopeConsentFixture && { envelopeConsentFixture }),
     ...multiInstance,
     ...(recordOperatorFixture && { recordOperatorFixture }),
     ...(operatorHttpFixture && { operatorHttpFixture }),

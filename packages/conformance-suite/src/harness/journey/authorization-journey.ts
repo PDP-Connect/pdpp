@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
-import { type CapturedRegion, REGION_READER, type OwnerDecision, type OwnerOutcome, type PageCapture, type PageDecision, type PageLists, playOwner } from "../browser/owner-pages.ts";
+import { type CapturedRegion, REGION_READER, type OwnerDecision, type OwnerOutcome, type PageCapture, type PageDecision, type PageLists, type RanTask, playOwner } from "../browser/owner-pages.ts";
 import { signOwnerIn } from "../browser/owner-sign-in.ts";
 import { installOwnerSigner } from "../browser/owner-signer.ts";
 // flip:pages — the owner's page session, presented before the owner is taken to a request.
@@ -69,6 +69,52 @@ export function instancePickLists(picks: readonly InstancePick[] | undefined): P
 export interface OpenedReview {
   readonly outcome: OwnerOutcome;
   readonly arrivedBefore: number;
+}
+
+/** The page tasks that carry the owner's decision on the review: the plain ones and the ones that take a choice first. */
+const DECISION_TASKS: ReadonlySet<string> = new Set(["approve", "deny", "narrow", "set-expiry", "set-language", "elect-identifier", "approve-as-grantor"]);
+
+/** What one authorization request asks of the owner's pages besides its streams. */
+export interface AuthorizeOptions {
+  /** The owner's choice on the review (a deny, or an approval narrowed by `choice`). Approve by default. */
+  readonly choice?: OwnerPageChoice;
+  readonly decision?: OwnerDecision | "narrow";
+  readonly instancePicks?: readonly InstancePick[];
+  readonly preset?: string;
+  readonly sourceId: string;
+}
+
+/** The product's answer when the owner's decision ended in an error redirect, and the page tasks that ran to get there. */
+export interface RefusedAuthorization {
+  readonly description?: string;
+  readonly error: string;
+  readonly kind: "refused";
+  /** Absent when the request went through the product's decision route and no page was played. */
+  readonly ran?: readonly RanTask[];
+}
+
+/**
+ * Bind the suite's client listener. A kit that names a listener `CALLBACK` gave the product that port before it started, so
+ * the product could register `http://127.0.0.1:<port>/callback` as a redirect URI of the clients it holds (a redirect URI
+ * is matched exactly). A second listener of the same run, or a port someone else took, binds any free port.
+ */
+export async function listenOnCallbackPort(listener: Server, callback: string | undefined): Promise<void> {
+  const named = callback === undefined ? 0 : Number(new URL(callback).port);
+  const bind = (port: number) =>
+    new Promise<void>((resolve, reject) => {
+      const failed = (error: Error) => reject(error);
+      listener.once("error", failed);
+      listener.listen(port, "127.0.0.1", () => {
+        listener.off("error", failed);
+        resolve();
+      });
+    });
+  try {
+    await bind(Number.isInteger(named) ? named : 0);
+  } catch (error) {
+    if (named === 0 || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    await bind(0);
+  }
 }
 
 export class AuthorizationJourney {
@@ -134,10 +180,7 @@ export class AuthorizationJourney {
       }
       outgoing.writeHead(200, { "content-type": "text/plain" }).end("Conformance suite client: authorization received.");
     });
-    await new Promise<void>((resolve, reject) => {
-      listener.once("error", reject);
-      listener.listen(0, "127.0.0.1", resolve);
-    });
+    await listenOnCallbackPort(listener, run.bases.callback);
     const origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
     try {
       const origins = declaredOrigins(run);
@@ -439,8 +482,8 @@ export class AuthorizationJourney {
    */
   decide(
     selection: readonly ResourceStreamSelection[],
-    options: { readonly decision?: OwnerDecision; readonly sourceId: string; readonly preset?: string; readonly instancePicks?: readonly InstancePick[] }
-  ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | { readonly kind: "refused"; readonly error: string; readonly description?: string }> {
+    options: AuthorizeOptions
+  ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | RefusedAuthorization> {
     // One browser, one owner at a time: requests are played in order.
     const next = this.queue.then(() => this.authorize(selection, options));
     this.queue = next.catch(() => undefined);
@@ -501,12 +544,13 @@ export class AuthorizationJourney {
 
   private async authorize(
     selection: readonly ResourceStreamSelection[],
-    options: { readonly decision?: OwnerDecision; readonly sourceId: string; readonly preset?: string; readonly instancePicks?: readonly InstancePick[] }
-  ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | { readonly kind: "refused"; readonly error: string; readonly description?: string }> {
+    options: AuthorizeOptions
+  ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | RefusedAuthorization> {
     const { run } = this;
     const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
     if (run.parameters.authorizationEntry?.flow === "api-approval") {
       if (options.preset !== undefined) throw kitFault("authorizationEntry", "a request by selection preset is sent through the product's consent pages, not the api-approval entry.");
+      if (options.decision === "narrow") throw kitFault("authorizationEntry", "a narrowed approval is taken on the product's consent pages, not the api-approval entry.");
       const approved = await approveByApi(selection, {
         clientId: this.clientId,
         decision: options.decision ?? "approve",
@@ -536,6 +580,7 @@ export class AuthorizationJourney {
           name: stream.name,
           fields: stream.fields,
           ...(stream.instanceIds.length > 0 && { instance_ids: stream.instanceIds }),
+          ...(stream.necessity && { necessity: stream.necessity }),
           ...(stream.resources && { resources: stream.resources }),
           ...(stream.timeRange && { time_range: stream.timeRange }),
         })) }),
@@ -584,7 +629,7 @@ export class AuthorizationJourney {
       origins: declaredOrigins(run),
       page,
       returned: () => this.arrivals.has(state),
-      lists: instancePickLists(options.instancePicks),
+      lists: { ...instancePickLists(options.instancePicks), ...options.choice?.lists },
       script: run.parameters.pages ?? [],
       secrets: run.secrets,
       startUrl,
@@ -620,7 +665,7 @@ export class AuthorizationJourney {
     if (error !== null || code === null) {
       // The product sent the owner back with an error. After a deny that is the decision taking effect; after an
       // approve it is the product refusing. The caller knows which it asked for.
-      return { kind: "refused", error: error ?? "no_code", ...(arrival.get("error_description") && { description: arrival.get("error_description") as string }) };
+      return { kind: "refused", error: error ?? "no_code", ran: outcome.ran, ...(arrival.get("error_description") && { description: arrival.get("error_description") as string }) };
     }
     const shown = this.consentShows(outcome.captures, selection, options.sourceId);
     if (shown !== undefined) {
@@ -666,7 +711,7 @@ export class AuthorizationJourney {
    * suite cannot tell the decision on, so the approval is not used. Returns what was missing, or undefined.
    */
   private consentShows(captures: readonly PageCapture[], selection: readonly ResourceStreamSelection[], sourceId: string): string | undefined {
-    const decided = captures.find(({ phase, task }) => phase === "before" && (task === "approve" || task === "deny"));
+    const decided = captures.find(({ phase, task }) => phase === "before" && DECISION_TASKS.has(task));
     if (decided === undefined) {
       return "no capture of the consent page was taken";
     }

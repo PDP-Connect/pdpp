@@ -111,6 +111,7 @@ async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse | undefi
  */
 export function advertisedIssuerOf(adapter: TargetAdapter): string | undefined {
   if (adapter.authorizationServerUrl) return adapter.authorizationServerUrl;
+  if (adapter.advertisedIssuer) return adapter.advertisedIssuer;
   const metadataUrl = adapter.families?.authorization?.metadataUrl;
   const suffix = "/.well-known/oauth-authorization-server";
   return metadataUrl?.endsWith(suffix) ? metadataUrl.slice(0, -suffix.length) : undefined;
