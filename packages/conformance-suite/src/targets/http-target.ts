@@ -66,6 +66,7 @@ import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
+import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
@@ -645,6 +646,23 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...(wholeStoreBackup && { wholeStoreBackup }),
+              ...(kit.parameters.ownerSubjects === "single" && {
+                ownerSubjects: "single" as const,
+                openOtherOwnerServer: otherOwnerServerOpener({
+                  channel: runChannel,
+                  queryBase,
+                  run: kit,
+                  seed: async (secondRun, base) => {
+                    const journey = await AuthorizationJourney.open(secondRun);
+                    try {
+                      const cast = await seedResourceCast({ queryBase: base, run: secondRun, session: await journey.ownerSession() });
+                      return { ownerToken: await cast.freshOwnerReader(), stream: cast.fixture.cast.streams.primary };
+                    } finally {
+                      await journey.close();
+                    }
+                  },
+                }),
+              }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
               ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
