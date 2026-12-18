@@ -77,6 +77,7 @@ async function product(faults: Faults = {}) {
         seen.authorize.push(body);
         const asked = JSON.parse(body) as { code_challenge: string; state?: string };
         seen.challenge = asked.code_challenge;
+        seen.spent = false; // a new request issues a new code
         return send(201, {
           [faults.authorizeNamesNoSession ? "other" : "session"]: "s-1",
           ...(faults.echoesOtherState ? { state: "not-the-suites-state" } : asked.state && !faults.dropsState ? { state: asked.state } : {}),
@@ -427,16 +428,25 @@ describe("a grant for a product whose owner approves by its own routes", () => {
         await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), refusesWith(/state/iu));
       }));
 
-    it("include a refused redemption with another verifier first: a product that redeems it enforces no PKCE", () =>
-      withJourney({ acceptsAnyVerifier: true }, {}, async (journey, live) => {
-        await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), refusesWith(/pkceVerifier/u));
-        assert.equal(live.seen.token.length, 1, "the right verifier was never sent after the product took another");
+    it("redeem the code once with the right verifier: a product that spends a code on a refused attempt still issues the grant", () =>
+      withJourney({ spendsCodeOnRefusal: true }, {}, async (journey, live) => {
+        const grant = await journey.grant(SELECTION, { sourceId: SOURCE });
+        assert.equal(grant.grantId, "grt_1");
+        assert.equal(live.seen.token.length, 1, "no redemption came before the right one");
       }));
 
-    it("decide nothing when the product spends the code on the refused redemption: the case is not run", () =>
+    it("are proved to refuse another verifier by the PKCE case alone: one wrong redemption, nothing granted", () =>
       withJourney({ spendsCodeOnRefusal: true }, {}, async (journey, live) => {
-        await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), (error: unknown) => error instanceof CaseStop && !(error instanceof ProductAnswer));
-        assert.equal(live.seen.token.length, 2);
+        await journey.proveVerifierEnforced(SELECTION, { sourceId: SOURCE });
+        assert.equal(live.seen.token.length, 1);
+        const second = await journey.grant(SELECTION, { sourceId: SOURCE });
+        assert.equal(second.grantId, "grt_1", "a second, fresh code still redeems with the right verifier");
+      }));
+
+    it("are proved by the PKCE case: a product that redeems another verifier enforces no PKCE", () =>
+      withJourney({ acceptsAnyVerifier: true }, {}, async (journey, live) => {
+        await assert.rejects(journey.proveVerifierEnforced(SELECTION, { sourceId: SOURCE }), refusesWith(/pkceVerifier/u));
+        assert.equal(live.seen.token.length, 1);
       }));
 
     it("are not blamed on the product when its well-formed reply is not found where the kit said", () =>
