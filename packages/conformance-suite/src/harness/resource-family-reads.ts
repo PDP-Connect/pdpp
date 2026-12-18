@@ -4,10 +4,10 @@
 import type { ControlObservationsV1 } from "../controls/v1.ts";
 import { decidingRun } from "./case-exchanges.ts";
 import { stop } from "./case-stop.ts";
-import type { ResourcesFamily } from "./families/resources.ts";
+import type { ResourceFailureKind, ResourceFailureProbe, ResourceGrant, ResourcesFamily } from "./families/resources.ts";
 import { request } from "./http.ts";
-import { baseValues, type KitRun } from "./kit/kit-config.ts";
-import { expandAddress, jsonPath } from "./kit/route-template.ts";
+import { baseValues, type KitRun, routeContext } from "./kit/kit-config.ts";
+import { callRoute, expandAddress, jsonPath } from "./kit/route-template.ts";
 
 export function suiteBuildsResourceFamily(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PDPP_CONFORMANCE_SUITE_RESOURCES === "suite";
@@ -40,6 +40,16 @@ export interface ResourceKitParts {
   readonly authorizationServerInventory?: ResourcesFamily["authorizationServerInventory"];
   /** The owner's list of client grants, from the kit's own `ownerGrants` route (see `ownerGrantListOfKit`). */
   readonly ownerGrantList?: ResourcesFamily["ownerGrantList"];
+  /**
+   * Store a state of the issued grant that no current writer makes: its frozen `required_fields` absent (the launcher's
+   * `fault --change floor-absent`, which brings the product back on the same state). Gives `openFailureProbe` its
+   * `legacy-authorization` kind.
+   */
+  readonly installLegacyAuthorization?: (grantId: string) => Promise<void>;
+  /** The sync history of a product whose history no clock prunes (`syncHistoryOfKit`). */
+  readonly openSyncHistory?: ResourcesFamily["openSyncHistory"];
+  /** The sources the deployment serves, from the kit's `ownerSources` route (see `servedSourcesOfKit`). */
+  readonly servedSourceProbes?: ResourcesFamily["servedSourceProbes"];
   /** The internal subject id the product's own introspection names beside a grant's token (`subjectIdOfKit`). */
   readonly subjectIdForGrant?: ResourcesFamily["subjectIdForGrant"];
   /** `[]` when the kit's declaration answers that the resource implements no extension profile, so no profile token kind. */
@@ -108,6 +118,26 @@ export function ownerGrantListOfKit(run: KitRun): Pick<ResourceKitParts, "ownerG
 }
 
 /**
+ * The sources the deployment serves, as the owner lists them through the kit's `ownerSources` route (`returns.sourceIds`).
+ * Each is probed with a tokenless protected read of `stream` naming it as `source=<id>`. A reply that is not 200, or that
+ * holds no id list, names no source, and the case then stays Not run for want of two served sources.
+ */
+export function servedSourcesOfKit(run: KitRun, stream: () => string): Pick<ResourceKitParts, "servedSourceProbes"> {
+  const route = run.parameters.routes?.ownerSources;
+  const path = route?.returns?.sourceIds;
+  if (route === undefined || path === undefined) return {};
+  return {
+    servedSourceProbes: async () => {
+      const { reply } = await callRoute(route, baseValues(run), routeContext(run));
+      const ids = reply.status === 200 ? jsonPath(reply.json, path) : undefined;
+      if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === "string")) return [];
+      const probe = `/streams/${encodeURIComponent(stream())}/records`;
+      return ids.map((sourceId) => ({ sourceId, path: probe, query: { source: sourceId } }));
+    },
+  };
+}
+
+/**
  * The internal subject id the product bound to a grant, from its own introspection of the grant's token (the kit's
  * `introspect` route, asked under the owner's credential): the answer's `subject_id`, or the RFC 7662 `sub`, with the
  * grant id the same answer names. An answer that names no subject, or an inactive token, yields nothing, and the cases
@@ -143,6 +173,7 @@ export async function resourceFamilyFromReads(
     if (token) family.ownerToken = token;
     else delete family.ownerToken;
   };
+  const installLegacy = kit?.installLegacyAuthorization;
   const family: ResourcesFamily & { ownerToken?: string } = {
     ...resourceReadEndpoints(routes),
     kind: "resources",
@@ -165,6 +196,22 @@ export async function resourceFamilyFromReads(
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
     ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
+    ...(installLegacy && {
+      // The probe is the family itself: the stored change is the whole arrangement (the same bearer, the same request). The
+      // product writes no per-request trace of a refused read, so there is none; the case then judges the differential.
+      openFailureProbe: async (kind: ResourceFailureKind): Promise<ResourceFailureProbe> => {
+        if (kind !== "legacy-authorization") {
+          throw stop.control("resources.openFailureProbe", `A ${kind} control: the kit offers the stored change of a grant only`);
+        }
+        return Object.assign(Object.create(family) as ResourcesFamily, {
+          close: async () => {},
+          installLegacyAuthorization: (grant: ResourceGrant) => installLegacy(grant.grantId),
+          traceFor: async () => null,
+        });
+      },
+    }),
+    ...(kit?.openSyncHistory && { openSyncHistory: kit.openSyncHistory }),
+    ...(kit?.servedSourceProbes && { servedSourceProbes: kit.servedSourceProbes }),
     ...(kit?.wholeStoreBackup && { wholeStoreBackup: kit.wholeStoreBackup }),
     ...(kit?.ownerSubjects && { ownerSubjects: kit.ownerSubjects }),
     ...(kit?.openOtherOwnerServer && { openOtherOwnerServer: kit.openOtherOwnerServer }),
