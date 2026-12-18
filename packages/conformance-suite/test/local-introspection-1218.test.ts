@@ -80,6 +80,18 @@ describe("the co-located facet", () => {
     }
   });
 
+  it("offers each source's owner context only when the kit gave a way to ask for them", async () => {
+    const p = await product();
+    try {
+      const ask = async () => [{ source: "a", status: 200, body: {} }];
+      const given = kitLocalIntrospection({ introspect: p.introspect, queryBase: `${p.origin}/v1`, ownerContexts: ask });
+      assert.deepEqual(await given.ownerContexts?.(), await ask());
+      assert.equal(kitLocalIntrospection({ introspect: p.introspect, queryBase: `${p.origin}/v1` }).ownerContexts, undefined);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("ends a grant through the owner's route and reports inactivity only after the product's own answer says so", async () => {
     const p = await product();
     try {

@@ -52,7 +52,7 @@ import { AuthorizationJourney } from "../harness/journey/authorization-journey.t
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
-import { type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
+import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
 import type { TemplateValues } from "../harness/kit/route-template.ts";
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
@@ -70,7 +70,8 @@ import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
-import { withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
+import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
+import { mintSourceCredential } from "../harness/seed/source-connection.ts";
 import { seedResourceCast, seededStreamsOf } from "../harness/seed/cast-seed.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
@@ -348,9 +349,27 @@ export class HttpTargetAdapter implements TargetAdapter {
     const abilities = await channel?.abilities().catch(() => undefined);
     const storedFault = abilities?.fault === true ? channel?.storedFault : undefined;
     const ending = kitEndGrant(kit, mintValues);
+    const mint = kit.parameters.routes?.ownerTokenMint;
+    const aliases = kit.parameters.sourceAliases;
+    // The owner's token of each source the kit gives an alias, asked about as any token is: what the product says of it.
+    const ownerContexts =
+      mint && aliases && fixture
+        ? async () => {
+            const sources = [fixture.sourceId, FOREIGN_SOURCE].filter((source, at, all) => all.indexOf(source) === at && aliases[source] !== undefined);
+            const answers = [];
+            for (const source of sources) {
+              const credential = await mintSourceCredential(mint, { ...baseValues(kit), source, sourceAlias: productSourceId(kit, source) }, routeContext(kit));
+              if ("token" in credential) {
+                answers.push({ source, ...(await introspect(credential.token)) });
+              }
+            }
+            return answers;
+          }
+        : undefined;
     return {
       introspection: kitLocalIntrospection({
         introspect,
+        ...(ownerContexts && { ownerContexts }),
         queryBase,
         ...(ending && { endGrant: ending }),
         ...(storedFault && { storedFault: (change, grantId, selector) => storedFault(change, grantId, selector) }),

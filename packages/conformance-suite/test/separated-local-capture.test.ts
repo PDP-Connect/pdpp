@@ -46,6 +46,7 @@ interface Options {
   readonly subject?: string;
   readonly list?: unknown;
   readonly withoutIntrospect?: true;
+  readonly owners?: readonly (readonly [string, unknown])[];
 }
 
 async function family(options: Options, queryBase = "http://127.0.0.1:1"): Promise<ResourcesFamily> {
@@ -76,6 +77,9 @@ async function family(options: Options, queryBase = "http://127.0.0.1:1"): Promi
       advance: () => undefined,
       answer: () => undefined,
       calls: () => [],
+      ...(options.owners && {
+        ownerContexts: async () => options.owners?.map(([source, binding]) => ({ source, status: 200, body: ownerBody(source, binding) })) ?? [],
+      }),
       ...(options.withoutIntrospect
         ? {}
         : {
@@ -97,6 +101,13 @@ async function family(options: Options, queryBase = "http://127.0.0.1:1"): Promi
   } as unknown as ResourcesFamily;
 }
 
+const ownerBody = (source: string, binding: unknown) => ({
+  active: true,
+  pdpp_token_kind: "owner",
+  subject_id: OWNER,
+  pdpp_instance_bindings: [{ source_id: source, instance_id: binding, rs_instance: `${String(binding)}-stored` }],
+});
+
 function colocated(resources: ResourcesFamily): TargetAdapter {
   const target = new SelfTestAdapter();
   return Object.create(target, {
@@ -114,6 +125,7 @@ async function verdict(caseSlug: string, resources: ResourcesFamily) {
 
 const AS9 = "separated-core-client-context-carries-approved-bindings";
 const EXPIRY = "positive-client-context-includes-known-expiry";
+const OWNER_CASE = "separated-owner-context-is-grantless-and-unique";
 const SUBJECT = "separated-client-records-omit-internal-subject";
 
 test("8.15-10: a co-located product's answer reporting the token's expiry as an integer passes; a missing or wrong exp fails", async () => {
@@ -152,4 +164,16 @@ test("7.4-6: a client's list that omits the internal subject passes; one that ca
     const result = await verdict(SUBJECT, await family({}, `http://127.0.0.1:${port}`));
     assert.equal(result.name, expected, result.detail);
   }
+});
+
+test("AS-9 owner: owner tokens of two sources with distinct handles pass; one source, or a handle shared across sources, does not", async () => {
+  const distinct = await verdict(OWNER_CASE, await family({ owners: [["src-a", "h1"], ["src-b", "h2"]] }));
+  assert.equal(distinct.name, "pass", distinct.detail);
+  const shared = await verdict(OWNER_CASE, await family({ owners: [["src-a", "h1"], ["src-b", "h1"]] }));
+  assert.equal(shared.name, "fail", shared.detail);
+  const single = await verdict(OWNER_CASE, await family({ owners: [["src-a", "h1"]] }));
+  assert.equal(single.name, "not-verified", single.detail);
+  const none = await verdict(OWNER_CASE, await family({}));
+  assert.equal(none.name, "not-verified", none.detail);
+  assert.match(none.detail, /ownerTokenMint/u);
 });

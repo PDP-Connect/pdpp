@@ -40,6 +40,8 @@ const EXP_SOON_SECONDS = 12;
 export interface LocalIntrospectionParts {
   /** The product's answer to a token question (`routes.introspect`). */
   readonly introspect: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /** The product's answers for the owner's token of each source the owner holds. */
+  readonly ownerContexts?: ResourceIntrospectionFacet["ownerContexts"];
   /** The owner's ending of a grant (`routes.grantEnd`, disposition keep). */
   readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
   /** The launcher's `fault` verb through the run's case channel; absent when the run offers none. */
@@ -225,6 +227,7 @@ export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceI
     },
     answer,
     introspect: (token) => parts.introspect(token),
+    ...(parts.ownerContexts && { ownerContexts: parts.ownerContexts }),
     calls: () => [],
     requests: () => {
       arm();

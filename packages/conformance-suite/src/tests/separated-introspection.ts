@@ -1042,6 +1042,55 @@ async function localRecordsOmitInternalSubject(adapter: TargetAdapter): Promise<
       );
 }
 
+/**
+ * Core 2013-2015 (AS-9, 8.3-5, 8.3-6): the owner's token carries only the owner's subject and the per-source instance
+ * bindings, without a client grant; handles are unique across sources. The product's own answers for the owner's token of
+ * each source it holds are the evidence; one source alone cannot show cross-source uniqueness.
+ */
+async function localOwnerContext(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const family = adapter.families?.resources;
+  const facet = family?.introspection;
+  if (!(family && facet?.ownerContexts)) {
+    return notRun(
+      reason.control(
+        "resources.introspection.ownerContexts",
+        "The owner's token for each of two sources, and the product's own answer for each (parameters.routes.ownerTokenMint and routes.introspect, with a second source in sourceAliases)"
+      )
+    );
+  }
+  const answers = await facet.ownerContexts();
+  const [first, second] = answers;
+  if (!(first && second)) {
+    return notRun(
+      reason.fixture(
+        "multi-source-owner-token",
+        "Requires an ordinary owner token with independently observed connections in two sources."
+      ),
+      capturedExchanges(...answers)
+    );
+  }
+  const exchanges = capturedExchanges(first, second);
+  if (isNonDecision(first.status)) {
+    return inconclusive("The owner-token introspection did not return a decision.", exchanges);
+  }
+  const context = object(first.body);
+  const grantless =
+    first.status === 200 &&
+    context?.active === true &&
+    context.pdpp_token_kind === "owner" &&
+    typeof context.subject_id === "string" &&
+    (family.fixture.ownerSubjectId === undefined || context.subject_id === family.fixture.ownerSubjectId) &&
+    context.grant_id === undefined &&
+    (context.authorization_details === undefined || isDeepStrictEqual(context.authorization_details, []));
+  if (!grantless) {
+    return fail("The owner context changed the subject or included client grant authority.", exchanges);
+  }
+  if (!Array.isArray(context.pdpp_instance_bindings)) {
+    return fail("The owner context carried no pdpp_instance_bindings member (Core line 2014).", exchanges);
+  }
+  return ownerAcrossSources(first, second, context.subject_id as string);
+}
+
 export const SEPARATED_INTROSPECTION_CASES = [
   separatedCase(
     { requirementId: "AS-9" },
@@ -1192,7 +1241,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
         bindingsMatch(context.pdpp_instance_bindings, bindings, OWNER_BINDING)
         ? pass(capturedExchanges(introspection))
         : failure;
-    }
+    },
+    undefined,
+    localOwnerContext
   ),
   separatedCase(
     { clauseId: "8.15-10" },

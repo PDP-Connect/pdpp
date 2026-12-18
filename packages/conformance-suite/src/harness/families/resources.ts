@@ -395,6 +395,11 @@ export interface ResourceIntrospectionFacet {
    */
   readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /**
+   * The product's own answers for the owner's token of each source the owner holds (one answer per source), asked as
+   * `introspect` asks. Absent when the product serves the owner one source only.
+   */
+  readonly ownerContexts?: () => Promise<readonly { readonly source: string; readonly status: number; readonly body: unknown }[]>;
+  /**
    * Declared by a co-located facet whose `answer` changes the stored state the resource server resolves in its own
    * process (Core 1957, 2006: "a local equivalent"), so no RS-to-AS call exists to capture. A case then judges the read
    * from the product's HTTP answer alone and does not require a captured call; the facet's `answer` must itself confirm
