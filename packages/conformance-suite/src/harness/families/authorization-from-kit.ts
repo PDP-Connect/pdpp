@@ -29,7 +29,8 @@ import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
-import { decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
+import { arrivalFromRoute, decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -426,8 +427,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         if (refused === undefined || kit0 === undefined) return review(location);
         refusedReviews.delete(location);
         const routed = await decideOnRoute(kit0, journey, { sessionId: refused.sessionId, revision: undefined, sourceAlias: refused.sourceAlias }, "deny");
-        if (routed?.arrival === undefined) return null;
-        return new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } });
+        // The route's address may leave the client's state off; it is the one the client's request carried (arrivalFromRoute).
+        const arrival = arrivalFromRoute(routed?.arrival, CLIENT_REQUEST_STATE);
+        if (arrival === undefined) return null;
+        return new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${arrival}`).href } });
       },
     }),
     ...(parts.run?.parameters.routes?.grantConsent !== undefined && {

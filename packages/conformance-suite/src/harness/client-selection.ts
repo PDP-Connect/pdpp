@@ -497,3 +497,6 @@ export function approveDetail(
   }
   return streams.length ? { ...detail.terms, streams } : undefined;
 }
+
+/** The `state` the suite's client sends on every authorization request, and expects back on the callback. */
+export const CLIENT_REQUEST_STATE = "synthetic-authorization-state";
