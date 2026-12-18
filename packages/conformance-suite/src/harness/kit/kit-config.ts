@@ -102,6 +102,8 @@ export interface KitIdentity {
   readonly presentation?: { readonly kind: "bearer" | "cookie" | "header"; readonly name?: string };
   /** A `${NAME}` reference to the secret a `sign-in` page task or the `signIn` route sends. */
   readonly secret?: string;
+  /** A `${NAME}` reference to the actor's internal subject, as the product's introspection names it (`subject_id`). */
+  readonly subject?: string;
   /** `signer`: the owner signs in on the product's page with the signer the launcher injects (`KitRun.signer`). */
   readonly signIn?: "route" | "page" | "signer";
 }
