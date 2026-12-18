@@ -42,6 +42,10 @@ const outcomeOf = (sent: RouteReply): SelectionOutcome => {
   return { status: sent.reply.status, body: sent.reply.json, request: sentRequestOf(sent), ...(errorCode !== undefined && { errorCode }) };
 };
 
+/** What the owner's page did with the decision, in words: the kind of end, where it ended and why. */
+export const describeDecision = (outcome: { readonly kind: string; readonly url?: string; readonly reason?: string }): string =>
+  [outcome.kind, outcome.url === undefined ? undefined : `at ${outcome.url.split("?")[0]}`, outcome.reason].filter((part) => part !== undefined).join(" ").slice(0, 400);
+
 /**
  * Whether an owner choice leaves the review as the push presented it: it names every stream the pushed details named, no other,
  * each with the field list the push gave (or none), and adds no window or proposal. The pushed product shows the pushed request
@@ -171,7 +175,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 callback = routed?.arrival;
               }
               if (callback?.get("state") !== state) {
-                throw stop.control("owner-review", "The product's response to this owner review, with the client's state");
+                throw stop.control("owner-review", `The product's response to this owner review, with the client's state (${describeDecision(decided.outcome)})`);
               }
               const error = callback.get("error");
               const code = callback.get("code");
