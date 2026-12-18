@@ -21,6 +21,7 @@ import type { OwnerSelection, SelectionFixture, SelectionSubmission } from "../s
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
+import { identityClientMember } from "./authorization-kit-members.ts";
 import { decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
@@ -158,7 +159,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
         return send(details, options);
       };
-      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      const main = (await parts.owner()).client();
+      // The requester identity states the kit registered clients for: the same members `controls.identityClient` answers from.
+      const identityClient = run.parameters.identityClients !== undefined ? identityClientMember(run.parameters.identityClients, main) : undefined;
+      return { clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }
