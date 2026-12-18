@@ -22,6 +22,9 @@ import { eligibilityFromKit } from "./authorization-kit-members.ts";
 import { publicEntryFromKit } from "../journey/public-entry.ts";
 import { createRetrievalCanary } from "../seed/retrieval-canary.ts";
 import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
+import { caseChannelFromEnv } from "../case-channel-client.ts";
+import { approvalLinkFromKit } from "../seed/approval-link.ts";
+import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
@@ -275,7 +278,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       // The requester identity states the kit registered clients for: the same members `controls.identityClient` answers from.
       const identityClient = run.parameters.identityClients !== undefined ? identityClientMember(run.parameters.identityClients, main) : undefined;
       const entryOfOwner = await publicEntry();
-      return { redirectValidation, ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
+      const approvalLink = approvalLinkFromKit(run);
+      return { redirectValidation, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }
