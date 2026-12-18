@@ -323,7 +323,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));
             if (seeded && "failure" in seeded) throw seeded.failure;
-            return seeded && { instanceId: seeded.seeded.instanceId };
+            return seeded && { instanceId: seeded.seeded.instanceId, countRecords: seeded.seeded.countRecords };
           },
           legacy: () => this.legacy(),
           // flip:passive — the query base discovery found, so the passive capture skips its own metadata read.
