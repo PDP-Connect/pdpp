@@ -20,7 +20,7 @@ import {
   type SentDeclaration,
 } from "../families/resources-from-routes.ts";
 import { request, requestBytes } from "../http.ts";
-import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, internalSubjectOf, type KitRun, ownerReadScopeOf, routeContext, validateKit } from "../kit/kit-config.ts";
 import { withSourceViews } from "../kit/source-views.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
@@ -507,7 +507,9 @@ export async function seedResourceCast(options: {
   });
   // A stream the suite declared and wrote no record to holds nothing for the owner to list: the product lists what the store holds.
   const storedStreams = new Set(records.filter((record) => present.has(itemKey(roleOf(record.instance_id), record.stream, record.id))).map((record) => record.stream));
+  const internalSubject = internalSubjectOf(run);
   const fixture: Fixture = {
+    ...(internalSubject !== undefined && { internalSubjectId: internalSubject, ownerSubjectId: internalSubject }),
     ...(Object.keys(authorized).length > 0 && { ownerAuthorizedInstances: authorized }),
     // The records of the primary stream the owner may export, each one the suite wrote and read back as written.
     ownerExportRecords: {
