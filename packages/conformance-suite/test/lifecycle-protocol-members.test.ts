@@ -17,7 +17,7 @@ import { OWNER_TOKEN, runFor } from "./fixtures/kit-stand-in.ts";
 
 const OPERATOR_TOKEN = "operator-token";
 
-async function product() {
+async function product(noTokenEndpoint = false) {
   const seen: { method: string | undefined; url: string | undefined; authorization: string | undefined; version: string | undefined; body: string }[] = [];
   let origin = "";
   const server = createServer((incoming, outgoing) => {
@@ -30,7 +30,8 @@ async function product() {
       const reply = (status: number, json: unknown) => {
         outgoing.writeHead(status, { "content-type": "application/json", "pdpp-version": "0.1" }).end(JSON.stringify(json));
       };
-      if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { revocation_endpoint: `${origin}/revoke` });
+      if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { revocation_endpoint: `${origin}/revoke`, ...(noTokenEndpoint ? {} : { token_endpoint: `${origin}/token` }) });
+      else if (incoming.url === "/token") reply(200, { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 3600 });
       else if (incoming.url?.startsWith("/streams/")) reply(incoming.headers.authorization === "Bearer live" ? 200 : 401, {});
       else reply(200, {});
     });
@@ -63,6 +64,7 @@ async function product() {
       tokenResponseBody: { access_token: "live", refresh_token: "refresh-1", expires_in: 3600, authorization_details: [{ grant: { grant_id: "grt_1", client: { client_id: "public-client" } } }] },
     }),
     protocol: { metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin },
+    introspect: async (token) => ({ status: 200, body: { active: token === "live" } }),
   });
   return { members, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
@@ -127,6 +129,42 @@ describe("lifecycle protocol members from the kit", () => {
       const sent = p.seen.at(-1);
       assert.equal(sent?.authorization, `Bearer ${OPERATOR_TOKEN}`);
       assert.deepEqual(JSON.parse(sent?.body ?? ""), { grants: ["grt_1"], reason: "key leaked" });
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("exchanges a refresh token as the public client at the token endpoint the discovery document names", async () => {
+    const p = await product();
+    try {
+      await p.members.issue?.({ refresh: true });
+      const answered = await p.members.exchangeRefresh?.("refresh-1");
+      const sent = p.seen.find(({ url }) => url === "/token");
+      assert.equal(sent?.method, "POST");
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(sent?.body)), { grant_type: "refresh_token", refresh_token: "refresh-1", client_id: "public-client" });
+      assert.deepEqual([answered?.status, answered?.accessToken, answered?.refreshToken, answered?.request?.url.endsWith("/token")], [200, "rotated-access", "rotated-refresh", true]);
+      // The rotated credential belongs to the grant of the one it replaced, so a later disable by it names that grant.
+      await p.members.disableToken?.("rotated-refresh");
+      assert.equal(p.seen.at(-1)?.url, "/grants/grt_1/disable-tokens");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops naming the token endpoint when the discovery document has none (broken twin)", async () => {
+    const p = await product(true);
+    try {
+      await assert.rejects(Promise.resolve(p.members.exchangeRefresh?.("refresh-1")), (error) => error instanceof CaseStop && error.outcome.reason.code === "control:lifecycleDeployment.open.exchangeRefresh");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("hands a case the product's introspection body, not the status around it", async () => {
+    const p = await product();
+    try {
+      assert.deepEqual(await p.members.introspect?.("live"), { active: true });
+      assert.deepEqual(await p.members.introspect?.("gone"), { active: false });
     } finally {
       await p.close();
     }

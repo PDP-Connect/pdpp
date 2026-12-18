@@ -30,6 +30,8 @@ export interface LifecycleRouteParts {
    * server's discovery document, which names the RFC 7009 revocation endpoint. Left out, `read` and `revokeToken` are not built.
    */
   readonly protocol?: { readonly metadataUrl: string; readonly queryBase: string };
+  /** The kit's `introspect` route as the target asks it (the owner's credential, scoped to the cast's source); its reply is the product's. */
+  readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
 }
 
 /** Two clocks may differ by this much between the product's `expires_in` and the moment the suite read the reply. */
@@ -304,10 +306,11 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }
   };
 
-  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken);
+  const protocol = parts.protocol && protocolMembers(run, parts.protocol, clientOfToken, grantOfToken);
 
   return {
     ...protocol,
+    ...(parts.introspect && { introspect: async (token: string) => (await (parts.introspect as NonNullable<typeof parts.introspect>)(token)).body }),
     ...(tokenDisable ? { disableToken } : {}),
     ...(securityEnd ? { securityRevoke } : {}),
     ...(grantEnd || grantErase ? { issue } : {}),
@@ -323,7 +326,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
  * read (Core RS, 0.1 pinned) and the client's own RFC 7009 revocation at the endpoint the AS's discovery names. Both are
  * the client's requests, so the reply is the product's; nothing here says what a revocation did.
  */
-function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; readonly queryBase: string }, clientOfToken: ReadonlyMap<string, string>): ProductLifecycleMembers {
+function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; readonly queryBase: string }, clientOfToken: Map<string, string>, grantOfToken: Map<string, string>): ProductLifecycleMembers {
   const stream = castStream().name;
   const read: NonNullable<ProductLifecycleMembers["read"]> = async (accessToken, clientId) => {
     if (clientId !== undefined) {
@@ -349,7 +352,50 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
       return null;
     }
   };
-  return { read, revokeToken };
+  // The ordinary refresh grant (RFC 6749 section 6) at the token endpoint the AS's discovery names: the client's own request.
+  const exchangeRefresh: NonNullable<ProductLifecycleMembers["exchangeRefresh"]> = async (token) => {
+    const reply = await clientRefresh(run, where.metadataUrl, token, clientOfToken.get(token));
+    const body = plainObject(reply.json);
+    const access = text(body.access_token);
+    const refresh = text(body.refresh_token);
+    // The rotated credentials belong to the client and the grant of the refresh token that produced them.
+    for (const issued of [access, refresh]) {
+      if (issued === undefined) continue;
+      const client = clientOfToken.get(token);
+      const grant = grantOfToken.get(token);
+      if (client !== undefined) clientOfToken.set(issued, client);
+      if (grant !== undefined) grantOfToken.set(issued, grant);
+    }
+    return {
+      ...(reply.evidence?.request && { request: reply.evidence.request }),
+      status: reply.status,
+      tokenResponseBody: reply.json,
+      ...(access !== undefined && { accessToken: access }),
+      ...(refresh !== undefined && { refreshToken: refresh }),
+    };
+  };
+  return { read, revokeToken, exchangeRefresh };
+}
+
+/**
+ * The grant's own public client presents a refresh token at the `token_endpoint` of the AS's discovery document (RFC 6749
+ * section 6), naming itself as `clientRevocation` does. The product's reply is returned as it came.
+ */
+export async function clientRefresh(run: KitRun, metadataUrl: string, refreshToken: string, clientId?: string): Promise<PdppResponse> {
+  const client = clientId === undefined ? run.parameters.clients?.find(({ name }) => name === "client") : { clientId };
+  if (client?.clientId === undefined) {
+    throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a refresh names");
+  }
+  const metadata = await request(metadataUrl, "");
+  const endpoint = text(plainObject(metadata.json).token_endpoint);
+  if (endpoint === undefined) {
+    throw stop.control("lifecycleDeployment.open.exchangeRefresh", "A token_endpoint in the authorization server's discovery document");
+  }
+  return await request(endpoint, "", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: client.clientId }).toString(),
+  });
 }
 
 /**
