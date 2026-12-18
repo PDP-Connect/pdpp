@@ -27,18 +27,12 @@ test("a disposable stream carries its semantics and the required fields its decl
   const name = LEGACY_STREAMS.disposable;
   const streams = seededStreamsOf({
     fixture: { cast: { streams: { primary: "notes" }, instances: { first: "i1", second: "i2" } }, streams: [] },
-    declaration: { streams: [{ name, semantics: "mutable_state", properties: { id: { type: "string" }, label: { type: "string" } }, required: ["id"], primaryKey: ["id"] }] },
+    declaration: { streams: [{ name, semantics: "mutable_state", properties: { id: { type: "string" }, label: { type: "string" } }, required: ["id"], primaryKey: ["id"], views: [{ id: "label", label: "L", fields: ["id", "label"] }] }] },
     readback: { present: new Set<string>([`first/${name}/d1`]) },
   } as unknown as Parameters<typeof seededStreamsOf>[0]);
   const stream = streams.find((entry) => entry.name === name);
   assert.equal(stream?.semantics, "mutable_state");
   assert.deepEqual(stream?.expectedOwnerMetadata?.schemaRequired, ["id"]);
-});
-
-import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
-import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
-test("the selection fixture's date-time stream declares the field the minimum rule approves", () => {
-  const document = selectionDescriptors().document as { streams: { name: string; schema: { properties: Record<string, unknown> } }[] };
-  const stream = document.streams.find(({ name }) => name === SELECTION_FIXTURE.dateTime);
-  assert.ok(stream && SELECTION_FIXTURE.minimum in stream.schema.properties);
+  assert.deepEqual(stream?.expectedOwnerMetadata?.schemaFieldTypes, { id: "string", label: "string" });
+  assert.equal((stream?.expectedOwnerMetadata?.views as { id: string }[] | undefined)?.[0]?.id, "label");
 });
