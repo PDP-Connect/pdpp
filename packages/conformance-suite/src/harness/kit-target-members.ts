@@ -91,6 +91,8 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
 // Introspection is not built here: a co-located product names no introspection the suite can call, so those cases stay
 // "not run" with the suite's own reason (tests/authorization-server.ts, `coLocatedIntrospect`).
 export interface FlipAuthParts {
+  /** The selection fixture's declaration revision hook, from the run's one record of the fixture source's revisions. */
+  readonly revisionHooks?: () => Pick<NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["selectionFixture"]>>>>, "publishNextDeclaration"> | undefined;
   /** The owner's browser for a pushed-request entry: the run's authorization journey. */
   readonly pushedOwner?: () => Promise<PushedOwner>;
   /** The instance a pushed grant asks for when the case names none and the product holds several (PushedApprovalParts). */
@@ -103,7 +105,7 @@ function flipAuthMembers(parts: KitTargetMemberParts): KitTargetMembers {
   const owner = parts.pushedOwner;
   if (owner === undefined || parts.run.parameters.authorizationEntry?.flow !== "pushed-authorization-request") return {};
   const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }) });
-  const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource });
+  const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource, ...(parts.revisionHooks && { revisionHooks: parts.revisionHooks }) });
   const authorizationPrivacyFixture = pushedPrivacyFixture({ run: parts.run, owner, selectionSource: parts.selectionSource });
   return { ...grants, ...selection, ...(authorizationPrivacyFixture && { authorizationPrivacyFixture }) };
 }
