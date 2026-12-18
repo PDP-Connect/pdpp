@@ -13,6 +13,7 @@ import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
+import { sourceOfPushedRequest } from "../journey/pushed-request.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { baseValues, routeContext } from "../kit/kit-config.ts";
@@ -166,7 +167,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured);
     // What the page showed (its named regions) and what the product's review route says of the same session. Each is
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
-    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome) : undefined;
+    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location)) : undefined;
     const digest = read?.revision;
     const decideByRoute = kit?.parameters.routes?.reviewDecision;
     return {
@@ -182,7 +183,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           read && kit && decideByRoute && read.sessionId !== undefined && digest !== undefined && revision !== "" && revision !== digest
             ? await callRoute(
                 decideByRoute,
-                { ...baseValues(kit), sessionId: read.sessionId, decision: decision === "approve" ? "approve" : "deny", reviewDigest: revision },
+                { ...baseValues(kit), sessionId: read.sessionId, decision: decision === "approve" ? "approve" : "deny", reviewDigest: revision, ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
                 routeContext(kit, await journey.signedInOwner())
               )
             : undefined;
@@ -197,7 +198,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
         if (played.arrival === undefined && taking === undefined && kit && read && pageOfferedNoDecision(played.outcome)) {
           // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.
-          const routed = await decideOnRoute(kit, journey, { sessionId: read.sessionId, revision: digest }, decision === "approve" ? "approve" : "deny");
+          const routed = await decideOnRoute(kit, journey, { sessionId: read.sessionId, revision: digest, sourceAlias: read.sourceAlias }, decision === "approve" ? "approve" : "deny");
           if (routed !== undefined) {
             return routed.arrival
               ? new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } })

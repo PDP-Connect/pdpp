@@ -40,16 +40,15 @@ export function sample(stream: string, id: string, eventAt = "2026-01-02T00:00:0
 
 export function ownerReads(context: CaseContext, fixture: RecordOperatorFixture) {
   const endpoint = context.path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
-  const token = fixture.ownerToken;
   return {
     detail: (id: string) =>
       requestCore(context.adapter.baseUrl, `${endpoint}/${encodeURIComponent(id)}`, {
-        token,
+        token: fixture.ownerToken,
         query: { ...fixture.ownerQuery, instance_id: fixture.instanceId },
       }),
     sync: (changesSince: string) =>
       requestCore(context.adapter.baseUrl, endpoint, {
-        token,
+        token: fixture.ownerToken,
         query: { ...fixture.ownerQuery, changes_since: changesSince, limit: "100", order: "desc" },
       }),
   };

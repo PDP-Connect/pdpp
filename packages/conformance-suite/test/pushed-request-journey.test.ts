@@ -60,6 +60,20 @@ describe("a grant for a product that takes the request by push", () => {
     }
   });
 
+  it("pushes a request that names a selection preset and no streams, when the case asks for a preset grant", { skip: !browserInstalled }, async () => {
+    const product = await standIn();
+    const journey = await AuthorizationJourney.open(pushedRun(product));
+    try {
+      await journey.grant([], { sourceId: SOURCE, preset: "disposable-reader" });
+      const pushed = JSON.parse(product.pushes[0] as string) as { authorization_details: Record<string, unknown>[] };
+      assert.equal(pushed.authorization_details[0]?.selection_preset, "disposable-reader");
+      assert.equal("streams" in (pushed.authorization_details[0] ?? {}), false, "exactly one of streams and selection_preset");
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
   it("reports the product's refusal of the pushed request as its answer and never opens the owner's page", { skip: !browserInstalled }, async () => {
     const product = await standIn();
     product.flags.pushStatus = 400;

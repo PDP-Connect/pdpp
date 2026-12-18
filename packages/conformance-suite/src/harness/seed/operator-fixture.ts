@@ -15,6 +15,8 @@
 import { randomUUID } from "node:crypto";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, jsonPath, type RouteContext, type RouteReply } from "../kit/route-template.ts";
+import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
+import type { WholeStoreBackup } from "../whole-store-backup.ts";
 import type { FixtureRecordWrite, FixtureSemantics, RecordOperatorFixture } from "../record-operator-fixture.ts";
 import { mintedOwner } from "./minted-owner.ts";
 
@@ -39,6 +41,13 @@ export function producerDecision(receipt: ProducerReceipt, reply: Pick<RouteRepl
 
 export interface OperatorFixtureParts {
   readonly run: KitRun;
+  /**
+   * One grant the owner approves on the product's own pages (the run's authorization journey). Where given, the fixture of a
+   * mutable stream offers `issueTimeBoundGrant`: an ordinary client grant over its one instance with a consent-time window.
+   */
+  /** The run's whole-store copy and restore, where the run offers one (a case about lost history needs it, Core 315). */
+  readonly wholeStore?: () => WholeStoreBackup | undefined;
+  readonly grant?: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
   readonly session: () => Promise<RouteContext["session"]>;
 }
 
@@ -51,14 +60,22 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
   if (!(ingest && instanceRegister && ownerTokenMint && receipt && alias !== undefined)) return undefined;
   const prefix = run.parameters.passive?.instanceIdPrefix ?? "";
   return async (semantics) => {
-    const context = routeContext(run, await parts.session());
     const values = { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias };
-    const minted = mintedOwner(run, context, values);
-    if (minted === undefined) return null;
+    const mintFor = async () => mintedOwner(run, routeContext(run, await parts.session()), values);
+    const first = await mintFor();
+    if (first === undefined) return null;
     const instanceId = `${prefix}${randomUUID()}`;
     // Registering and minting are the product's answer to well-formed requests: a refusal ends the case naming the step.
-    const ownerToken = await minted.instanceReader(instanceId);
-    const writer = await minted.writer(instanceId);
+    let ownerToken = await first.instanceReader(instanceId);
+    let writer = await first.writer(instanceId);
+    // A product that stops and starts again (the whole-store copy and restore) may not honour credentials it issued before:
+    // the connection's credentials are minted again from the owner's session as it stands after the restart.
+    const remint = async () => {
+      const again = await mintFor();
+      if (again === undefined) return;
+      ownerToken = await again.instanceReader(instanceId);
+      writer = await again.writer(instanceId);
+    };
     const scope = ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias);
     const write = async (record: FixtureRecordWrite) => {
       const id = typeof record.data.id === "string" ? record.data.id : String(record.key);
@@ -75,6 +92,50 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
       );
       return producerDecision(receipt, sent.reply);
     };
-    return { instanceId, ownerToken, stream: OPERATOR_SOURCE.streams[semantics], write, ...(Object.keys(scope).length > 0 && { ownerQuery: scope }) };
+    const stream = OPERATOR_SOURCE.streams[semantics];
+    const { grant } = parts;
+    const issueTimeBoundGrant: RecordOperatorFixture["issueTimeBoundGrant"] | undefined =
+      grant && semantics === "mutable_state"
+        ? async (request) => {
+            const [wanted] = request.streams;
+            if (!(request.streams.length === 1 && wanted?.name === stream && request.timeConstraint)) return null;
+            const { from, to } = request.timeConstraint;
+            const given = await grant(
+              [{ name: stream, fields: wanted.fields, instanceIds: [instanceId], timeRange: { ...(from !== undefined && { since: from }), ...(to !== undefined && { until: to }) } }],
+              { sourceId: OPERATOR_SOURCE.id }
+            );
+            return {
+              accessToken: given.token,
+              grantId: given.grantId,
+              streams: [{ name: stream, fields: wanted.fields }],
+              ...(given.issuedGrant !== undefined && { rawGrant: given.issuedGrant }),
+              clientInstanceId: given.handles?.[instanceId] ?? instanceId,
+            };
+          }
+        : undefined;
+    const backup = parts.wholeStore?.();
+    const wholeStore: WholeStoreBackup | undefined = backup && {
+      capture: async () => {
+        const handle = await backup.capture();
+        await remint();
+        return handle;
+      },
+      restore: async (handle) => {
+        await backup.restore(handle);
+        await remint();
+      },
+    };
+    return {
+      instanceId,
+      // Read when asked: the credential in force now, not the one minted before a restart.
+      get ownerToken() {
+        return ownerToken;
+      },
+      stream,
+      write,
+      ...(wholeStore && { wholeStore }),
+      ...(Object.keys(scope).length > 0 && { ownerQuery: scope }),
+      ...(issueTimeBoundGrant && { issueTimeBoundGrant }),
+    };
   };
 }

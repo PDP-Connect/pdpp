@@ -5,6 +5,7 @@
 // The cleanup fence (fence.ts) wraps all of it. A refusal (a launcher that fails, a product that never answers) is a clear
 // message and exit 70, never a hang.
 
+import { runSubjectPins } from "./subject-pins.ts";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
@@ -60,10 +61,12 @@ export function decidedExit(executorExit: number, derived: number, failedControl
 const REAPER = new URL("./reaper.ts", import.meta.url).pathname;
 const DEFAULT_START_S = 120;
 const DEFAULT_VERB_MS = 120_000;
+/** A stored-state fault stops the product, edits its files and starts it again, so it may take as long as a start. */
+const FAULT_VERB_MS = 600_000;
 /** Section 4.8: how far the product's Date header may be from the move the suite asked for. */
 const CLOCK_TOLERANCE_MS = 2000;
 const DEFAULT_PREPARE_MS = 30 * 60_000;
-const ALL_VERBS = ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock"];
+const ALL_VERBS = ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock", "fault"];
 const DEFAULT_WAIT_FLOOR_S = 30;
 const HEALTH_INTERVAL_MIN_MS = 100;
 const HEALTH_INTERVAL_MAX_MS = 5000;
@@ -314,6 +317,9 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   // --pass-env, and every string the launcher's `env` prints. It writes them to the private folder for the watchdog.
   persist();
   folder.putJson("run.json", manifest);
+  // What the run measured, for signing statements: written before anything starts, so a run that fails still names its build.
+  const subjectPins = runSubjectPins(parameters as unknown as Record<string, unknown>, contract.declarationDigest);
+  if (subjectPins) folder.putJson("subject-pins.json", subjectPins);
 
   let watchdog: ChildProcess | undefined;
   const learn = (value: string) => redact.learn(value);
@@ -683,6 +689,32 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     return view;
   };
 
+  /**
+   * A product that comes back from a `fault` with new credentials (a boot credential is made again at each boot) says so by
+   * writing $PDPP_ENV_FILE again before the verb exits. The names the kit declared are read again into the instance's `env`
+   * and its context file, so the credentials the cases use are the ones the product now holds (contract section 4.1).
+   */
+  const takeCredentialsGivenAgain = (view: InstanceView, envFile: string | undefined): void => {
+    if (envFile === undefined) return;
+    let again: unknown;
+    try {
+      again = JSON.parse(readFileSync(envFile, "utf8"));
+    } catch {
+      return;
+    }
+    if (again === null || typeof again !== "object" || Array.isArray(again)) return;
+    const env = view.env as Record<string, string>;
+    const values = view.values as Record<string, string>;
+    for (const [name, value] of Object.entries(again)) {
+      if (typeof value !== "string" || value.length < MIN_SECRET || !allowedEnv.has(name) || RESERVED.has(name) || env[name] === value) continue;
+      learn(value);
+      env[name] = value;
+      values[name] = value;
+    }
+    const held = JSON.parse(readFileSync(view.contextFile, "utf8")) as Record<string, unknown>;
+    writePrivate(view.contextFile, JSON.stringify({ ...held, values, env }));
+  };
+
   /** Version 3: SIGTERM to the instance's group, then SIGKILL; whether it ended on SIGTERM alone is kept per instance. */
   const stopForeground = async (n: number): Promise<{ readonly clean: boolean }> => {
     const live = running.get(n);
@@ -805,6 +837,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       execDir,
       privateDir,
       passEnv,
+      ...(subjectPins && { subjectPins }),
       protect: protectPid,
       restoreState: (from) => restoreInto(from, live().entry.stateDir),
       saveState: () => {
@@ -838,6 +871,23 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
           throw new Refusal(`The launcher's \`clock --${move} ${seconds}\` moved the product's Date header by ${Math.round((after.product - before.product - (after.local - before.local)) / 1000)} s, not ${move === "advance" ? "" : "-"}${seconds} s (section 4.8)`);
         }
         return "moved";
+      },
+      fault: async (flags) => {
+        if (!(foreground && verbs.includes("fault"))) {
+          return { outcome: "not-offered", stdout: "" };
+        }
+        const { view, entry } = live();
+        const done = await verb("fault", { ...entry.env, PDPP_INSTANCE: "1", ...(entry.envFile && { PDPP_ENV_FILE: entry.envFile }) }, FAULT_VERB_MS, flags, entry.n);
+        if (done === undefined || done.status === "not-offered") {
+          return { outcome: "not-offered", stdout: "" };
+        }
+        if (done.status === "done") {
+          takeCredentialsGivenAgain(view, entry.envFile);
+        }
+        // A fault the launcher could not make is the case's input missing, not a refusal of the run: the case stops on it.
+        return done.status === "done"
+          ? { outcome: "done", stdout: done.stdout }
+          : { outcome: "failed", stdout: "", message: `the launcher's \`fault\` ${done.status === "timeout" ? "did not finish in time" : `exited ${done.exit}`}: ${done.stderr.trim().split("\n").slice(-4).join(" | ")}` };
       },
       startSecond: async ({ configuration, restoreFrom } = {}) => {
         if (!foreground) {

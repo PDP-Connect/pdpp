@@ -67,4 +67,72 @@ describe("ending a grant through the product's route", () => {
   it("offers no control when the kit declares no route", () => {
     assert.equal(kitEndGrant(runFor("http://127.0.0.1:1")), undefined);
   });
+
+  // A product whose own owner credential proves the owner only refuses it on the ending route (401). The credential it mints
+  // for a source ends the grant. The mint that names a connection is refused (the connection is not registered now), the
+  // one for the source alone is not: an ending names a grant, never a connection.
+  async function mintingProduct() {
+    const seen: { url: string | undefined; authorization: string | undefined; body: string }[] = [];
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        seen.push({ url: request.url, authorization: request.headers.authorization, body });
+        response.setHeader("content-type", "application/json");
+        if (request.url === "/owner/token") {
+          const named = JSON.parse(body || "{}") as { instance_id?: string };
+          response.statusCode = named.instance_id === undefined ? 200 : 404;
+          response.end(JSON.stringify(named.instance_id === undefined ? { access_token: "minted-token" } : { error: "unknown_instance" }));
+          return;
+        }
+        response.statusCode = request.headers.authorization === "Bearer minted-token" ? 204 : 401;
+        response.end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const base = runFor(origin);
+    const run = {
+      ...base,
+      parameters: {
+        ...base.parameters,
+        routes: {
+          ...base.parameters.routes,
+          grantEnd: { method: "POST", url: "{as}/grants/{grantId}/revoke", as: "owner" as const },
+          ownerTokenMint: {
+            method: "POST",
+            url: "{as}/owner/token",
+            as: "owner" as const,
+            body: { source_id: "{sourceAlias}", instance_id: "{instance}" },
+            returns: { token: "$.access_token" },
+          },
+        },
+      },
+    };
+    return { run, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  }
+
+  it("sends a refused ending again under the owner's credential for the source, when the one naming a connection is refused", async () => {
+    const p = await mintingProduct();
+    try {
+      await kitEndGrant(p.run, async () => ({ source: "s", sourceAlias: "s-alias", instance: "conn-1", instanceId: "conn-1" }))?.("grt_1", "keep");
+      assert.equal(p.seen.at(-1)?.authorization, "Bearer minted-token");
+      assert.equal(p.seen.at(-1)?.url, "/grants/grt_1/revoke");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("asks the product for the source's credential alone when the case names no connection", async () => {
+    const p = await mintingProduct();
+    try {
+      await kitEndGrant(p.run, async () => ({ source: "s", sourceAlias: "s-alias" }))?.("grt_1", "keep");
+      assert.equal(p.seen.at(-1)?.authorization, "Bearer minted-token");
+      assert.deepEqual(JSON.parse(p.seen.find(({ url }) => url === "/owner/token")?.body ?? "{}"), { source_id: "s-alias" });
+    } finally {
+      await p.close();
+    }
+  });
 });

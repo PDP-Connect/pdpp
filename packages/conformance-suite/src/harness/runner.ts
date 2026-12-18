@@ -755,6 +755,12 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "writeRecordField",
 ]);
 
+/** The cause of an arrangement failure, as text for the reason: its class and message, credentials removed. */
+function causeSuffix(error: unknown): string {
+  const { name, message } = thrownCause(error);
+  return `: ${name}: ${message}`;
+}
+
 /**
  * Run one ARRANGEMENT step -- a call whose only purpose is to set the scene for
  * the oracle (approving a staged request to read its grant, minting a token,
@@ -772,7 +778,7 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
     if (isStop(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
-    throw unsupportedControl(label, error) ?? stop.adapterError(`${label} failed while arranging the case.`, error);
+    throw unsupportedControl(label, error) ?? stop.adapterError(`${label} failed while arranging the case${causeSuffix(error)}`, error);
   }
 }
 
@@ -1078,7 +1084,11 @@ export function stopVerdict(stopped: StopOutcome, evidence?: readonly Evidence[]
 
 /** A stop or a product answer thrown out of a legacy case, as the verdict it reaches. */
 function verdictOfStop(thrown: CaseStop | ProductAnswer): CaseVerdict {
-  return stopVerdict(redactedStop(stopOutcomeOf(thrown)), stopEvidence(thrown));
+  const verdict = stopVerdict(redactedStop(stopOutcomeOf(thrown)), stopEvidence(thrown));
+  // An error stop keeps what caused it beside the reason, in the private results only.
+  return verdict.outcome === "error" && thrown.cause !== undefined
+    ? { ...verdict, thrown: thrownCause(thrown.cause) }
+    : verdict;
 }
 
 /**
