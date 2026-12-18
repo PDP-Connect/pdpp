@@ -36,6 +36,8 @@ export interface StreamDescriptor {
   readonly consentTimeField?: string;
   readonly cursorField?: string;
   readonly name: string;
+  /** How the product holds the stream (Core Section 4). The cast declares every stream it writes as `mutable_state`. */
+  readonly semantics: "append_only" | "mutable_state";
   readonly query?: Readonly<Record<string, unknown>>;
   readonly relationships?: readonly unknown[];
   readonly views?: readonly unknown[];
@@ -175,6 +177,7 @@ function describeStreams(
     );
     return {
       name: stream.name,
+      semantics: "mutable_state",
       properties,
       required: stream.requiredFields,
       primaryKey: primaryKeys[stream.name] ?? ["id"],
@@ -663,6 +666,7 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
     return {
       name: stream.name,
       fields: [...stream.fields],
+      ...(declared && { semantics: declared.semantics }),
       primaryKey: [...(declared?.primaryKey ?? ["id"])],
       recordCount: heldIn(stream.name).length,
       ...(declared?.cursorField && { cursorField: declared.cursorField }),
