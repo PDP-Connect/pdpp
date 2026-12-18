@@ -840,7 +840,7 @@ defines (`client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_c
 ### 6.4 Launcher
 
 `launcher.command` is an argv array; fixed extra arguments are allowed (for example a fault switch on a suite-owned
-broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`; the suite calls
+broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`, `fault`; the suite calls
 `<command> <verb> [options]`. There is no `env` or `reset` verb: the env file replaces the one, and a new state
 directory replaces the other. The suite sets on every verb: `PDPP_STATE_DIR`, `PDPP_ENV_FILE`, `PDPP_CASE_NONCE` (a
 fresh random value per case, for log correlation only), `PDPP_RUN_ID`, `PDPP_LISTEN_<NAME>`, `PDPP_PEER_<KIND>_URL`,
@@ -850,6 +850,21 @@ instance, section 4.1) and `PDPP_OPERATOR_EVENTS`; with a second peer of a kind,
 these names from the environment it gives the product. `up --config <json>` passes the configuration the case needs (section 4.1), the same for
 every case that shares it; with no special need it is the default configuration. Exit codes: 0 done, 3 not offered
 (section 3.2), anything else failed (K4).
+
+`fault --change <name> --grant <grant id> [--selector <value>]` (a test-only control, in the way WebDriver and Web Platform
+Tests let a vendor declare one) changes the stored record of one grant of the running instance, as a writer of another kind or
+version would have left it, and brings the product back on the same state, the same listeners and the same credentials, before
+it exits 0. The suite never learns a file name or a schema: it names the change and the grant, and it reads the grant id from
+the product's own `introspect` answer (`grant_id`). `<name>` is one of a closed list, in Core's words for what a co-located
+resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind of the grant's access tokens is an absolute URI
+no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
+`floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
+string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
+and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). The verb prints
+one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
+Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
+reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through
+`routes.grantEnd`). A result that rests on it is product-declared, as the stored-state settlement in section 12 says.
 
 `prepare` ends its stdout with one line that names the commits it built: `{"built": {"product": <commit>,
 "components": {<name>: <commit>}}}` (`prepareOutput` in `adapter-io-3`), with every component `subject.pins` lists.
@@ -1974,8 +1989,8 @@ or record store is named in it), so the suite names no product-independent fault
 edits a stopped instance's stored rows, and `storeFault` gains no value for a damaged stored grant, a failed or
 interrupted child-grant write, or a failed pending-action write. In a generic run a case whose premise is such damage is
 `not-run` with the reason "no stored-state fault offered", the same shape as no lifetime control above, and the claim
-stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares; a result
-from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
+stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares (the launcher's `fault` verb, section 6.4, for the closed
+list of stored-grant changes); a result from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
 and `durable` through `up --config` are unchanged.
 
 Settled: a whole declaration document has its own route, `declarationDocumentSubmit` (section 4.4), whose body is the

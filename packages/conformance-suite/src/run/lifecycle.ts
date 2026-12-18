@@ -60,10 +60,12 @@ export function decidedExit(executorExit: number, derived: number, failedControl
 const REAPER = new URL("./reaper.ts", import.meta.url).pathname;
 const DEFAULT_START_S = 120;
 const DEFAULT_VERB_MS = 120_000;
+/** A stored-state fault stops the product, edits its files and starts it again, so it may take as long as a start. */
+const FAULT_VERB_MS = 600_000;
 /** Section 4.8: how far the product's Date header may be from the move the suite asked for. */
 const CLOCK_TOLERANCE_MS = 2000;
 const DEFAULT_PREPARE_MS = 30 * 60_000;
-const ALL_VERBS = ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock"];
+const ALL_VERBS = ["prepare", "up", "env", "reset", "down", "release", "restart", "crash", "backup", "restore", "clock", "fault"];
 const DEFAULT_WAIT_FLOOR_S = 30;
 const HEALTH_INTERVAL_MIN_MS = 100;
 const HEALTH_INTERVAL_MAX_MS = 5000;
@@ -838,6 +840,20 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
           throw new Refusal(`The launcher's \`clock --${move} ${seconds}\` moved the product's Date header by ${Math.round((after.product - before.product - (after.local - before.local)) / 1000)} s, not ${move === "advance" ? "" : "-"}${seconds} s (section 4.8)`);
         }
         return "moved";
+      },
+      fault: async (flags) => {
+        if (!(foreground && verbs.includes("fault"))) {
+          return { outcome: "not-offered", stdout: "" };
+        }
+        const { entry } = live();
+        const done = await verb("fault", { ...entry.env, PDPP_INSTANCE: "1" }, FAULT_VERB_MS, flags, entry.n);
+        if (done === undefined || done.status === "not-offered") {
+          return { outcome: "not-offered", stdout: "" };
+        }
+        // A fault the launcher could not make is the case's input missing, not a refusal of the run: the case stops on it.
+        return done.status === "done"
+          ? { outcome: "done", stdout: done.stdout }
+          : { outcome: "failed", stdout: "", message: `the launcher's \`fault\` ${done.status === "timeout" ? "did not finish in time" : `exited ${done.exit}`}: ${done.stderr.trim().split("\n").slice(-4).join(" | ")}` };
       },
       startSecond: async ({ configuration, restoreFrom } = {}) => {
         if (!foreground) {

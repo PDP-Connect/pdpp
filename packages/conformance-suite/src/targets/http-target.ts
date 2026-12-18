@@ -61,6 +61,7 @@ import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, re
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
+import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
@@ -326,6 +327,37 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
   }
 
+  /**
+   * The co-located introspection facet, when the kit declares a way to ask the product about a token (`routes.introspect`).
+   * Stored changes need the run's launcher `fault` verb; a run without it still gets the ending and the observation.
+   */
+  private async localIntrospection(
+    kit: KitRun,
+    fixture: { readonly sourceId: string; readonly cast: { readonly instances: { readonly first: string } } } | undefined,
+    queryBase: string
+  ): Promise<Pick<ResourceKitParts, "introspection">> {
+    const mintValues = async () => ({
+      source: fixture?.sourceId,
+      sourceAlias: fixture ? productSourceId(kit, fixture.sourceId) : undefined,
+      instance: fixture?.cast.instances.first,
+      instanceId: fixture?.cast.instances.first,
+    });
+    const introspect = kitIntrospect(kit, mintValues);
+    if (!introspect) return {};
+    const channel = caseChannelFromEnv();
+    const abilities = await channel?.abilities().catch(() => undefined);
+    const storedFault = abilities?.fault === true ? channel?.storedFault : undefined;
+    const ending = kitEndGrant(kit, mintValues);
+    return {
+      introspection: kitLocalIntrospection({
+        introspect,
+        queryBase,
+        ...(ending && { endGrant: ending }),
+        ...(storedFault && { storedFault: (change, grantId, selector) => storedFault(change, grantId, selector) }),
+      }),
+    };
+  }
+
   /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
   private async buildRunLifecycle(): Promise<void> {
     const channel = caseChannelFromEnv();
@@ -477,6 +509,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               grant: grantFor,
               ...(receipts && { reviewReceipts: receipts }),
               ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
+              ...(await this.localIntrospection(kit, seeded.fixture, queryBase)),
             }
         ),
       };
