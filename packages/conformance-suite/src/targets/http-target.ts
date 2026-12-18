@@ -43,6 +43,7 @@ import { CaseStop, stop } from "../harness/case-stop.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
+import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
@@ -398,6 +399,17 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...(ownerContexts && { ownerContexts }),
         queryBase,
         ...(ending && { endGrant: ending }),
+        revokeAccessToken: async (token, clientId) => {
+          const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
+          const metadataUrl = `${as}/.well-known/oauth-authorization-server`;
+          const document = await request(metadataUrl, "");
+          if (typeof (document.json as { revocation_endpoint?: unknown } | null)?.revocation_endpoint !== "string") return "not-offered";
+          const reply = await clientRevocation(kit, metadataUrl, token, "access_token", clientId);
+          if (reply.status !== 200) {
+            throw stop.control("resources.introspection.answer.inactive", `The client's revocation of its access token answered HTTP ${reply.status}`);
+          }
+          return "revoked";
+        },
         ...(storedFault && { storedFault: (change, grantId, selector) => storedFault(change, grantId, selector) }),
       }),
     };

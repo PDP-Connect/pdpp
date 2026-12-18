@@ -103,6 +103,53 @@ describe("the co-located facet", () => {
     }
   });
 
+  it("makes the bearer inactive by the client's own revocation when the product offers it, and does not end the grant by the owner's route", async () => {
+    const p = await product();
+    try {
+      const revoked: (string | undefined)[] = [];
+      let ended = 0;
+      const facet = kitLocalIntrospection({
+        introspect: p.introspect,
+        queryBase: `${p.origin}/v1`,
+        endGrant: async () => {
+          ended += 1;
+        },
+        revokeAccessToken: async (token, clientId) => {
+          revoked.push(`${token}:${clientId}`);
+          await p.endGrant("g1");
+          return "revoked";
+        },
+      });
+      await facet.answer("tok1", "inactive");
+      assert.deepEqual(revoked, ["tok1:undefined"]);
+      assert.equal(ended, 0);
+      assert.equal(p.grants.get("g1")?.active, false);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("falls back to the owner's ending when the product advertises no revocation endpoint", async () => {
+    const p = await product();
+    try {
+      const facet = kitLocalIntrospection({ introspect: p.introspect, queryBase: `${p.origin}/v1`, endGrant: p.endGrant, revokeAccessToken: async () => "not-offered" });
+      await facet.answer("tok1", "inactive");
+      assert.equal(p.grants.get("g1")?.active, false);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("broken twin: a revocation the product ignores is not reported as inactive", async () => {
+    const p = await product();
+    try {
+      const facet = kitLocalIntrospection({ introspect: p.introspect, queryBase: `${p.origin}/v1`, revokeAccessToken: async () => "revoked" });
+      await assert.rejects(Promise.resolve(facet.answer("tok1", "inactive")), (error) => isStop(error) && /active:false/u.test((error as Error).message));
+    } finally {
+      await p.close();
+    }
+  });
+
   it("broken twin: an ending the product ignores is not reported as inactive", async () => {
     const p = await product();
     try {
