@@ -475,6 +475,35 @@
         }
       ]
     },
+    "detectedRestorePaths": {
+      "description": "The restore paths the product's own mechanism detects (Core 1814), named as the `restart` control's `restoreFrom`: `backup`, `stale-replica`, `history-loss`, `database-only`. A restore case judges a path listed here and ends not-applicable on one left out; with no list the case ends not-run naming this input. Declare only what the product's published durability statement says it detects.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["backup", "stale-replica", "history-loss", "database-only"] }
+    },
+    "revocationExtension": {
+      "description": "The form fields the product's RFC 7009 revocation endpoint reads beyond the standard ones: `disposition` (the owner's keep or delete choice, sent as `keep` or `delete`) and `reportedAt` (the time the client reported it, sent as an ISO 8601 time). Each value is the form field's name. A case that revokes with a choice or a time sends it under the declared name; with none declared the case ends not-run naming the field the kit must declare.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "disposition": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" },
+        "reportedAt": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" }
+      }
+    },
+    "absentCapabilities": {
+      "description": "Optional product features this product does not offer, each with the product's own statement of why (a published document or the code that omits it). A case that only exists for a feature declared absent here ends Not applicable, after the suite checks what it can observe of the absence (for `packages`, that the authorization server's metadata advertises no package endpoint). A feature left out is judged as offered.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packages": { "$ref": "#/$defs/absentCapability" },
+        "device-code": { "$ref": "#/$defs/absentCapability" },
+        "token-redelivery": { "$ref": "#/$defs/absentCapability" },
+        "introspection-cache": { "$ref": "#/$defs/absentCapability" },
+        "signed-blobs": { "$ref": "#/$defs/absentCapability" },
+        "lifecycle-replica": { "$ref": "#/$defs/absentCapability" },
+        "lifecycle-compaction": { "$ref": "#/$defs/absentCapability" }
+      }
+    },
     "instanceRemoval": {
       "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
       "enum": ["restorable", "retires-handle"]
@@ -881,6 +910,23 @@
             }
           ]
         },
+        "grantsEnd": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST", "DELETE"]
+                }
+              }
+            }
+          ]
+        },
         "grantNarrow": {
           "allOf": [
             {
@@ -1071,6 +1117,20 @@
                 }
               }
             }
+          ]
+        },
+        "lifecycleHistory": {
+          "description": "The owner's read of the authorization history's currency, as the product answers it now (Core 1814 to 1828). The suite reads `current` and `reason` from the body.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["GET"] } } }
+          ]
+        },
+        "lifecycleReestablish": {
+          "description": "The owner's declared recovery of a history the product found not current (the product's re-establish route). Offered only on a throwaway instance: the product ends the grants that were active.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
           ]
         },
         "lookupTrace": {
@@ -2543,6 +2603,12 @@
     }
   ],
   "$defs": {
+    "absentCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": { "source": { "type": "string", "minLength": 1, "description": "The product's own statement that it does not offer the feature." } }
+    },
     "pin": {
       "description": "A 40-hex commit or a sha256 digest.",
       "type": "string",

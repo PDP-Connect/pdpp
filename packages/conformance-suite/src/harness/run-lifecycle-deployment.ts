@@ -9,9 +9,10 @@
 // one it does not supply ends the case `not-run` naming it, as the self-test adapter's fixture would.
 
 import { stop } from "./case-stop.ts";
-import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { CaseChannelAbilities, CaseChannelClient, SecondInstance } from "./case-channel-client.ts";
-import type { DeploymentLifetimes, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
+import type { RestorePath } from "../controls/v1.ts";
+import type { DeploymentLifetimes, HistoryStorageDevices, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
 
 /** Contract section 5: the suite's clock wait cap when the product runs on its real clock. */
 export const REAL_WAIT_CAP_MS = 120_000;
@@ -35,6 +36,10 @@ export interface RunLifecycleOptions {
   /** The health route that reports the product's build; left out when the target does not know it. */
   readonly healthUrl?: string;
   readonly metadataUrl: string;
+  /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
+  readonly detectedRestorePaths?: readonly RestorePath[];
+  /** Features the product declares it does not offer, each with its own statement. */
+  readonly absentCapabilities?: Readonly<Partial<Record<keyof NonNullable<LifecycleDeployment["capabilities"]>, { readonly source: string }>>>;
   /** The product's own members for a fixture opened at `time`. */
   readonly product?: (time: number) => Promise<ProductLifecycleMembers>;
 }
@@ -69,33 +74,57 @@ function configurationFor(lifetimes: DeploymentLifetimes | undefined): Record<st
 }
 
 /**
- * The operator's whole-store copy and restore of this run's throwaway product (Core 315, 601, 2599), made by the run: stop, copy
- * the state folder, start again; later stop, put the copy back, start again. Undefined when the run offers no state copy.
+ * The operator's whole-directory copy and restore through the run: stop, copy (or put back) the state folder, start again with
+ * `configuration`. Offered when the run can stop or crash the product, start it again and copy its state.
  */
-export function channelWholeStore(channel: CaseChannelClient, abilities: CaseChannelAbilities): WholeStoreBackup | undefined {
-  if (!(abilities.state && abilities.startAgain && (abilities.stopProduct || abilities.crash))) return undefined;
-  const stopOrCrash = async () => {
+export function channelWholeStore(channel: CaseChannelClient, abilities: CaseChannelAbilities, configuration: Readonly<Record<string, unknown>> = { durable: true }): WholeStoreBackup | undefined {
+  if (!(abilities.state && abilities.startAgain && (abilities.stopProduct || abilities.crash))) {
+    return undefined;
+  }
+  const down = async () => {
     if (abilities.stopProduct) await channel.stopProduct();
     else await channel.crash();
   };
   return {
     capture: async () => {
-      await stopOrCrash();
+      await down();
       const handle = await channel.saveState();
-      await channel.startAgain({ durable: true });
+      await channel.startAgain(configuration);
       return handle;
     },
     restore: async (handle) => {
-      await stopOrCrash();
+      await down();
       await channel.restoreState(handle);
-      await channel.startAgain({ durable: true });
+      await channel.startAgain(configuration);
     },
   };
 }
 
+/** Section 4.12 `history-devices`: `{"files":[{"name","device","read"}]}`, one entry per file the history is kept in. */
+function parseHistoryDevices(text: string): HistoryStorageDevices {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw stop.control("lifecycleDeployment.open.historyStorageDevices", "The launcher's `fault history-devices` printed JSON; it printed something else");
+  }
+  const files = (value as { files?: unknown } | null)?.files;
+  if (!(Array.isArray(files) && files.length > 0 && files.every((row) => typeof row?.name === "string" && typeof row?.device === "string" && typeof row?.read === "string"))) {
+    throw stop.control("lifecycleDeployment.open.historyStorageDevices", "The launcher's `fault history-devices` printed no file with its name, device and what was read");
+  }
+  return { files: files.map(({ name, device, read }) => ({ name, device, read })) };
+}
+
 export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleDeployment {
-  const { abilities, channel } = options;
+  const { abilities } = options;
+  const { channel } = options;
   return {
+    ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
+    ...(options.absentCapabilities && {
+      capabilities: Object.fromEntries(
+        Object.entries(options.absentCapabilities).map(([name, claim]) => [name, { supported: false, source: claim.source }])
+      ),
+    }),
     adapterId: options.adapterId,
     failureDomains: ["product process", "state folder"],
     operationSurfaces: ["run command: crash, stop, start again, state copy, clock"],
@@ -116,6 +145,14 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       // The product's clock is the real clock plus what the suite moved it by. Without a clock verb it is the real clock.
       let offsetMs = 0;
       const seconds: SecondInstance[] = [];
+      let copies = 0;
+      // The armed child-write fault (`armed`) and what the ending that met it sent (`sent`), for the witness read afterwards.
+      let childWrite: { armed?: string; sent?: ChildWriteSent } = {};
+      let evidenceFaultArmed = false;
+      // The armed crash of the next revocation (`crashDuringRevocation`: a kill `afterMs` after the request was sent;
+      // `crashAfterRetainingRevocation`: a kill once the product acknowledged it, the answer dropped) and whether it happened.
+      let revocationCrash: { readonly afterMs?: number } | undefined;
+      let revocationCrashed = false;
       const restart = async () => await channel.startAgain(configuration);
       const product = (await options.product?.(time)) ?? {};
       const fixture: RunLifecycleFixture = {
@@ -127,6 +164,24 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
         ...(lifetimes && { lifetimes }),
         now: () => Date.now() + offsetMs,
+        // Section 4.8 `clock --set-back`: the product's wall clock moved from outside it, read back from the `Date` header of
+        // its own answer. The elapsed clock is the run's own monotonic one, which no launcher move touches.
+        ...(abilities.clock && {
+          rsClock: {
+            control: "the launcher's clock verb",
+            rewindWallBy: async (milliseconds: number) => {
+              const move = Math.ceil(milliseconds / 1000);
+              await channel.moveClock({ setBack: move });
+              offsetMs -= move * 1000;
+            },
+            sample: async () => {
+              const reply = await fetch(options.metadataUrl);
+              await reply.arrayBuffer();
+              const wallTimeMs = Date.parse(reply.headers.get("date") ?? "");
+              return Number.isFinite(wallTimeMs) ? { wallTimeMs, elapsedMs: performance.now() } : null;
+            },
+          },
+        }),
         advanceTo: async (at) => {
           const ahead = at - (Date.now() + offsetMs);
           if (ahead <= 0) {
@@ -157,6 +212,68 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           await stopOrCrash();
           await restart();
         },
+        ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
+        // Section 4.12: the faults on a stopped instance and the one read of the machine, each through the launcher's `fault` verb.
+        ...(abilities.fault && {
+          loseHistory: async () => {
+            await stopOrCrash();
+            await channel.fault("history-loss");
+            await restart();
+          },
+          captureMain: async () => {
+            await stopOrCrash();
+            copies += 1;
+            const handle = `main-${copies}`;
+            await channel.fault("database-copy", handle);
+            await restart();
+            return handle;
+          },
+          restoreMain: async (handle: string) => {
+            await stopOrCrash();
+            await channel.fault("database-restore", handle);
+            await restart();
+          },
+          historyStorageDevices: async () => parseHistoryDevices(await channel.fault("history-devices")),
+          // Section 4.12 `serving-instance`: the identity of the process answering now, as the launcher reads it from the machine.
+          servingInstance: async () => (await channel.fault("serving-instance")).trim() || null,
+          // Section 4.12 `child-write-arm` and `child-write-observe`: the next owner ending's write for the named grant fails,
+          // and the machine's own record of which write failed is read afterwards. The suite names only the position of the
+          // grant in the request it sends (the request's order is the one the product records them in).
+          failNextChildWrite: async (grantId: string) => {
+            childWrite = { armed: grantId };
+          },
+          observeChildWriteInterruption: async () => {
+            const seen = childWrite.sent;
+            childWrite = {};
+            if (seen === undefined) return null;
+            return parseChildWrite(await channel.fault("child-write-observe", JSON.stringify(seen)), seen);
+          },
+          // Section 4.12 `evidence-write-arm`: the next write of terminal-event currency evidence fails once; the write
+          // after the next terminal-event request answers is made as before.
+          failNextTerminalEvidenceWrite: async () => {
+            await channel.fault("evidence-write-arm");
+            evidenceFaultArmed = true;
+          },
+        }),
+        ...(abilities.crash && {
+          // Core 1816, 1822: a kill of the product from outside, in the middle of a revocation or right after it was acknowledged.
+          crashDuringRevocation: async (afterMs: number) => {
+            revocationCrash = { afterMs };
+            revocationCrashed = false;
+          },
+          crashAfterRetainingRevocation: async () => {
+            revocationCrash = {};
+            revocationCrashed = false;
+          },
+          restartAfterRevocationCrash: async () => {
+            if (!revocationCrashed) {
+              revocationCrash = undefined;
+              throw stop.control("lifecycleDeployment.open.crashDuringRevocation", "A revocation request the suite sent after the crash was armed: none was, so the product was not killed");
+            }
+            revocationCrashed = false;
+            await restart();
+          },
+        }),
         wholeStore: {
           capture: async () => {
             await stopOrCrash();
@@ -185,6 +302,77 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           await product.close?.();
         },
       };
+      // The faults of section 4.12 that are armed for "the next request": the suite sends that request itself, so it is the one
+      // to arm the fault before it, and to release it once the product has answered.
+      const inner = { ownerEnd: fixture.ownerEnd, ownerErase: fixture.ownerErase, revokeToken: fixture.revokeToken, securityRevoke: fixture.securityRevoke };
+      const released = async <T>(request: () => Promise<T>): Promise<T> => {
+        try {
+          return await request();
+        } finally {
+          if (evidenceFaultArmed) {
+            evidenceFaultArmed = false;
+            await channel.fault("evidence-write-release").catch(() => undefined);
+          }
+        }
+      };
+      if (inner.revokeToken && (abilities.fault || abilities.crash)) {
+        const revoke = inner.revokeToken;
+        const send: typeof revoke = abilities.fault ? async (...request) => await released(() => revoke(...request)) : revoke;
+        fixture.revokeToken = async (...request) => {
+          const plan = revocationCrash;
+          revocationCrash = undefined;
+          if (plan === undefined) {
+            return await send(...request);
+          }
+          if (plan.afterMs === undefined) {
+            // Acknowledged first, then killed, and the answer never reaches the caller; a refusal retained nothing and is relayed.
+            const status = await send(...request);
+            if (status !== 200) return status;
+            await channel.crash();
+            revocationCrashed = true;
+            return null;
+          }
+          // The kill comes `afterMs` after the request was sent, whether or not the product has answered; an answer that came
+          // first reaches the caller, one that did not is a cut connection (null). A request that was never sent is not followed by a kill.
+          let sent = true;
+          const timer = new Promise<void>((resume) => setTimeout(resume, plan.afterMs));
+          const answered = send(...request).then((status) => ({ status }), (error: unknown) => ({ error }));
+          const killing = timer.then(async () => {
+            if (!sent) return;
+            await channel.crash();
+            revocationCrashed = true;
+          });
+          const result = await answered;
+          if ("error" in result) {
+            sent = false;
+            await killing;
+            throw result.error;
+          }
+          await killing;
+          return result.status;
+        };
+      }
+      if (abilities.fault) {
+        fixture.ownerEnd = async (grants, dispositions) => {
+          const grantId = childWrite.armed;
+          return await released(async () => {
+            if (grantId !== undefined) {
+              const position = grants.indexOf(grantId);
+              if (position < 1) {
+                throw stop.control("lifecycleDeployment.open.failNextChildWrite", "An ending of several grants in which the armed grant is not the first, so an earlier grant's write can be recorded before it fails");
+              }
+              await channel.fault("child-write-arm", String(position + 1));
+              childWrite = { sent: { grants: [...grants], grantId, position } };
+            }
+            return await inner.ownerEnd(grants, dispositions);
+          });
+        };
+        fixture.ownerErase = async (grantId, timing) => await released(() => inner.ownerErase(grantId, timing));
+        if (inner.securityRevoke) {
+          const security = inner.securityRevoke;
+          fixture.securityRevoke = async (...request) => await released(() => security(...request));
+        }
+      }
       return fixture;
     },
   };
@@ -196,4 +384,22 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       await channel.crash();
     }
   }
+}
+
+/** What the suite sent when it armed a child-write fault: the grants of the ending in the order sent, and which one fails. */
+interface ChildWriteSent {
+  readonly grants: readonly string[];
+  readonly grantId: string;
+  readonly position: number;
+}
+
+/** The launcher's reply to `child-write-observe`: the machine's own account of the write that failed, or nothing. */
+function parseChildWrite(output: string, sent: ChildWriteSent) {
+  const text = output.trim();
+  if (!text) return null;
+  const seen: unknown = JSON.parse(text);
+  if (typeof seen !== "object" || seen === null) return null;
+  const { grantId, precedingGrantId, instanceId } = seen as Record<string, unknown>;
+  if (typeof grantId !== "string" || typeof precedingGrantId !== "string" || typeof instanceId !== "string") return null;
+  return grantId === sent.grantId ? { grantId, precedingGrantId, instanceId } : null;
 }

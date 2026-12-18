@@ -22,6 +22,10 @@ import type { ExecContext, InstanceView } from "./executor.ts";
 /** The variable the executor's child reads the channel's address from. */
 export { CASE_CHANNEL_VARIABLE } from "../harness/case-channel-client.ts";
 const PROBE_MS = 1500;
+/** Section 4.12: the faults and what state the instance is in when the run calls them. */
+const STOPPED_FAULTS: ReadonlySet<string> = new Set(["history-loss", "database-copy", "database-restore"]);
+const RUNNING_FAULTS: ReadonlySet<string> = new Set(["child-write-arm", "child-write-observe", "evidence-write-arm", "evidence-write-release", "serving-instance"]);
+const ANY_STATE_FAULTS: ReadonlySet<string> = new Set(["history-devices"]);
 const MAX_BODY = 64 * 1024;
 const UNIX_PATH_MAX = 100;
 
@@ -77,7 +81,7 @@ export function channelAbilities(context: ChannelContext): ChannelAbilities {
     clock: version3 && (context.parameters.launcher?.verbs.includes("clock") ?? false),
     lifetimes: !version3 || (((context.parameters as { configurations?: { builds?: readonly string[] } }).configurations?.builds ?? []).includes("lifetimes")),
     secondInstance: version3,
-    fault: version3 && (context.parameters.launcher?.verbs.includes("fault") ?? false),
+    fault: version3 && context.fault !== undefined && (context.parameters.launcher?.verbs.includes("fault") ?? false),
   };
 }
 
@@ -174,23 +178,47 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
     },
     fault: async (body) => {
       const change = body.change;
-      const grant = body.grant;
-      const selector = body.selector;
-      if (typeof change !== "string" || !STORED_CHANGES.has(change) || typeof grant !== "string" || grant === "" || (selector !== undefined && typeof selector !== "string")) {
-        throw new ChannelError(400, `fault takes a change from the closed list (${[...STORED_CHANGES].join(", ")}), a grant id, and optionally a selector`);
+      if (change !== undefined) {
+        // A change to the stored record of one grant, made while the instance is up (section 6.4, `fault --change`).
+        const grant = body.grant;
+        const selector = body.selector;
+        if (typeof change !== "string" || !STORED_CHANGES.has(change) || typeof grant !== "string" || grant === "" || (selector !== undefined && typeof selector !== "string")) {
+          throw new ChannelError(400, `fault takes a change from the closed list (${[...STORED_CHANGES].join(", ")}), a grant id, and optionally a selector`);
+        }
+        if (!context.fault) {
+          throw new ChannelError(409, "this run has no launcher `fault` verb");
+        }
+        const done = await context.fault(["--change", change, "--grant", grant, ...(selector === undefined ? [] : ["--selector", selector])]);
+        if (done.outcome === "not-offered") {
+          throw new ChannelError(409, `the launcher offers no stored-state fault ${change} (no \`fault\` verb, or it exited 3)`);
+        }
+        if (done.outcome === "failed") {
+          throw new ChannelError(409, done.message ?? "the launcher's `fault` failed");
+        }
+        await expectUp("the launcher made a stored-state fault and brought the product back");
+        return { stdout: done.stdout };
       }
-      if (!context.fault) {
-        throw new ChannelError(409, "this run has no launcher `fault` verb");
+      const name = body.name;
+      const argument = body.argument;
+      if (typeof name !== "string" || !/^[a-z][a-z-]{0,40}$/u.test(name) || (argument !== undefined && typeof argument !== "string")) {
+        throw new ChannelError(400, "fault takes a name (lower case and hyphens) and optionally an argument string");
       }
-      const done = await context.fault(["--change", change, "--grant", grant, ...(selector === undefined ? [] : ["--selector", selector])]);
-      if (done.outcome === "not-offered") {
-        throw new ChannelError(409, `the launcher offers no stored-state fault ${change} (no \`fault\` verb, or it exited 3)`);
+      // Section 4.12: a fault on stored state is made on a stopped instance; a fault that reads or arms is made on a running one.
+      if (STOPPED_FAULTS.has(name)) {
+        await expectDown(`the suite was asked for the stored-state fault ${name}`);
+      } else if (RUNNING_FAULTS.has(name)) {
+        await expectUp(`the suite was asked for the live fault ${name}`);
+      } else if (!ANY_STATE_FAULTS.has(name)) {
+        throw new ChannelError(400, `fault ${name} is not in the closed list of section 4.12`);
       }
-      if (done.outcome === "failed") {
-        throw new ChannelError(409, done.message ?? "the launcher's `fault` failed");
+      const made = await context.fault?.([name, ...(argument === undefined ? [] : ["--arg", argument])]);
+      if (made === undefined || made.outcome === "not-offered") {
+        throw new ChannelError(409, `the launcher offers no fault ${name}`);
       }
-      await expectUp("the launcher made a stored-state fault and brought the product back");
-      return { stdout: done.stdout };
+      if (made.outcome === "failed") {
+        throw new ChannelError(409, made.message ?? `the launcher's fault ${name} failed`);
+      }
+      return { stdout: made.stdout };
     },
     "second-instance": async (body) => {
       const restoreFrom = body.restoreFrom === undefined ? undefined : typeof body.restoreFrom === "string" ? saved.get(body.restoreFrom) : undefined;
