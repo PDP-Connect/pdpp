@@ -102,7 +102,7 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
     }
   }
   if (choice.streams !== undefined && Object.keys(choice.streams).length > 0) {
-    if (!carried("ownerChoices", "ownerChoicesJson")) {
+    if (!carried("ownerChoices", "ownerChoicesJson", "ownerNarrowing")) {
       throw stop.control("owner-review.narrow", "A review or decision route that carries the owner's narrowing ({ownerChoices})");
     }
     const narrowed = Object.fromEntries(
@@ -118,7 +118,7 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
             },
       ])
     );
-    Object.assign(values, { ownerChoices: narrowed, ownerChoicesJson: JSON.stringify(narrowed) });
+    Object.assign(values, { ownerChoices: narrowed, ownerChoicesJson: JSON.stringify(narrowed), ownerNarrowing: narrowingByKind(choice.streams) });
   }
   if (choice.expiresAt !== undefined) {
     if (!carried("ownerExpiresAt")) throw stop.control("owner-review.set-expiry", "A review or decision route that carries the owner's expiry ({ownerExpiresAt})");
@@ -129,6 +129,30 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
     values.ownerLanguage = choice.language;
   }
   return values;
+}
+
+/**
+ * The same narrowing as `{ownerNarrowing}`: what the owner dropped, which fields each kept stream keeps and which window
+ * each keeps, in three members (`declined_streams`, `fields`, `time_ranges`), for a product whose decision takes the choice
+ * by kind and not by stream. Members the choice does not use are left out.
+ */
+export function narrowingByKind(streams: NonNullable<AuthorizationOwnerChoice["streams"]>): Readonly<Record<string, unknown>> {
+  const declined: string[] = [];
+  const fields: Record<string, readonly string[]> = {};
+  const windows: Record<string, { since?: string; until?: string }> = {};
+  for (const [name, kept] of Object.entries(streams)) {
+    if (kept === null) {
+      declined.push(name);
+      continue;
+    }
+    if (kept.fields !== undefined) fields[name] = kept.fields;
+    if (kept.timeRange !== undefined) windows[name] = { ...kept.timeRange };
+  }
+  return {
+    ...(declined.length > 0 && { declined_streams: declined }),
+    ...(Object.keys(fields).length > 0 && { fields }),
+    ...(Object.keys(windows).length > 0 && { time_ranges: windows }),
+  };
 }
 
 export interface ReviewBySessionInput {
