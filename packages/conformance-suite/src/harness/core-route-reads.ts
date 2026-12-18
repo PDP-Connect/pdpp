@@ -52,17 +52,21 @@ export interface OwnerRecordCountObservation {
 export function ownerRecordCount(options: {
   readonly baseUrl: string;
   readonly ownerBearer: () => Promise<string>;
+  /** The product's advertised query base, as a full URL, when it is not `/v1` on `baseUrl`. */
+  readonly queryBase?: string;
+  /** What the product needs on an owner-token read (the kit's `ownerReadScope`), sent with every page. */
+  readonly scope?: Readonly<Record<string, string>>;
 }): (stream: string) => Promise<OwnerRecordCountObservation> {
   return async (stream) => {
     const token = await options.ownerBearer();
     if (!token) throw stop.fixture("selection-owner-credential", "An owner credential for the records read.");
-    const path = `/v1/streams/${encodeURIComponent(stream)}/records`;
+    const path = `${options.queryBase ?? "/v1"}/streams/${encodeURIComponent(stream)}/records`;
     const evidence: Evidence[] = [];
     const cursors = new Set<string>();
     let count = 0;
     let cursor: string | undefined;
     for (;;) {
-      const reply = await requestCore(options.baseUrl, path, { token, query: { limit: "100", cursor } });
+      const reply = await requestCore(options.baseUrl, path, { token, query: { ...options.scope, limit: "100", cursor } });
       evidence.push(reply.evidence);
       if (reply.status < 200 || reply.status >= 300) {
         throw new ProductAnswer("selection-fixture.countRecords", {

@@ -20,7 +20,8 @@ import { selectionMembers } from "../src/harness/journey/selection-members.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
-import { seedSelectionSource, selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
+import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
+import { SELECTION_EMPTY_STREAMS, seedSelectionSource, selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 
 const OWNER_TOKEN = "owner-token";
@@ -151,6 +152,8 @@ function runFor(origin: string, routes: Readonly<Record<string, RouteTemplate | 
 
 it("seeds selection through the complete declaration document route", async () => {
   const { document, streams } = selectionDescriptors();
+  const written = streams.length - SELECTION_EMPTY_STREAMS.length;
+  const ingestedStreams: string[] = [];
   const sourceId = (document.source as { id: string }).id;
   const declarations: unknown[] = [];
   let legacyCalls = 0;
@@ -187,11 +190,15 @@ it("seeds selection through the complete declaration document route", async () =
         const sent = JSON.parse(body);
         instances.push(sent.instance);
         if (sent.stream === "fixture_editions") compoundKey = sent.records[0]?.key;
+        ingestedStreams.push(sent.stream);
         ingested++;
         response.writeHead(201).end("{}");
       });
-    } else if (request.method === "GET" && request.url?.startsWith("/v1/streams/") && ingested === streams.length) {
-      response.end('{"data":[{"instance_id":"fixture-instance"}]}');
+    } else if (request.method === "GET" && request.url?.startsWith("/v1/streams/") && ingested === written) {
+      // An owner list read: the streams the seed wrote a record into hold one, the stream it left empty holds none.
+      const stream = decodeURIComponent(request.url.split("/")[3]?.split("?")[0] ?? "");
+      response.setHeader("pdpp-version", "0.1");
+      response.end(JSON.stringify({ data: ingestedStreams.includes(stream) ? [{ instance_id: "fixture-instance" }] : [] }));
     } else {
       response.writeHead(404).end("{}");
     }
@@ -210,10 +217,15 @@ it("seeds selection through the complete declaration document route", async () =
     });
     assert.deepEqual(declarations, [{ document }]);
     assert.equal(legacyCalls, 0);
-    assert.equal(ingested, streams.length);
+    assert.equal(ingested, written);
     // A kit whose ingest route carries the instance gets one name for every stream of the source.
-    assert.deepEqual(instances, streams.map(() => "suite-selection-connection"));
+    assert.deepEqual(instances, Array.from({ length: written }, () => "suite-selection-connection"));
     assert.equal(seeded.instanceId, "fixture-instance");
+    // The fixture's date-time stream is declared and left without a record, and the owner's own read observes it empty.
+    assert.deepEqual(SELECTION_EMPTY_STREAMS, ["fixture_events"]);
+    assert.equal(ingestedStreams.includes("fixture_events"), false);
+    assert.equal((await seeded.countRecords("fixture_events")).count, 0);
+    assert.equal((await seeded.countRecords("fixture_items")).count, 1);
     // Core §4: fixture_editions declares ["id", "edition"].
     assert.deepEqual(compoundKey, ["Catalogue A", "Second"]);
   } finally {
@@ -224,6 +236,7 @@ it("seeds selection through the complete declaration document route", async () =
 
 it("seeds selection under a credential minted for the kit's connection, minting before registering", async () => {
   const { document, streams } = selectionDescriptors();
+  const written = streams.length - SELECTION_EMPTY_STREAMS.length;
   const sourceId = (document.source as { id: string }).id;
   const seen: string[] = [];
   let ingested = 0;
@@ -247,7 +260,7 @@ it("seeds selection under a credential minted for the kit's connection, minting 
       } else if (request.url === "/api/ingest" && auth === "Bearer minted" && JSON.parse(body).instance === "selection:0xowner") {
         ingested++;
         response.writeHead(201).end("{}");
-      } else if (request.method === "GET" && request.url?.startsWith("/v1/streams/") && auth === "Bearer minted" && ingested === streams.length) {
+      } else if (request.method === "GET" && request.url?.startsWith("/v1/streams/") && auth === "Bearer minted" && ingested === written) {
         response.end('{"data":[{"instance_id":"selection:0xowner"}]}');
       } else {
         response.writeHead(401).end("{}");
@@ -276,7 +289,7 @@ it("seeds selection under a credential minted for the kit's connection, minting 
       run: { ...run, parameters, secrets: { ...run.secrets, OWNER_ADDRESS: "0xowner" } },
     });
     assert.deepEqual(seen, ["mint selection:0xowner", "register fixture as Bearer minted"]);
-    assert.equal(ingested, streams.length);
+    assert.equal(ingested, written);
     assert.equal(seeded.instanceId, "selection:0xowner");
     // A connection handle naming a launcher value the launcher did not give stops the seed before anything is sent.
     seen.length = 0;
@@ -365,7 +378,7 @@ describe("the selection seed's connection setup order", () => {
       it(`${matching ? "seeds" : "names the refused product step"} with ${setup} against a product that ${name}`, async () => {
         const { document, streams } = selectionDescriptors();
         const sourceId = (document.source as { id: string }).id;
-        const fake = await connectionProduct(rules, streams.length);
+        const fake = await connectionProduct(rules, streams.length - SELECTION_EMPTY_STREAMS.length);
         try {
           const run = runFor(fake.origin, {
             declarationDocumentSubmit: { method: "POST", url: "{as}/api/document", as: "none", body: { document: "{document}" } },
@@ -403,7 +416,7 @@ describe("the selection seed's connection setup order", () => {
   }
 });
 
-function membersOf(run: KitRun, seeded: { instanceId: string } | null = { instanceId: "inst-1" }) {
+function membersOf(run: KitRun, seeded: { instanceId: string; countRecords?: NonNullable<SelectionFixture["countRecords"]> } | null = { instanceId: "inst-1" }) {
   return selectionMembers({
     run,
     client: () => Promise.resolve({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
@@ -463,6 +476,16 @@ describe("selection requests and the selection fixture on the product's own rout
   });
 
   describe("selectionFixture", () => {
+    it("carries the owner's count of a stream's records when the seed gives it", () =>
+      withMembers({}, {}, async (members) => {
+        assert.equal((await members.selectionFixture())?.countRecords, undefined);
+        const counted = { instanceId: "inst-1", countRecords: () => Promise.resolve({ count: 0, evidence: [] }) };
+        const run = runFor("http://127.0.0.1:9");
+        const withCount = membersOf(run, counted);
+        const counts = await (await withCount?.selectionFixture())?.countRecords?.("fixture_events");
+        assert.deepEqual(counts, { count: 0, evidence: [] });
+      }));
+
     it("carries whose state declaration acceptance is only when the kit states it", () =>
       withMembers({}, {}, async (members) => {
         assert.equal((await members.selectionFixture())?.declarationAcceptance, undefined);

@@ -8,6 +8,7 @@
 // declaration or record is the product's answer, handed to the case unchanged. The kit only says where to send them.
 
 import { stop } from "../case-stop.ts";
+import { type OwnerRecordCountObservation, ownerRecordCount } from "../core-route-reads.ts";
 import {
   DECLARATION_SELECTION_FIXTURE,
   KIT_SELECTION_FIXTURE,
@@ -19,6 +20,7 @@ import { baseValues, connectionOf, type KitRun, routeContext } from "../kit/kit-
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { declarationDocumentMember } from "./declaration-submit.ts";
+import { mintedOwner } from "./minted-owner.ts";
 import { sourceCredential } from "./source-connection.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
@@ -37,7 +39,24 @@ export interface SeededSelection {
   /** The Core declaration document the suite built: its own copy, the input for the requests it builds, never the product's answer. */
   readonly declaration: Readonly<Record<string, unknown>>;
   readonly sourceId: string;
+  /**
+   * The owner's own count of the records one stream of the source holds, read through the product's owner list read under
+   * the credential that reads the source (minted again once it is old). Present for every stream, so a stream the seed
+   * left empty is observed empty rather than assumed.
+   */
+  readonly countRecords: (stream: string) => Promise<OwnerRecordCountObservation>;
+  /**
+   * The product's own metadata for one stream of the source, as the owner reads it (`GET {query base}/streams/{stream}`);
+   * undefined when the read is refused or the answer is not that stream's metadata. The suite compares it with what it declared.
+   */
+  readonly streamMetadata: (stream: string) => Promise<Record<string, unknown> | undefined>;
 }
+
+/**
+ * The streams the seed declares but writes no record into, so the owner holds nothing there and a case that needs an
+ * observed-empty stream (Core 1250, 1268, 1280) can read it so. The fixture's date-time stream is the one such stream.
+ */
+export const SELECTION_EMPTY_STREAMS: readonly string[] = [SELECTION_FIXTURE.dateTime];
 
 interface Stream {
   readonly cursorField?: string;
@@ -149,8 +168,11 @@ export async function seedSelectionSource(options: {
   readonly queryBase: string;
   readonly run: KitRun;
   readonly session?: RouteContext["session"];
+  /** Streams to declare and leave without a record. The default is the fixture's observed-empty stream. */
+  readonly emptyStreams?: readonly string[];
 }): Promise<SeededSelection> {
   const { queryBase, run, session } = options;
+  const empty = new Set(options.emptyStreams ?? SELECTION_EMPTY_STREAMS);
   const { routes = {}, sourceAliases = {}, ownerReadScope = {} } = run.parameters;
   const { declarationSubmit: declare, ingest, instanceRegister, ownerTokenMint } = routes;
   const declareDocument = declarationDocumentMember({ run, session: async () => session });
@@ -220,6 +242,7 @@ export async function seedSelectionSource(options: {
   const { renew: _renew, ...unrenewed } = context;
   const writer: RouteContext = { ...(owner === ownerToken ? context : unrenewed), credentials: { ...context.credentials, owner } };
   for (const stream of streams) {
+    if (empty.has(stream.name)) continue;
     const row = { ...recordFor(stream), emittedAt: DATE_TIME };
     const sent = await callRoute(ingest, { ...values, ...connection, stream: stream.name, records: [row] }, writer);
     if (!accepted(sent.reply.status)) {
@@ -249,7 +272,17 @@ export async function seedSelectionSource(options: {
         : "The suite's authorization fixture records are stored under more than one instance"
     );
   }
-  return { instanceId, declaration: document, sourceId };
+  // The owner's reads of this source go under the credential minted for its connection, where the kit mints; each read
+  // asks for one that is not old.
+  const minted = mintedOwner(run, context, { ...values, ...connection });
+  const reader = minted ? () => minted.instanceReader(handle) : () => Promise.resolve(owner);
+  const countRecords = ownerRecordCount({ baseUrl: queryBase, queryBase, ownerBearer: reader, scope });
+  const streamMetadata = async (stream: string): Promise<Record<string, unknown> | undefined> => {
+    const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}`, { token: await reader(), query: scope });
+    const body = object(reply.json);
+    return reply.status === 200 && body.object === "stream_metadata" && body.name === stream ? body : undefined;
+  };
+  return { instanceId, declaration: document, sourceId, countRecords, streamMetadata };
 }
 
 /**
@@ -263,8 +296,11 @@ export async function connectSelectionInstance(options: {
   readonly session?: RouteContext["session"];
   /** Write no records: the connection is registered and nothing more (a second instance the owner holds). */
   readonly registerOnly?: boolean;
+  /** Streams left without a record, as for the first connection (default: the fixture's observed-empty stream). */
+  readonly emptyStreams?: readonly string[];
 }): Promise<void> {
   const { handle, run, session } = options;
+  const empty = new Set(options.emptyStreams ?? SELECTION_EMPTY_STREAMS);
   const { routes = {}, sourceAliases = {} } = run.parameters;
   const { ingest, instanceRegister, ownerTokenMint } = routes;
   const context = routeContext(run, session);
@@ -300,6 +336,7 @@ export async function connectSelectionInstance(options: {
   const { renew: _renew, ...unrenewed } = context;
   const writer: RouteContext = { ...(owner === ownerToken ? context : unrenewed), credentials: { ...context.credentials, owner } };
   for (const stream of streams) {
+    if (empty.has(stream.name)) continue;
     const row = { ...recordFor(stream), emittedAt: DATE_TIME };
     const sent = await callRoute(ingest, { ...values, stream: stream.name, records: [row] }, writer);
     if (!accepted(sent.reply.status)) {

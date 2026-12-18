@@ -7,6 +7,7 @@
 
 import { stop } from "../case-stop.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
+import type { DisclosureTemplate } from "../selection-fixture.ts";
 import type { DisclosureDeclaration } from "../families/flip-auth-disclosure.ts";
 import type { PageTask } from "../browser/owner-pages.ts";
 import type { OwnerSigner } from "../browser/owner-signer.ts";
@@ -131,6 +132,8 @@ export interface KitParameters {
   readonly clients?: readonly KitClient[];
   /** Where the owner's final review states what happens to held data, and which wording states which facet (flip:auth). */
   readonly disclosure?: DisclosureDeclaration;
+  /** The exact wording the product's final review uses for each held-data facet, in one language (`selectionFixture.disclosureTemplate`). */
+  readonly disclosureTemplate?: DisclosureTemplate;
   /**
    * Clients the product registered before the run, each in a requester identity state (which name sources the requester
    * has, and whether the product's registry gives it a positive trust signal). A case asks for the client in a state and
@@ -142,6 +145,17 @@ export interface KitParameters {
   readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly pages?: readonly PageTask[];
+  /**
+   * Where the product's reply to one submitted record (the `ingest` route) says what the producer decided: `outcome` and
+   * `flag` are plain paths into the reply, and `accepted`, `duplicate` and `conflict` the values that mean those decisions.
+   */
+  readonly producerReceipt?: {
+    readonly accepted: string;
+    readonly conflict: string;
+    readonly duplicate: string;
+    readonly flag?: string;
+    readonly outcome: string;
+  };
   /** The prefix the product gives the instance ids the suite's passive records open (flip:passive). */
   readonly passive?: { readonly instanceIdPrefix?: string };
   readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;

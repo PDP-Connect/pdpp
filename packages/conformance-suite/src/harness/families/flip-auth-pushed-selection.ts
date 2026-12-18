@@ -19,7 +19,7 @@ import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import type { OwnerSelection, SelectionFixture, SelectionSubmission } from "../selection-fixture.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
-import { selectionDetail } from "../journey/selection-members.ts";
+import { type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
@@ -27,7 +27,7 @@ export interface PushedSelectionParts {
   readonly run: KitRun;
   readonly owner: () => Promise<PushedOwner>;
   readonly sourceId: () => Promise<string>;
-  readonly selectionSource: () => Promise<{ readonly instanceId: string } | undefined>;
+  readonly selectionSource: () => Promise<SelectionSourceRead | undefined>;
 }
 
 const outcomeOf = (sent: RouteReply): SelectionOutcome => {
@@ -158,7 +158,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
         return send(details, options);
       };
-      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }) };
+      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }

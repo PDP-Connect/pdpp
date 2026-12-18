@@ -30,7 +30,15 @@ export interface SelectionMemberParts {
   readonly sourceId: () => Promise<string>;
   /** The suite's seeded selection source (seeded at the fixture's boot revision): the owner's one instance of it. Undefined
    * when it was not seeded. */
-  readonly selectionSource: () => Promise<{ readonly instanceId: string } | undefined>;
+  readonly selectionSource: () => Promise<SelectionSourceRead | undefined>;
+}
+
+/** What the seed of the selection source gives its fixture: the owner's one instance, and the owner's count of one stream's records. */
+export interface SelectionSourceRead {
+  readonly instanceId: string;
+  readonly countRecords?: NonNullable<SelectionFixture["countRecords"]>;
+  /** The members the declared streams give, each present only when the product's own metadata showed it (seed/declaration-facts.ts). */
+  readonly declarationFacts?: () => Promise<Partial<SelectionFixture>>;
 }
 
 const outcomeOf = (sent: RouteReply): SelectionOutcome => {
@@ -142,7 +150,7 @@ export function selectionMembers(parts: SelectionMemberParts) {
     selectionFixture: async (): Promise<SelectionFixture | null> => {
       const seeded = await parts.selectionSource();
       if (seeded === undefined) return null;
-      return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit, ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }) };
+      return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }

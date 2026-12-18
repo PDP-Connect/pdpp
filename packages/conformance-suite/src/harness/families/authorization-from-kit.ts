@@ -18,6 +18,7 @@ import type { KitRun } from "../kit/kit-config.ts";
 import { baseValues, routeContext } from "../kit/kit-config.ts";
 import { text } from "../kit/reply-reading.ts";
 import { callRoute } from "../kit/route-template.ts";
+import { declarationControls } from "../seed/declaration-facts.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
@@ -253,6 +254,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }),
     ...(parts.introspect && { introspect: parts.introspect }),
     controls: {
+      ...(seeded && declarationControls(seeded.streamMetadata)),
       ...(parts.run?.parameters.identityClients !== undefined && { identityClient: identityClientMember(parts.run.parameters.identityClients, target) }),
       ...parts.eligibility?.controls,
       ...parts.revisions?.controls,

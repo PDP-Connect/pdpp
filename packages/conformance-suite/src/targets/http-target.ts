@@ -64,6 +64,7 @@ import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
+import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
@@ -263,6 +264,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly singleInstanceOwnerReadFixture: NonNullable<TargetAdapter["singleInstanceOwnerReadFixture"]>;
   declare readonly sparseProjectionFixture: NonNullable<TargetAdapter["sparseProjectionFixture"]>;
   private selectionSeeded?: ReturnType<HttpTargetAdapter["seedSelection"]>;
+  /** What the product's own metadata showed of the declared streams: read once per run. */
+  private declaredFacts?: ReturnType<typeof declarationFacts>;
 
   /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
   lifecycleDeployment?: LifecycleDeployment;
@@ -359,7 +362,9 @@ export class HttpTargetAdapter implements TargetAdapter {
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));
             if (seeded && "failure" in seeded) throw seeded.failure;
-            return seeded && { instanceId: seeded.seeded.instanceId };
+            if (seeded === undefined) return undefined;
+            const { instanceId, countRecords, declaration, streamMetadata } = seeded.seeded;
+            return { instanceId, countRecords, declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
           },
           legacy: () => this.legacy(),
           // flip:passive — the query base discovery found, so the passive capture skips its own metadata read.

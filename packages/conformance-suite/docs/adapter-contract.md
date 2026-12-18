@@ -542,6 +542,22 @@ The suite splits each region into sentences and tags a sentence with the first f
 pattern matches stays untagged. A page that showed no region gives an empty list, an observed absence. The patterns say what
 a wording is about; whether it states the duty is the case's judgement.
 
+Disclosure wording. The held-data and onward-disclosure rules (Core 6.16) compare the final review with the product team's
+tested wording. A product declares `disclosureTemplate`: its `language`, for each facet the exact sentences it uses
+(`accepted`, and `contradicting` and `omissionSafe` where it has them), the exact sentences that equate the client's duty with
+technical prevention (`preventionClaims`, empty when it has none), and for each retention limit and expiry action the exact
+sentence (`retention`). The suite compares what the review shows with these sentences word for word; a sentence that matches
+none is left for human review and is never judged. The template says what the product's team tested; it decides no verdict.
+
+Producer decisions. The record rules about append-only duplicates and conflicts, invalid keys and mutable overwrites write to a
+disposable instance the suite opens itself: it registers a fresh connection of its operator source
+(`https://pdpp-conformance.invalid/source/operator`, streams `operator_append` and `operator_mutable`, which the product
+declares beside its other fixture sources and lists in `sourceAliases`), mints the owner credential for that connection, and
+writes through `ingest`. The product's reply to a submitted record is its own; a kit says where it states the decision with
+`producerReceipt`: `outcome` and `flag` are plain paths into the reply, `accepted` and `duplicate` the `outcome` values for a
+stored record and for an unchanged re-delivery, and `conflict` the `flag` value for a re-delivery with different data. The
+suite reads whether a record is stored through Core, never from this reply.
+
 ### 4.7 `lifecycle`
 
 Owner and operator actions on an existing grant, by route or page task, with the actor the route table allows (section
