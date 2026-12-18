@@ -508,6 +508,10 @@
       "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
       "enum": ["restorable", "retires-handle"]
     },
+    "internalSubject": {
+      "description": "A `${NAME}` launcher value holding the subject the product keeps the owner under (an address, for a product that keys the owner by one). The launcher computes it outside the product. The suite compares what the product's introspection answers say of a client token, and of an owner token, with it; it is not taken from those answers.",
+      "$ref": "#/$defs/reference"
+    },
     "recipientTerms": {
       "description": "The id the product names the recipient terms with when no standing terms apply and the request's own terms stand (Core 1274, case AS-45). The suite reads the version from the declaration revision it sent and compares both with the terms the product's retained consent record names. `source` is the product's own statement of where that id comes from.",
       "type": "object",
@@ -2695,6 +2699,10 @@
           "minLength": 1
         },
         "secret": {
+          "$ref": "#/$defs/reference"
+        },
+        "subject": {
+          "description": "A reference to the actor's internal subject as the product's own introspection names it for the actor's token (`subject_id`). The launcher writes it to the env file; the suite reads it independently of any answer under test, to check that a client's context and records withhold it (Core 7.4, 8.3).",
           "$ref": "#/$defs/reference"
         },
         "signIn": {
