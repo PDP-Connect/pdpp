@@ -255,6 +255,12 @@ describe("the version 3 schemas with the owner-history and approval additions", 
     refused(withRoute("introspect", { ...route, method: "GET" }));
   });
 
+  it("accept the operator's read of the product's lookup trace and no other actor or method", () => {
+    accepted(withRoute("lookupTrace", { method: "GET", url: "{rs}/pdpp/operator/lookup-trace/{requestId}", as: "operator" }));
+    refused(withRoute("lookupTrace", { method: "GET", url: "{rs}/pdpp/operator/lookup-trace/{requestId}", as: "owner" }));
+    refused(withRoute("lookupTrace", { method: "POST", url: "{rs}/pdpp/operator/lookup-trace/{requestId}", as: "operator" }));
+  });
+
   it("accept the owner's reads of one grant's offer and of the decommission review as the owner only", () => {
     accepted(withRoute("ownerOffer", { method: "GET", url: "{as}/api/owner/affected?grant_id={grantId}", as: "owner" }));
     refused(withRoute("ownerOffer", { method: "GET", url: "{as}/api/owner/affected?grant_id={grantId}", as: "operator" }));

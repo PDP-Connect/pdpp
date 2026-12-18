@@ -557,6 +557,23 @@ writes through `ingest`. The product's reply to a submitted record is its own; a
 `producerReceipt`: `outcome` and `flag` are plain paths into the reply, `accepted` and `duplicate` the `outcome` values for a
 stored record and for an unchanged re-delivery, and `conflict` the `flag` value for a re-delivery with different data. The
 suite reads whether a record is stored through Core, never from this reply.
+Each operator stream also declares an optional number `amount` and string `unit`: for the projection-meaning rule (Core 4.3-8) the suite writes one record that holds both, and has the owner approve one client grant that names the unit and one that leaves it out.
+
+HTTP captures. The contract-version, projection and record-list time-window rules (Core 1508, 2247, 2490, 2494) read ordinary client
+lists of a disposable instance. The suite opens one of its operator source (as above), writes the rows, has the owner approve a
+client grant over that instance on the product's own pages, and reads the list itself over a socket that keeps the trailer
+section. It also reads the resource server's own base as the resource identifier. `operatorHttp.browser` (`credentialed`,
+`policyAllowsAnyOrigin`) is the cross-origin policy the product's operator states for its browser clients; the browser origin is
+the kit's `{app}` base, offered only when it is a loopback origin other than the resource server's. The same grant route gives the
+mutable-stream fixture its time-bounded client grant (4.4-5). A step the product refuses leaves that capture out, and the case that
+needs it stays not run naming it.
+
+Fan-in fixtures. For the fan-in rules (Core 2336) the suite opens two disposable instances of its operator source and writes
+records of distinct keys into them. Its owner scope is a credential minted for the whole source, so `ownerTokenMint` writes
+`instance_id` as `{instance?}` for a product that mints a source-wide credential when it is left out. It asks the owner for a client grant
+over both instances. A product that refuses one (Core 1184 and 1398 say what an explicit list means, not that a server issues it)
+gets the grant of the first instance alone, marked `fanInRefused`; the suite then also sends the same selection as the client and
+reads the product's refusal beside the owner's `ownerGrants` list before and after it, which shows that no grant lists two handles.
 
 ### 4.7 `lifecycle`
 
@@ -699,6 +716,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ownerOffer`, `ownerDecommission` | `owner` | GET |
 | `sourceAcceptance` | `none`, `owner`, `operator` | GET |
 | `instanceList` | `owner` | GET |
+| `lookupTrace` | `operator` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
@@ -715,7 +733,11 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 
 An owner action bound as `operator` is refused: a record about what the owner can do passes only through an owner path.
 `grantConsent` reads the owner's retained record of what one grant approved (its URL carries `{grantId}`); the suite
-reads the request digest, review digest and approved minimum from its answer. `ownerClientEnd` is the owner's ending of
+reads the request digest, review digest and approved minimum from its answer. `lookupTrace` reads the product's own trace of the lookups it made for one request (its URL carries `{requestId}`, the
+`X-Pdpp-Request-Id` of the suite's own request); the product must run with that trace on. The suite sends an ordinary
+refusal and a control that does look up, reads the trace of each, and judges where the first stored-data lookup falls
+against the refusal decision (Core 4.7-15, 8.12-11, 8.13-3). A trace that is open, out of order, or from another request
+is not used, and the rule stays not run. `ownerClientEnd` is the owner's ending of
 every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner.
 `introspect` is the product's answer to a token question when the owner's credential asks it (the resource server's
 channel, Core 1957); the token goes in the body as `{token}`. A product whose owner credential only mints scoped
@@ -758,6 +780,7 @@ percent-encoded.
 | `{document}` | the exact declaration document a case wrote (section 4.4) |
 | `{version}`, `{declaration.source.version}`, `{sourceMethod}` | the declaration version the suite sends, and the product's method for a source |
 | `{stream.selection?}`, `{stream.query?}`, `{stream.relationships?}`, `{stream.views?}` | a stream descriptor's declared capabilities |
+| `{declaration.presets?}` | the selection presets of a declaration revision the suite sends (Core 1387: a grant issued from a preset keeps its fields when the preset later changes); absent in the seed's own declaration |
 | `{timing}`, `{advance}` | an erasure's timing: the case's word (`now`, `at-end`) or the same choice as a boolean |
 | `{view}`, `{fields}` | the view and fields a `viewChange` sets |
 | `{clientId}`, `{redirectUri}`, `{state}`, `{codeChallenge}`, `{codeChallengeMethod}`, `{responseType}`, `{authorizationDetails}`, `{authorizationDetailsJson}`, `{authorizationDetails.<path>}`, `{request.<name>}` | the client's authorization request (flow routes, K-b) |

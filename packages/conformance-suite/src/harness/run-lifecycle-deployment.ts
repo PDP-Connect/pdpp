@@ -9,6 +9,7 @@
 // one it does not supply ends the case `not-run` naming it, as the self-test adapter's fixture would.
 
 import { stop } from "./case-stop.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { CaseChannelAbilities, CaseChannelClient, SecondInstance } from "./case-channel-client.ts";
 import type { DeploymentLifetimes, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
 
@@ -65,6 +66,31 @@ function configurationFor(lifetimes: DeploymentLifetimes | undefined): Record<st
     throw stop.control("deployment.configurations.lifetimes", `A configuration form for ${unformed.join(", ")}: section 4.1 lifetimes names none`);
   }
   return { durable: true, ...(lifetimes.accessTokenSeconds !== undefined && { lifetimes: { accessToken: lifetimes.accessTokenSeconds } }) };
+}
+
+/**
+ * The operator's whole-store copy and restore of this run's throwaway product (Core 315, 601, 2599), made by the run: stop, copy
+ * the state folder, start again; later stop, put the copy back, start again. Undefined when the run offers no state copy.
+ */
+export function channelWholeStore(channel: CaseChannelClient, abilities: CaseChannelAbilities): WholeStoreBackup | undefined {
+  if (!(abilities.state && abilities.startAgain && (abilities.stopProduct || abilities.crash))) return undefined;
+  const stopOrCrash = async () => {
+    if (abilities.stopProduct) await channel.stopProduct();
+    else await channel.crash();
+  };
+  return {
+    capture: async () => {
+      await stopOrCrash();
+      const handle = await channel.saveState();
+      await channel.startAgain({ durable: true });
+      return handle;
+    },
+    restore: async (handle) => {
+      await stopOrCrash();
+      await channel.restoreState(handle);
+      await channel.startAgain({ durable: true });
+    },
+  };
 }
 
 export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleDeployment {

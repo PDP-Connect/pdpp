@@ -1,0 +1,217 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The HTTP facts and captures the contract-version, projection and time-window cases take from outside the responses under test
+// (`operatorHttpFixture`), made by the suite from a kit's routes. Each capture opens a fresh instance of the suite's operator
+// source (`seed/operator-fixture.ts`), writes the rows it needs through the kit's `ingest` route, has the owner approve an
+// ordinary client grant over that instance on the product's own pages, and reads the client list over `node:http`, which
+// shows the trailer section a `fetch` reply hides (Core 2494 asks that the version header is not in a trailer).
+//
+// Nothing here answers for the product. A step the product refuses leaves that member out, and the case that needs it stays
+// not run naming it.
+
+import { request as httpRequest } from "node:http";
+import type { IssuedGrant } from "../adapter.ts";
+import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
+import { CORE_HTTP_VERSION } from "../http.ts";
+import type { KitRun } from "../kit/kit-config.ts";
+import type { OperatorHttpFixture, OperatorRead } from "../operator-http.ts";
+import { RECORD_LIST_TIME_WINDOW } from "../operator-http.ts";
+import type { FixtureSemantics, RecordOperatorFixture } from "../record-operator-fixture.ts";
+import { OPERATOR_SOURCE } from "./operator-fixture.ts";
+
+type Json = Record<string, unknown>;
+
+/** An identifier no Core 0.1 deployment is required to serve (Core 2247, 2482). */
+export const UNSERVED_VERSION = "0.2";
+
+const object = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {});
+
+/** A loopback http(s) origin, by address or by the name RFC 6761 section 6.3 reserves for it; undefined otherwise. */
+function loopbackOrigin(value: string | undefined): string | undefined {
+  const url = value === undefined ? null : URL.parse(value);
+  return url && (url.protocol === "http:" || url.protocol === "https:") && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname) ? url.origin : undefined;
+}
+
+export interface OperatorHttpParts {
+  /** The browser origin `{app}` and the resource server's own base, as the launcher reported them. */
+  readonly run: KitRun;
+  /** The product's Core query base path, such as `/v1`. */
+  readonly queryBase: () => string;
+  /** A fresh disposable instance of the operator source's stream of this semantics (`kitRecordOperatorFixture`). */
+  readonly open: (semantics: FixtureSemantics) => Promise<RecordOperatorFixture | null>;
+  /** One grant the owner approves on the product's own pages. */
+  readonly grant: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
+}
+
+/** An ordinary client list read: the response's headers and trailer section as the wire delivered them. */
+export function captureList(
+  base: string,
+  path: string,
+  token: string,
+  scope: { readonly grantId: string; readonly stream: string },
+  query: Readonly<Record<string, string>>,
+  version?: string
+): Promise<OperatorRead | null> {
+  const url = new URL(`${base.replace(/\/$/u, "")}${path}`);
+  for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
+  const headers: Record<string, string> = { authorization: `Bearer ${token}`, ...(version && { "pdpp-version": version }) };
+  return new Promise((resolve) => {
+    const req = httpRequest(url, { method: "GET", headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("error", () => resolve(null));
+      res.on("end", () => {
+        const pairs = (raw: readonly string[]): [string, string][] => {
+          const out: [string, string][] = [];
+          for (let at = 0; at + 1 < raw.length; at += 2) out.push([raw[at] as string, raw[at + 1] as string]);
+          return out;
+        };
+        let body: unknown;
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          body = undefined;
+        }
+        resolve({
+          clientRecordScope: scope,
+          query,
+          ...(version && { requestedVersion: version }),
+          request: { method: "GET", url: `${url.origin}${url.pathname}`, headerNames: Object.keys(headers) },
+          response: { body, headers: pairs(res.rawHeaders), status: res.statusCode ?? 0, trailers: pairs(res.rawTrailers) },
+        });
+      });
+    });
+    req.on("error", () => resolve(null));
+    req.end();
+  });
+}
+
+interface Opened {
+  readonly fixture: RecordOperatorFixture;
+  readonly stream: string;
+}
+
+async function written(
+  parts: OperatorHttpParts,
+  rows: readonly { readonly id: string; readonly data: Json; readonly at: string }[]
+): Promise<Opened | undefined> {
+  const fixture = await parts.open("mutable_state");
+  if (fixture === null) return undefined;
+  for (const row of rows) {
+    const decision = await fixture.write({ stream: fixture.stream, key: row.id, emitted_at: row.at, data: row.data });
+    if (decision !== "accepted") return undefined;
+  }
+  return { fixture, stream: fixture.stream };
+}
+
+const FIELDS = ["id", "label"] as const;
+
+/** The grant the owner approves over one disposable instance, and the client's handle for that instance. */
+async function granted(
+  parts: OperatorHttpParts,
+  opened: Opened,
+  fields: readonly string[],
+  timeRange?: { readonly since?: string; readonly until?: string }
+) {
+  const selection: ResourceStreamSelection = {
+    name: opened.stream,
+    fields,
+    instanceIds: [opened.fixture.instanceId],
+    ...(timeRange && { timeRange }),
+  };
+  const given = await parts.grant([selection], { sourceId: OPERATOR_SOURCE.id });
+  return { given, handle: given.handles?.[opened.fixture.instanceId] ?? opened.fixture.instanceId };
+}
+
+export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise<OperatorHttpFixture | null>) | undefined {
+  const { run } = parts;
+  const rs = run.bases.rs;
+  if (rs === undefined) return undefined;
+  const base = rs.replace(/\/$/u, "");
+  const app = loopbackOrigin(run.bases.app);
+  const policy = run.parameters.operatorHttp?.browser;
+  const browser = app !== undefined && policy !== undefined && app !== URL.parse(base)?.origin ? { origin: app, ...policy } : undefined;
+  const listPath = (stream: string) => `${parts.queryBase().replace(/\/$/u, "")}/streams/${encodeURIComponent(stream)}/records`;
+  const read = (opened: Opened, given: ResourceGrant) =>
+    (query: Readonly<Record<string, string>>, version?: string) =>
+      captureList(base, listPath(opened.stream), given.token, { grantId: given.grantId, stream: opened.stream }, query, version);
+  const rowOf = (opened: Opened, handle: string, id: string, data: Json) => ({ object: "record", id, instance_id: handle, stream: opened.stream, data });
+  const none = <T>(promise: Promise<T | undefined>): Promise<T | undefined> => promise.catch(() => undefined);
+
+  const projection = async (): Promise<OperatorHttpFixture["projection"] | undefined> => {
+    const id = "projection-1";
+    const data = { id, label: "Projection label", event_at: "2026-02-03T04:05:06Z" };
+    const opened = await written(parts, [{ id, data, at: "2026-02-03T04:05:06Z" }]);
+    if (!opened) return undefined;
+    const { given, handle } = await granted(parts, opened, FIELDS);
+    const get = read(opened, given);
+    const implicit = await get({ limit: "10" });
+    const explicit = await get({ limit: "10" }, CORE_HTTP_VERSION);
+    // The expected row is what the producer wrote, narrowed to the approved fields, in the client's own handle.
+    return implicit && explicit ? { explicit, implicit, rows: [rowOf(opened, handle, id, { id, label: data.label })] } : undefined;
+  };
+
+  const oneContract = async (): Promise<OperatorHttpFixture["oneContract"] | undefined> => {
+    const seeded = ["contract-1", "contract-2"].map((id, at) => ({ id, data: { id, label: `${id}-label`, event_at: `2026-02-0${at + 1}T00:00:00Z` }, at: `2026-02-0${at + 1}T00:00:00Z` }));
+    const opened = await written(parts, seeded);
+    if (!opened) return undefined;
+    const { given, handle } = await granted(parts, opened, FIELDS);
+    const get = read(opened, given);
+    const first = await get({ limit: "1" }, CORE_HTTP_VERSION);
+    const cursor = object(first?.response.body).next_cursor;
+    if (!(first && typeof cursor === "string")) return undefined;
+    const next = { limit: "1", cursor };
+    const [original, unserved, list, unservedList] = await Promise.all([
+      get(next, CORE_HTTP_VERSION),
+      get(next, UNSERVED_VERSION),
+      get({ limit: "10" }, CORE_HTTP_VERSION),
+      get({ limit: "10" }, UNSERVED_VERSION),
+    ]);
+    if (!(original && unserved && list && unservedList)) return undefined;
+    // Default order of a client list is descending by canonical key (Core 2220, 2245).
+    const rows = [...seeded].reverse().map(({ id, data }) => rowOf(opened, handle, id, { id, label: data.label }));
+    return { first, list, original, rows, unserved, unservedList };
+  };
+
+  const timeWindow = async (): Promise<OperatorHttpFixture["recordListTimeWindow"] | undefined> => {
+    const seeded = {
+      before: { id: "window-before", time: RECORD_LIST_TIME_WINDOW.before },
+      atSince: { id: "window-at-since", time: RECORD_LIST_TIME_WINDOW.atSince },
+      inside: { id: "window-inside", time: RECORD_LIST_TIME_WINDOW.inside },
+      atUntil: { id: "window-at-until", time: RECORD_LIST_TIME_WINDOW.atUntil },
+    } as const;
+    const opened = await written(parts, Object.values(seeded).map(({ id, time }) => ({ id, data: { id, label: id, event_at: time }, at: time })));
+    if (!opened) return undefined;
+    const fields = ["id", "label", "event_at"];
+    const unboundedGrant = await granted(parts, opened, fields);
+    const boundedGrant = await granted(parts, opened, fields, { since: RECORD_LIST_TIME_WINDOW.since, until: RECORD_LIST_TIME_WINDOW.until });
+    const query = { limit: "10" };
+    const unbounded = await read(opened, unboundedGrant.given)(query);
+    const bounded = await read(opened, boundedGrant.given)(query);
+    const issuedOf = (given: ResourceGrant): unknown => given.issuedGrant;
+    return unbounded && bounded
+      ? {
+          bounded: { grant: issuedOf(boundedGrant.given), read: bounded },
+          field: "event_at",
+          seededRecords: seeded,
+          unbounded: { grant: issuedOf(unboundedGrant.given), read: unbounded },
+        }
+      : undefined;
+  };
+
+  let captures: Promise<Pick<OperatorHttpFixture, "oneContract" | "projection" | "recordListTimeWindow">> | undefined;
+  const capture = async () => {
+    // One owner browser, so the grants are approved one at a time.
+    const first = await none(projection());
+    const second = await none(oneContract());
+    const third = await none(timeWindow());
+    return { ...(first && { projection: first }), ...(second && { oneContract: second }), ...(third && { recordListTimeWindow: third }) };
+  };
+  return async () => {
+    captures ??= capture();
+    return { resourceId: base, ...(browser && { browser }), ...(await captures) };
+  };
+}
+
+export type { IssuedGrant };

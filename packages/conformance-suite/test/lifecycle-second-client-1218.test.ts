@@ -54,7 +54,7 @@ describe("a second client's grant", () => {
     accessToken: `at-${clientId}`,
     grantId: `grt-${clientId}`,
     streams: [],
-    tokenResponseBody: { access_token: `at-${clientId}`, refresh_token: `rt-${clientId}`, expires_in: 3600, authorization_details: [{ grant: { grant_id: `grt-${clientId}`, client_id: clientId } }] },
+    tokenResponseBody: { access_token: `at-${clientId}`, refresh_token: `rt-${clientId}`, expires_in: 3600, authorization_details: [{ grant: { grant_id: `grt-${clientId}`, client: { client_id: clientId } } }] },
   });
 
   async function fixture(clients: readonly ("client" | "client2")[]) {

@@ -56,6 +56,7 @@ export const KIT_ROUTE_NAMES = [
   "sourceAcceptance",
   "instanceList",
   "ownerDecommission",
+  "lookupTrace",
   "decommission",
   "appAuthorize",
   "appSync",
@@ -161,6 +162,11 @@ export interface KitParameters {
     readonly flag?: string;
     readonly outcome: string;
   };
+  /**
+   * What the product's operator states about its own HTTP deployment, which no response under test can show (Core 2494):
+   * the cross-origin policy its browser clients meet. The browser origin is the kit's `{app}` base.
+   */
+  readonly operatorHttp?: { readonly browser?: { readonly credentialed: boolean; readonly policyAllowsAnyOrigin: boolean } };
   /** The prefix the product gives the instance ids the suite's passive records open (flip:passive). */
   readonly passive?: { readonly instanceIdPrefix?: string };
   readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;
@@ -218,9 +224,17 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   const credentials: Partial<Record<Actor, string>> = {};
   const identities: Readonly<Partial<Record<string, KitIdentity>>> = run.parameters.identities ?? {};
   for (const [actor, identity] of Object.entries(identities)) {
-    const value = secretOf(identity?.credential, run.secrets);
-    if (value !== undefined) {
-      credentials[actor as Actor] = value;
+    if (secretOf(identity?.credential, run.secrets) !== undefined) {
+      // Read from the run's private values each time, until a renewal sets it: a product that started again printed new ones.
+      let renewed: string | undefined;
+      Object.defineProperty(credentials, actor, {
+        configurable: true,
+        enumerable: true,
+        get: () => renewed ?? secretOf(identity?.credential, run.secrets),
+        set: (value: string) => {
+          renewed = value;
+        },
+      });
     }
   }
   const origins = declaredOrigins(run);
