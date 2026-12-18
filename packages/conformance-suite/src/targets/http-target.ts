@@ -69,13 +69,14 @@ import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
 import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
-import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
+import { seedSelectionSource, selectionDescriptors } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
-import { seedResourceCast, seededStreamsOf } from "../harness/seed/cast-seed.ts";
+import { seedResourceCast, seededStreamsOf, type StreamDescriptor } from "../harness/seed/cast-seed.ts";
+import type { SentDeclaration } from "../harness/families/resources-from-routes.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
@@ -251,7 +252,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   applicability?: ApplicabilityDeclarations;
   private probeRows: readonly AbsenceProbeRow[] | undefined;
   private readonly config: HttpTargetConfig;
-  private journey: Promise<AuthorizationJourney> | undefined;
+  protected journey: Promise<AuthorizationJourney> | undefined;
   private seeding: ReturnType<HttpTargetAdapter["seed"]> | undefined;
   /** The members the kit's routes give this target (harness/kit-target-members.ts); the same function builds a product's own module's. */
   private readonly members: KitTargetMembers;
@@ -272,7 +273,11 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly singleInstanceClientReadFixture: NonNullable<TargetAdapter["singleInstanceClientReadFixture"]>;
   declare readonly singleInstanceOwnerReadFixture: NonNullable<TargetAdapter["singleInstanceOwnerReadFixture"]>;
   declare readonly sparseProjectionFixture: NonNullable<TargetAdapter["sparseProjectionFixture"]>;
+  declare readonly selectionPresetForControl?: string;
+  declare readonly resourceSelection?: NonNullable<TargetAdapter["resourceSelection"]>;
   private selectionSeeded?: ReturnType<HttpTargetAdapter["seedSelection"]>;
+  /** The suite's own seeded declaration and cast, kept once setup() has seeded them: the facts the members below read. */
+  private seededDeclared?: { readonly declaration: SentDeclaration<StreamDescriptor>; readonly fixture: NonNullable<Awaited<ReturnType<HttpTargetAdapter["seed"]>>["fixture"]> };
   /** What the product's own metadata showed of the declared streams: read once per run. */
   private declaredFacts?: ReturnType<typeof declarationFacts>;
 
@@ -281,6 +286,9 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** The run's one record of the fixture source's declaration revisions (set by setup(); the family and the selection fixture share it). */
   private revisions: DeclarationRevisionMembers | undefined;
+
+  /** Starts the product again with its confidential client registered, once per run; absent when the run cannot start it again (set by buildRunLifecycle). */
+  protected confidentialClient: (() => Promise<void>) | undefined;
 
   /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
   lifecycleDeployment?: LifecycleDeployment;
@@ -420,6 +428,11 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
+    if (abilities.startAgain) {
+      // The product registers the kit's confidential client only when it starts with that configuration: once per run.
+      let started: Promise<void> | undefined;
+      this.confidentialClient = () => (started ??= channel.startAgain({ confidentialClient: true }));
+    }
     if (!runOffersLifecycle(abilities)) {
       return;
     }
@@ -439,7 +452,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     this.members = kit
       ? kitTargetMembers({
           run: kit,
-          client: async (name) => clientByName(await this.openJourney(kit), name),
+          client: async (name) => clientByName(await this.openJourney(kit), name, kit),
           session: async () => (await this.openJourney(kit)).ownerSession(),
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
@@ -644,10 +657,45 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (this.config.streams.length === 0 && this.seeding) {
       const seeded = await this.seeding;
       if (seeded.fixture && "readback" in seeded) {
+        this.seededDeclared = { declaration: seeded.declaration, fixture: seeded.fixture };
+        this.offerSeededMembers();
         return { streams: seededStreamsOf(seeded) };
       }
     }
     return { streams: this.config.streams };
+  }
+
+  /**
+   * The views the suite's own declaration publishes, each with the stream that holds it: the suite wrote them, so they are
+   * known without asking the product. Empty until setup() has seeded the source.
+   */
+  async declaredViews(): Promise<readonly { readonly stream: string; readonly view: string; readonly fields: readonly string[] }[]> {
+    return (this.seededDeclared?.declaration.streams ?? []).flatMap((stream) =>
+      (stream.views ?? []).flatMap((raw) => {
+        const view = raw as { id?: unknown; fields?: unknown };
+        return typeof view.id === "string" && Array.isArray(view.fields) ? [{ stream: stream.name, view: view.id, fields: view.fields.filter((field): field is string => typeof field === "string") }] : [];
+      })
+    );
+  }
+
+  /**
+   * The facts the suite knows from its own seed, as the members a case reads synchronously. Offered only where the seed
+   * and the kit support them, so a case that needs one keeps its missing-member reason without it.
+   *
+   * `selectionPresetForControl`: a preset the suite's selection source declares, for the preset-only request of a
+   * control, where the kit sends selection requests. `resourceSelection`: one resource of the seeded primary stream, which
+   * the seed declares open to resource selection, by its canonical key (its primary key value); the suite wrote that record.
+   */
+  private offerSeededMembers(): void {
+    const seeded = this.seededDeclared?.fixture;
+    const primary = seeded?.streams.find(({ name }) => name === seeded.cast.streams.primary);
+    const preset = (selectionDescriptors().presets[0] as { readonly id?: string } | undefined)?.id;
+    Object.assign(this, {
+      ...(this.members.submitSelection && preset !== undefined && { selectionPresetForControl: preset }),
+      ...(seeded && primary && this.members.stageApproval && {
+        resourceSelection: { stream: primary.name, fields: primary.fields.filter((field, index) => field === "id" || index === 1), resource: seeded.cast.records.shared },
+      }),
+    });
   }
 
   /** Evolve one declared view by one field, as a new revision of the suite's own declaration (Core 946). */

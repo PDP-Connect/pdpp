@@ -112,13 +112,13 @@ const ROUND5_VALUES = new Set([
   "ownerChoices", "ownerChoicesJson", "ownerExpiresAt", "ownerLanguage", "reviewDigest",
 ]);
 const FLOW_ROUTES = new Set([
-  "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "tokenExchange", "instanceRegister", "ownerTokenMint",
+  "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "recoveryRequest", "recoveryReview", "recoveryApprove", "tokenExchange", "instanceRegister", "ownerTokenMint",
   "viewChange", "instanceDisconnect",
 ]);
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
-  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission", "lookupTrace",
+  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission", "sourceAcceptance", "instanceList", "lookupTrace",
 ]);
 const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.

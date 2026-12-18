@@ -12,7 +12,8 @@ import type { BrowserPage } from "./cdp-browser.ts";
 
 export type PageCommand =
   | readonly ["text", string, string, string]
-  | readonly ["click", string, string]
+  /** `if-offered` as a fourth member leaves the click out when the page has no such control (a "show" button the page has already pressed for the owner). */
+  | readonly ["click", string, string, ...string[]]
   /**
    * Put a checkbox in the stated state and check that it took: `check` ticks it, `uncheck` clears it, and neither presses a
    * control that already is. A control the page has disabled cannot be changed, which stops the task. `if-offered` as a
@@ -333,7 +334,7 @@ async function runCommand(
   }
   const [action, by, selector] = command;
   const find = finder(by, fillSelector(selector, values));
-  const optional = (action === "check" || action === "uncheck") && command[3] === "if-offered";
+  const optional = (action === "check" || action === "uncheck" || action === "click") && command[3] === "if-offered";
   const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? OPTIONAL_MS : WAIT_MS;
   const deadline = Date.now() + limit;
   const exists = () => page.evaluate<boolean>(`${find} !== null`);

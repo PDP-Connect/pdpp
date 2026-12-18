@@ -448,7 +448,18 @@ one credential reference.
 `clients` lists `client` and, where Core asks for a second client, `client2`, once each, each public or confidential,
 registered `preregistered` (a fixed `clientId`, and a `secret` reference for a confidential client), by the
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
-returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7). `clientTrust` marks a
+returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7).
+
+A case that needs a client with a secret (the token-family and lifecycle cases that judge client authentication) uses a
+third entry, named `confidential`: `type` `confidential`, `registration` `preregistered`, its `clientId` and a `secret`
+reference. The product holds that client only after the suite starts it with the `confidentialClient` configuration
+(section 4.1), so the reference resolves to a private value the launcher writes to the env file then, and the suite
+reads the file again after the start. The suite makes the grant as that client on the same flow routes as `client`
+(the owner's browser returns to the suite's own listener) and sends the client's `Authorization: Basic` header
+(RFC 6749 section 2.3.1, both parts form-urlencoded) on every client-side request it makes as that client: the code
+exchange, a refresh, a revocation, a lifecycle call. A kit never writes that header on a route (`Authorization` stays
+forbidden in route headers). A kit with no `confidential` entry, or a launcher that does not build the configuration,
+leaves the cases that need it `not-run` on `lifecycleDeployment.issue.identity`. `clientTrust` marks a
 client trusted where Core lets an operator do so. `hostedClients.offer` (a purpose code and one stream with its fields) is the
 request the suite pushes on `pushedRequest` to see whether the product fetches and admits a client metadata document
 the suite publishes; the operator gives the run its document host (`PDPP_RUN_DOCUMENT_HOST`), never the kit.
@@ -484,7 +495,7 @@ owner) or `owner` (private, per owner, so the check is deferred to the owner's r
 product says it; a request that only the declaration makes invalid is judged against it. Without it those records are not run.
 
 For the admission cases, `declarationSubmit` also offers a case's candidate declaration, with the case's version and presets in
-`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}`, and a case whose submission sets a member the template does not carry is not run.
+`{declaration}`; a template that writes the streams by descriptor carries the version in `{declaration.source.version}` and the presets in `{declaration.presets}` (each `{id, name, label, streams: [{name, fields}]}`, Core Section 6), and a case whose submission sets a member the template does not carry is not run.
 Where the reply names the version the product admitted, the kit maps it as `returns.declarationVersion`; the suite reads
 that as the product's decoded admission decision, and otherwise judges only the status and the reply's error code.
 
@@ -714,10 +725,15 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
 | `ownerOffer`, `ownerDecommission` | `owner` | GET |
+| `sourceAcceptance` | `none`, `owner`, `operator` | GET |
+| `instanceList` | `owner` | GET |
 | `lookupTrace` | `operator` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
+| `recoveryRequest` | `none`, `appUser` (K-a) | POST |
+| `recoveryReview` | `owner` | GET, POST |
+| `recoveryApprove` | `owner` | POST, PUT |
 | `reviewDecision` | `owner` | POST, PUT |
 | `instanceRegister` | `owner` | POST, PUT |
 | `ownerTokenMint` | `owner` | POST |
@@ -913,12 +929,12 @@ on its command line, never from the kit and never from the runner's own environm
 Tasks: `sign-in`, `show`, `choose-accounts`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`,
 `approve-as-grantor`, `end`, `erase`, `recover`, `show-ending`, `history`, `pending-actions`, `app-show`,
 `app-disconnect`, at most one each. Each has `match` (R6; a trailing `*` matches any rest of the path and query) and
-`commands`: `["text", by, selector, value]`, `["click", by, selector]`, `["wait", by, selector, seconds?]` (seconds 1
+`commands`: `["text", by, selector, value]`, `["click", by, selector, "if-offered"?]`, `["wait", by, selector, seconds?]` (seconds 1
 to 60, default 10), where `by` is `id`, `css` or `xpath`. A `text` value is exactly one case value, never kit-written
 text. A `text` into a date or date-time control is the instant the case chose, written as that control keeps it; a value the
 control would change (a time of day in a date control) or its own bounds refuse stops the task. `["check", by, selector]` and
 `["uncheck", by, selector]` put a checkbox in the stated state and press it only when it is in the other state; a
-disabled control that would have to change stops the task, and a fourth member `"if-offered"` leaves the command out when the
+disabled control that would have to change stops the task, and on `click` too, a fourth member `"if-offered"` leaves the command out when the
 page has no such control. `["each", list, name, commands]` repeats `commands` once for each item of a list the case
 supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
 `{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
@@ -1014,6 +1030,7 @@ which request parameters the route carried. Besides the request values of sectio
 other parameter of the client's request as `{request.<name>?}` (for example `{request.client_display?}`); a parameter
 the route does not carry was not sent. A request without a value the route requires is not sent, and the case is not
 run. A location the product gives itself is read back to its session through the same `reviewEntry` address.
+`recoveryRequest` is the pushed request of a lifecycle recovery (Core 1804: one `grant-lifecycle` detail naming the grants); a kit whose `pushedRequest` takes both alike omits it. The session of a recovery review is read from the page's location, or an address the page fetched, that matches the `recoveryReview` URL; `recoveryApprove` is the owner's approval by route, and the code it returns is redeemed at `tokenExchange`, the second approval's code as the kit's second client (`client2`).
 
 `returns` names the suite reads on these routes (each a plain path; a name the kit does not map is not observed, never
 filled from the request or a default):
@@ -1024,6 +1041,9 @@ filled from the request or a default):
 | `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
+| `recoveryReview` | parallel lists `grantIds`, `clientIds`, `sourceIds`, `issuedAts`, `purposeDescriptions`, `purposeCodes` (one entry per grant the lifecycle recovery lists, from one path each), `reviewDigest` and `statement` (the review's words on what recovery permits). A review is a row only when its grant has all of grant, client, source, issue date and a purpose |
+| `instanceList` | `instanceIds` (the handles the owner may read for the source, from one path with `[*]`) |
+| `recoveryApprove` | `redirectUri` (the product's own redirect to the client, carrying the code) |
 
 Case values these routes may carry, each only as a whole optional value except `{grantVersion}`:
 

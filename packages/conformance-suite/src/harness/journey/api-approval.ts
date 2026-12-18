@@ -70,7 +70,11 @@ export function reviewDifference(
     const shown = reviewed.find(({ name }) => name === asked.name) as Record<string, unknown>;
     // What the request narrows must be shown: a review that leaves it out could hide a wider grant.
     if (asked.fields.length > 0 && !Array.isArray(shown.fields)) return { unreadable: `the fields of ${asked.name}` };
-    if (Array.isArray(shown.fields) && !sameSet(shown.fields.map(String), asked.fields)) return { differs: `the fields of ${asked.name}` };
+    // A wildcard is asked as "*" and shown as the fields it expands to; what it must expand to is the case's to judge
+    // (AS-4, AS-32), so here the review need only show a non-empty list.
+    const wildcard = asked.fields.length === 1 && asked.fields[0] === "*";
+    if (wildcard && Array.isArray(shown.fields) && shown.fields.length === 0) return { differs: `the fields of ${asked.name}` };
+    if (!wildcard && Array.isArray(shown.fields) && !sameSet(shown.fields.map(String), asked.fields)) return { differs: `the fields of ${asked.name}` };
     if (asked.resources && !Array.isArray(shown.resources)) return { unreadable: `the resources of ${asked.name}` };
     if (Array.isArray(shown.resources) && !sameSet(shown.resources.map(String), asked.resources ?? [])) return { differs: `the resources of ${asked.name}` };
     if (asked.timeRange && !("time_range" in shown)) return { unreadable: `the time range of ${asked.name}` };
