@@ -9,6 +9,7 @@
 // can mint for another source but not register there. Writes and reads of that source then go under the minted
 // credential.
 
+import { sourceWideMint } from "../kit/kit-config.ts";
 import { mappedText } from "../kit/reply-reading.ts";
 import { callRoute, type RouteContext, type RouteTemplate, type TemplateValues } from "../kit/route-template.ts";
 
@@ -66,6 +67,17 @@ export async function sourceCredential(
   const writer: RouteContext = { ...unrenewed, credentials: { ...context.credentials, owner: minted.token } };
   const refused = await register(writer);
   return refused ?? minted;
+}
+
+/**
+ * The owner's credential for a source, for a step that names a grant or a token and needs no connection (an ending, a token
+ * question). The mint that names the seeded connection is asked first when the values carry one; when the product refuses it
+ * (the connection is not registered now), or the values name none, the mint for the source alone is asked.
+ */
+export async function mintSourceWideCredential(route: RouteTemplate, values: TemplateValues, context: RouteContext): Promise<SourceCredential> {
+  const { instance, instanceId: _instanceId, ...sourceValues } = values;
+  const first = instance === undefined ? undefined : await mintSourceCredential(route, values, context);
+  return first && "token" in first ? first : mintSourceCredential(sourceWideMint(route), sourceValues, context);
 }
 
 /** Minting alone leaves the product's connection state unchanged. */

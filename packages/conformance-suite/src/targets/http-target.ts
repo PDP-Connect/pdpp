@@ -71,7 +71,7 @@ import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
-import { mintSourceCredential } from "../harness/seed/source-connection.ts";
+import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
 import { seedResourceCast, seededStreamsOf } from "../harness/seed/cast-seed.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
@@ -358,7 +358,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             const sources = [fixture.sourceId, FOREIGN_SOURCE].filter((source, at, all) => all.indexOf(source) === at && aliases[source] !== undefined);
             const answers = [];
             for (const source of sources) {
-              const credential = await mintSourceCredential(mint, { ...baseValues(kit), source, sourceAlias: productSourceId(kit, source) }, routeContext(kit));
+              const credential = await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: productSourceId(kit, source) }, routeContext(kit));
               if ("token" in credential) {
                 answers.push({ source, ...(await introspect(credential.token)) });
               }

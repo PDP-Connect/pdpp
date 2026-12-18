@@ -18,7 +18,7 @@ import { OWNER_TOKEN, runFor } from "./fixtures/kit-stand-in.ts";
 
 const MINTED = "minted-owner-token";
 
-async function product() {
+async function product(refuseInstanceMint = false) {
   const seen: { url: string | undefined; authorization: string | undefined; body: string }[] = [];
   const server = createServer((incoming, outgoing) => {
     let body = "";
@@ -28,7 +28,11 @@ async function product() {
     incoming.on("end", () => {
       seen.push({ url: incoming.url, authorization: incoming.headers.authorization, body });
       const json = (status: number, value: unknown) => outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
-      if (incoming.url === "/owner/token") return json(200, { access_token: MINTED });
+      if (incoming.url === "/owner/token") {
+        // A connection the product has not registered yet: only the source-wide mint is honoured.
+        if (refuseInstanceMint && JSON.parse(body || "{}").instance_id) return json(404, { error: "unknown_connection" });
+        return json(200, { access_token: MINTED });
+      }
       if (incoming.url === "/.well-known/oauth-authorization-server") return json(200, { introspection_endpoint: `http://${incoming.headers.host}/introspect` });
       if (incoming.url === "/introspect") {
         // Only a credential minted for the source asks; the owner's own answers a live token as inactive.
@@ -83,6 +87,16 @@ describe("the kit's introspect route", () => {
       const question = p.seen.find(({ url }) => url === "/introspect");
       assert.equal(question?.authorization, `Bearer ${MINTED}`);
       assert.equal(question?.body, "token=tok_abc");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("falls back to the source-wide mint when the product refuses the mint that names an instance", async () => {
+    const p = await product(true);
+    try {
+      const answer = await kitIntrospect(p.withMint(true), values)?.("tok_abc");
+      assert.deepEqual(answer, { status: 200, body: { active: true, token: "tok_abc" } });
     } finally {
       await p.close();
     }
