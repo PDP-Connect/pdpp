@@ -298,6 +298,11 @@ export interface RepresentativeIdentityEvidence {
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
   /** Already-captured, matched owner and approval receipts; no target calls. */
   readonly minimumCollectionEvidence?: MinimumCollectionReceipt;
+  /**
+   * Only a kit target: the selection fixture of the throwaway instance the suite itself started from the kit's launcher.
+   * A case that needs a disposable instance may use it when the target offers no disposable server of its own.
+   */
+  readonly throwawaySelectionFixture?: () => Promise<import("../selection-fixture.ts").SelectionFixture | null>;
   /** Existing approved readback only; not permission to collect another observation. */
   readonly minimumCollectionCapture?: MinimumCollectionCapture;
   /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */

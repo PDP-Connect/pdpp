@@ -3967,7 +3967,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         outcome: "not-run" as const,
         reason: reason.fixture(
           "rendered-owner-review",
-          "The time explanation of the final owner review for a time-bounded continuous request"
+          `The time explanation of the final owner review for a time-bounded continuous request (the review route ${
+            review.artifact?.streams.some((row) => row.time_constraint) ? "states" : "does not state"
+          } a time window for the stream)`
         ),
       };
       return { byRecord: { "AS-28a": missing, "AS-28b": missing, "AS-28c": missing, "AS-28d": missing } };

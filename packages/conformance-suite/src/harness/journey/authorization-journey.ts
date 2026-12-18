@@ -25,7 +25,7 @@ import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, valid
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { approveByApi } from "./api-approval.ts";
-import { reviewRefusalAfterPage } from "./review-refusal.ts";
+import { reviewRefusalAfterPage, sessionOfRequestUrl } from "./review-refusal.ts";
 import { pushedStartUrl } from "./pushed-request.ts";
 // flip:hosted
 import { type HostedClients, registerMetadataClients } from "../families/flip-hosted-clients.ts";
@@ -569,7 +569,17 @@ export class AuthorizationJourney {
             state,
           })
         : `${this.authorizeUrl}?${parameters}`;
-    const outcome = await this.asOwner((page) => playOwner({
+    // The review the product's own page asks for is the one a refusal can be read back from: note each session it names.
+    const observedSessions: string[] = [];
+    const outcome = await this.asOwner(async (page) => {
+      await page.send("Network.enable").catch(() => undefined);
+      const stopListening = page.onEvent((method, params) => {
+        const url = method === "Network.requestWillBeSent" ? (params.request as { url?: unknown } | undefined)?.url : undefined;
+        const session = typeof url === "string" ? sessionOfRequestUrl(run, url) : undefined;
+        if (session !== undefined) observedSessions.push(session);
+      });
+      try {
+        return await playOwner({
       decision,
       origins: declaredOrigins(run),
       page,
@@ -584,7 +594,11 @@ export class AuthorizationJourney {
         "actor.login": owner?.login ?? "",
         "actor.secret": secretOf(owner?.secret, run.secrets) ?? "",
       },
-    }));
+        });
+      } finally {
+        stopListening();
+      }
+    });
     const arrival = this.arrivals.get(state);
     this.arrivals.delete(state);
     if (outcome.kind !== "returned" || arrival === undefined) {
@@ -595,7 +609,7 @@ export class AuthorizationJourney {
         throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
       }
       // A request the product refused by name that its page could only show generically is read back through the kit's review route.
-      const named = await reviewRefusalAfterPage({ run, selection, pagePath: outcome.finalPath, session: await this.ownerSession() });
+      const named = await reviewRefusalAfterPage({ run, selection, pagePath: outcome.finalPath, observedSessions, session: await this.ownerSession() });
       if (named !== undefined) throw named;
       // Otherwise the kit's page tasks did not take the decision on the product's own pages: an arrangement fault.
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
