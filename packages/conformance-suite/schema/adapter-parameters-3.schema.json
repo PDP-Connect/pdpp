@@ -2040,6 +2040,19 @@
         }
       }
     },
+    "producerReceipt": {
+      "description": "Where the product's reply to one submitted record (the `ingest` route) says what the producer decided, so the suite can tell an accepted record from a duplicate, a conflicting re-delivery and a refusal. `outcome` and `flag` are plain paths into the reply; `accepted` and `duplicate` are the `outcome` values for a stored record and for a re-delivery that changed nothing; `conflict` is the value of `flag` (else of `outcome`) that marks a re-delivery with different data. Whether a record was stored is read back through Core, never taken from this reply.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "accepted", "duplicate", "conflict"],
+      "properties": {
+        "outcome": { "$ref": "#/$defs/path" },
+        "flag": { "$ref": "#/$defs/path" },
+        "accepted": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "duplicate": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conflict": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
     "passive": {
       "description": "How the suite names the disposable instances it registers for the passive operator records. The suite sends `instanceRegister`, `ownerTokenMint` and `ingest` for each instance itself; it needs no other answer from the product.",
       "type": "object",

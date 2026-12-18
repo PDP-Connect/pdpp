@@ -1,0 +1,128 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The disposable producer fixture the suite builds from a kit's routes (`recordOperatorFixture`): a fresh connection of the
+// operator source per call, an owner credential minted for it alone, a write through the kit's `ingest` route, and the
+// producer's decision read from where the kit says it is.
+//
+// Protected risk: the append-only and mutable record rules (4.2-1a, 4.2-1b, 4.4-5, 4.4-6, 4.4-7, 4.6-6) stay "not run, bind
+// seed" for a kit-described product; or a re-delivery that changed data is reported as a harmless duplicate, so the conflict
+// rule passes without the product having reported one; or two cases share an instance and see each other's records.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { kitRecordOperatorFixture, OPERATOR_SOURCE, producerDecision } from "../src/harness/seed/operator-fixture.ts";
+
+const OWNER = "owner-token";
+const RECEIPT = { outcome: "$.results[0].outcome", flag: "$.results[0].flag", accepted: "accepted", duplicate: "unchanged", conflict: "append_only_conflict" };
+
+async function product() {
+  const held = new Map<string, string>();
+  const connections: string[] = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      response.setHeader("content-type", "application/json");
+      const auth = request.headers.authorization ?? "";
+      const url = decodeURIComponent(request.url ?? "");
+      if (request.method === "PUT" && url.startsWith("/connections/") && auth === `Bearer ${OWNER}`) {
+        connections.push(url.slice("/connections/".length));
+        return void response.writeHead(201).end("{}");
+      }
+      if (url === "/owner-token" && auth === `Bearer ${OWNER}`) return void response.writeHead(200).end(JSON.stringify({ access_token: `scoped-${JSON.parse(body).instance_id}` }));
+      if (url.startsWith("/ingest/") && auth.startsWith("Bearer scoped-")) {
+        const sent = JSON.parse(body) as { instance: string; key: string; data: unknown }[];
+        const [row] = sent;
+        if (!row || typeof row.key !== "string" || row.key === "") return void response.writeHead(422).end("{}");
+        const id = `${row.instance}/${url.split("/")[2]}/${row.key}`;
+        const data = JSON.stringify(row.data);
+        const previous = held.get(id);
+        held.set(id, previous ?? data);
+        const result = previous === undefined ? { outcome: "accepted" } : previous === data ? { outcome: "unchanged" } : { outcome: "unchanged", flag: "append_only_conflict" };
+        return void response.writeHead(200).end(JSON.stringify({ results: [result] }));
+      }
+      response.writeHead(401).end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { origin, connections, close: () => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())); } };
+}
+
+const runFor = (origin: string, extra: Partial<KitRun["parameters"]> = {}): KitRun => ({
+  bases: { as: origin, rs: origin },
+  multiInstance: true,
+  parameters: {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+    identities: { owner: { credential: "${OWNER_TOKEN}" } },
+    sourceAliases: { [OPERATOR_SOURCE.id]: "operator-alias" },
+    passive: { instanceIdPrefix: "conn_" },
+    producerReceipt: RECEIPT,
+    routes: {
+      instanceRegister: { method: "PUT", url: "{rs}/connections/{instanceId}", as: "owner", body: { source: "{sourceAlias}" } },
+      ownerTokenMint: { method: "POST", url: "{rs}/owner-token", as: "owner", body: { instance_id: "{instanceId}" }, returns: { token: "$.access_token" } },
+      ingest: { method: "POST", url: "{rs}/ingest/{stream}", as: "owner", body: { $each: "records", as: "record", body: { instance: "{instanceId}", key: "{record.key}", data: "{record.data}" } } },
+    },
+    ...extra,
+  } as KitRun["parameters"],
+  secrets: { OWNER_TOKEN: OWNER },
+});
+
+const SAMPLE = (label: string) => ({ stream: OPERATOR_SOURCE.streams.append_only, key: "original", emitted_at: "2026-01-03T00:00:00Z", data: { id: "original", label, event_at: "2026-01-02T00:00:00Z" } });
+
+describe("recordOperatorFixture from a kit's routes", () => {
+  it("opens a fresh instance per call, scoped to it, on the stream of the semantics asked for", async () => {
+    const live = await product();
+    try {
+      const open = kitRecordOperatorFixture({ run: runFor(live.origin), session: async () => undefined });
+      assert.ok(open);
+      const [first, second] = [await open("append_only"), await open("mutable_state")];
+      assert.equal(first?.stream, "operator_append");
+      assert.equal(second?.stream, "operator_mutable");
+      assert.notEqual(first?.instanceId, second?.instanceId);
+      assert.match(first?.instanceId ?? "", /^conn_[0-9a-f-]{36}$/u);
+      assert.equal(first?.ownerToken, `scoped-${first?.instanceId}`);
+      assert.deepEqual(live.connections.sort(), [first?.instanceId, second?.instanceId].sort());
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("reports the producer's own decision: accepted, duplicate, conflict, rejected", async () => {
+    const live = await product();
+    try {
+      const fixture = await kitRecordOperatorFixture({ run: runFor(live.origin), session: async () => undefined })?.("append_only");
+      assert.ok(fixture);
+      assert.equal(await fixture.write(SAMPLE("original")), "accepted");
+      assert.equal(await fixture.write(SAMPLE("original")), "duplicate");
+      assert.equal(await fixture.write(SAMPLE("different")), "conflict");
+      assert.equal(await fixture.write({ ...SAMPLE("x"), key: "" }), "rejected");
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("is not offered unless the kit says where the producer's decision is", () => {
+    const run = runFor("http://127.0.0.1:9");
+    const { producerReceipt: _gone, ...rest } = run.parameters;
+    assert.equal(kitRecordOperatorFixture({ run: { ...run, parameters: rest }, session: async () => undefined }), undefined);
+    assert.equal(kitRecordOperatorFixture({ run: { ...run, parameters: { ...run.parameters, sourceAliases: {} } }, session: async () => undefined }), undefined);
+  });
+});
+
+describe("producerDecision", () => {
+  it("never reads a refusal as stored, and reads a re-delivery as a duplicate unless the product flagged a conflict", () => {
+    const receipt = { ...RECEIPT };
+    assert.equal(producerDecision(receipt, { status: 500, json: { results: [{ outcome: "accepted" }] } }), "rejected");
+    assert.equal(producerDecision(receipt, { status: 200, json: { results: [{ outcome: "something-else" }] } }), "rejected");
+    assert.equal(producerDecision(receipt, { status: 200, json: { results: [{ outcome: "unchanged" }] } }), "duplicate");
+    assert.equal(producerDecision(receipt, { status: 200, json: {} }), "rejected");
+    const { flag: _flag, ...noFlag } = receipt;
+    assert.equal(producerDecision({ ...noFlag, conflict: "unchanged" }, { status: 200, json: { results: [{ outcome: "unchanged" }] } }), "conflict");
+  });
+});

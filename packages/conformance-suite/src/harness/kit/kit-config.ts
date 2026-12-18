@@ -140,6 +140,17 @@ export interface KitParameters {
   readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly pages?: readonly PageTask[];
+  /**
+   * Where the product's reply to one submitted record (the `ingest` route) says what the producer decided: `outcome` and
+   * `flag` are plain paths into the reply, and `accepted`, `duplicate` and `conflict` the values that mean those decisions.
+   */
+  readonly producerReceipt?: {
+    readonly accepted: string;
+    readonly conflict: string;
+    readonly duplicate: string;
+    readonly flag?: string;
+    readonly outcome: string;
+  };
   /** The prefix the product gives the instance ids the suite's passive records open (flip:passive). */
   readonly passive?: { readonly instanceIdPrefix?: string };
   readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;
