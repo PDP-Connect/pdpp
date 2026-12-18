@@ -20,6 +20,7 @@ import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { PageCommand } from "../src/harness/browser/owner-pages.ts";
 
 const OWNER_TOKEN = "owner-token";
+const EXPIRES = "2026-06-30T00:00:00Z";
 const WINDOW = { field: "day", type: "date", since: "2026-01-01", until: "2026-06-30" } as const;
 
 async function product() {
@@ -35,6 +36,7 @@ async function product() {
           review: {
             digest: "d-1",
             access_mode: "continuous",
+            expires_at: EXPIRES,
             purpose_code: "https://pdpp.dev/purpose/export",
             purpose_description: "Back up my notes.",
             streams: [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"], time_constraint: WINDOW }],
@@ -220,6 +222,11 @@ describe("the owner's review read for a product that plays the decision on its p
       const drawn = journeyOn(live.origin, PAGE, { expiresAt: { found: true, text: "30 Jun 2026" } });
       const day = await authorizationFamilyFromKit({ journey: drawn.journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) }).review?.(`${live.origin}/review/s-1`);
       assert.equal(day?.shown?.expiresAt, undefined, "a day is not the instant the grant ends");
+      // The review route states the instant for the same session: the page's drawn day is then read as that instant.
+      const stated = kitRun(live.origin);
+      (stated.parameters.routes as { reviewRead: { returns: Record<string, string> } }).reviewRead.returns.expiresAt = "$.review.expires_at";
+      const withRoute = await authorizationFamilyFromKit({ journey: drawn.journey, metadataUrl: `${live.origin}/m`, run: stated }).review?.(`${live.origin}/review/s-1`);
+      assert.equal(withRoute?.shown?.expiresAt, EXPIRES);
     } finally {
       await live.close();
     }

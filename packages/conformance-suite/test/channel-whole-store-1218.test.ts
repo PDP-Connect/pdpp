@@ -12,7 +12,7 @@ import { test } from "node:test";
 import type { CaseChannelAbilities, CaseChannelClient } from "../src/harness/case-channel-client.ts";
 import { channelWholeStore } from "../src/harness/run-lifecycle-deployment.ts";
 
-const abilities = (over: Partial<CaseChannelAbilities> = {}): CaseChannelAbilities => ({ crash: true, startAgain: true, stopProduct: true, state: true, clock: false, lifetimes: false, secondInstance: false, ...over });
+const abilities = (over: Partial<CaseChannelAbilities> = {}): CaseChannelAbilities => ({ crash: true, startAgain: true, stopProduct: true, state: true, clock: false, lifetimes: false, secondInstance: false, fault: false, ...over });
 
 function channel(log: string[]): CaseChannelClient {
   return {

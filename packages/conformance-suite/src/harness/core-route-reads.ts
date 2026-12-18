@@ -90,7 +90,7 @@ export function ownerRecordCount(options: {
  * Whether a records reply is the resource server's own decision: a Core list page for a served read, or a structured
  * error for a refused one. A bare proxy reply, an HTML page or an empty body is no decision.
  */
-function bodyDecided(reply: PdppResponse): boolean {
+export function bodyDecided(reply: PdppResponse): boolean {
   const body = object(reply.json);
   if (reply.status >= 200 && reply.status < 300) {
     return Array.isArray(body.data);

@@ -17,7 +17,7 @@ import { OWNER_TOKEN, runFor } from "./fixtures/kit-stand-in.ts";
 
 const OPERATOR_TOKEN = "operator-token";
 
-async function product() {
+async function product(noTokenEndpoint = false, revocationExtension?: { disposition?: string; reportedAt?: string }) {
   const seen: { method: string | undefined; url: string | undefined; authorization: string | undefined; version: string | undefined; body: string }[] = [];
   let origin = "";
   const server = createServer((incoming, outgoing) => {
@@ -30,8 +30,9 @@ async function product() {
       const reply = (status: number, json: unknown) => {
         outgoing.writeHead(status, { "content-type": "application/json", "pdpp-version": "0.1" }).end(JSON.stringify(json));
       };
-      if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { revocation_endpoint: `${origin}/revoke` });
-      else if (incoming.url?.startsWith("/streams/")) reply(incoming.headers.authorization === "Bearer live" ? 200 : 401, {});
+      if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { revocation_endpoint: `${origin}/revoke`, ...(noTokenEndpoint ? {} : { token_endpoint: `${origin}/token` }) });
+      else if (incoming.url === "/token") reply(200, { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 3600 });
+      else if (incoming.url?.startsWith("/streams/")) incoming.headers.authorization === "Bearer live" ? reply(200, { data: [] }) : reply(401, { error: "invalid_token" });
       else reply(200, {});
     });
   });
@@ -44,6 +45,7 @@ async function product() {
     parameters: {
       ...base.parameters,
       clients: [{ name: "client", registration: "preregistered", clientId: "public-client" }],
+      ...(revocationExtension && { revocationExtension }),
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a credential reference, filled from the run's secrets
       identities: { ...base.parameters.identities, operator: { credential: "${OPERATOR_TOKEN}", presentation: { kind: "bearer" } } },
       routes: {
@@ -63,6 +65,7 @@ async function product() {
       tokenResponseBody: { access_token: "live", refresh_token: "refresh-1", expires_in: 3600, authorization_details: [{ grant: { grant_id: "grt_1", client: { client_id: "public-client" } } }] },
     }),
     protocol: { metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin },
+    introspect: async (token) => ({ status: 200, body: { active: token === "live" } }),
   });
   return { members, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
@@ -70,6 +73,21 @@ async function product() {
 const stopped = (error: unknown) => error instanceof CaseStop && error.outcome.outcome === "not-run";
 
 describe("lifecycle protocol members from the kit", () => {
+  it("observes the ordinary read as the resource server's decision and offers it as an introspection probe that claims no cache", async () => {
+    const p = await product();
+    try {
+      const served = await p.members.readObservation?.("live");
+      const refused = await p.members.readObservation?.("dead");
+      assert.deepEqual([served?.status, served?.decodedDecision, refused?.status, refused?.decodedDecision], [200, true, 401, true]);
+      assert.equal(p.members.introspectionProbe?.cached, undefined);
+      assert.equal((await p.members.introspectionProbe?.read("live", "records"))?.authorized, true);
+      assert.equal((await p.members.introspectionProbe?.read("dead", "records"))?.authorized, false);
+      await assert.rejects(async () => p.members.introspectionProbe?.read("live", "signed-blob"), stopped);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("reads the records with the credential and Core's version, and returns the product's status", async () => {
     const p = await product();
     try {
@@ -129,6 +147,64 @@ describe("lifecycle protocol members from the kit", () => {
       assert.deepEqual(JSON.parse(sent?.body ?? ""), { grants: ["grt_1"], reason: "key leaked" });
     } finally {
       await p.close();
+    }
+  });
+
+  it("exchanges a refresh token as the public client at the token endpoint the discovery document names", async () => {
+    const p = await product();
+    try {
+      await p.members.issue?.({ refresh: true });
+      const answered = await p.members.exchangeRefresh?.("refresh-1");
+      const sent = p.seen.find(({ url }) => url === "/token");
+      assert.equal(sent?.method, "POST");
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(sent?.body)), { grant_type: "refresh_token", refresh_token: "refresh-1", client_id: "public-client" });
+      assert.deepEqual([answered?.status, answered?.accessToken, answered?.refreshToken, answered?.request?.url.endsWith("/token")], [200, "rotated-access", "rotated-refresh", true]);
+      // The rotated credential belongs to the grant of the one it replaced, so a later disable by it names that grant.
+      await p.members.disableToken?.("rotated-refresh");
+      assert.equal(p.seen.at(-1)?.url, "/grants/grt_1/disable-tokens");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops naming the token endpoint when the discovery document has none (broken twin)", async () => {
+    const p = await product(true);
+    try {
+      await assert.rejects(Promise.resolve(p.members.exchangeRefresh?.("refresh-1")), (error) => error instanceof CaseStop && error.outcome.reason.code === "control:lifecycleDeployment.open.exchangeRefresh");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("hands a case the product's introspection body, not the status around it", async () => {
+    const p = await product();
+    try {
+      assert.deepEqual(await p.members.introspect?.("live"), { active: true });
+      assert.deepEqual(await p.members.introspect?.("gone"), { active: false });
+    } finally {
+      await p.close();
+    }
+  });
+});
+
+describe("the revocation's choice and reported time", () => {
+  it("are sent under the form field names the kit declares, and a field the kit does not name stops the case naming it", async () => {
+    const p = await product();
+    try {
+      await assert.rejects(() => (p.members.revokeToken as NonNullable<typeof p.members.revokeToken>)("live", "refresh_token", { disposition: "delete" }), stopped);
+      assert.equal(p.seen.some(({ url }) => url === "/revoke"), false, "nothing was sent");
+    } finally {
+      await p.close();
+    }
+    const declared = await product(false, { disposition: "pdpp_disposition", reportedAt: "reported_at" });
+    try {
+      await declared.members.revokeToken?.("live", "refresh_token", { disposition: "delete", reportedAt: Date.UTC(2026, 11, 18) });
+      const form = new URLSearchParams(declared.seen.find(({ url }) => url === "/revoke")?.body);
+      assert.equal(form.get("pdpp_disposition"), "delete");
+      assert.equal(form.get("reported_at"), "2026-12-18T00:00:00.000Z");
+      assert.equal(form.get("token"), "live");
+    } finally {
+      await declared.close();
     }
   });
 });

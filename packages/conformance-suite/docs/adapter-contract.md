@@ -441,7 +441,7 @@ sign-in starts at `addresses.signIn`. `presentation` says how the suite sends th
 cookie (named) or header (named). A product that shows its user a key after sign-in binds `revealKey`, which returns
 `appKey`; the key addresses the product's own routes only (R5). At setup the suite resolves every actor to a Core
 subject and ends the case `error` when two actors resolve to one subject. Intake refuses two actors with one login or
-one credential reference.
+one credential reference. The owner may also carry `subject`, a reference to the owner's internal (storage) subject id, for the cases that check a record or an introspection answer carries the internal subject (AS-9 client context, 7.4-6) and need it independently of the product's own answer.
 
 ### 4.3 `clients`
 
@@ -489,6 +489,10 @@ with its own error code is `rejected`, and any other answer (a refused credentia
 document. `declarationWithdraw` may map `returns.streams`, the stream names the product says its declaration retains after the
 change; the suite uses that list for the withdrawn-stream arrangement instead of Core's owner roster, which lists the streams
 that hold records and so still lists a withdrawn stream whose records the product keeps.
+
+`internalSubject` (`${NAME}`) names the launcher value holding the subject the product keeps the owner under, which the launcher computes outside the product; the cases that judge what a product's introspection says of a client or owner token compare it with that value, never with the answer itself.
+
+`recipientTerms` (`{ id, source }`) is the id the product names recipient terms with when it keeps no standing terms and the request's own terms stand (Core 1274); the suite takes the version from the declaration revision it last sent, and compares both with the `recipient_terms` of the retained consent record read through `grantConsent` (case AS-45). `source` says where the id comes from.
 
 `declarationAcceptance` (`{ scope, source }`) says whose state the acceptance of a source's declaration is: `public` (every
 owner) or `owner` (private, per owner, so the check is deferred to the owner's review; Core 1214, 1220, 1222, 2543). The
@@ -662,6 +666,36 @@ constants, and the suite also sends valid inputs it built afresh, so "not seen b
 accepting `attest` or `acquire` answer must carry the output the operation produces, which the suite checks as it
 checks any item of that profile; an empty output is `fail`.
 
+### 4.12 `fault`
+
+A kit may offer test-only faults through the launcher verb `fault <name> [--arg <value>]`, the way WebDriver and the Web
+Platform Tests let a vendor declare test-only hooks. The names are a closed list; the suite never learns how the product
+makes one, and a name the kit does not offer exits 3 (section 3.2), leaving the cases that need it `not-run` naming it.
+The suite sets the same environment as for `up` (`PDPP_STATE_DIR` and the rest). The result of a fault is read from the
+product afterwards, by ordinary requests; a fault's own output decides nothing except where stated.
+
+| Name | Instance when called | What the launcher does | Stdout |
+|---|---|---|---|
+| `history-loss` | stopped | discard the authorization history (the ordered change record) while grants and records remain | none |
+| `database-copy` `--arg <id>` | stopped | keep a copy of the authorization database and its sidecars only, named `<id>` | none |
+| `database-restore` `--arg <id>` | stopped | put that copy back, leaving every other file as it is (the restore path `database-only`) | none |
+| `serving-instance` | running | read, from the machine, the identity of the process now answering | the identity, one line |
+| `child-write-arm` `--arg <n>` | running | make the product's `n`th write of the authorization anchor, counted from now, fail once with an I/O error (the suite sends one owner ending whose grants are written one by one, so the grant at index `i` is write `i+1`) | none |
+| `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen |
+| `evidence-write-arm` | running | make the next write of the terminal-event evidence file fail before it is acknowledged | none |
+| `evidence-write-release` | running | undo `evidence-write-arm`; called when the request that met it has been answered, and safe to repeat | none |
+| `history-devices` | either | read, from the machine, the device each file the history is kept in is on | `{"files":[{"name","device","read"}]}` |
+
+The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
+and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
+offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
+`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
+own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
+list and never the durability statement's prose. The kit declares the optional features the product does not offer in
+`absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
+`lifecycle-compaction`), each with `source`, the product's own statement; a case that exists only for such a feature ends Not
+applicable after the suite checks what it can observe (for `packages`, that the AS metadata advertises no package endpoint). `revocationExtension` names the form fields of the product's revocation endpoint beyond RFC 7009 (`disposition`, `reportedAt`); a case that revokes with an owner's choice or a reported time sends them under those names, and with none declared it ends not-run naming the field. The run's `crash` ability gives `crashDuringRevocation` (the run kills the product `afterMs` after it sent the revocation, answered or not), `crashAfterRetainingRevocation` (killed once the product acknowledged it, the answer dropped) and `restartAfterRevocationCrash`.
+
 ## 5. The run, in order
 
 1. **Intake.** Validate both files against the schemas. Run every check in section 3.4 that needs no running product,
@@ -725,6 +759,8 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
 | `ownerOffer`, `ownerDecommission` | `owner` | GET |
+| `lifecycleHistory` | `owner` | GET |
+| `lifecycleReestablish` | `owner` | POST |
 | `sourceAcceptance` | `none`, `owner`, `operator` | GET |
 | `instanceList` | `owner` | GET |
 | `lookupTrace` | `operator` | GET |
@@ -757,6 +793,11 @@ the decoded body; a refusal is an answer. A client's own question is not this ro
 `introspection_endpoint` of the product's authorization server metadata, as the client.
 `ownerOffer` is the owner's review of the disposition choice for one grant (`{grantId}`), and `ownerDecommission` the owner's
 review of the grants a decommission would end; each is read through an `ownerLifecycleView` decoder for its own address.
+
+`lifecycleHistory` is the owner's read of whether the authorization history is current (`current`, and a nonempty `reason` when
+it is not); a restore case reads it beside a fail-closed answer so the refusal is tied to the restore. `lifecycleReestablish`
+is the owner's declared recovery of a history found not current; the suite posts it only on the throwaway instance and
+reads the answer. `detectedRestorePaths` (top level) lists the restore paths the product's mechanism detects (Core 1814).
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the
@@ -880,7 +921,7 @@ defines (`client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_c
 ### 6.4 Launcher
 
 `launcher.command` is an argv array; fixed extra arguments are allowed (for example a fault switch on a suite-owned
-broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`, `fault`; the suite calls
+broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`, `fault` (section 4.12); the suite calls
 `<command> <verb> [options]`. There is no `env` or `reset` verb: the env file replaces the one, and a new state
 directory replaces the other. The suite sets on every verb: `PDPP_STATE_DIR`, `PDPP_ENV_FILE`, `PDPP_CASE_NONCE` (a
 fresh random value per case, for log correlation only), `PDPP_RUN_ID`, `PDPP_LISTEN_<NAME>`, `PDPP_PEER_<KIND>_URL`,
@@ -1040,6 +1081,7 @@ filled from the request or a default):
 |---|---|
 | `authorizeRequest` | `sessionId`, `state` |
 | `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `declarationVersion` (the version of the source declaration the review was made against), `artifact` (the review's approval artifact, handed to cases unparsed) |
+| `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `sourceKind` (the declared kind of the source, read by the cases that check the grant records it), `declarationVersion` (the source declaration version the review shows), `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
 | `recoveryReview` | parallel lists `grantIds`, `clientIds`, `sourceIds`, `issuedAts`, `purposeDescriptions`, `purposeCodes` (one entry per grant the lifecycle recovery lists, from one path each), `reviewDigest` and `statement` (the review's words on what recovery permits). A review is a row only when its grant has all of grant, client, source, issue date and a purpose |
@@ -2031,13 +2073,11 @@ Departures:
   loopback names; a hosted kit's fixed `https://` origins are never aliased. The suite still reads discovery and sends
   every query to the resource server's own address, so one server answers both.
 
-Settled: stored-state damage. Core says nothing about how a product stores state (no stored grant, token, store version
-or record store is named in it), so the suite names no product-independent fault for damaging one: no launcher verb
-edits a stopped instance's stored rows, and `storeFault` gains no value for a damaged stored grant, a failed or
-interrupted child-grant write, or a failed pending-action write. In a generic run a case whose premise is such damage is
-`not-run` with the reason "no stored-state fault offered", the same shape as no lifetime control above, and the claim
-stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares (the launcher's `fault` verb, section 6.4, for the closed
-list of stored-grant changes); a result from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
+Settled: stored-state damage. Core says nothing about how a product stores state, so the suite names no product-independent
+way to damage a stored grant, token or store version, and `storeFault` gains no such value. It does offer a generic, kit-declared
+test-only control, the launcher verb `fault` (section 4.12): history loss, a copy and restore of the authorization database
+alone, and a read of the devices the history is kept on. Each is a thing an operator does to a machine, not a thing Core names.
+A kit that offers none leaves the cases that need them `not-run` with the missing control named. A change to the stored record of one grant of a running instance is the launcher's `fault --change` form (section 6.4); a launcher tells the two forms apart by the first argument. `internal-fault`, `historyLoss`
 and `durable` through `up --config` are unchanged.
 
 Settled: a whole declaration document has its own route, `declarationDocumentSubmit` (section 4.4), whose body is the

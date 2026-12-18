@@ -11,6 +11,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { kitTargetMembers } from "../src/harness/kit-target-members.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
@@ -108,6 +111,34 @@ describe("kitTargetMembers", () => {
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("the view evolution member", () => {
+});
+
+describe("after the run starts the instance again", () => {
+  it("the kit's secrets take the values the new start gave (Account's page session is new on every start)", async () => {
+    class Probe extends HttpTargetAdapter {
+      refresh() {
+        return this.afterProductRestart();
+      }
+    }
+    const kit = run("http://127.0.0.1:9");
+    const target = new Probe({ ...base, baseUrl: "http://127.0.0.1:9", kit });
+    const folder = mkdtempSync(join(tmpdir(), "restart-context-"));
+    const file = join(folder, "context.json");
+    writeFileSync(file, JSON.stringify({ env: { OWNER_TOKEN: "owner-token", ACCOUNT_SESSION: "session-after-restart" } }));
+    const before = process.env.PDPP_RUN_CONTEXT;
+    process.env.PDPP_RUN_CONTEXT = file;
+    try {
+      assert.equal(kit.secrets.ACCOUNT_SESSION, undefined);
+      await target.refresh();
+      assert.deepEqual({ ...kit.secrets }, { OWNER_TOKEN: "owner-token", ACCOUNT_SESSION: "session-after-restart" });
+    } finally {
+      if (before === undefined) delete process.env.PDPP_RUN_CONTEXT;
+      else process.env.PDPP_RUN_CONTEXT = before;
     }
   });
 });

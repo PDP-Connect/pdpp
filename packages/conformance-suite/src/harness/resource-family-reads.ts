@@ -56,6 +56,8 @@ export interface ResourceKitParts {
   readonly grantFromPreset?: ResourcesFamily["grantFromPreset"];
   /** What the suite observed itself, built once after the seed (see `harness/observers`). */
   readonly reviewReceipts?: NonNullable<ResourcesFamily["reviewReceipts"]>;
+  /** The run's whole-store copy and restore (run-lifecycle-deployment.ts `channelWholeStore`), when the run offers one. */
+  readonly wholeStoreBackup?: ResourcesFamily["wholeStoreBackup"];
   /** The co-located introspection facet the suite built from the kit's `introspect` and `grantEnd` routes and the launcher's `fault` verb (kit/local-introspection.ts). */
   readonly introspection?: ResourcesFamily["introspection"];
   /** flip:res. The owner ending one of their connections through the product's own route (families/flip-res-owner-instance.ts). */
@@ -160,6 +162,7 @@ export async function resourceFamilyFromReads(
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
     ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
+    ...(kit?.wholeStoreBackup && { wholeStoreBackup: kit.wholeStoreBackup }),
     ...(kit?.subjectIdForGrant && { subjectIdForGrant: kit.subjectIdForGrant }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
     ...(kit?.coreOnlyDeployment && {

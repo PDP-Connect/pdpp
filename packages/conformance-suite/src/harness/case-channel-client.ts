@@ -21,8 +21,8 @@ export interface CaseChannelAbilities {
   /** The launcher builds the `lifetimes` configuration (version 3); a version 1 or 2 kit restarts with them as before. */
   readonly lifetimes: boolean;
   readonly secondInstance: boolean;
-  /** Version 3: the launcher's `fault` verb (section 6.4). */
-  readonly fault?: boolean;
+  /** The launcher offers the `fault` verb (section 6.4): the test-only faults of section 4.12. */
+  readonly fault: boolean;
 }
 
 /**
@@ -74,6 +74,11 @@ export interface CaseChannelClient {
   readonly operatorEvents: () => Promise<string>;
   /** The launcher's `clock` verb; the run confirms the product's Date header moved by `seconds` (contract 4.8). */
   readonly moveClock: (move: { readonly advance: number } | { readonly setBack: number }) => Promise<void>;
+  /**
+   * The launcher's `fault <name> [--arg v]` (section 4.12). The run checks the instance is stopped for the faults that change
+   * stored state, and answers the verb's stdout; a fault the kit does not offer is a CaseChannelError (status 409).
+   */
+  readonly fault: (name: string, argument?: string) => Promise<string>;
   /** Version 3: the launcher's `fault` verb makes one stored-grant change and brings the product back; `before` and `after` are the verb's own read-back, when it printed one. */
   readonly storedFault?: (change: string, grantId: string, selector?: string) => Promise<{ readonly before?: unknown; readonly after?: unknown }>;
   /** Version 3: the disposable second instance (PDPP_INSTANCE=2), optionally started from a saveState handle. */
@@ -153,6 +158,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     moveClock: async (move) => {
       await call("clock", { ...move });
     },
+    fault: async (name, argument) => String((await call("fault", { name, ...(argument !== undefined && { argument }) })).stdout ?? ""),
     secondInstance: async (options = {}) => {
       const made = await call("second-instance", { ...options });
       const id = String(made.id);

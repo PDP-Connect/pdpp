@@ -25,7 +25,7 @@ import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-readin
 import { callRoute, kitFault, type RouteReply } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
-import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, requestDetails, reviewDifference } from "../journey/api-approval.ts";
+import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, requestDetails, reviewDifference, unredeemed } from "../journey/api-approval.ts";
 import { sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { grantedHandles, type OwnerPageChoice } from "../journey/authorization-journey.ts";
 import { pushedStartUrl } from "../journey/pushed-request.ts";
@@ -203,7 +203,7 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
   const reviewDigest = text(read.returned.reviewDigest);
 
   /** The client's arrival after the owner's decision: the product's own redirect, read for its state, code or error. */
-  const arrived = async (arrival: URLSearchParams, decision: "approve" | "deny", decideOptions: DecideOptions = {}): Promise<ApiDecision> => {
+  const arrived = async (arrival: URLSearchParams, decision: "approve" | "deny", decideOptions: DecideOptions = {}, grantId?: string): Promise<ApiDecision> => {
     const echoed = arrival.get("state");
     if (echoed !== state) {
       throw new ProductAnswer("authorizationState", { status: 302, body: { stateEchoed: echoed === null ? "absent" : false } });
@@ -221,11 +221,16 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
       // A denial that sent a code is the product issuing what the owner refused.
       throw new ProductAnswer("denyDecision", { status: 302, body: { codeIssued: true } });
     }
+    if (decideOptions.withhold) {
+      return unredeemed({ run, base, code, verifier, context: routeContext(run) }, grantId);
+    }
     return redeemCode({ run, base, code, verifier, selection, handlesOf: grantedHandles, context: routeContext(run), ...(decideOptions.proveVerifier && { proveVerifier: true }) });
   };
 
   const decide = async (decision: "approve" | "deny", digest?: string | null, decideOptions: DecideOptions = {}): Promise<ApiDecision> => {
-    const unshown = digest === null || (digest !== undefined && digest !== reviewDigest);
+    // A withheld approval goes by the decision route when the kit has one: its answer can name the grant the approval created,
+    // which the owner's page does not tell the client.
+    const unshown = digest === null || (digest !== undefined && digest !== reviewDigest) || (decideOptions.withhold === true && reviewDecision !== undefined);
     if (unshown) {
       // The page sends only the revision it showed. A case that asks for another goes to the product's decision route.
       if (!reviewDecision) {
@@ -234,11 +239,12 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
       const decided: RouteReply = await callRoute(reviewDecision, { ...base, sessionId, decision, ...(digest !== null && digest !== undefined && { reviewDigest: digest }) }, routeContext(run, session));
       if (decided.reply.status >= 400 && decided.reply.status < 500) return { kind: "approval-refused", decided };
       const location = text(decided.returned.redirectUri) ?? text(plainObject(decided.reply.json).redirect_uri);
+      const named = text(decided.returned.grantId) ?? text(plainObject(decided.reply.json).grant_id);
       if (location === undefined) {
         jsonObjectOf(decided.reply, "issueGrant");
-        return arrived(new URLSearchParams({ state, code: mappedText(decided.returned, "code", "reviewDecision") }), decision, decideOptions);
+        return arrived(new URLSearchParams({ state, code: mappedText(decided.returned, "code", "reviewDecision") }), decision, decideOptions, named);
       }
-      return arrived(new URL(location).searchParams, decision, decideOptions);
+      return arrived(new URL(location).searchParams, decision, decideOptions, named);
     }
     const played = await owner.decideOpenReview(decision, opened);
     if (played.arrival === undefined) {

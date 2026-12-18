@@ -276,6 +276,23 @@ describe("intake reads the contract round a kit names", () => {
     }
   });
 
+  it("takes the owner's internal subject as a reference to a private value, and refuses a literal one", () => {
+    const { parameters, declaration } = server();
+    const withSubject = (subject: string) => ({
+      ...parameters,
+      identities: { ...(parameters.identities as Record<string, unknown>), owner: { ...((parameters.identities as { owner?: Record<string, unknown> })?.owner ?? {}), subject } },
+    });
+    const accepted = kit(withSubject("${OWNER_TOKEN}"), declaration);
+    const refused = kit(withSubject("0xabc"), declaration);
+    try {
+      assert.doesNotMatch(String((() => { try { intake({ ...accepted.input, suitePin: SUITE_PIN }); return ""; } catch (error) { return (error as Error).message; } })()), /subject/u);
+      assert.throws(() => intake({ ...refused.input, suitePin: SUITE_PIN }), (error: unknown) => error instanceof IntakeRefusal && /subject/u.test(error.message));
+    } finally {
+      rmSync(accepted.directory, { recursive: true });
+      rmSync(refused.directory, { recursive: true });
+    }
+  });
+
   it("refuses a contract round it does not read", () => {
     const { parameters, declaration } = server();
     const { directory, input } = kit({ ...parameters, contract: "pdpp-conformance-controls/9" }, declaration);
