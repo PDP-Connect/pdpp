@@ -62,7 +62,12 @@ const sha = (text: string) => `sha256:${createHash("sha256").update(text).digest
 function readJsonFile(path: string, label: string, reasons: string[]): { text: string; value: Record<string, unknown> } | undefined {
   try {
     const text = readFileSync(path, "utf8");
-    return { text, value: JSON.parse(text) as Record<string, unknown> };
+    const value: unknown = JSON.parse(text);
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      reasons.push(`${label} ${path} is not a JSON object`);
+      return undefined;
+    }
+    return { text, value: value as Record<string, unknown> };
   } catch (error) {
     reasons.push(`${label} ${path} cannot be read as JSON: ${(error as Error).message}`);
     return undefined;
