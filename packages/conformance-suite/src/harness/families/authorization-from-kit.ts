@@ -14,7 +14,7 @@ import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { stageByApi } from "../journey/api-approval.ts";
-import { sourceOfPushedRequest } from "../journey/pushed-request.ts";
+import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
@@ -133,6 +133,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   // The source the client's latest request named: the review it opens is the owner's for that source, and the product
   // scopes the owner's credential to one source.
   let requestedSource: string | undefined;
+  let requestedOrder = 0;
   // The owner's retained record of what one approval kept, read through the kit's `grantConsent` route. The grant an approval
   // issued is the one the client's token answer names; the declaration version each review showed comes from the review route.
   const reviewedVersions = new Map<string, string>();
@@ -148,7 +149,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     return reply.status === 200 ? plainObject(reply.json) : null;
   };
   const request = async (outbound: Request): Promise<Response> => {
-    requestedSource = (await sourceNamedBy(outbound)) ?? requestedSource;
+    const namedNow = await sourceNamedBy(outbound);
+    if (namedNow !== undefined) requestedOrder = nextRequestOrder();
+    requestedSource = namedNow ?? requestedSource;
     if (parts.selection && "failure" in parts.selection) {
       // The seeding step's own stop or product answer, as it was: the cases that need the fixture name it.
       throw parts.selection.failure;
@@ -230,7 +233,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured);
     // What the page showed (its named regions) and what the product's review route says of the same session. Each is
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
-    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location) ?? requestedSource) : undefined;
+    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource) : undefined;
     const digest = read?.revision;
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
     lastReviewedSource = read?.sourceAlias ?? lastReviewedSource;
