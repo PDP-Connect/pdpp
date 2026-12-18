@@ -207,7 +207,11 @@ test("the fault action: a stored-state fault needs the instance stopped, a live 
   assert.equal(await asked(upUrl, true, "history-devices"), "out:history-devices");
   assert.match(await asked(upUrl, true, "drop-everything"), /closed list/u);
   assert.match(await asked(downUrl, false, "database-copy", "x"), /offers no fault/u);
-  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x"]);
+  // The stored-state faults of the authorization store are made on a stopped instance, like history loss.
+  assert.match(await asked(upUrl, true, "store-emptied"), /still answers/u);
+  assert.equal(await asked(downUrl, true, "store-version-unsupported"), "out:store-version-unsupported");
+  assert.equal(await asked(downUrl, true, "store-shape-malformed"), "out:store-shape-malformed");
+  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x", "store-version-unsupported", "store-shape-malformed"]);
   await new Promise<void>((resolve) => up.close(() => resolve()));
 });
 
