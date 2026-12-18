@@ -138,6 +138,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const reviewedVersions = new Map<string, string>();
   let completedGrantId: string | undefined;
   let lastReviewedSource: string | undefined;
+  /** The source kind and declaration revision the product's last owner review named (the review route's `sourceKind`, `declarationVersion`). */
+  let lastReviewedDeclaration: { readonly kind: string; readonly version?: string } | undefined;
   const retainedRecord = async (grantId: string, source: string | undefined): Promise<Record<string, unknown> | null> => {
     const kit = parts.run;
     const route = kit?.parameters.routes?.grantConsent;
@@ -232,6 +234,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const digest = read?.revision;
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
     lastReviewedSource = read?.sourceAlias ?? lastReviewedSource;
+    if (read?.sourceKind !== undefined) lastReviewedDeclaration = { kind: read.sourceKind, ...(read.declarationVersion !== undefined && { version: read.declarationVersion }) };
     const decideByRoute = kit?.parameters.routes?.reviewDecision;
     return {
       artifact: read?.artifact ?? null,
@@ -326,6 +329,16 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           ...(submitDocument && { submit: submitDocument }),
           // What the product serves back for the fixture source's declaration: the review the owner would be shown names the
           // source's kind and the declaration revision it rests on. The suite reads that review and decides nothing on it.
+          // Where the owner is shown a review on the product's page, the declaration it rests on is what that review named: the
+          // last review the suite opened. The suite decides nothing on it; a case that reads before any review gets none.
+          ...(seeded && !readsByReview(parts.run) && readsOpenReview(parts.run) && {
+            read: (sourceId: string, revision: string) =>
+              Promise.resolve(
+                lastReviewedDeclaration === undefined || (lastReviewedDeclaration.version !== undefined && lastReviewedDeclaration.version !== revision)
+                  ? null
+                  : { source: { id: sourceId, kind: lastReviewedDeclaration.kind }, ...(lastReviewedDeclaration.version !== undefined && { declaration_version: lastReviewedDeclaration.version }) },
+              ),
+          }),
           ...(seeded && readsByReview(parts.run) && ((readRun: KitRun) => ({
             read: async (sourceId: string, revision: string) => {
               const client = journey.client();
