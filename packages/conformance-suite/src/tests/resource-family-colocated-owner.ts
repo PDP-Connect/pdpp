@@ -66,65 +66,69 @@ export async function observeColocatedIsolation(
       "A second throwaway server run by a different owner, whose credential this server does not know"
     )
   );
-  const atB = other(family, second);
-  const { records, streams } = family.fixture.cast;
-  const query: Record<string, string> = { limit: "100", ...(read === "sync" && { changes_since: "beginning" }) };
-  const get = (where: ResourcesFamily, token: string, path: string, params: Record<string, string> = query) =>
-    seen.get(where, path, { token, query: params });
+  try {
+    const atB = other(family, second);
+    const { records, streams } = family.fixture.cast;
+    const query: Record<string, string> = { limit: "100", ...(read === "sync" && { changes_since: "beginning" }) };
+    const get = (where: ResourcesFamily, token: string, path: string, params: Record<string, string> = query) =>
+      seen.get(where, path, { token, query: params });
 
-  // Controls: each owner reads its own server's records.
-  const listA = await get(family, ownerA, streamPath(streams.primary));
-  const listB = await get(atB, second.ownerToken, streamPath(second.stream));
-  const rowA = dataOf(listA).find(({ id }) => id === records.shared);
-  const [rowB] = dataOf(listB);
-  established(
-    decodedListReply(listA) && decodedListReply(listB) && rowA !== undefined && rowB !== undefined,
-    reason.fixture(
-      "successful-reads-locating-attributable-records",
-      "Successful reads locating attributable records in both owners' stores"
-    )
-  );
-  seen.expect(
-    rowA !== undefined && rowB !== undefined,
-    `Each owner's token read that owner's own server's records. ${LIMIT_OF_THE_TOPOLOGY}`,
-    "An owner's token did not read its own server's records.",
-    [listA, listB]
-  );
-
-  const aPath = streamPath(streams.primary);
-  const bPath = streamPath(second.stream);
-  let aTarget = { path: aPath, params: query };
-  let bTarget = { path: bPath, params: query };
-  if (read === "detail") {
-    const idA = String(rowA?.id);
-    const idB = String(rowB?.id);
-    aTarget = { path: `${aPath}/${encodeURIComponent(idA)}`, params: { instance_id: String(rowA?.instance_id) } };
-    bTarget = { path: `${bPath}/${encodeURIComponent(idB)}`, params: { instance_id: String(rowB?.instance_id) } };
-    const ownA = await get(family, ownerA, aTarget.path, aTarget.params);
-    const ownB = await get(atB, second.ownerToken, bTarget.path, bTarget.params);
+    // Controls: each owner reads its own server's records.
+    const listA = await get(family, ownerA, streamPath(streams.primary));
+    const listB = await get(atB, second.ownerToken, streamPath(second.stream));
+    const rowA = dataOf(listA).find(({ id }) => id === records.shared);
+    const [rowB] = dataOf(listB);
     established(
-      decodedRecordReply(ownA, idA) && decodedRecordReply(ownB, idB),
+      decodedListReply(listA) && decodedListReply(listB) && rowA !== undefined && rowB !== undefined,
       reason.fixture(
-        "independent-successful-detail-reads-authenticated",
-        "Independent successful detail reads from each owner's own server"
+        "successful-reads-locating-attributable-records",
+        "Successful reads locating attributable records in both owners' stores"
       )
     );
-  }
+    seen.expect(
+      rowA !== undefined && rowB !== undefined,
+      `Each owner's token read that owner's own server's records. ${LIMIT_OF_THE_TOPOLOGY}`,
+      "An owner's token did not read its own server's records.",
+      [listA, listB]
+    );
 
-  const aAtB = await get(atB, ownerA, bTarget.path, bTarget.params);
-  const bAtA = await get(family, second.ownerToken, aTarget.path, aTarget.params);
-  seen.expectResponse(
-    aAtB,
-    refusedWithoutData(aAtB),
-    `Owner A's token was refused with no data at the other owner's server.`,
-    `Owner A's token was not refused with no data at the other owner's server: it answered ${aAtB.status}.`,
-    "Owner A's token presented at the other owner's server"
-  );
-  seen.expectResponse(
-    bAtA,
-    refusedWithoutData(bAtA),
-    `The other owner's token was refused with no data at owner A's server.`,
-    `The other owner's token was not refused with no data at owner A's server: it answered ${bAtA.status}.`,
-    "The other owner's token presented at owner A's server"
-  );
+    const aPath = streamPath(streams.primary);
+    const bPath = streamPath(second.stream);
+    let aTarget = { path: aPath, params: query };
+    let bTarget = { path: bPath, params: query };
+    if (read === "detail") {
+      const idA = String(rowA?.id);
+      const idB = String(rowB?.id);
+      aTarget = { path: `${aPath}/${encodeURIComponent(idA)}`, params: { instance_id: String(rowA?.instance_id) } };
+      bTarget = { path: `${bPath}/${encodeURIComponent(idB)}`, params: { instance_id: String(rowB?.instance_id) } };
+      const ownA = await get(family, ownerA, aTarget.path, aTarget.params);
+      const ownB = await get(atB, second.ownerToken, bTarget.path, bTarget.params);
+      established(
+        decodedRecordReply(ownA, idA) && decodedRecordReply(ownB, idB),
+        reason.fixture(
+          "independent-successful-detail-reads-authenticated",
+          "Independent successful detail reads from each owner's own server"
+        )
+      );
+    }
+
+    const aAtB = await get(atB, ownerA, bTarget.path, bTarget.params);
+    const bAtA = await get(family, second.ownerToken, aTarget.path, aTarget.params);
+    seen.expectResponse(
+      aAtB,
+      refusedWithoutData(aAtB),
+      `Owner A's token was refused with no data at the other owner's server.`,
+      `Owner A's token was not refused with no data at the other owner's server: it answered ${aAtB.status}.`,
+      "Owner A's token presented at the other owner's server"
+    );
+    seen.expectResponse(
+      bAtA,
+      refusedWithoutData(bAtA),
+      `The other owner's token was refused with no data at owner A's server.`,
+      `The other owner's token was not refused with no data at owner A's server: it answered ${bAtA.status}.`,
+      "The other owner's token presented at owner A's server"
+    );
+  } finally {
+    await second.close?.();
+  }
 }

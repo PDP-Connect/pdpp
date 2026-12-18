@@ -125,6 +125,10 @@
         }
       }
     },
+    "ownerSubjects": {
+      "description": "`single`: the product serves exactly one owner per server. A second owner is then a second server, which the suite starts through the launcher's second instance (case channel `secondInstance`) and seeds with its own cast.",
+      "const": "single"
+    },
     "launcher": {
       "description": "The executable the suite runs for the deployment, clock and collect slots. command may carry fixed arguments (a twin's fault switch). An unlisted verb is absent.",
       "type": "object",
