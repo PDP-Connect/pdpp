@@ -567,6 +567,13 @@ the kit's `{app}` base, offered only when it is a loopback origin other than the
 mutable-stream fixture its time-bounded client grant (4.4-5). A step the product refuses leaves that capture out, and the case that
 needs it stays not run naming it.
 
+Fan-in fixtures. For the fan-in rules (Core 2336) the suite opens two disposable instances of its operator source and writes
+records of distinct keys into them. Its owner scope is a credential minted for the whole source, so `ownerTokenMint` writes
+`instance_id` as `{instance?}` for a product that mints a source-wide credential when it is left out. It asks the owner for a client grant
+over both instances. A product that refuses one (Core 1184 and 1398 say what an explicit list means, not that a server issues it)
+gets the grant of the first instance alone, marked `fanInRefused`; the suite then also sends the same selection as the client and
+reads the product's refusal beside the owner's `ownerGrants` list before and after it, which shows that no grant lists two handles.
+
 ### 4.7 `lifecycle`
 
 Owner and operator actions on an existing grant, by route or page task, with the actor the route table allows (section

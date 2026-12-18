@@ -11,6 +11,7 @@
 import type { TargetAdapter } from "./adapter.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "./families/resources.ts";
+import { kitMultiInstance } from "./seed/multi-instance.ts";
 import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
 import { type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
@@ -51,7 +52,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -79,8 +80,20 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     recordOperatorFixture && parts.grant && parts.queryBase
       ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1" })
       : undefined;
+  const flip = flipAuthMembers(parts);
+  const multiInstance =
+    recordOperatorFixture && parts.grant
+      ? kitMultiInstance({
+          run,
+          session: parts.session,
+          open: recordOperatorFixture,
+          grant: parts.grant,
+          submit: async () => (await (flip.selectionFixture ?? selection?.selectionFixture)?.())?.submit,
+        })
+      : undefined;
   return {
     ...(approval && { ...approval }),
+    ...multiInstance,
     ...(recordOperatorFixture && { recordOperatorFixture }),
     ...(operatorHttpFixture && { operatorHttpFixture }),
     ...selection,
@@ -91,7 +104,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     ...hostedClientMembers({ run, sourceId: parts.sourceId }),
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
     ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }) })),
-    ...flipAuthMembers(parts),
+    ...flip,
   };
 }
 
