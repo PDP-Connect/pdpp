@@ -2644,8 +2644,8 @@
               "session",
               "grants",
               "declarationVersion",
-              "retainedDigest",
-              "streams"
+              "streams",
+              "retainedDigest"
             ]
           },
           "additionalProperties": {
@@ -3024,8 +3024,10 @@
           "const": "capture"
         },
         {
+          "description": "The region's name: a word, or dotted words where one part may be a {caseValue} the suite fills per item (stream.{stream}.resources).",
           "type": "string",
-          "pattern": "^[a-z][A-Za-z0-9.{}-]{0,59}$"
+          "maxLength": 80,
+          "pattern": "^[a-z][A-Za-z0-9-]*(\\.(\\{[a-z][A-Za-z0-9]*\\}|[a-z][A-Za-z0-9-]*))*$"
         },
         {
           "type": "string",
