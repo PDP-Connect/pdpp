@@ -35,7 +35,7 @@ export type ChannelAbilities = CaseChannelAbilities;
 /** The parts of the run's context the channel acts through. */
 export type ChannelContext = Pick<
   ExecContext,
-  "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startSecond" | "stopProduct" | "token"
+  "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startAgainMayRefuse" | "startSecond" | "stopProduct" | "token"
 > &
   Partial<Pick<ExecContext, "fault">>;
 
@@ -121,6 +121,13 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
         throw new ChannelError(400, "configuration is a JSON object");
       }
       stoppedClean = false;
+      if (body.mayRefuse === true) {
+        if (!context.startAgainMayRefuse) throw new ChannelError(409, "this run cannot start a product that may refuse");
+        const answer = await context.startAgainMayRefuse(configuration as Readonly<Record<string, unknown>> | undefined);
+        if (!answer.started) return { started: false, diagnostic: answer.diagnostic };
+        await expectUp("the suite started the product again");
+        return { started: true };
+      }
       await context.startAgain(configuration as Readonly<Record<string, unknown>> | undefined);
       await expectUp("the suite started the product again");
       return {};

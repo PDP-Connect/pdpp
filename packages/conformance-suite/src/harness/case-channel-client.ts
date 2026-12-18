@@ -72,6 +72,8 @@ export interface CaseChannelClient {
   readonly crash: () => Promise<{ readonly killed: number }>;
   /** The run starts the same state folder and ports again and confirms the health address answers. */
   readonly startAgain: (configuration?: Readonly<Record<string, unknown>>) => Promise<void>;
+  /** As `startAgain`, for a product that may not come up: a start that ends before the product is ready answers `started: false` with the launcher's own output. */
+  readonly startAgainMayRefuse?: (configuration?: Readonly<Record<string, unknown>>) => Promise<{ readonly started: true } | { readonly started: false; readonly diagnostic: string }>;
   /** Version 3: SIGTERM, then SIGKILL; the run confirms the server is down. */
   readonly stopProduct: () => Promise<{ readonly clean: boolean }>;
   /** A copy of the stopped product's state folder, named by an opaque handle. */
@@ -146,6 +148,10 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     crash: async () => ({ killed: Number((await call("crash")).killed) }),
     startAgain: async (configuration) => {
       await call("start-again", configuration === undefined ? {} : { configuration });
+    },
+    startAgainMayRefuse: async (configuration) => {
+      const said = await call("start-again", { mayRefuse: true, ...(configuration === undefined ? {} : { configuration }) });
+      return said.started === false ? { started: false as const, diagnostic: String(said.diagnostic ?? "") } : { started: true as const };
     },
     stopProduct: async () => ({ clean: (await call("stop")).clean === true }),
     saveState: async () => String((await call("save-state")).handle),
