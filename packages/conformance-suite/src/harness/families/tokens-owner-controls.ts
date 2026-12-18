@@ -71,12 +71,12 @@ export function kitTokenOwnerControls(
     return (Array.isArray(grants) ? grants : []).map(object).find((row) => row.grantId === grantId);
   };
 
-  const endGrants: NonNullable<Owned["controls"]>["endGrants"] = routes.grantEnd
+  const endGrants: NonNullable<Owned["controls"]>["endGrants"] = routes.grantsEnd
     ? async (grantIds, disposition) => {
         if (disposition !== "keep") {
           throw stop.control("grantEnd.many.delete", "One owner action that ends several grants and erases what the client holds");
         }
-        const reply = await sendAsOwner(routes.grantEnd as RouteTemplate, { grantId: grantIds[0], grantIds });
+        const reply = await sendAsOwner(routes.grantsEnd as RouteTemplate, { grantId: grantIds[0], grantIds });
         return { status: reply.status, body: reply.json };
       }
     : undefined;

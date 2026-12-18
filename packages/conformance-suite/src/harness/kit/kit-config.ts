@@ -46,6 +46,7 @@ export const KIT_ROUTE_NAMES = [
   "grantEnd",
   "grantNarrow",
   "grantErase",
+  "grantsEnd",
   "streamWithdraw",
   "tokenDisable",
   "securityEnd",

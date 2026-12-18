@@ -117,10 +117,10 @@ const FLOW_ROUTES = new Set([
 ]);
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
-  "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
+  "grantEnd", "grantsEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
   "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission", "sourceAcceptance", "instanceList", "lookupTrace",
 ]);
-const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
+const LIFECYCLE_GRANT = new Set(["grantEnd", "grantsEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
 const SCOPE = new Set(["source", "sourceAlias", "sourceMethod", "stream", "streams", "instance", "instanceId"]);
 /** The routes that send a whole declaration: its submission, its withdrawal and a view change are each that result. */
@@ -219,8 +219,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   }
   if (name === "declaration" || name === "declaration.source.name" || name === "declaration.views" || name === "declaration.presets" || name.startsWith("stream.")) return position === "body" && DECLARATION_ROUTES.has(route);
   if (name.startsWith("blob.")) return (position === "url" || position === "body" || (position === "header" && name === "blob.contentType")) && route === "blobUpload";
-  // The grants of one owner action that ends several (the whole list, as a JSON array in the body of `grantEnd`).
-  if (name === "grantIds") return position === "body" && route === "grantEnd";
+  // The grants of one owner action that ends several (the whole list, as a JSON array in the body of `grantsEnd`).
+  if (name === "grantIds") return position === "body" && route === "grantsEnd";
   if (name === "grantId") return (position === "url" || position === "body") && LIFECYCLE_GRANT.has(route);
   if (name === "connectionId" || name === "cursor") return (position === "url" || position === "body") && app;
   if (name === "decision.streams" || name === "decision.dropStream") return position === "body" && (route === "grantNarrow" || route === "streamWithdraw");

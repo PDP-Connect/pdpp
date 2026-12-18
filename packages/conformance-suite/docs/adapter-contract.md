@@ -718,7 +718,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ingestDelete` | `owner`, `operator` | POST, DELETE |
 | `ownerGrants` | `owner` | GET |
 | `grantConsent` | `owner` | GET |
-| `grantEnd`, `grantErase`, `tokenDisable` | `owner` | POST, DELETE |
+| `grantEnd`, `grantsEnd`, `grantErase`, `tokenDisable` | `owner` | POST, DELETE |
 | `grantNarrow` | `owner` | POST, PATCH, PUT |
 | `streamWithdraw` | `owner` | POST, DELETE, PATCH |
 | `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
@@ -823,8 +823,8 @@ cannot be put where it leaks or tells the product which case runs:
 | `{declaration}`, `{declaration.source.name}`, `{stream.*}`, loops over `streams` | body of `declarationSubmit` |
 | `{document}` | the whole body of `declarationDocumentSubmit`, and nothing else |
 | `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
-| `{grantIds}` | Body of `grantEnd`: the grants of one owner action, as a JSON array (one id when one grant is ended) |
-| `{grantId}` | URL and body of `grantEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd`, `grantConsent` |
+| `{grantIds}` | Body of `grantsEnd`: the grants of one owner action, as a JSON array (one id when one grant is ended) |
+| `{grantId}` | URL and body of `grantEnd`, `grantsEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd`, `grantConsent` |
 | `{reason}` | body of `securityEnd` |
 | `{token}` | body of `introspect` |
 | `{connectionId}`, `{cursor}` | URL and body of `app*` routes |
