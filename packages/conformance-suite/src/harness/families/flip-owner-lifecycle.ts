@@ -54,7 +54,7 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
   const routes = run.parameters.routes ?? {};
   const stream = DEFAULT_NAMES.streams.primary;
   const read: OwnerLifecycleHistory["read"] = (grant) =>
-    requestCore(parts.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: grant.accessToken, query: { limit: "1" } });
+    requestCore(parts.queryBase, `${parts.queryBase}/streams/${encodeURIComponent(stream)}/records`, { token: grant.accessToken, query: { limit: "1" } });
   const listing = endpointOf(run, routes.ownerGrants);
   const endpoints: Partial<Record<keyof NonNullable<OwnerLifecycleHistory["captures"]>["endpoints"], string | undefined>> = {
     read: `${parts.queryBase}/streams/${encodeURIComponent(stream)}/records`,

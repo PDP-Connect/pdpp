@@ -685,11 +685,13 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `evidence-write-arm` | running | make the next write of the terminal-event evidence file fail before it is acknowledged | none |
 | `evidence-write-release` | running | undo `evidence-write-arm`; called when the request that met it has been answered, and safe to repeat | none |
 | `history-devices` | either | read, from the machine, the device each file the history is kept in is on | `{"files":[{"name","device","read"}]}` |
+| `stream-completeness` `--arg <json>` | running | read, read-only from outside the product, whether the product's store holds a completion receipt for `{"source","instance","stream"}`; exit 3 when the store has no such table | `{"state":"complete"\|"not-complete","read":"<raw value>"}` |
+| `stream-complete` `--arg <json>` | running | record the empty stream `{"source","instance","stream"}` complete through the product's own owner route and read the receipt's live count | `{"liveCount":<n>}` |
 
 The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
 and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
-`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
+`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `stream-completeness` with `stream-complete` gives `readStreamCompleteness`, `streamCompletenessReads` and `recordStreamComplete` (Core 1270, minimum independent of collection state); `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
 own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
 list and never the durability statement's prose. The kit declares the optional features the product does not offer in
 `absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
@@ -788,7 +790,7 @@ is not used, and the rule stays not run. `ownerClientEnd` is the owner's ending 
 every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner.
 `introspect` is the product's answer to a token question when the owner's credential asks it (the resource server's
 channel, Core 1957); the token goes in the body as `{token}`. A product whose owner credential only mints scoped
-credentials is asked again under one minted by `ownerTokenMint` for the case's source. The suite reads the status and
+credentials is asked again under one minted by `ownerTokenMint` for the case's source. The same holds for any owner route that answers 401 to the owner's own credential and carries no `{ownerToken}`: it is sent once more under that minted credential. The suite reads the status and
 the decoded body; a refusal is an answer. A client's own question is not this route: the suite sends it to the
 `introspection_endpoint` of the product's authorization server metadata, as the client.
 `ownerOffer` is the owner's review of the disposition choice for one grant (`{grantId}`), and `ownerDecommission` the owner's
@@ -836,7 +838,7 @@ percent-encoded.
 | `{timing}`, `{advance}` | an erasure's timing: the case's word (`now`, `at-end`) or the same choice as a boolean |
 | `{view}`, `{fields}` | the view and fields a `viewChange` sets |
 | `{clientId}`, `{redirectUri}`, `{state}`, `{codeChallenge}`, `{codeChallengeMethod}`, `{responseType}`, `{authorizationDetails}`, `{authorizationDetailsJson}`, `{authorizationDetails.<path>}`, `{request.<name>}` | the client's authorization request (flow routes, K-b) |
-| `{sessionId}`, `{decision}`, `{reviewDigest?}`, `{ownerChoices?}`, `{ownerChoicesJson?}`, `{ownerExpiresAt?}`, `{ownerLanguage?}`, `{grantVersion?}` | the owner's review and decision in the `api-approval` flow (section 6.8) |
+| `{sessionId}`, `{decision}`, `{reviewDigest?}`, `{ownerChoices?}`, `{ownerChoicesJson?}`, `{ownerNarrowing?}`, `{ownerExpiresAt?}`, `{ownerLanguage?}`, `{grantVersion?}` | the owner's review and decision in the `api-approval` flow (section 6.8) |
 | `{code}`, `{codeVerifier}`, `{instanceId}`, `{requestUri}` | the code exchange, the instance a mint or registration names (`{instanceId?}` in a mint: left out when the suite asks for a credential over the whole source), the pushed request's reference |
 
 For the route-only client **session** executor, the granted-read and ungranted-read smoke cases use the
@@ -1080,7 +1082,6 @@ filled from the request or a default):
 | Route | Names |
 |---|---|
 | `authorizeRequest` | `sessionId`, `state` |
-| `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `declarationVersion` (the version of the source declaration the review was made against), `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `sourceKind` (the declared kind of the source, read by the cases that check the grant records it), `declarationVersion` (the source declaration version the review shows), `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
@@ -1093,6 +1094,7 @@ Case values these routes may carry, each only as a whole optional value except `
 | Value | Route | Meaning |
 |---|---|---|
 | `{ownerChoices?}`, `{ownerChoicesJson?}` | `reviewRead`, `reviewDecision` | the owner's narrowing: per stream `fields`, `instance_ids`, `resources`, `time_range`, or `null` to drop it (as JSON, or as JSON text) |
+| `{ownerNarrowing?}` | `reviewRead`, `reviewDecision` | the same narrowing by kind, for a product whose decision takes it so: `declined_streams` (names the owner dropped), `fields` (per kept stream, its fields), `time_ranges` (per kept stream, `since` and `until`); a member the choice does not use is absent |
 | `{ownerExpiresAt?}`, `{ownerLanguage?}` | `reviewRead`, `reviewDecision` | the expiry and the language the owner chose |
 | `{grantVersion}`, `{grantVersion?}` | `authorizeRequest` | the grant schema version a case asks for |
 | `{request.<name>?}` | `authorizeRequest` | another parameter of the client's own request |

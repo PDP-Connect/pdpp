@@ -358,12 +358,12 @@ function protocolMembers(
     if (clientId !== undefined) {
       throw stop.control("lifecycleDeployment.open.read.client", "A read as a second client: the suite's fixture holds one provisioned client (parameters.clients)");
     }
-    const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
+    const reply = await requestCore(where.queryBase, `${where.queryBase}/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
     return reply.status;
   };
   // The same ordinary read, as the status of the answer and whether its body is the resource server's own decision (Core RS).
   const readObservation: NonNullable<ProductLifecycleMembers["readObservation"]> = async (accessToken) => {
-    const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
+    const reply = await requestCore(where.queryBase, `${where.queryBase}/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
     return { status: reply.status, evidence: [reply.evidence], decodedDecision: bodyDecided(reply), request: reply.evidence.request };
   };
   // The read as an introspection probe: the product's answer to the ordinary records read, with no cache claim (a probe that declares `cached` claims a positive cache this kit does not state).
@@ -372,7 +372,7 @@ function protocolMembers(
       if (surface !== "records") {
         throw stop.control("lifecycleDeployment.introspectionProbe.read.signed-blob", "A signed-blob read: the kit declares no signed blob route");
       }
-      const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
+      const reply = await requestCore(where.queryBase, `${where.queryBase}/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
       return { status: reply.status, request: reply.evidence.request, authorized: reply.status === 200 };
     },
   };
