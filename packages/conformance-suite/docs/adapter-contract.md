@@ -490,6 +490,8 @@ document. `declarationWithdraw` may map `returns.streams`, the stream names the 
 change; the suite uses that list for the withdrawn-stream arrangement instead of Core's owner roster, which lists the streams
 that hold records and so still lists a withdrawn stream whose records the product keeps.
 
+`recipientTerms` (`{ id, source }`) is the id the product names recipient terms with when it keeps no standing terms and the request's own terms stand (Core 1274); the suite takes the version from the declaration revision it last sent, and compares both with the `recipient_terms` of the retained consent record read through `grantConsent` (case AS-45). `source` says where the id comes from.
+
 `declarationAcceptance` (`{ scope, source }`) says whose state the acceptance of a source's declaration is: `public` (every
 owner) or `owner` (private, per owner, so the check is deferred to the owner's review; Core 1214, 1220, 1222, 2543). The
 product says it; a request that only the declaration makes invalid is judged against it. Without it those records are not run.
@@ -1077,6 +1079,7 @@ filled from the request or a default):
 |---|---|
 | `authorizeRequest` | `sessionId`, `state` |
 | `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `declarationVersion` (the version of the source declaration the review was made against), `artifact` (the review's approval artifact, handed to cases unparsed) |
+| `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `sourceKind` (the declared kind of the source, read by the cases that check the grant records it), `declarationVersion` (the source declaration version the review shows), `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
 | `recoveryReview` | parallel lists `grantIds`, `clientIds`, `sourceIds`, `issuedAts`, `purposeDescriptions`, `purposeCodes` (one entry per grant the lifecycle recovery lists, from one path each), `reviewDigest` and `statement` (the review's words on what recovery permits). A review is a row only when its grant has all of grant, client, source, issue date and a purpose |

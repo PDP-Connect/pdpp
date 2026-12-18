@@ -508,6 +508,16 @@
       "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
       "enum": ["restorable", "retires-handle"]
     },
+    "recipientTerms": {
+      "description": "The id the product names the recipient terms with when no standing terms apply and the request's own terms stand (Core 1274, case AS-45). The suite reads the version from the declaration revision it sent and compares both with the terms the product's retained consent record names. `source` is the product's own statement of where that id comes from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1}
+      }
+    },
     "declarationAcceptance": {
       "description": "Whose state the acceptance of a source's declaration is on this product (Core 1214, 1220, 1222, 2543): `public` (accepted for every owner, so a request that only the declaration makes invalid is refused before the owner's review) or `owner` (accepted privately, per owner, so the check is deferred to the owner's review). Without it the suite cannot tell a deferral from an accepted invalid request, and the records that depend on it are not run. `source` is the product's own statement of why.",
       "type": "object",
@@ -3181,7 +3191,9 @@
               "issuedAts",
               "purposeDescriptions",
               "purposeCodes",
-              "statement"
+              "statement",
+              "sourceKind",
+              "declarationVersion"
             ]
           },
           "additionalProperties": {

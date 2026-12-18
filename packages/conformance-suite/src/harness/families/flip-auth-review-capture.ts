@@ -134,6 +134,7 @@ export async function readOpenReview(
     context,
     ...(sourceAlias !== undefined && { sourceAlias }),
     declarationVersion: text(returned.declarationVersion),
+    sourceKind: text(returned.sourceKind),
   };
 }
 

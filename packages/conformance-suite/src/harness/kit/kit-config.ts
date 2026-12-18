@@ -202,6 +202,8 @@ export interface KitParameters {
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
   readonly instanceRemoval?: "restorable" | "retires-handle";
+  /** The id the product names request-carried recipient terms with, and where it comes from (case AS-45). */
+  readonly recipientTerms?: { readonly id: string; readonly source: string };
   /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
   readonly declarationAcceptance?: { readonly scope: "public" | "owner"; readonly source: string };
   /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
