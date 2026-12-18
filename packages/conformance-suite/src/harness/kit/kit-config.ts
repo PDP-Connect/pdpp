@@ -110,7 +110,7 @@ export interface KitIdentity {
 
 export interface KitClient {
   readonly clientId?: string;
-  readonly name: "client" | "client2" | "confidential";
+  readonly name: "client" | "client2" | "confidential" | "expiry";
   readonly redirectUris?: readonly string[];
   readonly registration: "preregistered" | "route" | "metadata-document";
   readonly secret?: string;

@@ -392,7 +392,7 @@
         "required": ["name", "type", "registration"],
         "properties": {
           "name": {
-            "enum": ["client", "client2", "confidential"]
+            "enum": ["client", "client2", "confidential", "expiry"]
           },
           "type": {
             "enum": ["public", "confidential"]
@@ -438,7 +438,7 @@
           }
         ]
       },
-      "maxItems": 3,
+      "maxItems": 4,
       "allOf": [
         {
           "contains": {

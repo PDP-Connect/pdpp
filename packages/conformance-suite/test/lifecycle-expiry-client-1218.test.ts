@@ -13,10 +13,10 @@ import { CaseStop } from "../src/harness/case-stop.ts";
 import type { GrantRequest, IssuedGrant } from "../src/harness/adapter.ts";
 import { clientByName } from "../src/harness/families/flip-auth-pushed-approval.ts";
 import { lifecycleMembersFromRoutes } from "../src/harness/families/flip-life-members.ts";
-import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import type { KitClient, KitRun } from "../src/harness/kit/kit-config.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
-const clients = [
+const clients: KitClient[] = [
   { name: "client", type: "public" as const, registration: "preregistered" as const, clientId: "music_recommendations" },
   { name: "expiry", type: "public" as const, registration: "preregistered" as const, clientId: "lifecycle_expiry" },
 ];
