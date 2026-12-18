@@ -51,6 +51,9 @@ export const STORED_CHANGES: ReadonlySet<string> = new Set([
   // integrity record as issued (`grant-widen`). Each prints `{before, after}`.
   "grant-read",
   "grant-widen",
+  // What the stored record of a grant holds for its version, its client binding and its streams' required-fields lists (no change):
+  // `{before, after}` are both `{version, bound, floor}`. The persisted-reader cases (AS-21) read the grants they damaged with it.
+  "grant-shape",
 ]);
 
 /** A second instance the run started. Its addresses and credentials are in its private context file. */
