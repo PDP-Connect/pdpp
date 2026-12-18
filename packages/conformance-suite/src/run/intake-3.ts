@@ -257,7 +257,6 @@ function contextRefusals(parameters: Json): string[] {
     // flip:res — raw bytes are a blob upload's body and nothing else's, and replace a JSON body rather than join it.
     if ("bodyBytes" in route && name !== "blobUpload") bad.push(`route ${name} sends bodyBytes, which only blobUpload may (section 6.3)`);
     if ("bodyBytes" in route && "body" in route) bad.push(`route ${name} has both body and bodyBytes`);
-    if ("ownerBearer" in route && (route as { as?: unknown }).as !== "owner") bad.push(`route ${name} sets ownerBearer, which only a route sent as owner may`);
   }
   const pages = list(parameters.pages).map(obj);
   for (const page of pages) {

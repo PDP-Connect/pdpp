@@ -113,36 +113,6 @@ describe("an owner token the suite mints for a header the kit names", () => {
     }
   });
 
-  it("is the bearer itself for a route that sets ownerBearer, and the boot credential stays the bearer of the mint", async () => {
-    const live = await product();
-    try {
-      const seenBearers: (string | undefined)[] = [];
-      const route: RouteTemplate = { method: "GET", url: "{app}/list", as: "owner", ownerBearer: true };
-      const probe = createServer((request, response) => {
-        seenBearers.push(request.headers.authorization);
-        response.writeHead(200, { "content-type": "application/json" }).end("{}");
-      });
-      await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-      const origin = `http://127.0.0.1:${(probe.address() as AddressInfo).port}`;
-      try {
-        const run = runFor(live.origin);
-        const context = routeContext({ ...run, bases: { ...run.bases, app: origin } });
-        // The origin of the list route is declared; the mint goes to the product, the list to the probe.
-        await callRoute(route, { app: origin }, { ...context, origins: new Set([...context.origins, origin]) });
-        assert.deepEqual(seenBearers, ["Bearer minted-for-source"]);
-        assert.deepEqual(live.seen.mintAuth, ["Bearer boot-token"]);
-        // The twin without the member sends the boot credential.
-        await callRoute({ method: "GET", url: "{app}/list", as: "owner" }, { app: origin }, { ...context, origins: new Set([...context.origins, origin]) });
-        assert.equal(seenBearers[1], "Bearer boot-token");
-      } finally {
-        probe.closeAllConnections();
-        await new Promise<void>((resolve) => probe.close(() => resolve()));
-      }
-    } finally {
-      await live.close();
-    }
-  });
-
   it("stops the case naming the mint route when the product refuses the mint, and sends no review", async () => {
     const live = await product(403);
     try {
@@ -166,11 +136,6 @@ describe("intake of the owner credential a route header carries", () => {
       resultSummaryError: () => undefined,
     }).refusals.join("\n");
   const read = { as: "owner", method: "GET", url: "{app}/api/consent/{sessionId}/review" };
-
-  it("accepts ownerBearer on a route sent as owner and refuses it on any other", () => {
-    assert.doesNotMatch(refusals({ ...read, ownerBearer: true }), /ownerBearer/u);
-    assert.match(refusals({ ...read, as: "none", ownerBearer: true }), /ownerBearer/u);
-  });
 
   it("accepts {ownerToken} in a header and refuses it anywhere else", () => {
     assert.doesNotMatch(refusals({ ...read, headers: { "x-owner-token": "{ownerToken}" } }), /ownerToken/u);

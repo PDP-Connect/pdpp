@@ -2843,10 +2843,6 @@
           "description": "Only `blobUpload` sets it. When true the request body is the blob's own octets, exactly as the suite holds them (`blob.bytes`), with no JSON and no text decoding in between; `body` is then absent. The Content-Type is the `Content-Type` header the route names (normally `{blob.contentType}`), else the blob's own media type.",
           "const": true
         },
-        "ownerBearer": {
-          "description": "Only with `as: owner`. When true the bearer the suite sends is the owner's token for the source, minted through `ownerTokenMint` (as `{ownerToken}` is), not the owner's boot credential. For a product whose own list and read routes take only a token it issued.",
-          "const": true
-        },
         "headers": {
           "description": "Extra headers. The suite sets authentication itself; Host, Authorization, Cookie, Content-Length and Transfer-Encoding may not be set. No CR or LF.",
           "type": "object",

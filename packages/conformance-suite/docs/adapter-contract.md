@@ -738,9 +738,7 @@ itself; a kit header may not be `Host`, `Authorization`, `Cookie`, `Content-Leng
 value may hold CR or LF. A route sent as `owner` may put `{ownerToken}` in a header: the suite mints that token through the
 kit's `ownerTokenMint` route with the owner's own credential, for the source the case names (else the suite's default
 source), without naming a connection, and mints it once per source. A product whose owner routes sit behind a service that
-forwards the owner's own token needs it there. A refused mint stops the case naming `kit.ownerTokenMint`. A route sent as `owner` may set `"ownerBearer": true`: the bearer the suite
-sends is then that minted token for the source, in place of the owner's boot credential (for a product whose own list and
-read routes take only a token it issued). Each name allows only these actors and methods (`owner` means the owning actor the case uses):
+forwards the owner's own token needs it there. A refused mint stops the case naming `kit.ownerTokenMint`. Each name allows only these actors and methods (`owner` means the owning actor the case uses):
 
 | Route | `as` | `method` |
 |---|---|---|
