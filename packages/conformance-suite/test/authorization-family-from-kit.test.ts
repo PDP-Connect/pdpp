@@ -243,4 +243,11 @@ describe("the client-visible status channels", () => {
     assert.deepEqual(family({ privacyStatusChannels: inventory }).privacyStatusChannels, inventory);
     assert.equal(family({}).privacyStatusChannels, undefined);
   });
+
+  it("hands the case the introspection body itself, not the status wrapped around it (AS-51d reads the grant rows from it)", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const body = { active: true, authorization_details: [{ grant: { streams: [{ required_fields: ["id"] }] } }] };
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", introspect: async () => ({ status: 200, body }) });
+    assert.deepEqual(await family.introspect?.("t"), body);
+  });
 });

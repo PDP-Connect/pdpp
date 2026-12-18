@@ -375,7 +375,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         await parts.eligibility?.restore();
       },
     }),
-    ...(parts.introspect && { introspect: parts.introspect }),
+    // The family's `introspect` answers with the RFC 7662 body itself, as the cases read it (`subject_id`, the grant's rows).
+    ...(parts.introspect && { introspect: async (token: string) => (await parts.introspect?.(token))?.body }),
     controls: {
       ...(seeded && declarationControls(seeded.streamMetadata)),
       ...(parts.run?.parameters.identityClients !== undefined && { identityClient: identityClientMember(parts.run.parameters.identityClients, target) }),
