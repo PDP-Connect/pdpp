@@ -21,6 +21,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   "authorization.submit": "suite fixture",
   authorizationPrivacyFixture: "suite fixture",
   authorizationServerUrl: "deployment",
+  advertisedIssuer: "deployment",
   baseUrl: "deployment",
   beginFamilyCase: "drop: white-box",
   blobFixture: "suite fixture",
