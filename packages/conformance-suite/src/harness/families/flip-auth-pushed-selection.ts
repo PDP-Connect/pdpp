@@ -17,6 +17,7 @@ import { stop } from "../case-stop.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
+import { createRetrievalCanary } from "../seed/retrieval-canary.ts";
 import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
@@ -177,6 +178,13 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     ];
   };
 
+  /**
+   * The AS-52 retrieval measurement, when the kit declares where the product answers whether it accepted a source: the
+   * suite's own listener stands as the named authority, and the product's answer on `sourceAcceptance` is the trust record.
+   */
+  const acceptance = run.parameters.routes?.sourceAcceptance;
+  const canary = acceptance && createRetrievalCanary(async (named) => (await callRoute(acceptance, { ...baseValues(run), source: named, sourceAlias: named }, routeContext(run))).reply.status !== 404);
+
   return {
     submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()))])).outcome,
     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
@@ -187,7 +195,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
         return send(details, options);
       };
-      return { redirectValidation, clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      return { redirectValidation, ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }

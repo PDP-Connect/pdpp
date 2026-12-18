@@ -990,6 +990,24 @@
             }
           ]
         },
+        "sourceAcceptance": {
+          "description": "Whether the product holds an accepted declaration for the source the suite names ({source}): the product answers 404 for a source it has not accepted, and any other status for one it holds.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["none", "owner", "operator"]
+                },
+                "method": {
+                  "enum": ["GET"]
+                }
+              }
+            }
+          ]
+        },
         "ownerOffer": {
           "description": "The owner's review of the disposition choice for one grant: the choices offered and whether any is preselected. {grantId} is in the URL or query.",
           "allOf": [
