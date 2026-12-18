@@ -259,3 +259,13 @@ test("a terminal-evidence write failure is armed on the machine and released onc
   await fixture.ownerEnd(["g1"], {});
   assert.deepEqual(calls, [], "released once: a later ending is not touched");
 });
+
+test("a kit that declares packages absent gives the deployment that claim with its source, and a kit that declares none gives no capabilities", () => {
+  const { channel } = recordingChannel();
+  const base = { abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" };
+  assert.deepEqual(
+    runLifecycleDeployment({ ...base, absentCapabilities: { packages: { source: "The product issues no package." } } }).capabilities,
+    { packages: { supported: false, source: "The product issues no package." } }
+  );
+  assert.equal(runLifecycleDeployment(base).capabilities, undefined);
+});

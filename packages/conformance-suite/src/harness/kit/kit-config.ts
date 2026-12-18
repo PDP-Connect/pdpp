@@ -85,6 +85,8 @@ export type KitActorName = (typeof KIT_ACTOR_NAMES)[number];
 /** The actors whose credential the suite may mint through `ownerTokenMint` and probe before use (rule K-e). */
 const MINTABLE_ACTORS: ReadonlySet<string> = new Set(["ownerNarrow", "ownerForeign"]);
 
+export type AbsentCapabilityName = "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs" | "lifecycle-replica" | "lifecycle-compaction";
+
 export interface KitIdentity {
   /** A `${NAME}` reference to a bearer the suite sends, or `"mint"` for an owner-scope actor the suite mints. */
   readonly credential?: string;
@@ -176,6 +178,8 @@ export interface KitParameters {
    * flow that must put the connection back registers a new one instead, and a flow that can only restore the same handle
    * (the owner ending a connection and the next case reading it) is not offered.
    */
+  /** Optional features the product does not offer, each with the product's own statement; see `adapter-parameters-3` `absentCapabilities`. */
+  readonly absentCapabilities?: Readonly<Partial<Record<AbsentCapabilityName, { readonly source: string }>>>;
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
   readonly instanceRemoval?: "restorable" | "retires-handle";

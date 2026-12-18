@@ -470,6 +470,20 @@
       "uniqueItems": true,
       "items": { "enum": ["backup", "stale-replica", "history-loss", "database-only"] }
     },
+    "absentCapabilities": {
+      "description": "Optional product features this product does not offer, each with the product's own statement of why (a published document or the code that omits it). A case that only exists for a feature declared absent here ends Not applicable, after the suite checks what it can observe of the absence (for `packages`, that the authorization server's metadata advertises no package endpoint). A feature left out is judged as offered.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packages": { "$ref": "#/$defs/absentCapability" },
+        "device-code": { "$ref": "#/$defs/absentCapability" },
+        "token-redelivery": { "$ref": "#/$defs/absentCapability" },
+        "introspection-cache": { "$ref": "#/$defs/absentCapability" },
+        "signed-blobs": { "$ref": "#/$defs/absentCapability" },
+        "lifecycle-replica": { "$ref": "#/$defs/absentCapability" },
+        "lifecycle-compaction": { "$ref": "#/$defs/absentCapability" }
+      }
+    },
     "instanceRemoval": {
       "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
       "enum": ["restorable", "retires-handle"]
@@ -2419,6 +2433,12 @@
     }
   ],
   "$defs": {
+    "absentCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": { "source": { "type": "string", "minLength": 1, "description": "The product's own statement that it does not offer the feature." } }
+    },
     "pin": {
       "description": "A 40-hex commit or a sha256 digest.",
       "type": "string",

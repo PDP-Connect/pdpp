@@ -659,7 +659,10 @@ and starts the instance again on the same state folder, checking that it answers
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
 `restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
 own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
-list and never the durability statement's prose.
+list and never the durability statement's prose. The kit declares the optional features the product does not offer in
+`absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
+`lifecycle-compaction`), each with `source`, the product's own statement; a case that exists only for such a feature ends Not
+applicable after the suite checks what it can observe (for `packages`, that the AS metadata advertises no package endpoint).
 
 ## 5. The run, in order
 

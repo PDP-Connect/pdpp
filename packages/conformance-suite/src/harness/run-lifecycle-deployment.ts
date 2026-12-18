@@ -38,6 +38,8 @@ export interface RunLifecycleOptions {
   readonly metadataUrl: string;
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /** Features the product declares it does not offer, each with its own statement. */
+  readonly absentCapabilities?: Readonly<Partial<Record<keyof NonNullable<LifecycleDeployment["capabilities"]>, { readonly source: string }>>>;
   /** The product's own members for a fixture opened at `time`. */
   readonly product?: (time: number) => Promise<ProductLifecycleMembers>;
 }
@@ -117,6 +119,11 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
   const { abilities, channel } = options;
   return {
     ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
+    ...(options.absentCapabilities && {
+      capabilities: Object.fromEntries(
+        Object.entries(options.absentCapabilities).map(([name, claim]) => [name, { supported: false, source: claim.source }])
+      ),
+    }),
     adapterId: options.adapterId,
     failureDomains: ["product process", "state folder"],
     operationSurfaces: ["run command: crash, stop, start again, state copy, clock"],
