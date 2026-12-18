@@ -370,7 +370,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         await parts.eligibility?.restore();
       },
     }),
-    ...(parts.introspect && { introspect: parts.introspect }),
+    // The family reads the product's introspection answer itself, not the exchange wrapper around it.
+    ...(parts.introspect && { introspect: async (token: string) => (await (parts.introspect as NonNullable<typeof parts.introspect>)(token)).body }),
     controls: {
       ...(seeded && declarationControls(seeded.streamMetadata)),
       ...(parts.run?.parameters.identityClients !== undefined && { identityClient: identityClientMember(parts.run.parameters.identityClients, target) }),
