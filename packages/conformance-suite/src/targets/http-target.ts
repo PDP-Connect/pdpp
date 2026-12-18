@@ -62,6 +62,7 @@ import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
@@ -348,6 +349,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       startAgain: async (configuration) => {
         await plain.startAgain(configuration);
         refreshRunSecrets(kit, process.env.PDPP_RUN_CONTEXT);
+        noteProductRestarted();
         (await this.journey?.catch(() => undefined))?.forgetOwnerSession();
       },
     };

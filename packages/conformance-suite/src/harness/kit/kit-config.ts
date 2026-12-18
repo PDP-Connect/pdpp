@@ -219,9 +219,17 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   const credentials: Partial<Record<Actor, string>> = {};
   const identities: Readonly<Partial<Record<string, KitIdentity>>> = run.parameters.identities ?? {};
   for (const [actor, identity] of Object.entries(identities)) {
-    const value = secretOf(identity?.credential, run.secrets);
-    if (value !== undefined) {
-      credentials[actor as Actor] = value;
+    if (secretOf(identity?.credential, run.secrets) !== undefined) {
+      // Read from the run's private values each time, until a renewal sets it: a product that started again printed new ones.
+      let renewed: string | undefined;
+      Object.defineProperty(credentials, actor, {
+        configurable: true,
+        enumerable: true,
+        get: () => renewed ?? secretOf(identity?.credential, run.secrets),
+        set: (value: string) => {
+          renewed = value;
+        },
+      });
     }
   }
   const origins = declaredOrigins(run);
