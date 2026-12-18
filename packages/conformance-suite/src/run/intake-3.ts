@@ -99,7 +99,7 @@ const CASE_VALUES = new Set([
   // flip:pages — the grant an owner ends or erases on a page, and the disposition and timing the case chose.
   "decision.grantId", "decision.disposition", "decision.timing",
   // flip:life — an erasure's timing in a grantErase body: the case's word (`now`, `at-end`) or the same choice as a boolean.
-  "timing", "advance",
+  "timing", "advance", "disposition",
 ]);
 // Round 5 (CONTRACT-ROUND5 sections 1.10, 2 and 3): the flow routes' and controls' values.
 const ROUND5_VALUES = new Set([
