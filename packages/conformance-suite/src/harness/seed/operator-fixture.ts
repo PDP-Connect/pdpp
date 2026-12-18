@@ -60,14 +60,22 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
   if (!(ingest && instanceRegister && ownerTokenMint && receipt && alias !== undefined)) return undefined;
   const prefix = run.parameters.passive?.instanceIdPrefix ?? "";
   return async (semantics) => {
-    const context = routeContext(run, await parts.session());
     const values = { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias };
-    const minted = mintedOwner(run, context, values);
-    if (minted === undefined) return null;
+    const mintFor = async () => mintedOwner(run, routeContext(run, await parts.session()), values);
+    const first = await mintFor();
+    if (first === undefined) return null;
     const instanceId = `${prefix}${randomUUID()}`;
     // Registering and minting are the product's answer to well-formed requests: a refusal ends the case naming the step.
-    const ownerToken = await minted.instanceReader(instanceId);
-    const writer = await minted.writer(instanceId);
+    let ownerToken = await first.instanceReader(instanceId);
+    let writer = await first.writer(instanceId);
+    // A product that stops and starts again (the whole-store copy and restore) may not honour credentials it issued before:
+    // the connection's credentials are minted again from the owner's session as it stands after the restart.
+    const remint = async () => {
+      const again = await mintFor();
+      if (again === undefined) return;
+      ownerToken = await again.instanceReader(instanceId);
+      writer = await again.writer(instanceId);
+    };
     const scope = ownerReadScopeOf(run, OPERATOR_SOURCE.id, alias);
     const write = async (record: FixtureRecordWrite) => {
       const id = typeof record.data.id === "string" ? record.data.id : String(record.key);
@@ -105,10 +113,24 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
             };
           }
         : undefined;
-    const wholeStore = parts.wholeStore?.();
+    const backup = parts.wholeStore?.();
+    const wholeStore: WholeStoreBackup | undefined = backup && {
+      capture: async () => {
+        const handle = await backup.capture();
+        await remint();
+        return handle;
+      },
+      restore: async (handle) => {
+        await backup.restore(handle);
+        await remint();
+      },
+    };
     return {
       instanceId,
-      ownerToken,
+      // Read when asked: the credential in force now, not the one minted before a restart.
+      get ownerToken() {
+        return ownerToken;
+      },
       stream,
       write,
       ...(wholeStore && { wholeStore }),
