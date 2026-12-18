@@ -52,6 +52,8 @@ export interface ResourceKitParts {
   readonly grant: ResourcesFamily["grant"];
   /** What the suite observed itself, built once after the seed (see `harness/observers`). */
   readonly reviewReceipts?: NonNullable<ResourcesFamily["reviewReceipts"]>;
+  /** The run's whole-store copy and restore (run-lifecycle-deployment.ts `channelWholeStore`), when the run offers one. */
+  readonly wholeStoreBackup?: ResourcesFamily["wholeStoreBackup"];
   /** flip:res. The owner ending one of their connections through the product's own route (families/flip-res-owner-instance.ts). */
   readonly disconnectOwnerInstance?: ResourcesFamily["disconnectOwnerInstance"];
 }
@@ -129,6 +131,7 @@ export async function resourceFamilyFromReads(
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
     ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
+    ...(kit?.wholeStoreBackup && { wholeStoreBackup: kit.wholeStoreBackup }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
     ...(kit?.coreOnlyDeployment && {
       // The inventory is the kit's own (no profile installed); the registered-evidence configuration is one this kit does not offer.

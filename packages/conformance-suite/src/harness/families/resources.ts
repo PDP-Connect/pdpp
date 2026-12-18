@@ -818,6 +818,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly openSeparatedResources?: (options?: {
     readonly signedBlobRedirect?: true;
   }) => Promise<SignedBlobIntrospectionFacet>;
+  /**
+   * The operator's whole-store backup and restore of a throwaway deployment, from the run's own stop, copy and start. A case
+   * that needs to lose history (an expired checkpoint, Core 315 and 2599) restores a copy taken before the checkpoint when the
+   * target offers no isolated horizon clock (`openSyncHistory`).
+   */
+  readonly wholeStoreBackup?: WholeStoreBackup;
   /** Open independently inventoried resources with an isolated horizon-retention clock and loss control. */
   readonly openSyncHistory?: () => Promise<ResourceSyncHistory>;
   /**

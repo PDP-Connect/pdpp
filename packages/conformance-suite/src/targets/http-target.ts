@@ -63,7 +63,7 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
-import { type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
+import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
@@ -455,6 +455,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       if (kit && seeded?.fixture && !seeded.error) {
         await this.probeAbsence({ queryBase, seeded: { fixture: seeded.fixture }, grant: grantFor });
       }
+      const runChannel = caseChannelFromEnv();
+      const wholeStoreBackup = runChannel && channelWholeStore(runChannel, await runChannel.abilities());
       this.families = {
         ...this.families,
         resources: await resourceFamilyFromReads(
@@ -467,6 +469,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.restore && { beforeCase: seeded.restore }),
               ...(seeded.submitRecord && { submitRecord: seeded.submitRecord }),
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
+              ...(wholeStoreBackup && { wholeStoreBackup }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
               fixture: () => {

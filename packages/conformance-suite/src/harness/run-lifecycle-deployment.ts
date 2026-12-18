@@ -10,6 +10,7 @@
 
 import { stop } from "./case-stop.ts";
 import type { CaseChannelAbilities, CaseChannelClient, SecondInstance } from "./case-channel-client.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { DeploymentLifetimes, HistoryStorageDevices, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
 
@@ -68,6 +69,33 @@ function configurationFor(lifetimes: DeploymentLifetimes | undefined): Record<st
     throw stop.control("deployment.configurations.lifetimes", `A configuration form for ${unformed.join(", ")}: section 4.1 lifetimes names none`);
   }
   return { durable: true, ...(lifetimes.accessTokenSeconds !== undefined && { lifetimes: { accessToken: lifetimes.accessTokenSeconds } }) };
+}
+
+/**
+ * The operator's whole-directory copy and restore through the run: stop, copy (or put back) the state folder, start again with
+ * `configuration`. Offered when the run can stop or crash the product, start it again and copy its state.
+ */
+export function channelWholeStore(channel: CaseChannelClient, abilities: CaseChannelAbilities, configuration: Readonly<Record<string, unknown>> = { durable: true }): WholeStoreBackup | undefined {
+  if (!(abilities.state && abilities.startAgain && (abilities.stopProduct || abilities.crash))) {
+    return undefined;
+  }
+  const down = async () => {
+    if (abilities.stopProduct) await channel.stopProduct();
+    else await channel.crash();
+  };
+  return {
+    capture: async () => {
+      await down();
+      const handle = await channel.saveState();
+      await channel.startAgain(configuration);
+      return handle;
+    },
+    restore: async (handle) => {
+      await down();
+      await channel.restoreState(handle);
+      await channel.startAgain(configuration);
+    },
+  };
 }
 
 /** Section 4.12 `history-devices`: `{"files":[{"name","device","read"}]}`, one entry per file the history is kept in. */

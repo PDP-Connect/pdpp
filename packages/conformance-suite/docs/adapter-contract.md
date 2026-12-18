@@ -634,6 +634,28 @@ constants, and the suite also sends valid inputs it built afresh, so "not seen b
 accepting `attest` or `acquire` answer must carry the output the operation produces, which the suite checks as it
 checks any item of that profile; an empty output is `fail`.
 
+### 4.12 `fault`
+
+A kit may offer test-only faults through the launcher verb `fault <name> [--arg <value>]`, the way WebDriver and the Web
+Platform Tests let a vendor declare test-only hooks. The names are a closed list; the suite never learns how the product
+makes one, and a name the kit does not offer exits 3 (section 3.2), leaving the cases that need it `not-run` naming it.
+The suite sets the same environment as for `up` (`PDPP_STATE_DIR` and the rest). The result of a fault is read from the
+product afterwards, by ordinary requests; a fault's own output decides nothing except where stated.
+
+| Name | Instance when called | What the launcher does | Stdout |
+|---|---|---|---|
+| `history-loss` | stopped | discard the authorization history (the ordered change record) while grants and records remain | none |
+| `database-copy` `--arg <id>` | stopped | keep a copy of the authorization database and its sidecars only, named `<id>` | none |
+| `database-restore` `--arg <id>` | stopped | put that copy back, leaving every other file as it is (the restore path `database-only`) | none |
+| `history-devices` | either | read, from the machine, the device each file the history is kept in is on | `{"files":[{"name","device","read"}]}` |
+
+The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
+and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
+offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
+`restoreMain`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
+own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
+list and never the durability statement's prose.
+
 ## 5. The run, in order
 
 1. **Intake.** Validate both files against the schemas. Run every check in section 3.4 that needs no running product,
@@ -847,7 +869,7 @@ defines (`client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_c
 ### 6.4 Launcher
 
 `launcher.command` is an argv array; fixed extra arguments are allowed (for example a fault switch on a suite-owned
-broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`; the suite calls
+broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`, `fault` (section 4.12); the suite calls
 `<command> <verb> [options]`. There is no `env` or `reset` verb: the env file replaces the one, and a new state
 directory replaces the other. The suite sets on every verb: `PDPP_STATE_DIR`, `PDPP_ENV_FILE`, `PDPP_CASE_NONCE` (a
 fresh random value per case, for log correlation only), `PDPP_RUN_ID`, `PDPP_LISTEN_<NAME>`, `PDPP_PEER_<KIND>_URL`,
@@ -1976,13 +1998,11 @@ Departures:
   loopback names; a hosted kit's fixed `https://` origins are never aliased. The suite still reads discovery and sends
   every query to the resource server's own address, so one server answers both.
 
-Settled: stored-state damage. Core says nothing about how a product stores state (no stored grant, token, store version
-or record store is named in it), so the suite names no product-independent fault for damaging one: no launcher verb
-edits a stopped instance's stored rows, and `storeFault` gains no value for a damaged stored grant, a failed or
-interrupted child-grant write, or a failed pending-action write. In a generic run a case whose premise is such damage is
-`not-run` with the reason "no stored-state fault offered", the same shape as no lifetime control above, and the claim
-stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares; a result
-from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
+Settled: stored-state damage. Core says nothing about how a product stores state, so the suite names no product-independent
+way to damage a stored grant, token or store version, and `storeFault` gains no such value. It does offer a generic, kit-declared
+test-only control, the launcher verb `fault` (section 4.12): history loss, a copy and restore of the authorization database
+alone, and a read of the devices the history is kept on. Each is a thing an operator does to a machine, not a thing Core names.
+A kit that offers none leaves the cases that need them `not-run` with the missing control named. `internal-fault`, `historyLoss`
 and `durable` through `up --config` are unchanged.
 
 Settled: a whole declaration document has its own route, `declarationDocumentSubmit` (section 4.4), whose body is the

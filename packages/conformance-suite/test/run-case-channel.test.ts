@@ -170,3 +170,41 @@ test("broken twin: a start that returns while nothing answers is an error, not a
     await run.close().catch(() => undefined);
   }
 });
+
+test("the fault action: a stored-state fault needs the instance stopped, a live fault needs it up, and a name outside the closed list or one the kit does not offer is refused", async () => {
+  const up = createServer((_request, response) => response.end("ok"));
+  await new Promise<void>((resolve) => up.listen(0, "127.0.0.1", resolve));
+  const upUrl = `http://127.0.0.1:${(up.address() as { port: number }).port}`;
+  const down = createServer();
+  await new Promise<void>((resolve) => down.listen(0, "127.0.0.1", resolve));
+  const downUrl = `http://127.0.0.1:${(down.address() as { port: number }).port}`;
+  await new Promise<void>((resolve) => down.close(() => resolve()));
+  const ran: string[] = [];
+  const context = (health: string, offered: boolean) =>
+    ({
+      token: "t",
+      instance: () => ({ health, operatorEvents: "x" }) as unknown as InstanceView,
+      parameters: { launcher: { command: [], verbs: ["up", "fault"] } },
+      fault: async (name: string, argument?: string) => {
+        ran.push(`${name} ${argument ?? ""}`.trim());
+        return offered ? { stdout: `out:${name}` } : ("not-offered" as const);
+      },
+    }) as unknown as ChannelContext;
+  const dir = await import("node:fs").then(({ mkdtempSync }) => mkdtempSync(`${process.env.HOME}/.tmp/fc-`));
+  const asked = async (health: string, offered: boolean, name: string, argument?: string) => {
+    const channel = await openCaseChannel(context(health, offered), dir);
+    try {
+      return await caseChannelClient(channel.address, "t").fault(name, argument).then((out) => out, (error: Error) => error.message);
+    } finally {
+      await channel.close();
+    }
+  };
+  assert.equal(await asked(downUrl, true, "database-copy", "main-1"), "out:database-copy");
+  assert.match(await asked(upUrl, true, "history-loss"), /still answers/u);
+  assert.match(await asked(downUrl, true, "child-write-arm", "g"), /does not answer/u);
+  assert.equal(await asked(upUrl, true, "history-devices"), "out:history-devices");
+  assert.match(await asked(upUrl, true, "drop-everything"), /closed list/u);
+  assert.match(await asked(downUrl, false, "database-copy", "x"), /offers no fault/u);
+  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x"]);
+  await new Promise<void>((resolve) => up.close(() => resolve()));
+});
