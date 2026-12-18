@@ -1696,7 +1696,7 @@ export function createAuthorizationStandIn(
       },
       async publishNextDeclaration() {
         const addedField = "next_revision_field";
-        const version = "selection-v2";
+        const version = FIXTURE.nextRevision;
         currentDeclaration = {
           ...source,
           version,

@@ -17,6 +17,8 @@ import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./
 export const SELECTION_FIXTURE = {
   source: "https://pdpp-conformance.invalid/source/selection",
   revision: "selection-v2",
+  /** The revision the cases publish after the boot revision: another version, never the boot one. */
+  nextRevision: "selection-v3",
   stream: "fixture_items",
   optional: "fixture_optional",
   dateTime: "fixture_events",
@@ -650,7 +652,7 @@ export interface SelectionFixture {
     readonly preAuthentication?: readonly AuthorizationPrivacyTranscript[];
     readonly control?: readonly AuthorizationPrivacyTranscript[];
   } | null>;
-  /** Publish selection-v2 with note added to schema.required. Preserve the already staged transaction. */
+  /** Publish `nextRevision` with note added to schema.required. Preserve the already staged transaction. */
   readonly publishNextDeclaration?: () => Promise<{
     readonly version: string;
     readonly required: readonly string[];
