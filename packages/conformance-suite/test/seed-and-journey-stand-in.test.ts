@@ -233,7 +233,7 @@ describe("the owner's approval, on the product's own pages", () => {
     try {
       assert.ok((await journey.signedInOwner())?.cookie.includes("session=first"));
       run.secrets.OWNER_SESSION = "second";
-      journey.forgetOwnerSession();
+      await journey.renewOwnerSession();
       assert.ok((await journey.signedInOwner())?.cookie.includes("session=second"), "the browser holds the new boot's session");
     } finally {
       await journey.close();

@@ -214,13 +214,6 @@ export class AuthorizationJourney {
     return this.signedIn;
   }
 
-  /** After the product starts again its earlier sessions are gone: the next `ownerSession` signs in anew. */
-  forgetOwnerSession(): void {
-    this.signedIn = undefined;
-    // The page session is presented again too: the product's next start prints a new one.
-    this.#ownerPresented = undefined;
-  }
-
   private async signInOwnerPage(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
     const { run } = this;
     const owner = run.parameters.identities?.owner;
@@ -687,6 +680,18 @@ export class AuthorizationJourney {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The product's bring-up gave the owner a new page session (a restart): forget the browser that holds the old one, so the
+   * next use opens one with the run's current values. Waits for the request being played, if any.
+   */
+  async renewOwnerSession(): Promise<void> {
+    await this.queue;
+    await this.browser?.close();
+    this.browser = undefined;
+    this.signedIn = undefined;
+    this.#ownerPresented = undefined;
   }
 
   async close(): Promise<void> {

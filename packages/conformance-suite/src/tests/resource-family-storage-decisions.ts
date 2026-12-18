@@ -238,14 +238,16 @@ async function expiredByProbe(probe: Probe, seen: Observation) {
 // the operator's whole-store copy taken before the checkpoint is put back after it (Core 315, 2599). The cause is the
 // restore, which the case arranges; the read after it is the ordinary one whose envelope Core 2430 states.
 async function expiredByRestore(family: ResourcesFamily) {
-  const open = needed(
-    family.openSyncHistory,
-    reason.control(
-      "resources.openFailureProbe",
-      `Target exposes no openFailureProbe expired-checkpoint control with ${EXPIRED_NEED}, and no whole-store backup to lose history with instead.`
-    )
-  );
-  const { wholeStore } = await open();
+  const open = family.wholeStoreBackup
+    ? undefined
+    : needed(
+        family.openSyncHistory,
+        reason.control(
+          "resources.openFailureProbe",
+          `Target exposes no openFailureProbe expired-checkpoint control with ${EXPIRED_NEED}, and no whole-store backup to lose history with instead.`
+        )
+      );
+  const wholeStore = family.wholeStoreBackup ?? (await open?.())?.wholeStore;
   const copy = needed(
     wholeStore,
     reason.control(

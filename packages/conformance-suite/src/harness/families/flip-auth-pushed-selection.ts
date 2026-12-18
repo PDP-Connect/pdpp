@@ -89,6 +89,17 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   };
 
   /** Push one request as the client; then, when the product took it, open it on the owner's page for any refusal there. */
+  /** The recipient terms the owner's retained record of one grant names (`grantConsent`'s `evidence.recipient_terms`), or none. */
+  const retainedRecipientTerms = async (grantId: string | undefined, sourceAlias: string | undefined): Promise<{ readonly id: string; readonly version: string } | undefined> => {
+    const route = run.parameters.routes?.grantConsent;
+    if (route === undefined || grantId === undefined) return undefined;
+    const { reply } = await callRoute(route, { ...baseValues(run), grantId, ...(sourceAlias !== undefined && { sourceAlias }) }, routeContext(run, await (await parts.owner()).ownerSession()));
+    if (reply.status !== 200) return undefined;
+    const terms = plainObject(plainObject(plainObject(reply.json).evidence).recipient_terms);
+    const [id, version] = [text(terms.id), text(terms.version)];
+    return id !== undefined && version !== undefined ? { id, version } : undefined;
+  };
+
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const client = owner.client();
@@ -171,8 +182,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const outcome = outcomeOf(exchanged);
               const grant = grantOfToken(outcome.status, outcome.body);
               const refreshToken = text(plainObject(outcome.body).refresh_token);
+              const retainedTerms = await retainedRecipientTerms(text(plainObject(outcome.body).grant_id), review.sourceAlias);
               return {
                 outcome,
+                ...(retainedTerms && { retainedRecipientTerms: retainedTerms }),
                 ...(grant && { issuance: [{ phase: "approved" as const, grant }] }),
                 ...(refreshToken !== undefined && { refresh: () => refreshGrant(values.clientId, refreshToken) }),
               };

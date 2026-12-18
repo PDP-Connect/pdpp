@@ -91,7 +91,11 @@ export async function readOpenReview(
       ? null
       : expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry)
         ? expiry
-        : undefined;
+        : // The page draws the expiry as a day in the owner's wording, which is not the instant. When it drew one, the instant
+          // is the one the product's review route states for the same session (the signed adapter read it there).
+          expiry && typeof artifact?.expiresAt === "string"
+          ? artifact.expiresAt
+          : undefined;
   const retention = retentionOf(get("retention"));
   const requesterLabel = get("requesterLabel");
   // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
@@ -136,6 +140,7 @@ export async function readOpenReview(
     context,
     ...(sourceAlias !== undefined && { sourceAlias }),
     declarationVersion: text(returned.declarationVersion),
+    sourceKind: text(returned.sourceKind),
   };
 }
 

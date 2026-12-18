@@ -438,6 +438,8 @@ export interface SelectionDecision {
   readonly refusalCoreConditions?: readonly string[];
   /** Optional terms read independently from persisted consent evidence. */
   readonly retained?: SelectionReviewTerms;
+  /** The recipient terms the persisted consent record names, read through an owner route after approval; no other member of the record. */
+  readonly retainedRecipientTerms?: { readonly id: string; readonly version: string };
   /** Declaration display values the persisted consent evidence recorded, read back through an owner route after approval. */
   readonly retainedDisplay?: readonly DeclarationLabel[];
 }

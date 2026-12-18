@@ -14,7 +14,7 @@ import type { InstanceView } from "../src/run/executor.ts";
 import { Root } from "../src/run/safe-remove.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 
-const ALL: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: true };
+const ALL: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: true, fault: false };
 
 /** A channel client that records what a member asked the run for. */
 function recordingChannel(): { readonly calls: string[]; readonly channel: CaseChannelClient } {
@@ -37,6 +37,10 @@ function recordingChannel(): { readonly calls: string[]; readonly channel: CaseC
     restoreState: async (handle) => void calls.push(`restore ${handle}`),
     operatorEvents: async () => "",
     moveClock: async (move) => void calls.push(`clock ${JSON.stringify(move)}`),
+    fault: async (name, argument) => {
+      calls.push(`fault ${name}${argument === undefined ? "" : ` ${argument}`}`);
+      return name === "history-devices" ? JSON.stringify({ files: [{ name: "database", device: "64768", read: "st_dev of x" }] }) : "";
+    },
     secondInstance: async () => {
       throw new Error("not used");
     },
@@ -163,4 +167,165 @@ test("in a run the generic target builds its lifecycle deployment from the case 
       }
     }
   }
+});
+
+test("a launcher that offers `fault` gives the run's history loss, database copy and restore, and storage-device read; one that does not leaves them missing", async () => {
+  const { calls, channel } = recordingChannel();
+  const withFault = { ...ALL, fault: true };
+  const deployment = runLifecycleDeployment({ abilities: withFault, adapterId: "t", channel, metadataUrl: "http://as/m", detectedRestorePaths: ["history-loss", "database-only"] });
+  assert.deepEqual(deployment.detectedRestorePaths, ["history-loss", "database-only"]);
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.loseHistory && fixture.captureMain && fixture.restoreMain && fixture.historyStorageDevices);
+  assert.deepEqual(fixture.detectedRestorePaths, ["history-loss", "database-only"]);
+  calls.length = 0;
+  await fixture.loseHistory();
+  const handle = await fixture.captureMain?.();
+  await fixture.restoreMain?.(String(handle));
+  const start = 'start {"durable":true}';
+  assert.deepEqual(calls, ["stop", "fault history-loss", start, "stop", "fault database-copy main-1", start, "stop", "fault database-restore main-1", start]);
+  assert.deepEqual((await fixture.historyStorageDevices?.())?.files.map(({ name, device }) => `${name}:${device}`), ["database:64768"]);
+  const bare = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.equal(bare?.loseHistory, undefined);
+  assert.equal(bare?.captureMain, undefined);
+  assert.equal(bare?.detectedRestorePaths, undefined);
+});
+
+test("the run arms a write failure for the grant it names by that grant's place in the ending it sends, and reads the machine's own witness", async () => {
+  const { calls, channel: recordedChannel } = recordingChannel();
+  const witness = JSON.stringify({ grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7" });
+  const channel: CaseChannelClient = {
+    ...recordedChannel,
+    fault: async (name, argument) => {
+      await recordedChannel.fault(name, argument);
+      return name === "child-write-observe" ? witness : name === "serving-instance" ? "pid-7\n" : "";
+    },
+  };
+  const sent: string[][] = [];
+  const deployment = runLifecycleDeployment({
+    abilities: { ...ALL, fault: true },
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({
+      issue: async () => { throw new Error("not used"); },
+      ownerEnd: async (grants: readonly string[]) => {
+        sent.push([...grants]);
+        return { acknowledged: false, status: 500 };
+      },
+    }) as never,
+  });
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.failNextChildWrite && fixture.observeChildWriteInterruption && fixture.servingInstance);
+  assert.equal(await fixture.servingInstance(), "pid-7");
+  assert.equal(await fixture.observeChildWriteInterruption(), null, "nothing was armed, so nothing is witnessed");
+  await fixture.failNextChildWrite("g2", "interrupt");
+  await fixture.ownerEnd(["g1", "g2", "g3"], {});
+  assert.deepEqual(sent, [["g1", "g2", "g3"]]);
+  assert.ok(calls.includes("fault child-write-arm 2"), calls.join("; "));
+  assert.deepEqual(await fixture.observeChildWriteInterruption(), { grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7" });
+  // An armed grant that leads the ending has no earlier grant whose record could be witnessed: the case stops, never guesses.
+  await fixture.failNextChildWrite("g1");
+  assert.equal(await notRunCode(() => fixture.ownerEnd(["g1", "g2"], {})), "control:lifecycleDeployment.open.failNextChildWrite");
+});
+
+test("a terminal-evidence write failure is armed on the machine and released once the next ending has been answered, even when it throws", async () => {
+  const { calls, channel } = recordingChannel();
+  let fail = false;
+  const deployment = runLifecycleDeployment({
+    abilities: { ...ALL, fault: true },
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({
+      ownerEnd: async () => {
+        if (fail) throw new Error("connection reset");
+        return { acknowledged: false, status: 503 };
+      },
+    }) as never,
+  });
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.failNextTerminalEvidenceWrite);
+  calls.length = 0;
+  await fixture.failNextTerminalEvidenceWrite();
+  await fixture.ownerEnd(["g1"], {});
+  assert.deepEqual(calls, ["fault evidence-write-arm", "fault evidence-write-release"]);
+  calls.length = 0;
+  await fixture.failNextTerminalEvidenceWrite();
+  fail = true;
+  await assert.rejects(() => fixture.ownerEnd(["g1"], {}));
+  assert.deepEqual(calls, ["fault evidence-write-arm", "fault evidence-write-release"]);
+  calls.length = 0;
+  fail = false;
+  await fixture.ownerEnd(["g1"], {});
+  assert.deepEqual(calls, [], "released once: a later ending is not touched");
+});
+
+test("a kit that declares packages absent gives the deployment that claim with its source, and a kit that declares none gives no capabilities", () => {
+  const { channel } = recordingChannel();
+  const base = { abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" };
+  assert.deepEqual(
+    runLifecycleDeployment({ ...base, absentCapabilities: { packages: { source: "The product issues no package." } } }).capabilities,
+    { packages: { supported: false, source: "The product issues no package." } }
+  );
+  assert.equal(runLifecycleDeployment(base).capabilities, undefined);
+});
+
+test("the product's wall clock is movable through the launcher's clock verb: a rewind is a set-back, the wall time is the `Date` header of the product's answer, and a kit with no clock verb has no rsClock", async () => {
+  const server = createServer((_request, response) => {
+    response.setHeader("date", new Date(1_700_000_000_000).toUTCString());
+    response.end("{}");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+  try {
+    const metadataUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/m`;
+    const { calls, channel } = recordingChannel();
+    const fixture = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl }).open(Date.now());
+    assert.ok(fixture?.rsClock);
+    calls.length = 0;
+    await fixture.rsClock.rewindWallBy(3_600_000);
+    assert.deepEqual(calls, ['clock {"setBack":3600}']);
+    const sampled = await fixture.rsClock.sample();
+    assert.equal(sampled?.wallTimeMs, 1_700_000_000_000);
+    const without = await runLifecycleDeployment({ abilities: { ...ALL, clock: false }, adapterId: "t", channel, metadataUrl }).open(Date.now());
+    assert.equal(without?.rsClock, undefined);
+  } finally {
+    server.close();
+  }
+});
+
+test("a revocation crash is the run's own kill: in the request a kill follows the send, after the acknowledgement the answer is dropped, a refusal is relayed without a kill, and a restart with no kill is a missing input", async () => {
+  const { calls, channel } = recordingChannel();
+  let answer: number | null = 200;
+  const deployment = runLifecycleDeployment({
+    abilities: ALL,
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({ revokeToken: async () => answer }),
+  });
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.revokeToken && fixture.crashDuringRevocation && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash);
+  calls.length = 0;
+
+  await fixture.crashDuringRevocation(5);
+  assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), 200, "an answer that came first reaches the caller");
+  assert.deepEqual(calls, ["crash"]);
+  await fixture.restartAfterRevocationCrash();
+  assert.equal(calls.at(-1)?.startsWith("start "), true);
+
+  calls.length = 0;
+  await fixture.crashAfterRetainingRevocation();
+  assert.equal(await fixture.revokeToken("t", "refresh_token"), null, "the acknowledgement is dropped");
+  assert.deepEqual(calls, ["crash"]);
+  await fixture.restartAfterRevocationCrash();
+
+  calls.length = 0;
+  answer = 401;
+  await fixture.crashAfterRetainingRevocation();
+  assert.equal(await fixture.revokeToken("t", "refresh_token"), 401, "a refusal retained nothing: it is relayed and nothing is killed");
+  assert.deepEqual(calls, []);
+  assert.equal(await notRunCode(() => fixture.restartAfterRevocationCrash?.() ?? Promise.resolve()), "control:lifecycleDeployment.open.crashDuringRevocation");
+
+  const without = await runLifecycleDeployment({ abilities: { ...ALL, crash: false }, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.equal(without?.crashDuringRevocation, undefined);
 });

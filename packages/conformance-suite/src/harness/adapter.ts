@@ -1922,6 +1922,14 @@ export interface TargetAdapter {
    */
   stageApproval?: (request: GrantRequest) => Promise<StagedApproval | null>;
   /**
+   * The owner's ordinary approval of a fresh request, stopping before the client redeems the code: the grant the approval
+   * created (when the product's decision answer names it) and the ordinary code exchange. Only a lifecycle fixture asks.
+   */
+  stageUnredeemed?: (request: GrantRequest) => Promise<{
+    readonly grantId?: string;
+    readonly attempt: () => Promise<{ readonly status: number; readonly body: unknown; readonly request: CapturedRequest }>;
+  } | null>;
+  /**
    * A stream whose retained declaration accepts resources selection (Core Section 4: `selection.resources` is not
    * false), with fields to request on it and one resource key, canonical under the stream's `primary_key`.
    * `stageApproval` must send a request naming this stream with its `resources` through the server's ordinary

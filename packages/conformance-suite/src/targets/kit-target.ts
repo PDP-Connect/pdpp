@@ -13,7 +13,7 @@ import { readSubjectPins } from "../report/subject.ts";
 import { CORE_ROLES, type Role } from "../requirements/catalog.ts";
 import { repoFileReader } from "../run/citations-3.ts";
 import { HttpTargetAdapter, type HttpTargetConfig } from "./http-target.ts";
-import { lifecycleMembersFromRoutes } from "../harness/families/flip-life-members.ts";
+import { type LifecycleRouteParts, lifecycleMembersFromRoutes, stagedCodeMembers } from "../harness/families/flip-life-members.ts";
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerReviewFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import { recoveryProbeFromKit } from "../harness/families/flip-life-recovery-probe.ts";
@@ -153,11 +153,26 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     const evidence = run && erasureEvidenceFromKit(run);
     const tokens = this.families?.tokens;
     const recovery = tokens && recoveryFromFamily(tokens);
+    // The kit's `introspect` route asks the product about a credential the fixture holds; the answer is the product's.
+    const introspection = run?.parameters.routes?.introspect && tokens?.introspect;
     // The owner's browser is the run's one authorization journey, opened on first use.
     const journey = run && (run.parameters.routes?.recoveryReview ? (this.journey ??= AuthorizationJourney.open(run)) : undefined);
     const probe = run && journey && recoveryProbeFromKit({ run, owner: () => journey });
     const product: ProductLifecycleMembers = run
-      ? { ...lifecycleMembersFromRoutes({ run, issueGrant: (wanted) => this.issueGrant(wanted), ...(this.confidentialClient && { confidentialClient: this.confidentialClient }), ...this.protocolWhere(run) }), ...(reviewed && { ownerReview: reviewed }), ...(evidence && { erasureEvidence: evidence }), ...(probe && { recoveryProbe: probe }), ...(recovery && { recover: recovery.recover }) }
+      ? {
+          ...lifecycleMembersFromRoutes({
+            run,
+            issueGrant: (wanted) => this.issueGrant(wanted),
+            ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
+            ...this.protocolWhere(run),
+            ...(introspection && { introspect: introspection as NonNullable<LifecycleRouteParts["introspect"]> }),
+          }),
+          ...stagedCodeMembers(this.stageUnredeemed && ((request) => this.stageUnredeemed?.(request) ?? Promise.resolve(null))),
+          ...(reviewed && { ownerReview: reviewed }),
+          ...(evidence && { erasureEvidence: evidence }),
+          ...(probe && { recoveryProbe: probe }),
+          ...(recovery && { recover: recovery.recover }),
+        }
       : {};
     // flip:pages
     if (this.#pages === undefined || run === undefined) return product;
@@ -173,6 +188,12 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     if (this.queryBase === undefined || run.bases.as === undefined) return {};
     const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
     return { protocol: { metadataUrl: `${run.bases.as.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`, queryBase } };
+  }
+
+  // flip:pages
+  protected override async afterProductRestart(): Promise<void> {
+    await this.#pages?.close();
+    await super.afterProductRestart();
   }
 
   // flip:pages
