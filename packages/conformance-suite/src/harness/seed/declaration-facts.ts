@@ -14,7 +14,7 @@
 
 import { stop } from "../case-stop.ts";
 import type { AuthorizationControls } from "../families/authorization.ts";
-import { DECLARATION_SELECTION_FIXTURE as SEEDS, KIT_SELECTION_FIXTURE, SELECTION_FIXTURE as FIXTURE } from "../selection-fixture.ts";
+import { DECLARATION_SELECTION_FIXTURE as SEEDS, KIT_SELECTION_FIXTURE, SELECTION_FIXTURE as FIXTURE, TIME_FIELD_DECLARATIONS } from "../selection-fixture.ts";
 import type { SelectionFixture } from "../selection-fixture.ts";
 
 type Json = Record<string, unknown>;
@@ -30,7 +30,10 @@ export type DeclarationControls = Required<
   Pick<AuthorizationControls, "declareFieldsOnlySelection" | "declareNullableConsentTime">
 >;
 
-export type DeclarationFacts = Pick<SelectionFixture, "compoundResource" | "temporalSortDeclarations" | "untaggedLabel">;
+export type DeclarationFacts = Pick<
+  SelectionFixture,
+  "budgetDateMeaning" | "compoundResource" | "instantTimeMeaning" | "statementDeclaration" | "temporalSortDeclarations" | "untaggedLabel"
+>;
 
 /** The controls for the declared streams that need no new declaration: each reads the stream back and refuses what is not as declared. */
 export function declarationControls(read: StreamMetadataRead): DeclarationControls {
@@ -86,7 +89,32 @@ export async function declarationFacts(read: StreamMetadataRead, declared: Reado
       ? { member: "display.name", text: display.name }
       : undefined;
 
+  // The consent-time facts. The suite declared each field's meaning, and the statement stream's wider-content flag, in the
+  // document it sent; Core's owner metadata serves neither, so the declaration stands for them. A product that retained
+  // the time field as declared (its name and format) and shows nothing against the meaning or the flag has retained it; one
+  // whose metadata shows another meaning or flag, or another time field, leaves the fact out and the case stops naming it.
+  const timeFact = async (stream: string, format: "date" | "date-time") => {
+    const wanted = TIME_FIELD_DECLARATIONS.get(stream);
+    const row = (Array.isArray(declared.streams) ? declared.streams : []).map(object).find((entry) => entry?.name === stream);
+    const sent = object(object(object(row?.display)?.fields)?.[wanted?.field ?? ""])?.meaning;
+    if (!(wanted && row && sent === wanted.meaning && (wanted.mayExceed === undefined || row.consent_time_content_may_exceed === true))) return undefined;
+    const metadata = await read(stream);
+    if (metadata?.consent_time_field !== wanted.field || propertyOf(metadata, wanted.field)?.format !== format) return undefined;
+    const shown = object(object(object(metadata.display)?.fields)?.[wanted.field]);
+    if (shown !== undefined && Object.hasOwn(shown, "meaning") && shown.meaning !== wanted.meaning) return undefined;
+    if (Object.hasOwn(metadata, "consent_time_content_may_exceed") && metadata.consent_time_content_may_exceed !== (wanted.mayExceed === true)) return undefined;
+    return wanted;
+  };
+  const [statement, instant, budget] = await Promise.all([
+    timeFact(SEEDS.period.stream, "date"),
+    timeFact(FIXTURE.dateTime, "date-time"),
+    timeFact(FIXTURE.stream, FIXTURE.timeFieldFormat),
+  ]);
+
   return {
+    ...(statement && { statementDeclaration: { stream: SEEDS.period.stream, field: statement.field, format: "date", meaning: statement.meaning, contentMayExceed: true } }),
+    ...(instant && { instantTimeMeaning: instant.meaning }),
+    ...(budget && { budgetDateMeaning: budget.meaning }),
     ...(compoundResource && { compoundResource }),
     ...(temporalSortDeclarations && { temporalSortDeclarations }),
     ...(untaggedLabel && { untaggedLabel }),

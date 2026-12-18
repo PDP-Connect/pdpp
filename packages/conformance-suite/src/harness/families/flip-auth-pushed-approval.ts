@@ -17,7 +17,7 @@
 // `approvalMembersOver`), so every member a case reads is built the same way for both entries.
 
 import { createHash, randomBytes } from "node:crypto";
-import type { CapturedRegion, OwnerDecision, OwnerOutcome } from "../browser/owner-pages.ts";
+import type { CapturedRegion, OwnerDecision, OwnerOutcome, PageDecision } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import type { ResourceStreamSelection } from "./resources.ts";
 import { baseValues, confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
@@ -27,7 +27,7 @@ import { ProductAnswer } from "../product-answer.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
 import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, requestDetails, reviewDifference } from "../journey/api-approval.ts";
 import { sessionOfLocation } from "../journey/api-approval-entry.ts";
-import { grantedHandles } from "../journey/authorization-journey.ts";
+import { grantedHandles, type OwnerPageChoice } from "../journey/authorization-journey.ts";
 import { pushedStartUrl } from "../journey/pushed-request.ts";
 
 /**
@@ -42,7 +42,7 @@ export interface PushedOwner {
   authorizationEndpoint(): string;
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
   openReview(location: string): Promise<{ readonly outcome: OwnerOutcome; readonly arrivedBefore: number }>;
-  decideOpenReview(decision: OwnerDecision, opened: { readonly outcome: OwnerOutcome; readonly arrivedBefore: number }): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }>;
+  decideOpenReview(decision: OwnerDecision | PageDecision, opened: { readonly outcome: OwnerOutcome; readonly arrivedBefore: number }, choice?: OwnerPageChoice): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }>;
   lastArrival(): URLSearchParams | undefined;
   shownRefusal(): Promise<Record<string, unknown> | undefined>;
   /**

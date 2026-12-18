@@ -70,7 +70,7 @@ export function selectionDetail(wanted: SelectionRequest, sourceId: string, rete
 }
 
 /** The owner's narrowing as the review reader takes it: kept streams with their fields and window, every other stream dropped. */
-function choiceOf(selection: OwnerSelection, requested: readonly string[]): AuthorizationOwnerChoice {
+export function choiceOf(selection: OwnerSelection, requested: readonly string[]): AuthorizationOwnerChoice {
   const kept = new Map(selection.streams.map((stream) => [stream.name, stream]));
   return {
     streams: Object.fromEntries(

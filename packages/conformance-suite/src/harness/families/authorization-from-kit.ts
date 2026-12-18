@@ -71,6 +71,34 @@ export interface KitAuthorizationParts {
   readonly ownerLanguageUnsupported?: boolean;
 }
 
+/** The source a pushed or direct client request names in its `authorization_details`, read from a copy of the request. */
+async function sourceNamedBy(outbound: Request): Promise<string | undefined> {
+  const url = new URL(outbound.url);
+  let raw = url.searchParams.get("authorization_details");
+  if (raw === null && outbound.method === "POST") {
+    const body = await outbound.clone().text().catch(() => "");
+    raw = new URLSearchParams(body).get("authorization_details");
+    if (raw === null) {
+      try {
+        const asJson: unknown = JSON.parse(body);
+        const field = (asJson as { authorization_details?: unknown } | null)?.authorization_details;
+        raw = typeof field === "string" ? field : field === undefined ? null : JSON.stringify(field);
+      } catch {
+        // Not a JSON body: it names no source.
+      }
+    }
+  }
+  if (raw === null) return undefined;
+  try {
+    const details: unknown = JSON.parse(raw);
+    const first = Array.isArray(details) ? details[0] : details;
+    const id = (first as { source?: { id?: unknown } } | null)?.source?.id;
+    return typeof id === "string" && id !== "" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The fields each stream of the suite's own declaration of the seeded source declares: what an owner who keeps some may clear. */
 function declaredFieldsOf(selection: KitAuthorizationParts["selection"]): (stream: string) => readonly string[] | undefined {
   const streams = selection && "seeded" in selection ? selection.seeded.declaration.streams : undefined;
@@ -102,6 +130,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const pageTasks: ReadonlySet<string> = new Set((parts.run?.parameters.pages ?? []).map(({ task }) => task));
   const target = journey.client();
   const authorizationEndpoint = new URL(journey.authorizationEndpoint());
+  // The source the client's latest request named: the review it opens is the owner's for that source, and the product
+  // scopes the owner's credential to one source.
+  let requestedSource: string | undefined;
   // The owner's retained record of what one approval kept, read through the kit's `grantConsent` route. The grant an approval
   // issued is the one the client's token answer names; the declaration version each review showed comes from the review route.
   const reviewedVersions = new Map<string, string>();
@@ -115,6 +146,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     return reply.status === 200 ? plainObject(reply.json) : null;
   };
   const request = async (outbound: Request): Promise<Response> => {
+    requestedSource = (await sourceNamedBy(outbound)) ?? requestedSource;
     if (parts.selection && "failure" in parts.selection) {
       // The seeding step's own stop or product answer, as it was: the cases that need the fixture name it.
       throw parts.selection.failure;
@@ -196,7 +228,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured);
     // What the page showed (its named regions) and what the product's review route says of the same session. Each is
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
-    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location)) : undefined;
+    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location) ?? requestedSource) : undefined;
     const digest = read?.revision;
     if (digest !== undefined && digest !== "" && read?.declarationVersion !== undefined) reviewedVersions.set(digest, read.declarationVersion);
     lastReviewedSource = read?.sourceAlias ?? lastReviewedSource;

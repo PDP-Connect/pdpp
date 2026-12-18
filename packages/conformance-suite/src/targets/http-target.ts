@@ -43,6 +43,7 @@ import { CaseStop, stop } from "../harness/case-stop.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
+import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
@@ -57,8 +58,9 @@ import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
-import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
+import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
@@ -252,7 +254,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   applicability?: ApplicabilityDeclarations;
   private probeRows: readonly AbsenceProbeRow[] | undefined;
   private readonly config: HttpTargetConfig;
-  private journey: Promise<AuthorizationJourney> | undefined;
+  protected journey: Promise<AuthorizationJourney> | undefined;
   private seeding: ReturnType<HttpTargetAdapter["seed"]> | undefined;
   /** The members the kit's routes give this target (harness/kit-target-members.ts); the same function builds a product's own module's. */
   private readonly members: KitTargetMembers;
@@ -398,6 +400,17 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...(ownerContexts && { ownerContexts }),
         queryBase,
         ...(ending && { endGrant: ending }),
+        revokeAccessToken: async (token, clientId) => {
+          const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
+          const metadataUrl = `${as}/.well-known/oauth-authorization-server`;
+          const document = await request(metadataUrl, "");
+          if (typeof (document.json as { revocation_endpoint?: unknown } | null)?.revocation_endpoint !== "string") return "not-offered";
+          const reply = await clientRevocation(kit, metadataUrl, token, "access_token", clientId);
+          if (reply.status !== 200) {
+            throw stop.control("resources.introspection.answer.inactive", `The client's revocation of its access token answered HTTP ${reply.status}`);
+          }
+          return "revoked";
+        },
         ...(storedFault && { storedFault: (change, grantId, selector) => storedFault(change, grantId, selector) }),
       }),
     };
@@ -599,6 +612,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
+              ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
               fixture: () => {
                 if (seeded.error) {
                   throw seeded.error;
@@ -638,6 +652,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               queryBase,
               ...endGrantOf(kit, mintValues),
               ...introspectOf(kit, mintValues),
+              ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
               ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
               fixture: {

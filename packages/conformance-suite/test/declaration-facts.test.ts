@@ -56,6 +56,51 @@ describe("declaration facts", () => {
     assert.deepEqual(facts.untaggedLabel, { member: "display.name", text: "Conformance selection fixture" });
   });
 
+  it("give the statement, instant and budget-date meanings the suite declared when the product kept the time field", async () => {
+    // Core's owner metadata serves neither the meaning nor the wider-content flag, so the declaration the suite sent stands for them.
+    const facts = await declarationFacts(
+      keepsAsDeclared((stream) => {
+        const { display: _display, consent_time_content_may_exceed: _flag, ...kept } = stream;
+        return kept;
+      }),
+      document
+    );
+    assert.deepEqual(facts.statementDeclaration, {
+      stream: "fixture_statements",
+      field: "statement_day",
+      format: "date",
+      meaning: "The statement's posted day.",
+      contentMayExceed: true,
+    });
+    assert.equal(facts.instantTimeMeaning, "The instant the source recorded the event.");
+    assert.equal(facts.budgetDateMeaning, "The budget date you entered for the purchase.");
+  });
+
+  it("leave out a time fact the product's metadata contradicts or the declaration never carried", async () => {
+    const contradicted = await declarationFacts(
+      keepsAsDeclared((stream) =>
+        stream.name === "fixture_statements"
+          ? { ...stream, consent_time_content_may_exceed: false }
+          : stream.name === "fixture_events"
+            ? { ...stream, display: { fields: { event_at: { meaning: "Another meaning." } } } }
+            : stream.name === "fixture_items"
+              ? { ...stream, consent_time_field: "other_day" }
+              : stream
+      ),
+      document
+    );
+    assert.equal(contradicted.statementDeclaration, undefined);
+    assert.equal(contradicted.instantTimeMeaning, undefined);
+    assert.equal(contradicted.budgetDateMeaning, undefined);
+    const bare = await declarationFacts(keepsAsDeclared(), {
+      ...document,
+      streams: (document.streams as readonly Record<string, unknown>[]).map(({ display: _d, consent_time_content_may_exceed: _f, ...stream }) => stream),
+    });
+    assert.equal(bare.statementDeclaration, undefined);
+    assert.equal(bare.instantTimeMeaning, undefined);
+    assert.equal(bare.budgetDateMeaning, undefined);
+  });
+
   it("leave out what the product's metadata does not show", async () => {
     const facts = await declarationFacts(keepsAsDeclared((stream) => ({ ...stream, primary_key: ["id"] })), {
       ...document,

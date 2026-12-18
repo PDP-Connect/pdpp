@@ -11,7 +11,8 @@ import type { SelectionReviewTerms } from "../selection-fixture.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 
 function retentionOf(words: string | undefined): SelectionReviewTerms["retention"] {
-  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))(?:$|\s)/iu.exec(words ?? "");
+  // What follows the duration (a note on the same element) may run on with no separator: the text of a block child.
+  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))/iu.exec(words ?? "");
   if (!match?.[1] || !match[2]) return undefined;
   const amount = /^(\d+) ([dmy])/iu.exec(match[2]);
   return {
@@ -20,8 +21,15 @@ function retentionOf(words: string | undefined): SelectionReviewTerms["retention
   };
 }
 
-const listOf = (words: string | undefined, prefix: string): string[] | undefined =>
-  words?.startsWith(prefix) ? words.slice(prefix.length).split(",").map((item) => item.trim()).filter(Boolean) : undefined;
+/**
+ * The items of a line a page words as "<label>: a, b". The label is the page's own wording ("Fields", "You are sharing",
+ * "Accounts") and varies by product and by whether the page lets the owner narrow the request, so only the shape is read:
+ * the text after the first colon. A line with no label colon is not a list the suite can read.
+ */
+const listOf = (words: string | undefined): string[] | undefined => {
+  const colon = words?.indexOf(":") ?? -1;
+  return words !== undefined && colon > 0 ? words.slice(colon + 1).split(",").map((item) => item.trim()).filter(Boolean) : undefined;
+};
 
 /** Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
  * to look for. An uncaptured field stays unread even when the artifact states it. */
@@ -87,12 +95,17 @@ export async function readOpenReview(
   const retention = retentionOf(get("retention"));
   const requesterLabel = get("requesterLabel");
   const streams = artifact?.streams.map(({ name }) => {
-    const fields = listOf(get(`stream.${name}.fields`), "Fields:");
-    const instanceIds = listOf(get(`stream.${name}.instances`), "Accounts:");
-    const required = listOf(get(`stream.${name}.requiredFields`), "This app needs at least:");
-    const resources = listOf(get(`stream.${name}.resources`), "Specific records:");
+    const fields = listOf(get(`stream.${name}.fields`));
+    const instanceIds = listOf(get(`stream.${name}.instances`));
+    const required = listOf(get(`stream.${name}.requiredFields`));
+    const resources = listOf(get(`stream.${name}.resources`));
     if (!fields || !instanceIds) return undefined;
+    // The page states a stream's window in the owner's own wording ("From January 1, 2026 (included)"), which carries no
+    // bound as a value. When the kit's page task read that wording, the route's `time_constraint` is the bound it states:
+    // the signed adapter read the window the same way. A review whose page showed no time wording takes no bound.
+    const window = timeExplanation ? artifact?.streams.find((row) => row.name === name)?.time_constraint : undefined;
     return {
+      ...(window && { time_constraint: window }),
       name, fields, instance_ids: instanceIds,
       ...(required && { required_fields: required }),
       ...(resources && { resources }),

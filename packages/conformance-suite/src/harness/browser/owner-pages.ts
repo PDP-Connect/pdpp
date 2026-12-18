@@ -12,7 +12,8 @@ import type { BrowserPage } from "./cdp-browser.ts";
 
 export type PageCommand =
   | readonly ["text", string, string, string]
-  | readonly ["click", string, string]
+  /** `if-offered` as a fourth member leaves the click out when the page has no such control (a "show" button the page has already pressed for the owner). */
+  | readonly ["click", string, string, ...string[]]
   /**
    * Put a checkbox in the stated state and check that it took: `check` ticks it, `uncheck` clears it, and neither presses a
    * control that already is. A control the page has disabled cannot be changed, which stops the task. `if-offered` as a
@@ -189,6 +190,8 @@ interface OwnerRecord {
   readonly captures: readonly PageCapture[];
   /** The origin the browser ended on. */
   readonly finalOrigin: string;
+  /** The path of the page the owner ended on, never its query: the consent session a failed request is read back by. */
+  readonly finalPath?: string;
   readonly ran: readonly RanTask[];
 }
 
@@ -331,7 +334,7 @@ async function runCommand(
   }
   const [action, by, selector] = command;
   const find = finder(by, fillSelector(selector, values));
-  const optional = (action === "check" || action === "uncheck") && command[3] === "if-offered";
+  const optional = (action === "check" || action === "uncheck" || action === "click") && command[3] === "if-offered";
   const limit = action === "wait" && typeof command[3] === "number" ? command[3] * 1000 : optional ? OPTIONAL_MS : WAIT_MS;
   const deadline = Date.now() + limit;
   const exists = () => page.evaluate<boolean>(`${find} !== null`);
@@ -448,11 +451,18 @@ export async function playOwner(options: {
   const captures: PageCapture[] = [];
   const ran = new Map<string, number>();
   const tasksRun: RanTask[] = [];
-  const record = async (): Promise<OwnerRecord> => ({
-    captures,
-    finalOrigin: originOf(await page.url().catch(() => "")),
-    ran: tasksRun,
-  });
+  const pathOf = (url: string) => {
+    try {
+      return new URL(url).pathname;
+    } catch {
+      return undefined;
+    }
+  };
+  const record = async (): Promise<OwnerRecord> => {
+    const url = await page.url().catch(() => "");
+    const finalPath = pathOf(url);
+    return { captures, finalOrigin: originOf(url), ...(finalPath !== undefined && { finalPath }), ran: tasksRun };
+  };
   const stuck = async (url: string, reason: string): Promise<OwnerOutcome> => ({ kind: "stuck", url, reason, ...(await record()) });
   if (startUrl !== undefined) {
     await page.navigate(startUrl);
@@ -472,7 +482,7 @@ export async function playOwner(options: {
     if (here.length === 0) {
       return stuck(url, `No page of the browser script matches the page the owner is on, ${addressOf(url)}.${await said(page)}${await heldCookies(page, url)}`);
     }
-    const task = (decision === "none" ? ["sign-in", "show"] : ["sign-in", "show", decision])
+    const task = (decision === "none" ? ["sign-in", "choose-accounts", "show"] : ["sign-in", "choose-accounts", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))
       .find((candidate) => candidate !== undefined && (ran.get(`${url}\n${candidate.task}`) ?? 0) === 0);
     if (!task) {
@@ -497,6 +507,8 @@ export async function playOwner(options: {
       return stuck(url, error instanceof Error ? error.message : String(error));
     }
     ran.set(`${url}\n${task.task}`, 1);
+    // A request that picks no account needs no choice: the task has nothing to do and the owner stays where they are.
+    if (task.task === "choose-accounts" && commands.length === 0) continue;
     const captured: Record<string, CapturedRegion> = {};
     const ranTask: RanTask = { address: addressOf(url), task: task.task, commands };
     tasksRun.push(ranTask);

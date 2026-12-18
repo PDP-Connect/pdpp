@@ -8,7 +8,8 @@
 // reads what the product says about it, only through controls the kit declares:
 //
 //   - `routes.introspect`, the product's own answer to a token question (the owner's credential asks);
-//   - `routes.grantEnd`, the owner's ordinary ending of a grant, which makes its tokens inactive;
+//   - the client's own revocation of its access token at the discovery document's `revocation_endpoint` (RFC 7009), or
+//     else `routes.grantEnd`, the owner's ordinary ending of a grant: either makes the bearer inactive;
 //   - the launcher's `fault` verb (contract 6.4), which changes the stored record of one grant as a writer of another kind
 //     would leave it, and brings the product back. A product that declares no `fault` verb gets no stored change, and a case
 //     that needs one stops `not-run` naming it.
@@ -44,6 +45,12 @@ export interface LocalIntrospectionParts {
   readonly ownerContexts?: ResourceIntrospectionFacet["ownerContexts"];
   /** The owner's ending of a grant (`routes.grantEnd`, disposition keep). */
   readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
+  /**
+   * The client's own RFC 7009 revocation of its access token (the authorization server's `revocation_endpoint`). The way a
+   * bearer is made inactive when the product offers it: the product then answers the read as it answers any token it no
+   * longer accepts, not as it answers a grant the owner ended (which Core 8.1-4 reads differently).
+   */
+  readonly revokeAccessToken?: (token: string, clientId: string | undefined) => Promise<"revoked" | "not-offered">;
   /** The launcher's `fault` verb through the run's case channel; absent when the run offers none. */
   readonly storedFault?: (change: string, grantId: string, selector?: string) => Promise<{ readonly before?: unknown; readonly after?: unknown }>;
   /** The resource server's query base: the protected reads under it are the ones watched. */
@@ -55,6 +62,7 @@ export interface LocalIntrospectionParts {
 interface Resolved {
   readonly active: boolean | undefined;
   readonly kind?: unknown;
+  readonly clientId?: string;
   readonly grantId?: string;
   readonly expiresIn?: number;
 }
@@ -77,6 +85,7 @@ export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceI
       active: typeof body.active === "boolean" ? body.active : undefined,
       kind: body.pdpp_token_kind,
       ...(typeof body.grant_id === "string" ? { grantId: body.grant_id } : {}),
+      ...(typeof body.client_id === "string" ? { clientId: body.client_id } : {}),
       ...(typeof exp === "number" && Number.isFinite(exp) ? { expiresIn: exp - now() / 1000 } : {}),
     };
   };
@@ -109,10 +118,29 @@ export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceI
     }
   };
 
+  /** True when the client's revocation was offered and made; false when the product advertises no revocation endpoint. */
+  const revokeBearer = async (token: string, clientId: string | undefined): Promise<boolean> => {
+    if ((await (parts.revokeAccessToken as NonNullable<typeof parts.revokeAccessToken>)(token, clientId)) === "not-offered") {
+      return false;
+    }
+    // A 2xx from the revocation is not proof either: observe the product.
+    if ((await resolve(token)).active !== false) {
+      throw stop.control(
+        "resources.introspection.answer.inactive",
+        "A revocation of the access token after which the product's own introspection answers active:false for the bearer"
+      );
+    }
+    return true;
+  };
+
   const inactive = async (token: string): Promise<void> => {
     // The bearer must be active before the ending, or a no-op ending would look like one.
     await needGrant(token, "inactive");
-    await endGrant((await resolve(token)).grantId as string, token);
+    const held = await resolve(token);
+    if (parts.revokeAccessToken && (await revokeBearer(token, held.clientId))) {
+      return;
+    }
+    await endGrant(held.grantId as string, token);
   };
 
   // Protected reads the suite made, with what the product said of the bearer right after it answered. The observer is

@@ -17,6 +17,7 @@ import { type KitRun, routeContext } from "../kit/kit-config.ts";
 import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
+import { ownerErasureConfirmationFromKit, ownerReceiptViewFromKit } from "./flip-owner-evidence.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -41,12 +42,18 @@ export interface KitTokensParts {
   readonly run?: KitRun;
   /** The owner lifecycle fixture, when the run offers a lifecycle deployment (flip-owner-lifecycle.ts). */
   readonly openOwnerLifecycle?: TokenLifecycleFamily["openOwnerLifecycle"];
+  /** The owner-side controls the kit's routes support (tokens-owner-controls.ts). */
+  readonly ownerControls?: Pick<TokenLifecycleFamily, "observeOwnerErasureConfirmation" | "observeOwnerReceiptView" | "ownerIntrospectionScope"> & {
+    readonly controls?: Pick<NonNullable<TokenLifecycleFamily["controls"]>, "disableLifecycleToken" | "endGrants"> | undefined;
+  };
 }
 
 /** The per-family switch: the tokens family comes from the suite, not the kit, when the run says so. */
 export function suiteBuildsTokensFamily(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PDPP_CONFORMANCE_SUITE_TOKENS === "suite";
 }
+
+const optional = <N extends string, V>(name: N, value: V | undefined) => (value === undefined ? {} : ({ [name]: value } as { [K in N]: V }));
 
 export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily {
   const { journey, fixture, queryBase } = parts;
@@ -102,8 +109,13 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
     ],
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
-    ...(parts.endGrant && { controls: { endGrant: parts.endGrant } }),
+    ...(parts.endGrant && { controls: { endGrant: parts.endGrant, ...parts.ownerControls?.controls } }),
+    ...(parts.ownerControls?.observeOwnerErasureConfirmation && { observeOwnerErasureConfirmation: parts.ownerControls.observeOwnerErasureConfirmation }),
+    ...(parts.ownerControls?.observeOwnerReceiptView && { observeOwnerReceiptView: parts.ownerControls.observeOwnerReceiptView }),
+    ...(parts.ownerControls?.ownerIntrospectionScope && { ownerIntrospectionScope: parts.ownerControls.ownerIntrospectionScope }),
     ...(parts.openOwnerLifecycle && { openOwnerLifecycle: parts.openOwnerLifecycle }),
+    // The owner's receipt stage and erasure statements, read from the grant list the kit's decoder describes.
+    ...(parts.run && { ...optional("observeOwnerReceiptView", ownerReceiptViewFromKit(parts.run)), ...optional("observeOwnerErasureConfirmation", ownerErasureConfirmationFromKit(parts.run)) }),
     approve,
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
     introspect:
