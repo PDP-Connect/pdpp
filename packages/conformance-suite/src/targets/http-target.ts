@@ -483,7 +483,10 @@ export class HttpTargetAdapter implements TargetAdapter {
           throw seeded?.error;
         }
         this.journey ??= AuthorizationJourney.open(kit);
-        return (await this.journey).grant([], { sourceId: seeded.fixture.sourceId, preset });
+        // A preset names no connected account, so a product with several asks which to share: the cast's first instance.
+        const { cast } = seeded.fixture;
+        const instancePicks = (seeded.fixture.storedInstances?.length ?? 0) > 1 ? [{ stream: cast.streams.primary, instance: cast.instances.first }] : undefined;
+        return (await this.journey).grant([], { sourceId: seeded.fixture.sourceId, preset, ...(instancePicks && { instancePicks }) });
       };
       // The suite's own observations (blob ranges, session tokens, the wire half of lookup order, the contract
       // inventory) are made once, on the seeded store, and the store is put back before any case runs.
