@@ -599,7 +599,7 @@ export class AuthorizationJourney {
       if (named !== undefined) throw named;
       // Otherwise the kit's page tasks did not take the decision on the product's own pages: an arrangement fault.
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
-      throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason} (browser ended on ${outcome.finalOrigin}).`);
+      throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason} (browser ended on ${outcome.finalOrigin}${outcome.finalPath ?? ""}).`);
     }
     const error = arrival.get("error");
     const code = arrival.get("code");
