@@ -923,7 +923,9 @@ page has no such control. `["each", list, name, commands]` repeats `commands` on
 supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
 `{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
 the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. Only decision tasks that
-narrow take these lists. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
+narrow take these lists, and `approve` takes two more: `decision.pickInstances` (one item per connected account the owner
+picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
+any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
 cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)
 reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
 (markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the

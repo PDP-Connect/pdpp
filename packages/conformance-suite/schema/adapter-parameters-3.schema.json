@@ -2828,7 +2828,7 @@
           "const": "each"
         },
         {
-          "enum": ["decision.dropStreams", "decision.keepFields", "decision.dropFields", "decision.timeBounds"]
+          "enum": ["decision.dropStreams", "decision.keepFields", "decision.dropFields", "decision.timeBounds", "decision.pickInstances", "decision.afterPicks"]
         },
         {
           "type": "string",
