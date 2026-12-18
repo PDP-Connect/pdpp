@@ -17,7 +17,7 @@ import { OWNER_TOKEN, runFor } from "./fixtures/kit-stand-in.ts";
 
 const OPERATOR_TOKEN = "operator-token";
 
-async function product(noTokenEndpoint = false) {
+async function product(noTokenEndpoint = false, revocationExtension?: { disposition?: string; reportedAt?: string }) {
   const seen: { method: string | undefined; url: string | undefined; authorization: string | undefined; version: string | undefined; body: string }[] = [];
   let origin = "";
   const server = createServer((incoming, outgoing) => {
@@ -45,6 +45,7 @@ async function product(noTokenEndpoint = false) {
     parameters: {
       ...base.parameters,
       clients: [{ name: "client", registration: "preregistered", clientId: "public-client" }],
+      ...(revocationExtension && { revocationExtension }),
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a credential reference, filled from the run's secrets
       identities: { ...base.parameters.identities, operator: { credential: "${OPERATOR_TOKEN}", presentation: { kind: "bearer" } } },
       routes: {
@@ -182,6 +183,28 @@ describe("lifecycle protocol members from the kit", () => {
       assert.deepEqual(await p.members.introspect?.("gone"), { active: false });
     } finally {
       await p.close();
+    }
+  });
+});
+
+describe("the revocation's choice and reported time", () => {
+  it("are sent under the form field names the kit declares, and a field the kit does not name stops the case naming it", async () => {
+    const p = await product();
+    try {
+      await assert.rejects(() => (p.members.revokeToken as NonNullable<typeof p.members.revokeToken>)("live", "refresh_token", { disposition: "delete" }), stopped);
+      assert.equal(p.seen.some(({ url }) => url === "/revoke"), false, "nothing was sent");
+    } finally {
+      await p.close();
+    }
+    const declared = await product(false, { disposition: "pdpp_disposition", reportedAt: "reported_at" });
+    try {
+      await declared.members.revokeToken?.("live", "refresh_token", { disposition: "delete", reportedAt: Date.UTC(2026, 11, 18) });
+      const form = new URLSearchParams(declared.seen.find(({ url }) => url === "/revoke")?.body);
+      assert.equal(form.get("pdpp_disposition"), "delete");
+      assert.equal(form.get("reported_at"), "2026-12-18T00:00:00.000Z");
+      assert.equal(form.get("token"), "live");
+    } finally {
+      await declared.close();
     }
   });
 });

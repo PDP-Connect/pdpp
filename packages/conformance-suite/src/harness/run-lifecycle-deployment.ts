@@ -161,6 +161,10 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       // The armed child-write fault (`armed`) and what the ending that met it sent (`sent`), for the witness read afterwards.
       let childWrite: { armed?: string; sent?: ChildWriteSent } = {};
       let evidenceFaultArmed = false;
+      // The armed crash of the next revocation (`crashDuringRevocation`: a kill `afterMs` after the request was sent;
+      // `crashAfterRetainingRevocation`: a kill once the product acknowledged it, the answer dropped) and whether it happened.
+      let revocationCrash: { readonly afterMs?: number } | undefined;
+      let revocationCrashed = false;
       const restart = async () => await channel.startAgain(configuration);
       const product = (await options.product?.(time)) ?? {};
       const fixture: RunLifecycleFixture = {
@@ -263,6 +267,25 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             evidenceFaultArmed = true;
           },
         }),
+        ...(abilities.crash && {
+          // Core 1816, 1822: a kill of the product from outside, in the middle of a revocation or right after it was acknowledged.
+          crashDuringRevocation: async (afterMs: number) => {
+            revocationCrash = { afterMs };
+            revocationCrashed = false;
+          },
+          crashAfterRetainingRevocation: async () => {
+            revocationCrash = {};
+            revocationCrashed = false;
+          },
+          restartAfterRevocationCrash: async () => {
+            if (!revocationCrashed) {
+              revocationCrash = undefined;
+              throw stop.control("lifecycleDeployment.open.crashDuringRevocation", "A revocation request the suite sent after the crash was armed: none was, so the product was not killed");
+            }
+            revocationCrashed = false;
+            await restart();
+          },
+        }),
         wholeStore: {
           capture: async () => {
             await stopOrCrash();
@@ -304,6 +327,43 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           }
         }
       };
+      if (inner.revokeToken && (abilities.fault || abilities.crash)) {
+        const revoke = inner.revokeToken;
+        const send: typeof revoke = abilities.fault ? async (...request) => await released(() => revoke(...request)) : revoke;
+        fixture.revokeToken = async (...request) => {
+          const plan = revocationCrash;
+          revocationCrash = undefined;
+          if (plan === undefined) {
+            return await send(...request);
+          }
+          if (plan.afterMs === undefined) {
+            // Acknowledged first, then killed, and the answer never reaches the caller; a refusal retained nothing and is relayed.
+            const status = await send(...request);
+            if (status !== 200) return status;
+            await channel.crash();
+            revocationCrashed = true;
+            return null;
+          }
+          // The kill comes `afterMs` after the request was sent, whether or not the product has answered; an answer that came
+          // first reaches the caller, one that did not is a cut connection (null). A request that was never sent is not followed by a kill.
+          let sent = true;
+          const timer = new Promise<void>((resume) => setTimeout(resume, plan.afterMs));
+          const answered = send(...request).then((status) => ({ status }), (error: unknown) => ({ error }));
+          const killing = timer.then(async () => {
+            if (!sent) return;
+            await channel.crash();
+            revocationCrashed = true;
+          });
+          const result = await answered;
+          if ("error" in result) {
+            sent = false;
+            await killing;
+            throw result.error;
+          }
+          await killing;
+          return result.status;
+        };
+      }
       if (abilities.fault) {
         fixture.ownerEnd = async (grants, dispositions) => {
           const grantId = childWrite.armed;
@@ -320,10 +380,6 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           });
         };
         fixture.ownerErase = async (grantId, timing) => await released(() => inner.ownerErase(grantId, timing));
-        if (inner.revokeToken) {
-          const revoke = inner.revokeToken;
-          fixture.revokeToken = async (...request) => await released(() => revoke(...request));
-        }
         if (inner.securityRevoke) {
           const security = inner.securityRevoke;
           fixture.securityRevoke = async (...request) => await released(() => security(...request));

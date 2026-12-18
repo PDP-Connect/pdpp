@@ -270,6 +270,9 @@ describe("the version 3 schemas with the owner-history and approval additions", 
     accepted({ ...server(), absentCapabilities: { packages: { source: "The product issues no package." } } });
     refused({ ...server(), absentCapabilities: { packages: {} } });
     refused({ ...server(), absentCapabilities: { widgets: { source: "x" } } });
+    accepted({ ...server(), revocationExtension: { disposition: "pdpp_disposition", reportedAt: "reported_at" } });
+    refused({ ...server(), revocationExtension: { disposition: "has space" } });
+    refused({ ...server(), revocationExtension: { other: "x" } });
   });
 
   it("accept owner lifecycle view decoders as data, and refuse one with a query, no facts or an unknown member", () => {

@@ -308,3 +308,40 @@ test("whoever holds values from the first start is told after each start the run
   await fixture.restartAfterCrash?.();
   assert.equal(told.length, 2, "once for the start with the asked lifetimes and once for the restart after the crash");
 });
+
+test("a revocation crash is the run's own kill: in the request a kill follows the send, after the acknowledgement the answer is dropped, a refusal is relayed without a kill, and a restart with no kill is a missing input", async () => {
+  const { calls, channel } = recordingChannel();
+  let answer: number | null = 200;
+  const deployment = runLifecycleDeployment({
+    abilities: ALL,
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({ revokeToken: async () => answer }),
+  });
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.revokeToken && fixture.crashDuringRevocation && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash);
+  calls.length = 0;
+
+  await fixture.crashDuringRevocation(5);
+  assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), 200, "an answer that came first reaches the caller");
+  assert.deepEqual(calls, ["crash"]);
+  await fixture.restartAfterRevocationCrash();
+  assert.equal(calls.at(-1)?.startsWith("start "), true);
+
+  calls.length = 0;
+  await fixture.crashAfterRetainingRevocation();
+  assert.equal(await fixture.revokeToken("t", "refresh_token"), null, "the acknowledgement is dropped");
+  assert.deepEqual(calls, ["crash"]);
+  await fixture.restartAfterRevocationCrash();
+
+  calls.length = 0;
+  answer = 401;
+  await fixture.crashAfterRetainingRevocation();
+  assert.equal(await fixture.revokeToken("t", "refresh_token"), 401, "a refusal retained nothing: it is relayed and nothing is killed");
+  assert.deepEqual(calls, []);
+  assert.equal(await notRunCode(() => fixture.restartAfterRevocationCrash?.() ?? Promise.resolve()), "control:lifecycleDeployment.open.crashDuringRevocation");
+
+  const without = await runLifecycleDeployment({ abilities: { ...ALL, crash: false }, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
+  assert.equal(without?.crashDuringRevocation, undefined);
+});

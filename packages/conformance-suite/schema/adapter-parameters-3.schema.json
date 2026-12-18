@@ -470,6 +470,15 @@
       "uniqueItems": true,
       "items": { "enum": ["backup", "stale-replica", "history-loss", "database-only"] }
     },
+    "revocationExtension": {
+      "description": "The form fields the product's RFC 7009 revocation endpoint reads beyond the standard ones: `disposition` (the owner's keep or delete choice, sent as `keep` or `delete`) and `reportedAt` (the time the client reported it, sent as an ISO 8601 time). Each value is the form field's name. A case that revokes with a choice or a time sends it under the declared name; with none declared the case ends not-run naming the field the kit must declare.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "disposition": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" },
+        "reportedAt": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" }
+      }
+    },
     "absentCapabilities": {
       "description": "Optional product features this product does not offer, each with the product's own statement of why (a published document or the code that omits it). A case that only exists for a feature declared absent here ends Not applicable, after the suite checks what it can observe of the absence (for `packages`, that the authorization server's metadata advertises no package endpoint). A feature left out is judged as offered.",
       "type": "object",

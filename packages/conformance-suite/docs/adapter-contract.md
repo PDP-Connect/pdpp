@@ -663,7 +663,7 @@ own words). The kit declares the restore paths its mechanism detects in `detecte
 list and never the durability statement's prose. The kit declares the optional features the product does not offer in
 `absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
 `lifecycle-compaction`), each with `source`, the product's own statement; a case that exists only for such a feature ends Not
-applicable after the suite checks what it can observe (for `packages`, that the AS metadata advertises no package endpoint).
+applicable after the suite checks what it can observe (for `packages`, that the AS metadata advertises no package endpoint). `revocationExtension` names the form fields of the product's revocation endpoint beyond RFC 7009 (`disposition`, `reportedAt`); a case that revokes with an owner's choice or a reported time sends them under those names, and with none declared it ends not-run naming the field. The run's `crash` ability gives `crashDuringRevocation` (the run kills the product `afterMs` after it sent the revocation, answered or not), `crashAfterRetainingRevocation` (killed once the product acknowledged it, the answer dropped) and `restartAfterRevocationCrash`.
 
 ## 5. The run, in order
 

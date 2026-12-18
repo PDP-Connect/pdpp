@@ -355,11 +355,23 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
     if (options?.clientAuthentication === "confidential") {
       throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation by a separately provisioned confidential client (parameters.clients)");
     }
-    if (options?.disposition !== undefined || options?.reportedAt !== undefined) {
-      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation that carries a keep or delete choice or a reported time: RFC 7009 has neither, and the suite invents no extension");
+    // RFC 7009 has neither a keep or delete choice nor a reported time: the suite sends them only under the field names the kit declares.
+    const extension = run.parameters.revocationExtension ?? {};
+    const fields: Record<string, string> = {};
+    if (options?.disposition !== undefined) {
+      if (extension.disposition === undefined) {
+        throw stop.control("revocationExtension.disposition", "The form field name of the owner's keep or delete choice on the product's revocation endpoint");
+      }
+      fields[extension.disposition] = options.disposition;
+    }
+    if (options?.reportedAt !== undefined) {
+      if (extension.reportedAt === undefined) {
+        throw stop.control("revocationExtension.reportedAt", "The form field name of the time the client reported the choice, on the product's revocation endpoint");
+      }
+      fields[extension.reportedAt] = new Date(options.reportedAt).toISOString();
     }
     try {
-      return (await clientRevocation(run, where.metadataUrl, token, hint, clientOfToken.get(token))).status;
+      return (await clientRevocation(run, where.metadataUrl, token, hint, clientOfToken.get(token), fields)).status;
     } catch (error) {
       if (error instanceof CaseStop) {
         throw error;
@@ -424,7 +436,9 @@ export async function clientRevocation(
   metadataUrl: string,
   token: string,
   hint: "access_token" | "refresh_token",
-  clientId?: string
+  clientId?: string,
+  /** Form fields beyond RFC 7009, under the names the kit declared (`revocationExtension`). */
+  extra: Readonly<Record<string, string>> = {}
 ): Promise<PdppResponse> {
   const client = clientId === undefined ? run.parameters.clients?.find(({ name }) => name === "client") : { clientId };
   if (client?.clientId === undefined) {
@@ -438,7 +452,7 @@ export async function clientRevocation(
   return await request(endpoint, "", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId }).toString(),
+    body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId, ...extra }).toString(),
   });
 }
 

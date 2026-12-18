@@ -172,14 +172,21 @@ export interface KitParameters {
    * source the suite writes two connections for (the fixture source of a multi-instance product) may name both.
    */
   readonly connectionAliases?: Readonly<Record<string, ConnectionAlias>>;
+  /** Optional features the product does not offer, each with the product's own statement; see `adapter-parameters-3` `absentCapabilities`. */
+  readonly absentCapabilities?: Readonly<Partial<Record<AbsentCapabilityName, { readonly source: string }>>>;
+  /**
+   * The form fields the product's revocation endpoint reads beyond RFC 7009: the owner's keep or delete choice (`disposition`)
+   * and the time the client reported it (`reportedAt`, sent as an ISO 8601 time). A case that revokes with a choice or a
+   * time sends them under these names; with none declared the case stops naming the field. See `adapter-parameters-3`
+   * `revocationExtension`.
+   */
+  readonly revocationExtension?: { readonly disposition?: string; readonly reportedAt?: string };
   /**
    * What removing a connection through `instanceDisconnect` does to its handle. `restorable` (the default): registering
    * the same handle again puts the connection back. `retires-handle`: the product never accepts that handle again, so a
    * flow that must put the connection back registers a new one instead, and a flow that can only restore the same handle
    * (the owner ending a connection and the next case reading it) is not offered.
    */
-  /** Optional features the product does not offer, each with the product's own statement; see `adapter-parameters-3` `absentCapabilities`. */
-  readonly absentCapabilities?: Readonly<Partial<Record<AbsentCapabilityName, { readonly source: string }>>>;
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
   readonly instanceRemoval?: "restorable" | "retires-handle";
