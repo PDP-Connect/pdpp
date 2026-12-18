@@ -143,5 +143,5 @@ Comments on the use cases proposal (#502) are welcome in the meantime. Read the
 specification and comment at
 [pdpp.dev/participate](https://pdpp.dev/participate).
 
-The recording will be linked here once it is published on the LF Decentralized
-Trust YouTube channel.
+The [recording of the call](https://www.youtube.com/watch?v=VT8PwaiZbGA) is on
+the LF Decentralized Trust YouTube channel.
