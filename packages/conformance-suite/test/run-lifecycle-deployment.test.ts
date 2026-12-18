@@ -189,3 +189,73 @@ test("a launcher that offers `fault` gives the run's history loss, database copy
   assert.equal(bare?.captureMain, undefined);
   assert.equal(bare?.detectedRestorePaths, undefined);
 });
+
+test("the run arms a write failure for the grant it names by that grant's place in the ending it sends, and reads the machine's own witness", async () => {
+  const { calls, channel: recordedChannel } = recordingChannel();
+  const witness = JSON.stringify({ grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7" });
+  const channel: CaseChannelClient = {
+    ...recordedChannel,
+    fault: async (name, argument) => {
+      await recordedChannel.fault(name, argument);
+      return name === "child-write-observe" ? witness : name === "serving-instance" ? "pid-7\n" : "";
+    },
+  };
+  const sent: string[][] = [];
+  const deployment = runLifecycleDeployment({
+    abilities: { ...ALL, fault: true },
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({
+      issue: async () => { throw new Error("not used"); },
+      ownerEnd: async (grants: readonly string[]) => {
+        sent.push([...grants]);
+        return { acknowledged: false, status: 500 };
+      },
+    }) as never,
+  });
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.failNextChildWrite && fixture.observeChildWriteInterruption && fixture.servingInstance);
+  assert.equal(await fixture.servingInstance(), "pid-7");
+  assert.equal(await fixture.observeChildWriteInterruption(), null, "nothing was armed, so nothing is witnessed");
+  await fixture.failNextChildWrite("g2", "interrupt");
+  await fixture.ownerEnd(["g1", "g2", "g3"], {});
+  assert.deepEqual(sent, [["g1", "g2", "g3"]]);
+  assert.ok(calls.includes("fault child-write-arm 2"), calls.join("; "));
+  assert.deepEqual(await fixture.observeChildWriteInterruption(), { grantId: "g2", precedingGrantId: "g1", instanceId: "pid-7" });
+  // An armed grant that leads the ending has no earlier grant whose record could be witnessed: the case stops, never guesses.
+  await fixture.failNextChildWrite("g1");
+  assert.equal(await notRunCode(() => fixture.ownerEnd(["g1", "g2"], {})), "control:lifecycleDeployment.open.failNextChildWrite");
+});
+
+test("a terminal-evidence write failure is armed on the machine and released once the next ending has been answered, even when it throws", async () => {
+  const { calls, channel } = recordingChannel();
+  let fail = false;
+  const deployment = runLifecycleDeployment({
+    abilities: { ...ALL, fault: true },
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({
+      ownerEnd: async () => {
+        if (fail) throw new Error("connection reset");
+        return { acknowledged: false, status: 503 };
+      },
+    }) as never,
+  });
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.failNextTerminalEvidenceWrite);
+  calls.length = 0;
+  await fixture.failNextTerminalEvidenceWrite();
+  await fixture.ownerEnd(["g1"], {});
+  assert.deepEqual(calls, ["fault evidence-write-arm", "fault evidence-write-release"]);
+  calls.length = 0;
+  await fixture.failNextTerminalEvidenceWrite();
+  fail = true;
+  await assert.rejects(() => fixture.ownerEnd(["g1"], {}));
+  assert.deepEqual(calls, ["fault evidence-write-arm", "fault evidence-write-release"]);
+  calls.length = 0;
+  fail = false;
+  await fixture.ownerEnd(["g1"], {});
+  assert.deepEqual(calls, [], "released once: a later ending is not touched");
+});

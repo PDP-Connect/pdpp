@@ -23,7 +23,7 @@ export { CASE_CHANNEL_VARIABLE } from "../harness/case-channel-client.ts";
 const PROBE_MS = 1500;
 /** Section 4.12: the faults and what state the instance is in when the run calls them. */
 const STOPPED_FAULTS: ReadonlySet<string> = new Set(["history-loss", "database-copy", "database-restore"]);
-const RUNNING_FAULTS: ReadonlySet<string> = new Set(["child-write-arm", "child-write-observe", "serving-instance"]);
+const RUNNING_FAULTS: ReadonlySet<string> = new Set(["child-write-arm", "child-write-observe", "evidence-write-arm", "evidence-write-release", "serving-instance"]);
 const ANY_STATE_FAULTS: ReadonlySet<string> = new Set(["history-devices"]);
 const MAX_BODY = 64 * 1024;
 const UNIX_PATH_MAX = 100;

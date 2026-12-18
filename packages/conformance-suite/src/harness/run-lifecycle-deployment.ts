@@ -138,6 +138,9 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       let offsetMs = 0;
       const seconds: SecondInstance[] = [];
       let copies = 0;
+      // The armed child-write fault (`armed`) and what the ending that met it sent (`sent`), for the witness read afterwards.
+      let childWrite: { armed?: string; sent?: ChildWriteSent } = {};
+      let evidenceFaultArmed = false;
       const restart = async () => await channel.startAgain(configuration);
       const product = (await options.product?.(time)) ?? {};
       const fixture: RunLifecycleFixture = {
@@ -201,6 +204,26 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             await restart();
           },
           historyStorageDevices: async () => parseHistoryDevices(await channel.fault("history-devices")),
+          // Section 4.12 `serving-instance`: the identity of the process answering now, as the launcher reads it from the machine.
+          servingInstance: async () => (await channel.fault("serving-instance")).trim() || null,
+          // Section 4.12 `child-write-arm` and `child-write-observe`: the next owner ending's write for the named grant fails,
+          // and the machine's own record of which write failed is read afterwards. The suite names only the position of the
+          // grant in the request it sends (the request's order is the one the product records them in).
+          failNextChildWrite: async (grantId: string) => {
+            childWrite = { armed: grantId };
+          },
+          observeChildWriteInterruption: async () => {
+            const seen = childWrite.sent;
+            childWrite = {};
+            if (seen === undefined) return null;
+            return parseChildWrite(await channel.fault("child-write-observe", JSON.stringify(seen)), seen);
+          },
+          // Section 4.12 `evidence-write-arm`: the next write of terminal-event currency evidence fails once; the write
+          // after the next terminal-event request answers is made as before.
+          failNextTerminalEvidenceWrite: async () => {
+            await channel.fault("evidence-write-arm");
+            evidenceFaultArmed = true;
+          },
         }),
         wholeStore: {
           capture: async () => {
@@ -230,6 +253,44 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           await product.close?.();
         },
       };
+      // The faults of section 4.12 that are armed for "the next request": the suite sends that request itself, so it is the one
+      // to arm the fault before it, and to release it once the product has answered.
+      const inner = { ownerEnd: fixture.ownerEnd, ownerErase: fixture.ownerErase, revokeToken: fixture.revokeToken, securityRevoke: fixture.securityRevoke };
+      const released = async <T>(request: () => Promise<T>): Promise<T> => {
+        try {
+          return await request();
+        } finally {
+          if (evidenceFaultArmed) {
+            evidenceFaultArmed = false;
+            await channel.fault("evidence-write-release").catch(() => undefined);
+          }
+        }
+      };
+      if (abilities.fault) {
+        fixture.ownerEnd = async (grants, dispositions) => {
+          const grantId = childWrite.armed;
+          return await released(async () => {
+            if (grantId !== undefined) {
+              const position = grants.indexOf(grantId);
+              if (position < 1) {
+                throw stop.control("lifecycleDeployment.open.failNextChildWrite", "An ending of several grants in which the armed grant is not the first, so an earlier grant's write can be recorded before it fails");
+              }
+              await channel.fault("child-write-arm", String(position + 1));
+              childWrite = { sent: { grants: [...grants], grantId, position } };
+            }
+            return await inner.ownerEnd(grants, dispositions);
+          });
+        };
+        fixture.ownerErase = async (grantId, timing) => await released(() => inner.ownerErase(grantId, timing));
+        if (inner.revokeToken) {
+          const revoke = inner.revokeToken;
+          fixture.revokeToken = async (...request) => await released(() => revoke(...request));
+        }
+        if (inner.securityRevoke) {
+          const security = inner.securityRevoke;
+          fixture.securityRevoke = async (...request) => await released(() => security(...request));
+        }
+      }
       return fixture;
     },
   };
@@ -241,4 +302,22 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       await channel.crash();
     }
   }
+}
+
+/** What the suite sent when it armed a child-write fault: the grants of the ending in the order sent, and which one fails. */
+interface ChildWriteSent {
+  readonly grants: readonly string[];
+  readonly grantId: string;
+  readonly position: number;
+}
+
+/** The launcher's reply to `child-write-observe`: the machine's own account of the write that failed, or nothing. */
+function parseChildWrite(output: string, sent: ChildWriteSent) {
+  const text = output.trim();
+  if (!text) return null;
+  const seen: unknown = JSON.parse(text);
+  if (typeof seen !== "object" || seen === null) return null;
+  const { grantId, precedingGrantId, instanceId } = seen as Record<string, unknown>;
+  if (typeof grantId !== "string" || typeof precedingGrantId !== "string" || typeof instanceId !== "string") return null;
+  return grantId === sent.grantId ? { grantId, precedingGrantId, instanceId } : null;
 }
