@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { CaseChannelAbilities } from "../harness/case-channel-client.ts";
+import { STORED_CHANGES } from "../harness/case-channel-client.ts";
 import type { ExecContext, InstanceView } from "./executor.ts";
 
 /** The variable the executor's child reads the channel's address from. */
@@ -34,8 +35,9 @@ export type ChannelAbilities = CaseChannelAbilities;
 /** The parts of the run's context the channel acts through. */
 export type ChannelContext = Pick<
   ExecContext,
-  "clock" | "crash" | "endSecond" | "fault" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startSecond" | "stopProduct" | "token"
->;
+  "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startSecond" | "stopProduct" | "token"
+> &
+  Partial<Pick<ExecContext, "fault">>;
 
 export interface CaseChannel {
   /** `unix:<path>` or `http://127.0.0.1:<port>`: the value of {@link CASE_CHANNEL_VARIABLE}. */
@@ -175,6 +177,27 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
       return {};
     },
     fault: async (body) => {
+      const change = body.change;
+      if (change !== undefined) {
+        // A change to the stored record of one grant, made while the instance is up (section 6.4, `fault --change`).
+        const grant = body.grant;
+        const selector = body.selector;
+        if (typeof change !== "string" || !STORED_CHANGES.has(change) || typeof grant !== "string" || grant === "" || (selector !== undefined && typeof selector !== "string")) {
+          throw new ChannelError(400, `fault takes a change from the closed list (${[...STORED_CHANGES].join(", ")}), a grant id, and optionally a selector`);
+        }
+        if (!context.fault) {
+          throw new ChannelError(409, "this run has no launcher `fault` verb");
+        }
+        const done = await context.fault(["--change", change, "--grant", grant, ...(selector === undefined ? [] : ["--selector", selector])]);
+        if (done.outcome === "not-offered") {
+          throw new ChannelError(409, `the launcher offers no stored-state fault ${change} (no \`fault\` verb, or it exited 3)`);
+        }
+        if (done.outcome === "failed") {
+          throw new ChannelError(409, done.message ?? "the launcher's `fault` failed");
+        }
+        await expectUp("the launcher made a stored-state fault and brought the product back");
+        return { stdout: done.stdout };
+      }
       const name = body.name;
       const argument = body.argument;
       if (typeof name !== "string" || !/^[a-z][a-z-]{0,40}$/u.test(name) || (argument !== undefined && typeof argument !== "string")) {
@@ -188,9 +211,12 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
       } else if (!ANY_STATE_FAULTS.has(name)) {
         throw new ChannelError(400, `fault ${name} is not in the closed list of section 4.12`);
       }
-      const made = await context.fault?.(name, argument);
-      if (made === undefined || made === "not-offered") {
+      const made = await context.fault?.([name, ...(argument === undefined ? [] : ["--arg", argument])]);
+      if (made === undefined || made.outcome === "not-offered") {
         throw new ChannelError(409, `the launcher offers no fault ${name}`);
+      }
+      if (made.outcome === "failed") {
+        throw new ChannelError(409, made.message ?? `the launcher's fault ${name} failed`);
       }
       return { stdout: made.stdout };
     },

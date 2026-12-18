@@ -54,7 +54,7 @@ import { AuthorizationJourney } from "../harness/journey/authorization-journey.t
 import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
-import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
+import { baseValues, type KitRun, ownerReadScopeOf, routeContext, secretOf } from "../harness/kit/kit-config.ts";
 import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts";
 import { productSourceId } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
@@ -63,6 +63,7 @@ import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, re
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
+import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
@@ -74,7 +75,8 @@ import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
-import { withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
+import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
+import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
 import { seedResourceCast, seededStreamsOf } from "../harness/seed/cast-seed.ts";
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
@@ -342,6 +344,66 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
   }
 
+  /**
+   * The co-located introspection facet, when the kit declares a way to ask the product about a token (`routes.introspect`).
+   * Stored changes need the run's launcher `fault` verb; a run without it still gets the ending and the observation.
+   */
+  private async localIntrospection(
+    kit: KitRun,
+    fixture: { readonly sourceId: string; readonly cast: { readonly instances: { readonly first: string } } } | undefined,
+    queryBase: string
+  ): Promise<Pick<ResourceKitParts, "introspection">> {
+    const mintValues = async () => ({
+      source: fixture?.sourceId,
+      sourceAlias: fixture ? productSourceId(kit, fixture.sourceId) : undefined,
+      instance: fixture?.cast.instances.first,
+      instanceId: fixture?.cast.instances.first,
+    });
+    const introspect = kitIntrospect(kit, mintValues);
+    if (!introspect) return {};
+    const channel = caseChannelFromEnv();
+    const abilities = await channel?.abilities().catch(() => undefined);
+    const rawFault = abilities?.fault === true ? channel?.storedFault : undefined;
+    const storedFault: typeof rawFault = rawFault && (async (change, grantId, selector) => {
+      const done = await rawFault(change, grantId, selector);
+      await this.takeTheNewBoot();
+      return done;
+    });
+    const ending = kitEndGrant(kit, mintValues);
+    const mint = kit.parameters.routes?.ownerTokenMint;
+    const aliases = kit.parameters.sourceAliases;
+    // The owner's token of each source the kit gives an alias, asked about as any token is: what the product says of it.
+    const ownerContexts =
+      mint && aliases && fixture
+        ? async () => {
+            const sources = [fixture.sourceId, FOREIGN_SOURCE].filter((source, at, all) => all.indexOf(source) === at && aliases[source] !== undefined);
+            const answers = [];
+            for (const source of sources) {
+              const credential = await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: productSourceId(kit, source) }, routeContext(kit));
+              if ("token" in credential) {
+                answers.push({ source, ...(await introspect(credential.token)) });
+              }
+            }
+            return answers;
+          }
+        : undefined;
+    return {
+      introspection: kitLocalIntrospection({
+        introspect,
+        ...(ownerContexts && { ownerContexts }),
+        queryBase,
+        ...(ending && { endGrant: ending }),
+        ...(storedFault && { storedFault: (change, grantId, selector) => storedFault(change, grantId, selector) }),
+      }),
+    };
+  }
+
+  /** After any action that boots the product again (a start again, a stored-state fault): its private values and sessions are new. */
+  private async takeTheNewBoot(): Promise<void> {
+    noteProductRestarted();
+    await this.afterProductRestart();
+  }
+
   /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
   private async buildRunLifecycle(): Promise<void> {
     const plain = caseChannelFromEnv();
@@ -355,8 +417,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       ...plain,
       startAgain: async (configuration) => {
         await plain.startAgain(configuration);
-        noteProductRestarted();
-        await this.afterProductRestart();
+        await this.takeTheNewBoot();
       },
     };
     const abilities = await channel.abilities();
@@ -407,6 +468,20 @@ export class HttpTargetAdapter implements TargetAdapter {
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
           sourceId: () => this.seededSourceId(kit),
+          // contract 6.4: the grant at a schema version the product does not issue is an ordinary grant whose stored version the launcher rewrites.
+          storedFault: async () => {
+            const channel = caseChannelFromEnv();
+            const offered = (await channel?.abilities().catch(() => undefined))?.fault === true;
+            const verb = offered ? channel?.storedFault : undefined;
+            return (
+              verb &&
+              (async (change, grantId, selector) => {
+                const done = await verb(change, grantId, selector);
+                await this.takeTheNewBoot();
+                return done;
+              })
+            );
+          },
           ...(kit.multiInstance && { ownerInstance: () => this.seededFirstInstance(kit) }),
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));
@@ -507,7 +582,10 @@ export class HttpTargetAdapter implements TargetAdapter {
           throw seeded?.error;
         }
         this.journey ??= AuthorizationJourney.open(kit);
-        return (await this.journey).grant([], { sourceId: seeded.fixture.sourceId, preset });
+        // A preset names no connected account, so a product with several asks which to share: the cast's first instance.
+        const { cast } = seeded.fixture;
+        const instancePicks = (seeded.fixture.storedInstances?.length ?? 0) > 1 ? [{ stream: cast.streams.primary, instance: cast.instances.first }] : undefined;
+        return (await this.journey).grant([], { sourceId: seeded.fixture.sourceId, preset, ...(instancePicks && { instancePicks }) });
       };
       // The suite's own observations (blob ranges, session tokens, the wire half of lookup order, the contract
       // inventory) are made once, on the seeded store, and the store is put back before any case runs.
@@ -545,6 +623,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               grantFromPreset,
               ...(receipts && { reviewReceipts: receipts }),
               ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
+              ...(await this.localIntrospection(kit, seeded.fixture, queryBase)),
             }
         ),
       };
@@ -966,7 +1045,9 @@ export class HttpTargetAdapter implements TargetAdapter {
   private async ownerReadToken(): Promise<string | undefined> {
     const seeded = await this.seeding;
     const fresh = seeded && !seeded.error && "freshOwnerReader" in seeded ? seeded.freshOwnerReader : undefined;
-    return fresh ? await fresh() : this.config.ownerToken;
+    const kit = this.config.kit;
+    // The run's current values first: a product that booted again made a new owner credential.
+    return fresh ? await fresh() : ((kit && secretOf(kit.parameters.identities?.owner?.credential, kit.secrets)) ?? this.config.ownerToken);
   }
 
   async foreignSubjectOwnerToken(): Promise<string | null> {

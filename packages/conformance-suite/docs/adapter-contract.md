@@ -674,7 +674,7 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
 and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
-`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `view-widen` gives the view evolution of AS-13 (`widenView`: the suite sends `--arg '{"stream","view","addField"}'`; the launcher publishes the widened view through the product's own route and prints a JSON array of the view's fields; the case then reads the product's own stream metadata); `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
+`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
 own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
 list and never the durability statement's prose. The kit declares the optional features the product does not offer in
 `absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
@@ -910,6 +910,22 @@ instance, section 4.1) and `PDPP_OPERATOR_EVENTS`; with a second peer of a kind,
 these names from the environment it gives the product. `up --config <json>` passes the configuration the case needs (section 4.1), the same for
 every case that shares it; with no special need it is the default configuration. Exit codes: 0 done, 3 not offered
 (section 3.2), anything else failed (K4).
+
+`fault --change <name> --grant <grant id> [--selector <value>]` (a test-only control, in the way WebDriver and Web Platform
+Tests let a vendor declare one) changes the stored record of one grant of the running instance, as a writer of another kind or
+version would have left it, and brings the product back on the same state and the same listeners before it exits 0. A product that makes
+its credentials again at each boot says so by writing `$PDPP_ENV_FILE` again (the suite gives this verb the file `up` wrote)
+before it exits: the suite reads the names the kit declared back, and the cases that follow use the new values. The suite never learns a file name or a schema: it names the change and the grant, and it reads the grant id from
+the product's own `introspect` answer (`grant_id`). `<name>` is one of a closed list, in Core's words for what a co-located
+resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind of the grant's access tokens is an absolute URI
+no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
+`floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
+string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
+and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). The verb prints
+one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
+Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
+reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through
+`routes.grantEnd`). A result that rests on it is product-declared, as the stored-state settlement in section 12 says.
 
 `prepare` ends its stdout with one line that names the commits it built: `{"built": {"product": <commit>,
 "components": {<name>: <commit>}}}` (`prepareOutput` in `adapter-io-3`), with every component `subject.pins` lists.
@@ -2033,7 +2049,7 @@ Settled: stored-state damage. Core says nothing about how a product stores state
 way to damage a stored grant, token or store version, and `storeFault` gains no such value. It does offer a generic, kit-declared
 test-only control, the launcher verb `fault` (section 4.12): history loss, a copy and restore of the authorization database
 alone, and a read of the devices the history is kept on. Each is a thing an operator does to a machine, not a thing Core names.
-A kit that offers none leaves the cases that need them `not-run` with the missing control named. `internal-fault`, `historyLoss`
+A kit that offers none leaves the cases that need them `not-run` with the missing control named. A change to the stored record of one grant of a running instance is the launcher's `fault --change` form (section 6.4); a launcher tells the two forms apart by the first argument. `internal-fault`, `historyLoss`
 and `durable` through `up --config` are unchanged.
 
 Settled: a whole declaration document has its own route, `declarationDocumentSubmit` (section 4.4), whose body is the

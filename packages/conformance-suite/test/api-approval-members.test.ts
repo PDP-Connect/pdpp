@@ -16,7 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { GrantRequest } from "../src/harness/adapter.ts";
-import { type ApiApprovalMembers, apiApprovalMembers } from "../src/harness/journey/api-approval-members.ts";
+import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "../src/harness/journey/api-approval-members.ts";
 import type { KitParameters, KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
 import { stagedCodeMembers } from "../src/harness/families/flip-life-members.ts";
@@ -41,6 +41,8 @@ interface Faults {
   noRefreshToken?: boolean;
   /** The grant ending route refuses. */
   refusesEnd?: boolean;
+  /** The ending route refuses the owner's own credential and takes only the one the mint route issued for the source. */
+  endNeedsMintedCredential?: boolean;
 }
 
 async function product(faults: Faults = {}) {
@@ -56,7 +58,14 @@ async function product(faults: Faults = {}) {
       const send = (status: number, value: unknown) => response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
       const url = new URL(request.url ?? "/", "http://stand-in");
       const owner = request.headers.authorization === `Bearer ${OWNER_TOKEN}`;
-      if (url.pathname.startsWith("/api/") && ["/api/review", "/api/decide", "/api/end"].includes(url.pathname) && !owner) return send(401, {});
+      if (url.pathname === "/api/mint") {
+        const named = JSON.parse(body || "{}") as { instance_id?: string };
+        if (!owner) return send(401, {});
+        return named.instance_id === undefined ? send(200, { access_token: "minted-owner" }) : send(404, { error: "unknown_instance" });
+      }
+      if (url.pathname === "/api/end" && faults.endNeedsMintedCredential) {
+        if (request.headers.authorization !== "Bearer minted-owner") return send(401, {});
+      } else if (url.pathname.startsWith("/api/") && ["/api/review", "/api/decide", "/api/end"].includes(url.pathname) && !owner) return send(401, {});
       if (url.pathname === "/register") return send(201, { client_id: "client-1" });
       if (url.pathname === "/api/authorize") {
         const asked = JSON.parse(body) as Record<string, unknown>;
@@ -169,8 +178,9 @@ function runFor(origin: string, routes: Readonly<Record<string, RouteTemplate | 
   };
 }
 
-function membersOf(run: KitRun): ApiApprovalMembers | undefined {
+function membersOf(run: KitRun, storedFault?: ApiApprovalMemberParts["storedFault"]): ApiApprovalMembers | undefined {
   return apiApprovalMembers({
+    ...(storedFault && { storedFault }),
     run,
     client: () => Promise.resolve({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
     session: () => Promise.resolve(undefined),
@@ -337,6 +347,16 @@ describe("target members for a product whose owner approves by its own routes", 
         await assert.rejects(members.revokeGrant?.("grt_s-1") ?? Promise.resolve(), (error: unknown) => error instanceof ProductAnswer);
       }));
 
+    it("sends an ending the product refused under the owner's own credential again under one minted for the seeded source", () =>
+      withMembers(
+        { endNeedsMintedCredential: true },
+        { ownerTokenMint: { method: "POST", url: "{as}/api/mint", as: "owner", body: { source_id: "{sourceAlias}", instance_id: "{instance}" }, returns: { token: "$.access_token" } } },
+        async (members, live) => {
+          await members.revokeGrant?.("grt_s-1");
+          assert.deepEqual(live.seen.ended, ["grt_s-1"]);
+        }
+      ));
+
     it("is not offered when the kit declares no ending route", () =>
       withMembers({}, { grantEnd: undefined }, async (members) => {
         assert.equal(members.revokeGrant, undefined);
@@ -351,6 +371,28 @@ describe("target members for a product whose owner approves by its own routes", 
         const issued = await members.grantWithSchemaVersion?.("9.0.0", WANTED);
         assert.equal(issued?.grantId, "grt_s-1");
         assert.equal(live.seen.authorize[0]?.grant_version, "9.0.0");
+      }));
+
+    it("gives an ordinary grant and has the launcher rewrite its stored version where the product will not issue one at that version", () =>
+      withMembers({}, {}, async (_members, live) => {
+        const changes: unknown[][] = [];
+        const members = membersOf(runFor(live.origin), async () => async (...change: unknown[]) => {
+          changes.push(change);
+          return {};
+        });
+        const control = await members?.grantWithSchemaVersion?.("0.1.0", WANTED);
+        assert.equal(control?.grantId, "grt_s-1");
+        assert.deepEqual(changes, [], "the supported version is the grant as issued");
+        const issued = await members?.grantWithSchemaVersion?.("9000.1.0", WANTED);
+        assert.notEqual(issued?.grantId, control?.grantId, "a second, separate grant");
+        assert.deepEqual(changes, [["grant-major", issued?.grantId, "9000.1.0"]]);
+        assert.equal(live.seen.authorize.length, 2, "both grants came through the ordinary request");
+      }));
+
+    it("stops on the launcher verb, not on a grant it could not rewrite, when the run offers no stored fault", () =>
+      withMembers({}, {}, async (_members, live) => {
+        const members = membersOf(runFor(live.origin), async () => undefined);
+        await assert.rejects(members?.grantWithSchemaVersion?.("9000.1.0", WANTED) ?? Promise.resolve(), /grantWithSchemaVersion|fault/u);
       }));
 
     it("is not offered when the request route carries no grant version", () =>

@@ -56,6 +56,8 @@ export interface ResourceKitParts {
   readonly reviewReceipts?: NonNullable<ResourcesFamily["reviewReceipts"]>;
   /** The run's whole-store copy and restore (run-lifecycle-deployment.ts `channelWholeStore`), when the run offers one. */
   readonly wholeStoreBackup?: ResourcesFamily["wholeStoreBackup"];
+  /** The co-located introspection facet the suite built from the kit's `introspect` and `grantEnd` routes and the launcher's `fault` verb (kit/local-introspection.ts). */
+  readonly introspection?: ResourcesFamily["introspection"];
   /** flip:res. The owner ending one of their connections through the product's own route (families/flip-res-owner-instance.ts). */
   readonly disconnectOwnerInstance?: ResourcesFamily["disconnectOwnerInstance"];
 }
@@ -148,6 +150,7 @@ export async function resourceFamilyFromReads(
     }),
     ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
     ...(kit?.disconnectOwnerInstance && { disconnectOwnerInstance: kit.disconnectOwnerInstance }),
+    ...(kit?.introspection && { introspection: kit.introspection }),
     ...(initialToken && { ownerToken: initialToken }),
     get fixture(): ResourcesFamily["fixture"] {
       if (kit) {
