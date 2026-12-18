@@ -64,7 +64,7 @@ import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
-import { type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
+import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
@@ -390,6 +390,18 @@ export class HttpTargetAdapter implements TargetAdapter {
           // flip:auth — the owner's browser for the pushed-request members (flip-auth-pushed-approval.ts).
           pushedOwner: () => this.openJourney(kit),
           sourceId: () => this.seededSourceId(kit),
+          // contract 6.4: the grant at a schema version the product does not issue is an ordinary grant whose stored version the launcher rewrites.
+          // The operator's whole-store copy of the throwaway instance, made by the run's state channel (Core 315, 2599).
+          ...(() => {
+            const channel = caseChannelFromEnv();
+            return channel ? { wholeStore: channelWholeStore(channel) } : {};
+          })(),
+          storedFault: async () => {
+            const channel = caseChannelFromEnv();
+            const offered = (await channel?.abilities().catch(() => undefined))?.fault === true;
+            const verb = offered ? channel?.storedFault : undefined;
+            return verb && ((change, grantId, selector) => verb(change, grantId, selector));
+          },
           ...(kit.multiInstance && { ownerInstance: () => this.seededFirstInstance(kit) }),
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));

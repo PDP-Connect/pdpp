@@ -9,9 +9,10 @@
 // so the case that needs it keeps the reason it has without one.
 
 import type { TargetAdapter } from "./adapter.ts";
-import { type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
+import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import { kitRecordOperatorFixture } from "./seed/operator-fixture.ts";
 import { type PushedOwner, pushedApprovalMembers } from "./families/flip-auth-pushed-approval.ts";
 import { pushedSelectionMembers } from "./families/flip-auth-pushed-selection.ts";
@@ -30,6 +31,10 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly legacy?: () => Promise<LegacyFixtures | undefined>;
   /** The product's Core query base path, where discovery gave one (flip:passive). */
   readonly queryBase?: () => string | undefined;
+  /** The run's launcher `fault` verb, resolved when the run says whether it offers it (see ApiApprovalMemberParts). */
+  readonly storedFault?: ApiApprovalMemberParts["storedFault"];
+  /** The run's whole-store copy and restore, for the operator fixture's lost-history cases (see OperatorFixtureParts). */
+  readonly wholeStore?: WholeStoreBackup;
 }
 
 const GRANT_MEMBERS = ["issueGrant", "issueRefreshableGrant", "stageApproval", "reviewExchange", "reviewedStreams", "revokeGrant", "grantWithSchemaVersion"] as const;
@@ -63,11 +68,11 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
 /** The members the kit's routes support, for one target: each is the product's own answer to the request the case asked. */
 export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers {
   const { run } = parts;
-  const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId });
+  const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(parts.storedFault && { storedFault: parts.storedFault }) });
   const selection = selectionMembers(parts);
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
-  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session });
+  const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
   return {
     ...(approval && { ...approval }),
     ...(recordOperatorFixture && { recordOperatorFixture }),
@@ -102,7 +107,7 @@ const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture"] as const;
 function flipAuthMembers(parts: KitTargetMemberParts): KitTargetMembers {
   const owner = parts.pushedOwner;
   if (owner === undefined || parts.run.parameters.authorizationEntry?.flow !== "pushed-authorization-request") return {};
-  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }) });
+  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
   const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource });
   const authorizationPrivacyFixture = pushedPrivacyFixture({ run: parts.run, owner, selectionSource: parts.selectionSource });
   return { ...grants, ...selection, ...(authorizationPrivacyFixture && { authorizationPrivacyFixture }) };

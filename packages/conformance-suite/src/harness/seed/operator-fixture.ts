@@ -15,6 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { baseValues, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, jsonPath, type RouteContext, type RouteReply } from "../kit/route-template.ts";
+import type { WholeStoreBackup } from "../whole-store-backup.ts";
 import type { FixtureRecordWrite, FixtureSemantics, RecordOperatorFixture } from "../record-operator-fixture.ts";
 import { mintedOwner } from "./minted-owner.ts";
 
@@ -40,6 +41,11 @@ export function producerDecision(receipt: ProducerReceipt, reply: Pick<RouteRepl
 export interface OperatorFixtureParts {
   readonly run: KitRun;
   readonly session: () => Promise<RouteContext["session"]>;
+  /**
+   * The run's whole-store copy and restore of the throwaway instance (its state channel: stop, copy the state folder, start
+   * again), when the run offers them. Without it a case that needs lost history ends not run, naming the missing control.
+   */
+  readonly wholeStore?: WholeStoreBackup;
 }
 
 /** The member, or undefined when the kit declares no way to register, mint, write and decode a producer's decision. */
@@ -75,6 +81,6 @@ export function kitRecordOperatorFixture(parts: OperatorFixtureParts): ((semanti
       );
       return producerDecision(receipt, sent.reply);
     };
-    return { instanceId, ownerToken, stream: OPERATOR_SOURCE.streams[semantics], write, ...(Object.keys(scope).length > 0 && { ownerQuery: scope }) };
+    return { instanceId, ownerToken, stream: OPERATOR_SOURCE.streams[semantics], write, ...(parts.wholeStore && { wholeStore: parts.wholeStore }), ...(Object.keys(scope).length > 0 && { ownerQuery: scope }) };
   };
 }

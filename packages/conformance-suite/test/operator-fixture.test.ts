@@ -107,6 +107,20 @@ describe("recordOperatorFixture from a kit's routes", () => {
     }
   });
 
+  it("carries the run's whole-store copy and restore, and none when the run offers none", async () => {
+    const live = await product();
+    try {
+      const wholeStore = { capture: async () => "copy-1", restore: async () => undefined };
+      const run = runFor(live.origin);
+      const withCopy = await kitRecordOperatorFixture({ run, session: async () => undefined, wholeStore })?.("mutable_state");
+      assert.equal(withCopy?.wholeStore, wholeStore);
+      const without = await kitRecordOperatorFixture({ run, session: async () => undefined })?.("mutable_state");
+      assert.equal(without?.wholeStore, undefined);
+    } finally {
+      await live.close();
+    }
+  });
+
   it("is not offered unless the kit says where the producer's decision is", () => {
     const run = runFor("http://127.0.0.1:9");
     const { producerReceipt: _gone, ...rest } = run.parameters;

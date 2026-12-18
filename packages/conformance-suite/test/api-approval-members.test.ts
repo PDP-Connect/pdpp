@@ -16,7 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { GrantRequest } from "../src/harness/adapter.ts";
-import { type ApiApprovalMembers, apiApprovalMembers } from "../src/harness/journey/api-approval-members.ts";
+import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "../src/harness/journey/api-approval-members.ts";
 import type { KitParameters, KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
@@ -168,8 +168,9 @@ function runFor(origin: string, routes: Readonly<Record<string, RouteTemplate | 
   };
 }
 
-function membersOf(run: KitRun): ApiApprovalMembers | undefined {
+function membersOf(run: KitRun, storedFault?: ApiApprovalMemberParts["storedFault"]): ApiApprovalMembers | undefined {
   return apiApprovalMembers({
+    ...(storedFault && { storedFault }),
     run,
     client: () => Promise.resolve({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
     session: () => Promise.resolve(undefined),
@@ -350,6 +351,28 @@ describe("target members for a product whose owner approves by its own routes", 
         const issued = await members.grantWithSchemaVersion?.("9.0.0", WANTED);
         assert.equal(issued?.grantId, "grt_s-1");
         assert.equal(live.seen.authorize[0]?.grant_version, "9.0.0");
+      }));
+
+    it("gives an ordinary grant and has the launcher rewrite its stored version where the product will not issue one at that version", () =>
+      withMembers({}, {}, async (_members, live) => {
+        const changes: unknown[][] = [];
+        const members = membersOf(runFor(live.origin), async () => async (...change: unknown[]) => {
+          changes.push(change);
+          return {};
+        });
+        const control = await members?.grantWithSchemaVersion?.("0.1.0", WANTED);
+        assert.equal(control?.grantId, "grt_s-1");
+        assert.deepEqual(changes, [], "the supported version is the grant as issued");
+        const issued = await members?.grantWithSchemaVersion?.("9000.1.0", WANTED);
+        assert.notEqual(issued?.grantId, control?.grantId, "a second, separate grant");
+        assert.deepEqual(changes, [["grant-major", issued?.grantId, "9000.1.0"]]);
+        assert.equal(live.seen.authorize.length, 2, "both grants came through the ordinary request");
+      }));
+
+    it("stops on the launcher verb, not on a grant it could not rewrite, when the run offers no stored fault", () =>
+      withMembers({}, {}, async (_members, live) => {
+        const members = membersOf(runFor(live.origin), async () => undefined);
+        await assert.rejects(members?.grantWithSchemaVersion?.("9000.1.0", WANTED) ?? Promise.resolve(), /grantWithSchemaVersion|fault/u);
       }));
 
     it("is not offered when the request route carries no grant version", () =>
