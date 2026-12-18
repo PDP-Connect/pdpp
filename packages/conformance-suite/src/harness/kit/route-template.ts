@@ -49,6 +49,13 @@ export interface RouteContext {
    * The suite calls it when it holds no credential for the actor, and once when the product answers 401 to one it sent.
    */
   readonly renew?: (actor: Actor) => Promise<boolean>;
+  /**
+   * The owner's credential for the source a request names, minted through the kit's `ownerTokenMint` route. The suite
+   * supplies it as `{ownerToken}` to a route that places that name in a header, for a product whose owner routes sit
+   * behind a second service that forwards the owner's own token (the owner's browser holds it there). Never a value of
+   * the kit's own: the suite mints it, from the credential the kit gave the owner.
+   */
+  readonly mintOwnerToken?: (values: TemplateValues) => Promise<string>;
 }
 
 /** A fault in what the kit supplied: the case stops, naming the kit, and the product is not judged. */
@@ -316,7 +323,10 @@ export async function callRoute(
   suppliedValues: TemplateValues,
   context: RouteContext
 ): Promise<RouteReply> {
-  const values = withSourceMethod(suppliedValues);
+  let values = withSourceMethod(suppliedValues);
+  if (context.mintOwnerToken && !Object.hasOwn(values, "ownerToken") && route.as === "owner" && JSON.stringify(route.headers ?? {}).includes("{ownerToken}")) {
+    values = { ...values, ownerToken: await context.mintOwnerToken(values) };
+  }
   const url = declaredAddress(expandAddress(route.url, values, context.secrets), context.origins, `route ${route.method} ${route.url.slice(0, 60)}`);
   const renew = route.as === "none" ? undefined : context.renew;
   if (route.as !== "none" && context.credentials[route.as] === undefined && renew) {

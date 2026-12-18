@@ -636,7 +636,10 @@ plain paths (`$`, `.name`, `[n]`, and `[*]` only as the last step) for at most t
 `clientId`, `clientSecret`, `connectionId`, `authorizeUrl`, `appKey`, `session` (R5), `grants` (`ownerGrants`, section
 6.8) and `declarationVersion` (`declarationSubmit`, section 4.4). The flow routes read the names of section 6.8. The suite sets authentication
 itself; a kit header may not be `Host`, `Authorization`, `Cookie`, `Content-Length` or `Transfer-Encoding`, and no
-value may hold CR or LF. Each name allows only these actors and methods (`owner` means the owning actor the case uses):
+value may hold CR or LF. A route sent as `owner` may put `{ownerToken}` in a header: the suite mints that token through the
+kit's `ownerTokenMint` route with the owner's own credential, for the source the case names (else the suite's default
+source), without naming a connection, and mints it once per source. A product whose owner routes sit behind a service that
+forwards the owner's own token needs it there. A refused mint stops the case naming `kit.ownerTokenMint`. Each name allows only these actors and methods (`owner` means the owning actor the case uses):
 
 | Route | `as` | `method` |
 |---|---|---|
