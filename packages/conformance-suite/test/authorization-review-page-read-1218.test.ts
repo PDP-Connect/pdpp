@@ -104,7 +104,7 @@ function kitRun(origin: string): KitRun {
 }
 
 /** The owner's browser, as the journey presents it: the page held open on `session`, regions read by selector. */
-function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}) {
+function journeyOn(origin: string, regions: Readonly<Record<string, string>>, extra: Readonly<Record<string, CapturedRegion>> = {}, behaviour: { stays?: boolean } = {}) {
   const read: string[] = [];
   const played: string[] = [];
   const url = `${origin}/review/s-1`;
@@ -143,6 +143,7 @@ function journeyOn(origin: string, regions: Readonly<Record<string, string>>, ex
       }),
     decideOpenReview: (decision: string) => {
       played.push(decision);
+      if (behaviour.stays) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "Every task for this page ran and the page did not move on." } });
       return Promise.resolve({ outcome: { kind: "returned", captures: [] }, arrival: new URLSearchParams({ code: "page", state: "s" }) });
     },
   } as unknown as AuthorizationJourney;
@@ -214,6 +215,21 @@ describe("the owner's review read for a product that plays the decision on its p
       const ordinary = await review?.finish("approve", "d-1");
       assert.equal(ordinary?.status, 302);
       assert.deepEqual(played, ["approve"]);
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("sends the owner's decision to the product's route when the page offers none", async () => {
+    const live = await product();
+    try {
+      const { journey } = journeyOn(live.origin, PAGE, {}, { stays: true });
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      const answer = await review?.finish("approve", "d-1");
+      assert.equal(answer?.status, 302);
+      assert.equal(live.decided[0]?.digest, "d-1");
+      assert.equal(live.decided[0]?.decision, "approve");
     } finally {
       await live.close();
     }

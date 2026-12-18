@@ -20,7 +20,7 @@ import { callRoute } from "../kit/route-template.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
-import { readOpenReview } from "./flip-auth-review-capture.ts";
+import { decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -168,6 +168,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
         const played = await journey.decideOpenReview(decision === "approve" ? "approve" : "deny", opened);
+        if (played.arrival === undefined && kit && read && pageOfferedNoDecision(played.outcome)) {
+          // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.
+          const routed = await decideOnRoute(kit, journey, { sessionId: read.sessionId, revision: digest }, decision === "approve" ? "approve" : "deny");
+          if (routed !== undefined) {
+            return routed.arrival
+              ? new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } })
+              : new Response(routed.reply.reply.text === "" ? null : routed.reply.reply.text, { status: routed.reply.reply.status, headers: routed.reply.reply.headers });
+          }
+        }
         if (played.arrival === undefined) {
           const reason = played.outcome.kind === "stuck" ? played.outcome.reason : "The owner was never sent back to the client";
           throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);

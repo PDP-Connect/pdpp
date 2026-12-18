@@ -71,6 +71,9 @@ export function fillSelector(selector: string, values: Readonly<Record<string, s
   });
 }
 
+/** Why the owner stops when every task for the page ran and the page stayed: the page offered no way to take the decision. */
+export const PAGE_DID_NOT_MOVE = "Every task for this page ran and the page did not move on.";
+
 /** A selector that still names `{stream}`: it points at one stream's row, and is read for each stream the review lists. */
 export const isStreamRegion = (selector: string): boolean => selector.includes("{stream}");
 
@@ -345,7 +348,7 @@ export async function playOwner(options: {
       if (decision === "none") {
         return { kind: "awaiting-decision", url, ...(await record()) };
       }
-      return stuck(url, "Every task for this page ran and the page did not move on.");
+      return stuck(url, PAGE_DID_NOT_MOVE);
     }
     // The consent page is captured before the task runs. A task that types into it could change what is approved
     // after the capture, so only the sign-in task may type a value of its own; a decision task may type only the

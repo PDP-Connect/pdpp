@@ -1,12 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome } from "../browser/owner-pages.ts";
+import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
-import { callRoute } from "../kit/route-template.ts";
+import { callRoute, type RouteReply } from "../kit/route-template.ts";
 import type { SelectionReviewTerms } from "../selection-fixture.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 
@@ -119,4 +119,29 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
   if (status !== 200 || !text(token.access_token) || !Array.isArray(details) || details.length !== 1) return undefined;
   const detail = plainObject(details[0]);
   return detail.type === DATA_ACCESS && Object.keys(plainObject(detail.grant)).length > 0 ? plainObject(detail.grant) : undefined;
+}
+
+/** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
+export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
+
+/**
+ * The owner's decision on the product's own decision route, for a review whose page offered none (a disabled Approve, a
+ * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
+ * revision the page showed, so the product answers what it would answer the page: a redirect to the client, or its refusal.
+ */
+export async function decideOnRoute(
+  run: KitRun,
+  owner: Pick<PushedOwner, "ownerSession">,
+  read: { readonly sessionId: string | undefined; readonly revision: string | undefined },
+  decision: "approve" | "deny"
+): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
+  const route = run.parameters.routes?.reviewDecision;
+  if (route === undefined || read.sessionId === undefined) return undefined;
+  const reply = await callRoute(
+    route,
+    { ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }) },
+    routeContext(run, await owner.ownerSession())
+  );
+  const redirect = text(reply.returned.redirectUri);
+  return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };
 }
