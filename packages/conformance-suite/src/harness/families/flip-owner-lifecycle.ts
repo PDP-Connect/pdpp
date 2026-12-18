@@ -67,7 +67,9 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     securityEnd: endpointOf(run, routes.securityEnd),
   };
   const views = endings.ownerLifecycleView;
+  const clients = registeredClients(run);
   return {
+    ...(clients && { clients }),
     captures: {
       endpoints: Object.fromEntries(Object.entries(endpoints).filter(([, url]) => url !== undefined)) as Record<string, string>,
       ...(views && { ownerLifecycleView: views }),
@@ -93,6 +95,13 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     unrequestedEnd: (grant) => clientRevocation(run, parts.metadataUrl, grant.refreshToken ?? grant.accessToken, grant.refreshToken ? "refresh_token" : "access_token", grant.clientId),
     ...(fixture.disableToken && { disableLifecycle: fixture.disableToken }),
   };
+}
+
+/** The ids of the kit's two preregistered public clients (`client`, `client2`): the two separate clients one issuer holds. */
+function registeredClients(run: KitRun): readonly [string, string] | undefined {
+  const idOf = (name: string) => run.parameters.clients?.find((client) => client.name === name && client.registration === "preregistered")?.clientId;
+  const [first, second] = [idOf("client"), idOf("client2")];
+  return first !== undefined && second !== undefined && first !== second ? [first, second] : undefined;
 }
 
 type ReviewRow = LifecycleOwnerView["grants"][number];
