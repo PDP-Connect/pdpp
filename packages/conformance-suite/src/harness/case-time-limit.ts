@@ -46,6 +46,18 @@ export function withCaseSignal(input: Parameters<typeof fetch>[0], init?: Reques
   return { ...init, signal: own ? AbortSignal.any([own, caseSignal]) : caseSignal };
 }
 
+/** The environment variable naming the instant (epoch ms) by which the whole run must have its verdicts. */
+export const RUN_DEADLINE_VARIABLE = "PDPP_RUN_DEADLINE_MS";
+
+/**
+ * The run's own deadline, when its operator or executor set one. A run killed from outside at its time budget writes no
+ * assessment, so every case in it is lost; a run that knows its deadline records the cases it cannot reach as Error.
+ */
+export function runDeadlineMs(env: Readonly<Record<string, string | undefined>> = process.env): number | undefined {
+  const set = Number(env[RUN_DEADLINE_VARIABLE]);
+  return Number.isFinite(set) && set > 0 ? set : undefined;
+}
+
 /** One case's time budget, shared by every step run `within` it (open, arrange, the case body). */
 export interface CaseTimeLimit {
   /** Stop the clock. Call once the case and its clean-up are done. */
@@ -85,17 +97,31 @@ export function startCaseTimeLimit(
   kind: "legacy" | "family" = "legacy"
 ): CaseTimeLimit {
   const startedAt = Date.now();
-  const limitMs = declaredMs ?? caseTimeLimitMs();
+  const ownLimitMs = declaredMs ?? caseTimeLimitMs();
+  const deadline = runDeadlineMs();
+  // The case never runs past the run's deadline: a case that would is stopped there, and a case that starts after it
+  // is stopped before it runs. Each is an Error of its own; the cases the run can still reach keep their verdicts.
+  const runLeftMs = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - startedAt);
+  const runOut = runLeftMs < ownLimitMs;
+  const limitMs = runOut ? runLeftMs : ownLimitMs;
   const controller = new AbortController();
   const seconds = Math.round(limitMs / 100) / 10;
-  const timer = setTimeout(() => {
+  const expire = () => {
     timedOutCount += 1;
     controller.abort(
       stop.suiteError(
-        `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
+        runOut
+          ? `Case ${caseId} was not decided: the run's time budget ended (${RUN_DEADLINE_VARIABLE}) ${limitMs === 0 ? "before it started" : `${seconds} s after it started`}; the runner recorded it as an Error and did the same for the cases after it.`
+          : `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
       )
     );
-  }, limitMs);
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (limitMs === 0) {
+    expire();
+  } else {
+    timer = setTimeout(expire, limitMs);
+  }
   const { signal } = controller;
   return {
     within<T>(run: () => Promise<T>): Promise<T> {
