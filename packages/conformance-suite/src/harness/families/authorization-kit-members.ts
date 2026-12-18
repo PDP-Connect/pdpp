@@ -127,6 +127,9 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
   return { controls: { setEligibility, setSecondInstance }, restore };
 }
 
+/** The owner states that only a different declaration of the fixture source makes (what the owner privately accepted). */
+export type DeclarationVariant = Extract<OwnerEligibility, "declaration-acceptance" | "temporal-capability" | "view-availability">;
+
 export interface DeclarationRevisionMembers {
   readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel">;
   /**
@@ -135,6 +138,13 @@ export interface DeclarationRevisionMembers {
    * controls, so `restore` puts the boot content back before the next case whichever of them changed it.
    */
   readonly selectionHooks: Pick<SelectionFixture, "publishNextDeclaration">;
+  /**
+   * Publish the fixture source's declaration with one thing the private-selection request relies on left out: the requested
+   * stream (`declaration-acceptance`), its consent-time field (`temporal-capability`), or its views and presets
+   * (`view-availability`). Each is the suite's own document under a fresh version, sent through `declarationDocumentSubmit`;
+   * `restore` sends the first content again.
+   */
+  readonly arrangeVariant: (variant: DeclarationVariant) => Promise<void>;
   /** Publish the fixture source's first content again, under a fresh version, when a case revised it. A no-op otherwise. */
   readonly restore: () => Promise<void>;
 }
@@ -190,7 +200,28 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
   });
   const withNextField = (document: Record<string, unknown>) => withRequired(document, [NEXT_FIELD], { type: "string" });
 
+  /** `first` with one thing left out, for the owner state the case asks for. */
+  const variantDocument = (variant: DeclarationVariant): Record<string, unknown> => {
+    const withoutPresets = variant === "view-availability" || variant === "declaration-acceptance";
+    const streams = (Array.isArray(first.streams) ? first.streams : [])
+      .filter((row) => !(variant === "declaration-acceptance" && object(row).name === SELECTION_FIXTURE.stream))
+      .map((row) => {
+        const stream = object(row);
+        if (stream.name !== SELECTION_FIXTURE.stream) return row;
+        const { views: _views, ...rest } = stream;
+        const { consent_time_field: _time, ...untimed } = rest;
+        // The stream keeps its views unless the variant is about them: a request that names a view needs one declared.
+        return variant === "temporal-capability" ? { ...untimed, ...(_views !== undefined && { views: _views }) } : variant === "view-availability" ? rest : stream;
+      });
+    const { selection_presets: _presets, ...kept } = first;
+    return { ...(withoutPresets ? kept : first), declaration_version: nextVersion(`selection-${variant}`), streams };
+  };
+
   return {
+    arrangeVariant: async (variant) => {
+      changed = true;
+      await publish("controls.setEligibility", variantDocument(variant));
+    },
     selectionHooks: {
       publishNextDeclaration: async () => {
         const required = [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable];
@@ -234,8 +265,32 @@ export async function authorizationKitMembers(
   const otherClient = journey.otherClient();
   const hostedClients = journey.hostedIdentities();
   const session = run && seeded ? await journey.ownerSession() : undefined;
-  const eligibility = run && seeded ? eligibilityFromKit({ run, session }) : undefined;
   const revisions = run && seeded ? declarationRevisionsFromKit({ run, session }) : undefined;
+  const ordinary = run && seeded ? eligibilityFromKit({ run, session }) : undefined;
+  let variantHeld = false;
+  // The states that only a different declaration makes go to the declaration route; connections stay with the owner routes.
+  const eligibility =
+    ordinary && revisions
+      ? {
+          ...ordinary,
+          controls: {
+            ...ordinary.controls,
+            setEligibility: async (state: OwnerEligibility) => {
+              if (state === "declaration-acceptance" || state === "temporal-capability" || state === "view-availability") {
+                await ordinary.controls.setEligibility("eligible");
+                variantHeld = true;
+                return revisions.arrangeVariant(state);
+              }
+              // Leaving a declaration variant puts the fixture source's own declaration back.
+              if (variantHeld) {
+                variantHeld = false;
+                await revisions.restore();
+              }
+              return ordinary.controls.setEligibility(state);
+            },
+          },
+        }
+      : ordinary;
   // The grants the cases issue are the selection source's, held on its first connection: the question is asked under a credential minted for that scope.
   const first = run && seeded ? connectionOf(run, SELECTION_SOURCE.id, SELECTION_CONNECTION) : undefined;
   const introspect =

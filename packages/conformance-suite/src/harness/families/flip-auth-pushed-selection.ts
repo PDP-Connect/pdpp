@@ -17,10 +17,15 @@ import { stop } from "../case-stop.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
-import type { OwnerSelection, SelectionFixture, SelectionSubmission } from "../selection-fixture.ts";
+import { isUnplayable, type PageChoicePlan, planOwnerPageChoice } from "./owner-page-choice.ts";
+import { eligibilityFromKit } from "./authorization-kit-members.ts";
+import { publicEntryFromKit } from "../journey/public-entry.ts";
+import { createRetrievalCanary } from "../seed/retrieval-canary.ts";
+import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
-import { type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
+import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
+import { identityClientMember } from "./authorization-kit-members.ts";
 import { decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
@@ -66,6 +71,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const pushedRequest = run.parameters.routes?.pushedRequest;
   const tokenExchange = run.parameters.routes?.tokenExchange;
   const entry = run.parameters.addresses?.consentEntry;
+  const pageTasks: ReadonlySet<string> = new Set((run.parameters.pages ?? []).map(({ task }) => task));
   if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || pushedRequest === undefined) return undefined;
 
   /** RFC 6749 section 6: the client's refresh request, sent to the token address the kit names, as the actor it names. */
@@ -83,7 +89,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   };
 
   /** Push one request as the client; then, when the product took it, open it on the owner's page for any refusal there. */
-  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1]): Promise<SelectionSubmission> => {
+  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const client = owner.client();
     const verifier = randomBytes(32).toString("base64url");
@@ -91,7 +97,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const values = {
       ...baseValues(run),
       clientId: options?.clientId ?? client.id,
-      redirectUri: client.redirectUri,
+      redirectUri: redirectUriOverride ?? client.redirectUri,
       state,
       responseType: "code",
       codeChallenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -126,7 +132,14 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       ...submission,
       choose: async (selection) => {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
-        if (selection !== undefined && !narrowsNothing(selection, details)) return null;
+        // A narrowing the product's own page tasks can play is played on the page with the approval; any other cannot be taken.
+        let plan: PageChoicePlan | undefined;
+        if (selection !== undefined && !narrowsNothing(selection, details)) {
+          const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
+          const planned = planOwnerPageChoice(choiceOf(selection, requested), pageTasks, () => undefined);
+          if (planned === undefined || isUnplayable(planned)) return null;
+          plan = planned;
+        }
         const named = plainObject(details[0]).source;
         const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id));
         return {
@@ -134,9 +147,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             shown: review.terms,
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
-              const decided = await owner.decideOpenReview("approve", opened);
+              const decided = await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice);
               let callback = decided.arrival;
-              if (callback === undefined && pageOfferedNoDecision(decided.outcome)) {
+              if (callback === undefined && plan === undefined && pageOfferedNoDecision(decided.outcome)) {
                 // The page offered no way to approve: the owner's call goes to the product's decision route, whose answer is the product's.
                 const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve");
                 if (routed !== undefined && routed.arrival === undefined) {
@@ -170,6 +183,67 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     };
   };
 
+  /** A reserved host that no client registers: never a redirect destination. */
+  const UNREGISTERED_CALLBACK = "https://unregistered.conformance.invalid/callback";
+  /**
+   * The same ordinary request pushed with the registered callback, taken to the owner's approval, and with an unregistered one.
+   * The registered flow's responses are the push answer and the callback the owner's browser was sent to (what the suite's own
+   * listener received); the unregistered request's are the product's answer to it, a refusal it decoded or none.
+   */
+  const redirectValidation: NonNullable<SelectionFixture["redirectValidation"]> = async () => {
+    const seeded = await parts.selectionSource();
+    if (seeded === undefined) return null;
+    const owner = await parts.owner();
+    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, await parts.sourceId()));
+    const answer = (outcome: SelectionOutcome) => ({ status: outcome.status, ...(outcome.errorCode !== undefined && { decodedDecision: true as const }) });
+    const registered = await send([detail]);
+    const chosen = await registered.choose?.();
+    if (chosen && "review" in chosen) await chosen.review.approve();
+    const arrival = owner.lastArrival();
+    const callback = arrival === undefined ? undefined : `${owner.client().redirectUri}?${arrival.toString()}`;
+    if (callback === undefined) return null;
+    const unregistered = await send([detail], undefined, UNREGISTERED_CALLBACK);
+    return [
+      {
+        entry: "pushed-request",
+        registered: { redirectUri: owner.client().redirectUri, responses: [answer(registered.outcome), { status: 302, location: callback, decodedDecision: true }] },
+        unregistered: { redirectUri: UNREGISTERED_CALLBACK, responses: [answer(unregistered.outcome)] },
+      },
+    ];
+  };
+
+  /**
+   * The AS-52 retrieval measurement, when the kit declares where the product answers whether it accepted a source: the
+   * suite's own listener stands as the named authority, and the product's answer on `sourceAcceptance` is the trust record.
+   */
+  const acceptance = run.parameters.routes?.sourceAcceptance;
+  const canary = acceptance && createRetrievalCanary(async (named) => (await callRoute(acceptance, { ...baseValues(run), source: named, sourceAlias: named }, routeContext(run))).reply.status !== 404);
+
+  /**
+   * The signed-out entry the client sees with the owner's connection present and removed (AS-52, public capability
+   * decision). The suite removes and restores the connection through the kit's owner routes (`eligibilityFromKit`), and reads
+   * the instances the owner may read from the kit's `instanceList` route.
+   */
+  const instanceList = run.parameters.routes?.instanceList;
+  const publicEntry = async (): Promise<SelectionFixture["publicEntry"]> => {
+    const eligibility = instanceList && entry !== undefined ? eligibilityFromKit({ run }) : undefined;
+    if (eligibility === undefined || instanceList === undefined) return undefined;
+    const owner = await parts.owner();
+    const client = owner.client();
+    const named = productSourceId(run, await parts.sourceId());
+    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, named);
+    return publicEntryFromKit({
+      eligibleInstances: async () => {
+        const listed = await callRoute(instanceList, { ...baseValues(run), source: named, sourceAlias: named }, routeContext(run, await owner.ownerSession()));
+        const ids = listed.returned.instanceIds;
+        return (Array.isArray(ids) ? ids : ids === undefined ? [] : [ids]).flatMap((id) => (typeof id === "string" ? [id] : []));
+      },
+      request: { authorizationDetails: [detail], authorizeUrl: "about:blank", clientId: client.id, redirectUri: client.redirectUri },
+      run,
+      setEligible: (eligible) => eligibility.controls.setEligibility(eligible ? "eligible" : "no-instance"),
+    });
+  };
+
   return {
     submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()))])).outcome,
     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
@@ -180,7 +254,11 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
         return send(details, options);
       };
-      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      const main = (await parts.owner()).client();
+      // The requester identity states the kit registered clients for: the same members `controls.identityClient` answers from.
+      const identityClient = run.parameters.identityClients !== undefined ? identityClientMember(run.parameters.identityClients, main) : undefined;
+      const entryOfOwner = await publicEntry();
+      return { redirectValidation, ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }

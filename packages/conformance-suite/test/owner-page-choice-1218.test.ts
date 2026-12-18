@@ -16,7 +16,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { HeadlessBrowser } from "../src/harness/browser/cdp-browser.ts";
-import { controlValue, expandCommands, type PageCommand, type PageTask, playOwner } from "../src/harness/browser/owner-pages.ts";
+import { controlValue, expandCommands, type PageCommand, type PageTask, playOwner, runCommands } from "../src/harness/browser/owner-pages.ts";
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
 import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
@@ -281,5 +281,41 @@ describe("the authorization family built from a kit's page tasks", () => {
     };
     assert.equal(await stoppedOn({ streams: { s: null } }), "control:owner-review.narrow");
     assert.equal(await stoppedOn({ language: "en" }), "control:owner-review.set-language");
+  });
+});
+
+describe("a click the page may not offer", { skip: !browserInstalled }, () => {
+  // Account shows an owner's grants behind a "Show apps" button, and no button once the list is open (12-18: the erase and end tasks waited for a button that was not there).
+  const SHOWN = `<!doctype html><body><ul data-testid="list">grants</ul></body>`;
+  const LOCKED = `<!doctype html><body><button data-testid="show" onclick="document.body.insertAdjacentHTML('beforeend','<ul data-testid=list>grants</ul>')">Show</button></body>`;
+  const TASK: PageCommand[] = [
+    ["wait", "css", "[data-testid=\"list\"], [data-testid=\"show\"]", 5],
+    ["click", "css", "[data-testid=\"show\"]", "if-offered"],
+    ["wait", "css", "[data-testid=\"list\"]", 5],
+  ];
+  async function play(html: string, commands: readonly PageCommand[]): Promise<string> {
+    const server = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(html));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const browser = await HeadlessBrowser.launch();
+    try {
+      await browser.page.navigate(origin);
+      await runCommands(browser.page, commands, new Set([origin]), {}, {});
+      return "ran";
+    } catch (error) {
+      return (error as Error).message;
+    } finally {
+      await browser.close();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  }
+
+  it("presses the button when the page has it and goes on when the list is already open", async () => {
+    assert.equal(await play(LOCKED, TASK), "ran");
+    assert.equal(await play(SHOWN, TASK), "ran");
+  });
+
+  it("broken twin: a click without if-offered stops on a page that has no such button", async () => {
+    assert.match(await play(SHOWN, [["click", "css", "[data-testid=\"show\"]"]]), /offers nothing matching/u);
   });
 });

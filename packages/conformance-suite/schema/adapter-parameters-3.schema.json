@@ -392,7 +392,7 @@
         "required": ["name", "type", "registration"],
         "properties": {
           "name": {
-            "enum": ["client", "client2"]
+            "enum": ["client", "client2", "confidential"]
           },
           "type": {
             "enum": ["public", "confidential"]
@@ -438,7 +438,7 @@
           }
         ]
       },
-      "maxItems": 2,
+      "maxItems": 3,
       "allOf": [
         {
           "contains": {
@@ -456,6 +456,17 @@
             "properties": {
               "name": {
                 "const": "client2"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "name": {
+                "const": "confidential"
               }
             }
           },
@@ -899,6 +910,23 @@
             }
           ]
         },
+        "grantsEnd": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST", "DELETE"]
+                }
+              }
+            }
+          ]
+        },
         "grantNarrow": {
           "allOf": [
             {
@@ -1014,6 +1042,42 @@
                 },
                 "method": {
                   "enum": ["POST", "DELETE"]
+                }
+              }
+            }
+          ]
+        },
+        "instanceList": {
+          "description": "The instances the owner may read for the source the suite names ({source}), listed by the product; the route's `returns` names them as `instanceIds`.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["GET"]
+                }
+              }
+            }
+          ]
+        },
+        "sourceAcceptance": {
+          "description": "Whether the product holds an accepted declaration for the source the suite names ({source}): the product answers 404 for a source it has not accepted, and any other status for one it holds.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["none", "owner", "operator"]
+                },
+                "method": {
+                  "enum": ["GET"]
                 }
               }
             }
@@ -1360,6 +1424,57 @@
             }
           ]
         },
+        "recoveryRequest": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["none", "appUser"]
+                },
+                "method": {
+                  "enum": ["POST"]
+                }
+              }
+            }
+          ]
+        },
+        "recoveryReview": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["GET", "POST"]
+                }
+              }
+            }
+          ]
+        },
+        "recoveryApprove": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST", "PUT"]
+                }
+              }
+            }
+          ]
+        },
         "tokenExchange": {
           "allOf": [
             {
@@ -1459,6 +1574,7 @@
             "enum": [
               "sign-in",
               "show",
+              "choose-accounts",
               "approve",
               "deny",
               "narrow",
@@ -1600,6 +1716,17 @@
             "properties": {
               "task": {
                 "const": "set-expiry"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "task": {
+                "const": "choose-accounts"
               }
             }
           },
@@ -2728,7 +2855,8 @@
               "grants",
               "declarationVersion",
               "streams",
-              "retainedDigest"
+              "retainedDigest",
+              "instanceIds"
             ]
           },
           "additionalProperties": {
@@ -2817,7 +2945,7 @@
     "path": {
       "description": "A plain JSONPath: $ then .name or [n] steps; [*] only as the last step. No filters.",
       "type": "string",
-      "pattern": "^\\$(\\.[A-Za-z_][A-Za-z0-9_]*|\\[[0-9]+\\])*(\\[\\*\\](\\.[A-Za-z_][A-Za-z0-9_]*)?)?$"
+      "pattern": "^\\$(\\.[A-Za-z_][A-Za-z0-9_]*|\\[[0-9]+\\])*(\\[\\*\\](\\.[A-Za-z_][A-Za-z0-9_]*)*)?$"
     },
     "textCommand": {
       "type": "array",
@@ -2906,9 +3034,10 @@
       ]
     },
     "clickCommand": {
+      "description": "[\"click\", by, selector, \"if-offered\"?]: press a control. With \"if-offered\" a page that has no such control leaves the command out.",
       "type": "array",
       "minItems": 3,
-      "maxItems": 3,
+      "maxItems": 4,
       "prefixItems": [
         {
           "const": "click"
@@ -2922,6 +3051,9 @@
           "not": {
             "pattern": "\\$\\{"
           }
+        },
+        {
+          "const": "if-offered"
         }
       ]
     },
@@ -3042,7 +3174,14 @@
               "clientDisplay",
               "requesterLabel",
               "clientClaims",
-              "redirectUri"
+              "declarationVersion",
+              "redirectUri",
+              "clientIds",
+              "sourceIds",
+              "issuedAts",
+              "purposeDescriptions",
+              "purposeCodes",
+              "statement"
             ]
           },
           "additionalProperties": {

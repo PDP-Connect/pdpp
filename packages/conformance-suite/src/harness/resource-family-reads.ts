@@ -40,6 +40,8 @@ export interface ResourceKitParts {
   readonly authorizationServerInventory?: ResourcesFamily["authorizationServerInventory"];
   /** The owner's list of client grants, from the kit's own `ownerGrants` route (see `ownerGrantListOfKit`). */
   readonly ownerGrantList?: ResourcesFamily["ownerGrantList"];
+  /** The internal subject id the product's own introspection names beside a grant's token (`subjectIdOfKit`). */
+  readonly subjectIdForGrant?: ResourcesFamily["subjectIdForGrant"];
   /** `[]` when the kit's declaration answers that the resource implements no extension profile, so no profile token kind. */
   readonly profileTokenKindProbes?: ResourcesFamily["profileTokenKindProbes"];
   /**
@@ -102,6 +104,29 @@ export function ownerGrantListOfKit(run: KitRun): Pick<ResourceKitParts, "ownerG
   };
 }
 
+/**
+ * The internal subject id the product bound to a grant, from its own introspection of the grant's token (the kit's
+ * `introspect` route, asked under the owner's credential): the answer's `subject_id`, or the RFC 7662 `sub`, with the
+ * grant id the same answer names. An answer that names no subject, or an inactive token, yields nothing, and the cases
+ * that need the id stay not run naming it. Nothing is written.
+ */
+export function subjectIdOfKit(
+  introspect: ((token: string) => Promise<{ readonly status: number; readonly body: unknown }>) | undefined
+): Pick<ResourceKitParts, "subjectIdForGrant"> {
+  if (!introspect) return {};
+  const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+  return {
+    subjectIdForGrant: async (grant) => {
+      const answered = await introspect(grant.token);
+      const body = typeof answered.body === "object" && answered.body !== null ? (answered.body as Record<string, unknown>) : {};
+      const id = text(body.subject_id) ?? text(body.sub);
+      const grantId = text(body.grant_id);
+      if (!(answered.status === 200 && body.active === true && id !== undefined && grantId !== undefined)) return undefined;
+      return { grantId, id, source: "introspection", evidence: "The product's introspection of the grant's token, asked with the owner's credential, answered 200 active with grant_id and a subject" };
+    },
+  };
+}
+
 /** Build the context for Core reads on a target configured over HTTP. */
 export async function resourceFamilyFromReads(
   routes: ResourceRoutes,
@@ -138,6 +163,7 @@ export async function resourceFamilyFromReads(
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
     ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
     ...(kit?.wholeStoreBackup && { wholeStoreBackup: kit.wholeStoreBackup }),
+    ...(kit?.subjectIdForGrant && { subjectIdForGrant: kit.subjectIdForGrant }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
     ...(kit?.coreOnlyDeployment && {
       // The inventory is the kit's own (no profile installed); the registered-evidence configuration is one this kit does not offer.

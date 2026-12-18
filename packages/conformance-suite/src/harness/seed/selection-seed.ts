@@ -13,6 +13,7 @@ import {
   DECLARATION_SELECTION_FIXTURE,
   KIT_SELECTION_FIXTURE,
   SELECTION_FIXTURE,
+  TIME_FIELD_DECLARATIONS,
 } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import { request } from "../http.ts";
@@ -121,10 +122,16 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
     declaration_version: SELECTION_FIXTURE.revision,
     publisher: { id: "https://pdpp-conformance.invalid/publisher/selection" },
     display: { name: "Conformance selection fixture" },
-    streams: streams.map((stream) => ({
+    streams: streams.map((stream) => {
+      const time = TIME_FIELD_DECLARATIONS.get(stream.name);
+      return {
       name: stream.name,
       semantics: "mutable_state",
-      ...(stream.completeSchema && { description: stream.name, display: { label: stream.name } }),
+      ...(stream.completeSchema && { description: stream.name }),
+      ...((stream.completeSchema || time) && {
+        display: { ...(stream.completeSchema && { label: stream.name }), ...(time && { fields: { [time.field]: { meaning: time.meaning } } }) },
+      }),
+      ...(time?.mayExceed && { consent_time_content_may_exceed: true }),
       selection: {
         fields: true,
         resources: stream.resourceSelection !== false &&
@@ -140,7 +147,8 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
       ...(stream.cursorField && { cursor_field: stream.cursorField }),
       ...(stream.consentTimeField && { consent_time_field: stream.consentTimeField }),
       ...(stream.views.length > 0 && { views: stream.views }),
-    })),
+      };
+    }),
     ...(presets.length > 0 && { selection_presets: presets.map((preset) => ({ ...preset, label: "Basic selection" })) }),
   };
   return { document, presets, streams };

@@ -343,6 +343,11 @@ export async function callRoute(
   if (route.as === "owner" && context.session && new URL(url).origin === context.session.origin) {
     headers.cookie = context.session.cookie;
   }
+  // A confidential client authenticates itself (RFC 6749 section 2.3.1). A kit may not set `Authorization`: the suite adds
+  // the header it holds for the client the request is made as, on a client-side route that carries no actor credential.
+  if (route.as === "none" && typeof values.clientAuthorization === "string") {
+    headers.authorization = values.clientAuthorization;
+  }
   if (octets !== undefined) {
     // flip:res. The blob's own media type, unless the route names a Content-Type header itself.
     if (!Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {

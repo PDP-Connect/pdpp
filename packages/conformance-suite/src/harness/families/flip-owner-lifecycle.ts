@@ -97,14 +97,14 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
 
 type ReviewRow = LifecycleOwnerView["grants"][number];
 
-const textOf = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
-const instantOf = (value: unknown): number | undefined => {
+export const textOf = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+export const instantOf = (value: unknown): number | undefined => {
   const parsed = typeof value === "string" ? Date.parse(value) : Number.NaN;
   return Number.isNaN(parsed) ? undefined : parsed;
 };
 
 /** Core names the stages, not their spelling: the same words joined by "_" or "-". Any other word is no stage. */
-function stageOf(value: unknown): ReviewRow["stage"] | undefined {
+export function stageOf(value: unknown): ReviewRow["stage"] | undefined {
   switch (typeof value === "string" ? value.replaceAll("_", "-") : value) {
     case "requested":
     case "recorded":
@@ -165,15 +165,32 @@ function reviewRowOf(raw: Readonly<Record<string, unknown>>): ReviewRow | undefi
  */
 export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): NonNullable<LifecycleFixture["ownerReview"]> | undefined {
   const { run } = parts;
-  const view = ownerEndingsFromKit(run).view;
-  if (!view) {
+  const read = ownerRowsFromKit(run);
+  if (!read) {
     return undefined;
   }
   return async (action, grantIds) => {
     if (action !== "erasure" && action !== "security" && action !== "ending" && action !== "decommission") {
       throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's ${action} review, which is a page the kit's routes do not serve`);
     }
-    const reply = await view(action === "security" ? "security" : action === "decommission" ? "decommission" : "erasure");
+    const rows = (await read(action === "security" ? "security" : action === "decommission" ? "decommission" : "erasure"))
+      .map((row) => reviewRowOf(row))
+      .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));
+    return { grants: rows };
+  };
+}
+
+/**
+ * The owner's grant rows as the kit's own decoder reads them, every declared fact kept under its own name. The decoder is
+ * data the kit declares; a fact it does not name is not read. Undefined when the kit has no route for the owner's grant list.
+ */
+export function ownerRowsFromKit(run: KitRun): ((view: "erasure" | "security" | "decommission") => Promise<readonly Readonly<Record<string, unknown>>[]>) | undefined {
+  const view = ownerEndingsFromKit(run).view;
+  if (!view) {
+    return undefined;
+  }
+  return async (which) => {
+    const reply = await view(which);
     if (reply.status !== 200) {
       throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's grant list answered ${reply.status}, so there is nothing to read the review from`);
     }
@@ -186,10 +203,7 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
     if (!decoded && !Array.isArray(body.grants)) {
       throw stop.control("ownerLifecycleView", "A declared decoder (parameters.ownerLifecycleView) for the owner's grant list, whose answer is not the built-in { grants: [{ grantId, … }] } shape");
     }
-    const rows = (body.grants as readonly unknown[])
-      .map((row) => reviewRowOf(typeof row === "object" && row !== null ? (row as Record<string, unknown>) : {}))
-      .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));
-    return { grants: rows };
+    return (body.grants as readonly unknown[]).map((row) => (typeof row === "object" && row !== null ? (row as Record<string, unknown>) : {}));
   };
 }
 
