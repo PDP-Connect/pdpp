@@ -356,8 +356,11 @@ export async function callRoute(
   } else if (text !== undefined && !Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
     headers["content-type"] = "application/json";
   }
+  // A product whose owner credential only mints scoped ones answers 401 to it on its owner routes: the route is asked once
+  // more under the credential minted for the case's source (`ownerTokenMint`), the way `introspect` is (contract 6.2).
+  let scoped: string | undefined;
   const send = () => {
-    const token = route.as === "none" ? undefined : context.credentials[route.as];
+    const token = route.as === "none" ? undefined : (scoped ?? context.credentials[route.as]);
     return request(url, "", {
       method: route.method,
       headers,
@@ -369,6 +372,10 @@ export async function callRoute(
   // A credential that expired during a long run is renewed once, the way the kit says; the second answer stands.
   if (reply.status === 401 && renew && route.as !== "none" && (await renew(route.as))) {
     reply = await send();
+  }
+  if (reply.status === 401 && route.as === "owner" && context.mintOwnerToken && !JSON.stringify(route.headers ?? {}).includes("{ownerToken}")) {
+    scoped = await context.mintOwnerToken(values).catch(() => undefined);
+    if (scoped !== undefined) reply = await send();
   }
   const returned = Object.fromEntries(
     Object.entries(route.returns ?? {}).map(([name, where]) => [name, jsonPath(reply.json, where)])
