@@ -164,6 +164,27 @@ describe("version 3 intake of an owner who approves by the product's own routes"
   });
 });
 
+describe("version 3 intake of the final review's disclosure statements", () => {
+  const reviewOf = (extra: Json) => {
+    const declaration = read("../examples/adapter-3/server/declaration.json");
+    const parameters = read("../examples/adapter-3/server/parameters.json");
+    return reviewContract3(declaration, { ...parameters, ...extra }, worldOf({ discovery: DISCOVERY })).refusals.join("\n");
+  };
+  const show = (regions: string[]) => ({
+    pages: [{ task: "show", match: "{app}/review*", commands: regions.map((region) => ["capture", region, "#statements", "text"]) }],
+  });
+
+  it("accepts regions the show task captures and patterns that compile", () => {
+    const refusals = reviewOf({ ...show(["held"]), disclosure: { regions: ["held"], facets: { "deletion-any-time": ["ask for deletion at any time"] } } });
+    assert.doesNotMatch(refusals, /disclosure/u);
+  });
+
+  it("refuses a region the show task does not capture, and a pattern that is not a regular expression", () => {
+    assert.match(reviewOf({ ...show(["other"]), disclosure: { regions: ["held"], facets: {} } }), /disclosure region held is not captured by the show task/u);
+    assert.match(reviewOf({ ...show(["held"]), disclosure: { regions: ["held"], facets: { "deletion-any-time": ["("] } } }), /disclosure facet deletion-any-time has a pattern/u);
+  });
+});
+
 describe("version 3 intake of the owner-history and ending routes", () => {
   const reviewOf = (routes: Json) => {
     const declaration = read("../examples/adapter-3/server/declaration.json");

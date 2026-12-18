@@ -261,6 +261,23 @@ function contextRefusals(parameters: Json): string[] {
     }
   }
   const tasks = new Map(pages.map((page) => [str(page.task), page]));
+  // flip:auth — the statements of the final review are read from regions the `show` task captures, by patterns that compile.
+  const disclosure = obj(parameters.disclosure);
+  if (Object.keys(disclosure).length > 0) {
+    const captured = new Set(list(tasks.get("show")?.commands).map(list).flatMap((command) => (command[0] === "capture" ? [str(command[1])] : [])));
+    for (const region of list(disclosure.regions).map(str)) {
+      if (!captured.has(region)) bad.push(`disclosure region ${region} is not captured by the show task`);
+    }
+    for (const [facet, sources] of Object.entries(obj(disclosure.facets))) {
+      for (const source of list(sources).map(str)) {
+        try {
+          new RegExp(source, "iu");
+        } catch {
+          bad.push(`disclosure facet ${facet} has a pattern that is not a regular expression: ${source}`);
+        }
+      }
+    }
+  }
   const lastCommand = (task: string) => list(tasks.get(task)?.commands).map(list).at(-1);
   for (const task of DECISION_TASKS) {
     if (tasks.has(task) && lastCommand(task)?.[0] !== "click") bad.push(`decision task ${task} does not end with its decision click (R10)`);

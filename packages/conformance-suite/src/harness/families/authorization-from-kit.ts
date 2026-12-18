@@ -9,6 +9,7 @@
 // A member this file cannot build from those parameters is left out of the family, so a case that needs it stops with
 // the member's name (a missing input), never with a verdict.
 
+import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
@@ -59,6 +60,7 @@ export const reviewsByRoutes = (run: KitRun | undefined): run is KitRun =>
  */
 export function authorizationFamilyFromKit(parts: KitAuthorizationParts): AuthorizationFamily {
   const { journey } = parts;
+  const disclosureDeclaration = parts.run?.parameters.disclosure;
   const target = journey.client();
   const authorizationEndpoint = new URL(journey.authorizationEndpoint());
   const request = async (outbound: Request): Promise<Response> => {
@@ -128,10 +130,17 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
     }
     const shown = opened.outcome.captures.at(-1)?.html;
+    // The statements the kit's `show` task captured from the final review, when the kit named where they are.
+    const disclosure = disclosureDeclaration;
+    const statements =
+      disclosure === undefined
+        ? undefined
+        : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured);
     return {
       artifact: null,
       revision: "",
       shown: null,
+      ...(statements !== undefined && { disclosureStatements: statements }),
       ...(shown !== undefined && { renderedHtml: shown }),
       retained: () => Promise.resolve(null),
       finish: async (decision) => {

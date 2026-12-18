@@ -2990,14 +2990,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
         const unlimited = await reviewFrom(family, await client.direct([selection()]));
         const limitedRows = requiredObservation(
-          limited.shown?.disclosureStatements,
+          limited.shown?.disclosureStatements ?? limited.disclosureStatements,
           reason.fixture(
             "consent-retention-variants",
             "Captured rendered owner disclosure for the grant with a retention limit"
           )
         );
         const unlimitedRows = requiredObservation(
-          unlimited.shown?.disclosureStatements,
+          unlimited.shown?.disclosureStatements ?? limited.disclosureStatements,
           reason.fixture(
             "consent-retention-variants",
             "Captured rendered owner disclosure for the grant without a retention limit"
@@ -3446,7 +3446,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const disclosureReview = family.review
           ? await reviewFrom(family, await client.direct([selection()]))
           : undefined;
-        const rows = disclosureReview?.shown?.disclosureStatements;
+        const rows = disclosureReview?.shown?.disclosureStatements ?? disclosureReview?.disclosureStatements;
         // Each record keeps its own missing input: AS-56d reads no review row, so a review with none does not block it.
         // Each review record is judged on its own statement: a review that omits the restriction has not thereby
         // claimed technical prevention (AS-56c), and vice versa.
