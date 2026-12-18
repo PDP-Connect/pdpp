@@ -36,6 +36,7 @@ import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import type { OwnerDeleteTranscript } from "../owner-delete-transcript.ts";
 import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import { LEGACY_STREAMS } from "../seed/legacy-extras.ts";
+import { sourceCredential } from "../seed/source-connection.ts";
 import type { LegacyFixtures } from "../seed/legacy-fixtures.ts";
 import type { RecordedListExchange, SyncExpansionTranscript } from "../sync-expansion-transcript.ts";
 import type { WithheldRecordCapture } from "../withheld-record-evidence.ts";
@@ -220,17 +221,20 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
     const sourceAlias = sourceAliases[source] ?? source;
     const instanceId = `${prefix}${randomUUID()}`;
     const values = { ...baseValues(run), source, sourceAlias, instanceId, instance: instanceId };
-    const registered = await callRoute(instanceRegister, values, context);
-    if (!accepted(registered.reply.status)) {
-      failures.push(`${name}: instance registration answered ${registered.reply.status}`);
+    // The kit's own order of registering and minting (`connectionSetup`): a product whose owner credential names one source
+    // registers the connection under the credential minted for it, and the writes go under that credential too.
+    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, values, context, run.parameters.connectionSetup);
+    if ("refused" in credential) {
+      failures.push(`${name}: the ${credential.refused.step} step answered ${credential.refused.status} for the disposable instance`);
       return null;
     }
-    const minted = await callRoute(ownerTokenMint, values, context);
-    const token = minted.returned.token;
-    if (!(accepted(minted.reply.status) && typeof token === "string" && token !== "")) {
-      failures.push(`${name}: the owner token route answered ${minted.reply.status} and gave no credential for the instance`);
+    const token = credential.token;
+    if (token === "") {
+      failures.push(`${name}: the owner token route gave no credential for the instance`);
       return null;
     }
+    const { renew: _renew, ...unrenewed } = context;
+    const writer: RouteContext = { ...unrenewed, credentials: { ...context.credentials, owner: token } };
     const write = async (record: FixtureRecordWrite): Promise<"accepted" | "rejected"> => {
       const id = typeof record.data.id === "string" ? record.data.id : String(record.key);
       const sent = await callRoute(
@@ -240,7 +244,7 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
           stream: record.stream,
           records: [{ id, key: record.key, emittedAt: record.emitted_at, ...(record.op && { op: record.op }), data: record.data }],
         },
-        context
+        writer
       );
       return accepted(sent.reply.status) ? "accepted" : "rejected";
     };
