@@ -23,6 +23,8 @@ export interface OwnerLifecycleParts {
   readonly metadataUrl: string;
   /** The resource server's records base (`.../v1`), where an ordinary read goes. */
   readonly queryBase: string;
+  /** A client's recovery with its token endpoint reply captured, when the token family can run one (flip-life-recovery.ts). */
+  readonly recoverWithCapture?: OwnerLifecycleFixture["recoverWithCapture"];
   readonly run: KitRun;
 }
 
@@ -193,5 +195,5 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
 /** The run's lifecycle fixture with the owner's history the kit's routes serve. */
 export function ownerLifecycleFromKit(fixture: LifecycleFixture & { readonly now: () => number }, parts: OwnerLifecycleParts): OwnerLifecycleFixture {
   const ownerReview = fixture.ownerReview ?? ownerReviewFromKit(parts);
-  return { ...fixture, ...(ownerReview && { ownerReview }), ownerHistory: ownerHistoryFromKit(parts, fixture) };
+  return { ...fixture, ...(ownerReview && { ownerReview }), ...(parts.recoverWithCapture && { recoverWithCapture: parts.recoverWithCapture }), ownerHistory: ownerHistoryFromKit(parts, fixture) };
 }

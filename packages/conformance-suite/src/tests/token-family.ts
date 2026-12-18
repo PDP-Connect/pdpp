@@ -249,7 +249,7 @@ function tokenRoute(grantType: string | undefined, replay: boolean) {
   return grantType === "refresh_token" ? "POST token endpoint (refresh)" : routes.token_endpoint;
 }
 
-interface CapturingTokenFamily extends TokenLifecycleFamily {
+export interface CapturingTokenFamily extends TokenLifecycleFamily {
   readonly capture: TokenFamilyCapture;
 }
 
@@ -259,7 +259,7 @@ function entryFetch(entry: (request: Request) => Promise<Response>): typeof fetc
     entry(new Request(input, init))) as typeof fetch;
 }
 
-async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily["client"] = family.client) {
+export async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily["client"] = family.client) {
   const { capture } = family;
   const metadata = capture.response(
     "GET AS metadata",

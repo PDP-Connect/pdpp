@@ -1,0 +1,100 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Lifecycle recovery as the grant's client asks for it, over the token family's owner approval. Protected risk: a recovery
+// request sent as another client than the one that holds the grants, a mixed request that drops its ordinary detail, or a
+// reply the suite rewrote.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import { LIFECYCLE_RECOVERY } from "../src/harness/client-selection.ts";
+import { recoveryFromFamily } from "../src/harness/families/flip-life-recovery.ts";
+import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
+
+async function authorizationServer() {
+  const tokenForms: Record<string, string>[] = [];
+  let origin = "";
+  const server = createServer((incoming, outgoing) => {
+    let body = "";
+    incoming.on("data", (chunk) => {
+      body += chunk;
+    });
+    incoming.on("end", () => {
+      const reply = (status: number, json: unknown) => {
+        outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+      };
+      if (incoming.url === "/meta") {
+        reply(200, { authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token` });
+      } else if (incoming.url === "/token") {
+        const form = Object.fromEntries(new URLSearchParams(body));
+        tokenForms.push(form);
+        reply(200, { access_token: "recovery-token", authorization_details: [{ type: LIFECYCLE_RECOVERY, grant_ids: ["grt_1"] }] });
+      } else {
+        reply(404, {});
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const asked: URL[] = [];
+  const family = {
+    kind: "tokens",
+    limits: [],
+    authorizationEntry: "direct",
+    approve: async (authorizationUrl: string) => {
+      const url = new URL(authorizationUrl);
+      asked.push(url);
+      return `http://127.0.0.1:1/callback?code=c1&state=${url.searchParams.get("state")}`;
+    },
+    client: { id: "public-client", redirectUri: "http://127.0.0.1:1/callback", authentication: "public" },
+    metadataUrl: `${origin}/meta`,
+    ordinaryDetail: { type: "data_access", marker: "ordinary" },
+  } as unknown as TokenLifecycleFamily;
+  return { family, asked, tokenForms, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+describe("lifecycle recovery over the token family", () => {
+  it("asks for exactly the grants named, as the grant's client, and returns the token endpoint's reply", async () => {
+    const as = await authorizationServer();
+    try {
+      const reply = await recoveryFromFamily(as.family).recover("public-client", ["grt_1"]);
+      assert.equal(reply.status, 200);
+      assert.deepEqual(JSON.parse(as.asked[0]?.searchParams.get("authorization_details") ?? ""), [{ type: LIFECYCLE_RECOVERY, grant_ids: ["grt_1"] }]);
+      assert.equal(as.tokenForms[0]?.client_id, "public-client");
+      assert.equal(as.tokenForms[0]?.code, "c1");
+      assert.equal((reply.body as { access_token: string }).access_token, "recovery-token");
+    } finally {
+      await as.close();
+    }
+  });
+
+  it("adds the ordinary detail when the case asks for a mixed request", async () => {
+    const as = await authorizationServer();
+    try {
+      await recoveryFromFamily(as.family).recover("public-client", ["grt_1"], { mixed: true });
+      const details = JSON.parse(as.asked[0]?.searchParams.get("authorization_details") ?? "") as { marker?: string }[];
+      assert.equal(details.length, 2);
+      assert.equal(details[1]?.marker, "ordinary");
+    } finally {
+      await as.close();
+    }
+  });
+
+  it("captures the token exchange, and stops without sending for a client that is not the fixture's (broken twin)", async () => {
+    const as = await authorizationServer();
+    try {
+      const members = recoveryFromFamily(as.family);
+      const captured = await members.recoverWithCapture("public-client", ["grt_1"]);
+      assert.equal(captured?.status, 200);
+      assert.ok(captured?.evidence.request, "the exchange carries its request for the case to cite");
+      const before = as.tokenForms.length;
+      await assert.rejects(Promise.resolve(members.recover("someone-else", ["grt_1"])), (error: unknown) => error instanceof CaseStop && error.outcome.outcome === "not-run");
+      assert.equal(as.tokenForms.length, before);
+    } finally {
+      await as.close();
+    }
+  });
+});

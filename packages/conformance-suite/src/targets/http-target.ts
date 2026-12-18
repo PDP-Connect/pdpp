@@ -48,6 +48,7 @@ import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../h
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
+import { recoveryFromFamily } from "../harness/families/flip-life-recovery.ts";
 import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
 import { type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
@@ -290,7 +291,11 @@ export class HttpTargetAdapter implements TargetAdapter {
         if (fixture.now === undefined) {
           throw stop.suiteError("The run's lifecycle fixture carries no clock.");
         }
-        return ownerLifecycleFromKit({ ...fixture, now: fixture.now }, { run: kit, metadataUrl, queryBase });
+        const tokens = this.families?.tokens;
+        return ownerLifecycleFromKit(
+          { ...fixture, now: fixture.now },
+          { run: kit, metadataUrl, queryBase, ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }) }
+        );
       },
     };
   }
