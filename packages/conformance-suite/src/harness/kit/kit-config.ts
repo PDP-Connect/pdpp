@@ -5,6 +5,8 @@
 // authorization journey read, with the run's private values resolved. The suite sends every request, reads every
 // answer and judges. Nothing here answers a question for the product.
 
+import { stop } from "../case-stop.ts";
+import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { PageTask } from "../browser/owner-pages.ts";
 import type { OwnerSigner } from "../browser/owner-signer.ts";
 import type { OwnerViewDeclaration } from "../owner-view-decoder.ts";
@@ -182,7 +184,41 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
     credentials[actor] = value;
     return true;
   };
-  return { credentials, origins, secrets: run.secrets, renew, ...(session && { session }) };
+  const mintOwnerToken = ownerTokenMinter(run, credentials, origins);
+  return { credentials, origins, secrets: run.secrets, renew, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
+}
+
+/**
+ * `{ownerToken}`: the owner's credential for the source the request names, minted by the kit's `ownerTokenMint` route with
+ * the owner's own credential. The source is the one the values name (`sourceAlias`), else the suite's default source. The
+ * token is for the source, not for one connection, so the connection members of the kit's mint body are left out.
+ * Undefined when the kit declares no mint route.
+ */
+function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string>>, origins: ReadonlySet<string>): RouteContext["mintOwnerToken"] {
+  const mint = run.parameters.routes?.ownerTokenMint;
+  if (!mint) return undefined;
+  const sourceWide: RouteTemplate = {
+    ...mint,
+    ...(mint.body !== null && typeof mint.body === "object" && !Array.isArray(mint.body) && {
+      body: Object.fromEntries(Object.entries(mint.body).filter(([, member]) => !(typeof member === "string" && /^\{instance(Id)?\??\}$/u.test(member)))),
+    }),
+  };
+  const kept = new Map<string, Promise<string>>();
+  return (values) => {
+    const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : (run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE);
+    const held = kept.get(sourceAlias);
+    if (held) return held;
+    const minted = (async () => {
+      const sent = await callRoute(sourceWide, { ...baseValues(run), source: DEFAULT_SOURCE, sourceAlias }, { credentials, origins, secrets: run.secrets });
+      if (sent.reply.status < 200 || sent.reply.status >= 300 || typeof sent.returned.token !== "string" || sent.returned.token === "") {
+        throw stop.control("kit.ownerTokenMint", `an owner credential for the source ${sourceAlias} (the product answered HTTP ${sent.reply.status} to the mint route), to send the review route it names as {ownerToken}`);
+      }
+      return sent.returned.token;
+    })();
+    kept.set(sourceAlias, minted);
+    minted.catch(() => kept.delete(sourceAlias));
+    return minted;
+  };
 }
 
 /** The origins of the addresses the product declared (`as`, `rs`, `app`, `peer.*`). The suite sends nothing anywhere else. */
