@@ -12,15 +12,34 @@ import { ProductAnswer, registeredCode } from "../product-answer.ts";
 import type { ResourceStreamSelection } from "../families/resources.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute } from "../kit/route-template.ts";
+import { sessionOfLocation } from "./api-approval-entry.ts";
 
 /** The one named refusal Core lets a product give a grant over several accounts of one stream (Core 1398, 1184). */
 const FAN_IN_REFUSAL = "unsupported_instance_fan_in";
+/**
+ * The words Account puts with the refusal: it keeps a server code only when it knows it, and otherwise answers
+ * `invalid_request` with the server's own message. The signed adapter (vana-account-routes.ts isFanInRefusal) took the
+ * refusal by this message, so the suite does too; the answer is then raised under the registered code it stands for.
+ */
+const FAN_IN_DESCRIPTION = "Select one connection per stream";
 const SESSION_ID = /^[A-Za-z0-9_-]{8,128}$/u;
 
 /** The consent session a page names as the last segment of its path, or undefined when the path names none. */
 export function sessionIdOfPage(pathname: string | undefined): string | undefined {
   const last = (pathname ?? "").split("/").filter((part) => part !== "").pop();
   return last !== undefined && SESSION_ID.test(last) ? last : undefined;
+}
+
+/** The consent session a request the browser made names, read against the kit's `reviewEntry` address (query and fragment ignored). */
+export function sessionOfRequestUrl(run: KitRun, url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    parsed.search = "";
+    parsed.hash = "";
+    return sessionOfLocation(run, parsed.href);
+  } catch {
+    return undefined;
+  }
 }
 
 /** True when the request lists more than one account of a stream: the only request a product may refuse as fan-in. */
@@ -32,16 +51,23 @@ export async function reviewRefusalAfterPage(options: {
   readonly run: KitRun;
   readonly selection: readonly ResourceStreamSelection[];
   readonly pagePath: string | undefined;
+  /** Sessions the owner's browser itself asked the review of, in order; the last one is the request the page stopped on. */
+  readonly observedSessions?: readonly string[];
   readonly session: Parameters<typeof routeContext>[1];
 }): Promise<ProductAnswer | undefined> {
   const { run, selection, pagePath, session } = options;
   const route = run.parameters.routes?.reviewRead;
-  const sessionId = sessionIdOfPage(pagePath);
+  const sessionId = options.observedSessions?.at(-1) ?? sessionIdOfPage(pagePath);
   if (!(route && sessionId && listsSeveralAccounts(selection))) return undefined;
   try {
     const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, session));
-    if (read.reply.status === 400 && registeredCode(read.reply.json) === FAN_IN_REFUSAL) {
-      return new ProductAnswer("issueGrant", { status: read.reply.status, body: read.reply.json });
+    if (read.reply.status === 400) {
+      const body = read.reply.json;
+      const code = registeredCode(body);
+      const described = code === "invalid_request" && JSON.stringify(body).includes(FAN_IN_DESCRIPTION);
+      if (code === FAN_IN_REFUSAL || described) {
+        return new ProductAnswer("issueGrant", { status: read.reply.status, body: described ? { error: FAN_IN_REFUSAL } : body });
+      }
     }
   } catch {
     // The route could not be read: the page failure stands.
