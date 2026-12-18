@@ -116,6 +116,7 @@ export async function readOpenReview(
     sessionId,
     context,
     ...(sourceAlias !== undefined && { sourceAlias }),
+    declarationVersion: text(returned.declarationVersion),
   };
 }
 
