@@ -377,7 +377,7 @@ export async function seedResourceCast(options: {
     for (const instance of run.multiInstance ? [first, second] : [first]) {
       const rows = sendable
         .filter((record) => record.stream === stream.name && record.instance_id === instance)
-        .map(({ id, data }) => ({ id, key: id, emittedAt: "2026-03-01T00:00:00Z", data }));
+        .map(({ id, data }) => ({ id, key: stream.primaryKey.length > 1 ? JSON.parse(id) : id, emittedAt: "2026-03-01T00:00:00Z", data }));
       if (rows.length === 0) continue;
       // biome-ignore lint/performance/noAwaitInLoops: one instance's records for one stream, then the next.
       const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, instance, instanceId: instance, records: rows }, await writerFor(instance));
@@ -708,14 +708,14 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
             },
           ];
     });
-  // The suite's compound-key stream holds no records: its declaration, as the product accepted it, is what the owner schema rule reads.
+  // The suite's compound-key stream holds the one record the compound-key encoding rule reads, and its declaration, as the product accepted it, is what the owner schema rule reads.
   const compound = seeded.declaration.streams
     .filter(({ name, primaryKey }) => name === LEGACY_STREAMS.compoundKey && (primaryKey?.length ?? 0) > 1)
     .map((declared): SeededStream => ({
       name: declared.name,
       fields: Object.keys(object(declared.properties)),
       primaryKey: [...(declared.primaryKey ?? [])],
-      recordCount: 0,
+      recordCount: heldIn(declared.name).length,
     }));
   return [...cast, ...disposable, ...compound];
 }

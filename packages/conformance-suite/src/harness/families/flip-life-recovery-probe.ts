@@ -16,7 +16,7 @@ import type { CapturedExchange } from "../http-evidence-shape.ts";
 import { pushedStartUrl } from "../journey/pushed-request.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
-import { callRoute, type RouteReply } from "../kit/route-template.ts";
+import { callRoute, type RouteReply, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleRecoveryProbe, RecoveryReview } from "../lifecycle-deployment.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { clientByName, type PushedOwner, sessionOfPage } from "./flip-auth-pushed-approval.ts";
@@ -96,6 +96,8 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
     callRoute(tokenExchange, { ...baseValues(run), code, clientId, redirectUri, codeVerifier: verifier }, routeContext(run));
 
   return {
+    // The data grants the owner's own list shows for one client (the kit's `ownerGrants` route, whose `grants` return is the rows).
+    ...(routes.ownerGrants && { inventory: grantsOfClient(run, routes.ownerGrants) }),
     stage: async (clientId, ownerId, details) => {
       const owner = await parts.owner();
       if (clientId !== owner.client().id) {
@@ -177,4 +179,19 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
     const redeemed = await redeem(approved.code, other.id, second.client.redirectUri, second.verifier);
     return { ...exchangeOf(redeemed), clientId: other.id };
   }
+}
+
+/** The ids of the grants the owner's list shows for one client; a list the kit does not return as rows is a control the kit lacks. */
+export function grantsOfClient(run: KitRun, route: RouteTemplate): NonNullable<LifecycleRecoveryProbe["inventory"]> {
+  return async (_ownerId, clientId) => {
+    const sent = await callRoute(route, baseValues(run), routeContext(run));
+    if (sent.reply.status !== 200) {
+      throw stop.control("lifecycleDeployment.open.recoveryProbe.inventory", `The owner's grant list answered ${sent.reply.status}`);
+    }
+    const rows = sent.returned.grants;
+    if (!Array.isArray(rows)) {
+      throw stop.control("routes.ownerGrants.returns.grants", "The owner's grant rows (returns.grants of the ownerGrants route), whose client and grant ids the suite lists");
+    }
+    return rows.map(plainObject).flatMap((row) => (text(row.client_id) === clientId && text(row.grant_id) !== undefined ? [text(row.grant_id) as string] : []));
+  };
 }

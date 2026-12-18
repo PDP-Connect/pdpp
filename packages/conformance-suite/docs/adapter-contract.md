@@ -743,7 +743,7 @@ Route names are a closed list. A route has `method`, `url` (starting with `{as}`
 no backslash), `as` (whose credential the suite sends), an optional JSON `body` template, `headers`, and `returns`:
 plain paths (`$`, `.name`, `[n]`, and `[*]` only as the last step) for at most these keys: `grantId`, `grantIds`,
 `clientId`, `clientSecret`, `connectionId`, `authorizeUrl`, `appKey`, `session` (R5), `grants` (`ownerGrants`, section
-6.8) and `declarationVersion` (`declarationSubmit`, section 4.4). The flow routes read the names of section 6.8. The suite sets authentication
+6.8) and `declarationVersion` (`declarationSubmit`, section 4.4), `sourceIds` (`ownerSources`). The flow routes read the names of section 6.8. The suite sets authentication
 itself; a kit header may not be `Host`, `Authorization`, `Cookie`, `Content-Length` or `Transfer-Encoding`, and no
 value may hold CR or LF. A route sent as `owner` may put `{ownerToken}` in a header: the suite mints that token through the
 kit's `ownerTokenMint` route with the owner's own credential, for the source the case names (else the suite's default
@@ -773,6 +773,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `lifecycleReestablish` | `owner` | POST |
 | `sourceAcceptance` | `none`, `owner`, `operator` | GET |
 | `instanceList` | `owner` | GET |
+| `ownerSources` | `owner` | GET |
 | `lookupTrace` | `operator` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
@@ -1090,11 +1091,12 @@ filled from the request or a default):
 | Route | Names |
 |---|---|
 | `authorizeRequest` | `sessionId`, `state` |
-| `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `sourceKind` (the declared kind of the source, read by the cases that check the grant records it), `declarationVersion` (the source declaration version the review shows), `artifact` (the review's approval artifact, handed to cases unparsed) |
+| `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `sourceKind` (the declared kind of the source, read by the cases that check the grant records it), `declarationVersion` (the source declaration version the review shows), `displayValues` (the declaration display values the review bound, each with its chosen language; the declaration name binds as `display.name`), `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
 | `recoveryReview` | parallel lists `grantIds`, `clientIds`, `sourceIds`, `issuedAts`, `purposeDescriptions`, `purposeCodes` (one entry per grant the lifecycle recovery lists, from one path each), `reviewDigest` and `statement` (the review's words on what recovery permits). A review is a row only when its grant has all of grant, client, source, issue date and a purpose |
 | `instanceList` | `instanceIds` (the handles the owner may read for the source, from one path with `[*]`) |
+| `ownerSources` | `sourceIds` (the source ids the deployment serves, from one path with `[*]`; the suite sends each a tokenless protected read, as `source=<id>`, and compares the metadata each challenge names) |
 | `recoveryApprove` | `redirectUri` (the product's own redirect to the client, carrying the code) |
 
 Case values these routes may carry, each only as a whole optional value except `{grantVersion}`:

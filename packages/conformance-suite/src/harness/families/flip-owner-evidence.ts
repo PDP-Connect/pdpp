@@ -7,7 +7,11 @@
 // name is not read, so the member answers null (no record) and the case stays not run or inconclusive, never passed.
 
 import type { LifecycleErasureEvidence } from "../lifecycle-deployment.ts";
-import type { KitRun } from "../kit/kit-config.ts";
+import { requestUrlOnWire } from "../http.ts";
+import { type KitRun, ownerLifecycleViewsOf } from "../kit/kit-config.ts";
+import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
+import { ProductAnswer } from "../product-answer.ts";
+import { ownerEndingsFromKit } from "../seed/owner-ending-routes.ts";
 import type { OwnerErasureConfirmation, OwnerReceiptView } from "./tokens.ts";
 import { instantOf, ownerRowsFromKit, stageOf, textOf } from "./flip-owner-lifecycle.ts";
 
@@ -44,7 +48,25 @@ function exceptionsOf(value: unknown): Exceptions {
 /** The persisted instruction of one grant, as the owner's grant list reports it. Undefined when the kit has no grant list. */
 export function erasureEvidenceFromKit(run: KitRun): LifecycleErasureEvidence | undefined {
   if (!ownerRowsFromKit(run)) return undefined;
+  const offer = ownerEndingsFromKit(run).view;
   return {
+    // The owner's delete review for one grant (the kit's `ownerOffer` route and its decoder): the statements of its `delete` option, as served.
+    ...(run.parameters.routes?.ownerOffer && offer && {
+      ownerDeleteProse: async (grantId: string) => {
+        const reply = await offer("offer", grantId);
+        if (reply.status !== 200) {
+          throw new ProductAnswer("erasureEvidence.ownerDeleteProse", { status: reply.status, body: reply.json, request: reply.evidence.request });
+        }
+        const declaration = declarationFor(ownerLifecycleViewsOf(run), requestUrlOnWire(reply.evidence));
+        const decoded = declaration ? decodeOwnerView(declaration, reply.json) : undefined;
+        const body = decoded?.json ?? (typeof reply.json === "object" && reply.json !== null ? (reply.json as Record<string, unknown>) : {});
+        const rows = Array.isArray(body.grants) ? (body.grants as readonly unknown[]) : [];
+        const row = rows.map((entry) => (typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {})).find((entry) => (entry.grantId ?? entry.grant_id) === grantId);
+        const deleting = (typeof row?.delete === "object" && row.delete !== null ? row.delete : (row?.options as { delete?: unknown } | undefined)?.delete) as { statements?: unknown } | undefined;
+        const statements = deleting?.statements;
+        return Array.isArray(statements) && statements.every((line) => typeof line === "string") ? { grantId, statements: statements as string[] } : null;
+      },
+    }),
     instruction: async (grantId) => {
       const row = await rowOf(run, grantId);
       const acceptedAt = instantOf(row?.acceptedAt);

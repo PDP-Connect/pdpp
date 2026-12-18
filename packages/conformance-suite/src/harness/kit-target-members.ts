@@ -82,16 +82,21 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
   };
 }
 
-/** The members the kit's routes support, for one target: each is the product's own answer to the request the case asked. */
-export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers {
+/** The owner's listing row for one grant, read with the credential the product accepts for the seeded source (asked for by name). */
+function ownerGrantRowOf(parts: Pick<KitTargetMemberParts, "run" | "sourceId">) {
   const { run } = parts;
-  // The owner's grant list needs the credential the product accepts for the seeded source, so it is asked for it by name.
-  const ownerGrantRow = run.parameters.routes?.ownerGrants
+  return run.parameters.routes?.ownerGrants
     ? kitOwnerReads(run, async () => {
         const source = await parts.sourceId();
         return { source, sourceAlias: productSourceId(run, source) };
       }).grantRow
     : undefined;
+}
+
+/** The members the kit's routes support, for one target: each is the product's own answer to the request the case asked. */
+export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers {
+  const { run } = parts;
+  const ownerGrantRow = ownerGrantRowOf(parts);
   const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(ownerGrantRow && { ownerGrantRow }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
   const introspect = kitIntrospect(run, async () => {
     const source = await parts.sourceId();
@@ -119,7 +124,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
         })
       : undefined;
   const envelopeConsentFixture = parts.envelopeOwner && envelopeConsentFromKit({ journey: parts.envelopeOwner, run });
-  return {
+  const members: KitTargetMembers = {
     ...(approval && { ...approval }),
     ...(envelopeConsentFixture && { envelopeConsentFixture }),
     ...multiInstance,
@@ -135,6 +140,55 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
     ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }), ...(parts.storedFault && { storedFault: parts.storedFault }), ...(parts.introspect && { introspect: parts.introspect }) })),
     ...flip,
+  };
+  return withBeginningSyncInventory(members, parts);
+}
+
+/**
+ * Give a grant the record inventory the suite itself seeded (RS-7, RS-8). The ids are the ones the seed wrote, never read
+ * from the product; the client's handle for the stream comes from the product's introspection of the grant's own token
+ * (`pdpp_instance_bindings`). Only for a request that put no resources list or time window on the stream, which then sees
+ * every seeded record, and only when exactly one handle is bound for the stream. Otherwise the grant is returned as issued.
+ */
+function withBeginningSyncInventory(members: KitTargetMembers, parts: KitTargetMemberParts): KitTargetMembers {
+  const issue = members.issueGrant;
+  if (!(issue && parts.legacy)) {
+    return members;
+  }
+  const { legacy } = parts;
+  return {
+    ...members,
+    issueGrant: async (wanted) => {
+      const issued = await issue(wanted);
+      const seed = await legacy();
+      const introspect = parts.introspect?.();
+      if (!(issued && seed && introspect) || wanted.timeConstraint) {
+        return issued;
+      }
+      const source = await parts.sourceId();
+      for (const stream of issued.streams) {
+        const asked = wanted.streams.find((entry) => entry.name === stream.name) as { readonly resources?: readonly unknown[] } | undefined;
+        const ids = seed.seededIds(stream.name);
+        if (!asked || (asked.resources?.length ?? 0) > 0 || ids.length === 0) {
+          continue;
+        }
+        // biome-ignore lint/performance/noAwaitInLoops: the first stream with a defined inventory ends the search.
+        const answer = await introspect(issued.accessToken).catch(() => undefined);
+        const bindings = (answer?.body as { pdpp_instance_bindings?: unknown } | undefined)?.pdpp_instance_bindings;
+        const handles = new Set(
+          (Array.isArray(bindings) ? bindings : [])
+            .filter((binding): binding is Record<string, unknown> => typeof binding === "object" && binding !== null)
+            .filter((binding) => binding.stream === stream.name && (binding.source_id === source || binding.source_id === productSourceId(parts.run, source)))
+            .map((binding) => binding.instance_id)
+            .filter((handle): handle is string => typeof handle === "string")
+        );
+        const [handle] = [...handles];
+        if (handles.size === 1 && handle) {
+          return { ...issued, beginningSyncInventory: { stream: stream.name, records: ids.map((id) => ({ id, instanceId: handle })) } };
+        }
+      }
+      return issued;
+    },
   };
 }
 
@@ -159,7 +213,8 @@ const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture"] as const;
 function flipAuthMembers(parts: KitTargetMemberParts): KitTargetMembers {
   const owner = parts.pushedOwner;
   if (owner === undefined || parts.run.parameters.authorizationEntry?.flow !== "pushed-authorization-request") return {};
-  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
+  const ownerGrantRow = ownerGrantRowOf(parts);
+  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(ownerGrantRow && { ownerGrantRow }), ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
   const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource, ...(parts.revisionHooks && { revisionHooks: parts.revisionHooks }) });
   const authorizationPrivacyFixture = pushedPrivacyFixture({ run: parts.run, owner, selectionSource: parts.selectionSource });
   return { ...grants, ...selection, ...(authorizationPrivacyFixture && { authorizationPrivacyFixture }) };
