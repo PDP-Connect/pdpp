@@ -28,6 +28,7 @@ import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import { sentRequestOf } from "../journey/api-approval.ts";
 import { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import { declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { selectionDescriptors } from "../seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
@@ -157,11 +158,37 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   return { events, receipt, callback };
 }
 
+/**
+ * Declare the suite's selection source on a run's product, the way the seed does on the run's own: as the document when
+ * the kit declares `declarationDocumentSubmit` (it carries the whole declaration), else by descriptors on `declarationSubmit`.
+ */
+export async function declareSelectionSource(run: KitRun): Promise<{ readonly accepted: boolean; readonly status?: number; readonly body?: unknown }> {
+  const { document, presets, streams } = selectionDescriptors();
+  const byDocument = declarationDocumentMember({ run, session: async () => undefined });
+  if (byDocument) return (await byDocument(document)) ?? { accepted: false };
+  const route = run.parameters.routes?.declarationSubmit;
+  if (route === undefined) throw stop.control("declare.submit", "A route that submits the suite's selection source declaration");
+  const { reply } = await callRoute(
+    route,
+    {
+      ...baseValues(run),
+      source: SELECTION_SOURCE.id,
+      sourceAlias: run.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id,
+      streams: streams.map((stream) => ({ ...stream, views: stream.views.length > 0 ? stream.views : undefined })),
+      presets,
+      declaration: { source: { id: SELECTION_SOURCE.id, name: "Conformance selection fixture", version: SELECTION_FIXTURE.revision }, streams },
+      document,
+    },
+    routeContext(run)
+  );
+  return { accepted: reply.status >= 200 && reply.status < 300, status: reply.status, body: reply.json };
+}
+
 /** The fixture, or null when the kit's entry is not a pushed request or the run cannot start a second instance. */
 export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<AuthorizationPrivacyFixture | null>) | undefined {
   const { run } = parts;
-  const { pushedRequest, declarationSubmit } = run.parameters.routes ?? {};
-  if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || pushedRequest === undefined || declarationSubmit === undefined) return undefined;
+  const { pushedRequest, declarationSubmit, declarationDocumentSubmit } = run.parameters.routes ?? {};
+  if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || pushedRequest === undefined || (declarationSubmit === undefined && declarationDocumentSubmit === undefined)) return undefined;
   return async () => {
     const channel = caseChannelFromEnv();
     if (channel === undefined || !(await channel.abilities()).secondInstance) {
@@ -173,23 +200,13 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
     const ineligibleRun = secondRunOf(run, second);
     let journey: AuthorizationJourney | undefined;
     try {
-      // The same source is declared on the second instance and no instance of it is connected: the owner has none eligible.
-      const { document, presets, streams } = selectionDescriptors();
-      const declared = await callRoute(
-        declarationSubmit,
-        {
-          ...baseValues(ineligibleRun),
-          source: SELECTION_SOURCE.id,
-          sourceAlias: ineligibleRun.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id,
-          streams: streams.map((stream) => ({ ...stream, views: stream.views.length > 0 ? stream.views : undefined })),
-          presets,
-          declaration: { source: { id: SELECTION_SOURCE.id, name: "Conformance selection fixture", version: SELECTION_FIXTURE.revision }, streams },
-          document,
-        },
-        routeContext(ineligibleRun)
-      );
-      if (declared.reply.status < 200 || declared.reply.status >= 300) {
-        throw stop.fixture("second-instance-declaration", "the suite's selection source declared on the second instance");
+      // The same source is declared on the second instance, the way the seed declared it on the run's own.
+      const declared = await declareSelectionSource(ineligibleRun);
+      if (!declared.accepted) {
+        throw stop.fixture(
+          "second-instance-declaration",
+          `the suite's selection source declared on the second instance (the product answered ${declared.status ?? "nothing"}${declared.body === undefined ? "" : ` ${JSON.stringify(declared.body).slice(0, 300)}`})`
+        );
       }
       const details = ordinaryRequest();
       const state = randomBytes(12).toString("base64url");

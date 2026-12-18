@@ -95,6 +95,16 @@ export interface KitClient {
   readonly type?: "public" | "confidential";
 }
 
+/** A client the product registered in one requester identity state (`identityClients`). */
+export interface KitIdentityClient {
+  readonly clientId: string;
+  readonly names?: { readonly binding?: string; readonly registration?: string; readonly statement?: string };
+  /** The redirect address the product holds for it; the suite's own listener address when the product holds none. */
+  readonly redirectUri?: string;
+  readonly sources: readonly ("binding" | "registration" | "statement")[];
+  readonly trusted: boolean;
+}
+
 /**
  * The part of a `/3` parameters document the seed, the journey and the controls read: a typed view of
  * `schema/adapter-parameters-3.schema.json` with nothing added. Intake validates the whole document; `validateKit`
@@ -111,6 +121,12 @@ export interface KitParameters {
     readonly pkce?: boolean;
   };
   readonly clients?: readonly KitClient[];
+  /**
+   * Clients the product registered before the run, each in a requester identity state (which name sources the requester
+   * has, and whether the product's registry gives it a positive trust signal). A case asks for the client in a state and
+   * runs the ordinary request as it; the suite changes none. `names` are the names the product holds for the client.
+   */
+  readonly identityClients?: readonly KitIdentityClient[];
   readonly identities?: Readonly<Partial<Record<KitActorName, KitIdentity>>>;
   /** Decoders for owner lifecycle views that are not the built-in shapes; each `url` starts at {as}, {rs} or {app}. */
   readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
