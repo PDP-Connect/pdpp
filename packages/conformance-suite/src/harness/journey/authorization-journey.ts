@@ -190,6 +190,8 @@ export class AuthorizationJourney {
   /** After the product starts again its earlier sessions are gone: the next `ownerSession` signs in anew. */
   forgetOwnerSession(): void {
     this.signedIn = undefined;
+    // The page session is presented again too: the product's next start prints a new one.
+    this.#ownerPresented = undefined;
   }
 
   private async signInOwnerPage(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
