@@ -94,7 +94,7 @@ config=$kw/conformance/v3/parameters.base.json
 # commit then keeps the pin, and the signed statements made for it (scripts/product-pin.sh). The commit stays provenance.
 pin=$KIT_REF
 if [[ -f $kw/conformance/v3/product-paths ]]; then
-  pin=$("$(dirname "$0")/product-pin.sh" "$kw" "$KIT_REF" "$kw/conformance/v3/product-paths")
+  pin=$("$sw/packages/conformance-suite/scripts/product-pin.sh" "$kw" "$KIT_REF" "$kw/conformance/v3/product-paths")
 fi
 printf '%s\n' "$KIT_REF" >"$out/kit-ref.txt"
 node -e 'const fs=require("node:fs");const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,"utf8"));const pins=d.subject&&d.subject.pins;if(!pins||typeof pins.product!=="string")process.exit(65);pins.product=process.argv[2];fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n")' "$config" "$pin"
