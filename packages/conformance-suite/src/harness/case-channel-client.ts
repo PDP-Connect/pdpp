@@ -46,6 +46,8 @@ export const STORED_CHANGES: ReadonlySet<string> = new Set([
   "floor-duplicate",
   "declaration-revision",
   "grant-major",
+  // The grant's record loses the member that binds it to its client (the integrity record is made again).
+  "binding-absent",
   // The grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): read what is stored for a grant (`grant-read`, the
   // stored record's SHA-256 and scope) and widen the stored copy of a grant to the fields `selector` lists, leaving its
   // integrity record as issued (`grant-widen`). Each prints `{before, after}`.
@@ -75,6 +77,11 @@ export interface CaseChannelClient {
   /** A copy of the stopped product's state folder, named by an opaque handle. */
   readonly saveState: () => Promise<string>;
   readonly restoreState: (handle: string) => Promise<void>;
+  /**
+   * Read only: for each value, whether it occurs in any file of the product's state folder. The answer is counts and
+   * booleans, never file bytes.
+   */
+  readonly searchState?: (values: readonly string[]) => Promise<{ readonly files: number; readonly found: readonly boolean[] }>;
   /** The operator events file, after a clean stop. */
   readonly operatorEvents: () => Promise<string>;
   /** The launcher's `clock` verb; the run confirms the product's Date header moved by `seconds` (contract 4.8). */
@@ -149,6 +156,10 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     saveState: async () => String((await call("save-state")).handle),
     restoreState: async (handle) => {
       await call("restore-state", { handle });
+    },
+    searchState: async (values) => {
+      const said = await call("search-state", { values });
+      return { files: Number(said.files), found: Array.isArray(said.found) ? said.found.map((entry) => entry === true) : [] };
     },
     operatorEvents: async () => String((await call("operator-events")).text),
     storedFault: async (change, grantId, selector) => {

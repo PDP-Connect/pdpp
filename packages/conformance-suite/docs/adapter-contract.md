@@ -685,11 +685,16 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | Name | Instance when called | What the launcher does | Stdout |
 |---|---|---|---|
 | `history-loss` | stopped | discard the authorization history (the ordered change record) while grants and records remain | none |
+| `store-version-unsupported` | stopped | change the version the authorization store records for itself to one no build of the product supports | none |
+| `store-shape-malformed` | stopped | put text where the store's version record belongs | none |
+| `store-emptied` | stopped | replace the authorization store (database, sidecars, anchor and journal) with an empty one | none |
 | `database-copy` `--arg <id>` | stopped | keep a copy of the authorization database and its sidecars only, named `<id>` | none |
 | `database-restore` `--arg <id>` | stopped | put that copy back, leaving every other file as it is (the restore path `database-only`) | none |
 | `serving-instance` | running | read, from the machine, the identity of the process now answering | the identity, one line |
 | `child-write-arm` `--arg <n>` | running | make the product's `n`th write of the authorization anchor, counted from now, fail once with an I/O error (the suite sends one owner ending whose grants are written one by one, so the grant at index `i` is write `i+1`) | none |
 | `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen |
+| `pending-action-write-arm` | running | make the next open of the file the product records an owner action taken while its history is unavailable in fail once with an I/O error, from outside the product | none |
+| `pending-action-write-observe` | running | read, from the machine's own trace, whether that open failed as made; detach the fault, and be safe to repeat | `{"failed":true\|false}` |
 | `evidence-write-arm` | running | make the next write of the terminal-event evidence file fail before it is acknowledged | none |
 | `evidence-write-release` | running | undo `evidence-write-arm`; called when the request that met it has been answered, and safe to repeat | none |
 | `history-devices` | either | read, from the machine, the device each file the history is kept in is on | `{"files":[{"name","device","read"}]}` |
@@ -699,7 +704,7 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
 and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
-`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `stream-completeness` with `stream-complete` gives `readStreamCompleteness`, `streamCompletenessReads` and `recordStreamComplete` (Core 1270, minimum independent of collection state); `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
+`restoreMain`; `serving-instance`, `child-write-arm` and `child-write-observe` give `servingInstance`, `failNextChildWrite` and `observeChildWriteInterruption`; `stream-completeness` with `stream-complete` gives `readStreamCompleteness`, `streamCompletenessReads` and `recordStreamComplete` (Core 1270, minimum independent of collection state); `pending-action-write-arm` with `pending-action-write-observe` give `failNextPendingActionWrite` and `observePendingActionWriteFailure`; `evidence-write-arm` with `evidence-write-release` gives `failNextTerminalEvidenceWrite`; `history-devices` gives `historyStorageDevices` (Core 1828: the suite reads the devices, never the product's
 own words). The kit declares the restore paths its mechanism detects in `detectedRestorePaths` (Core 1814); the suite reads that
 list and never the durability statement's prose. The kit declares the optional features the product does not offer in
 `absentCapabilities` (`packages`, `device-code`, `token-redelivery`, `introspection-cache`, `signed-blobs`, `lifecycle-replica`,
@@ -884,7 +889,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | `text` of `set-expiry`, `set-language`, `elect-identifier` respectively |
 | `{version}`, `{declaration.source.version}` | body of `declarationSubmit` and `declarationWithdraw` |
 | `{timing}`, `{advance}` | body of `grantErase` |
-| the flow and review values of the rows above (`{clientId}` to `{requestUri}`, `{view}`, `{fields}`) | URL, body and headers of the flow routes (`authorizeRequest`, `pushedRequest`, `reviewRead`, `reviewDecision`, `tokenExchange`, `instanceRegister`, `ownerTokenMint`, `viewChange`, `instanceDisconnect`), never the start of a URL; `{request.<name>}` only in `authorizeRequest` |
+| the flow and review values of the rows above (`{clientId}` to `{requestUri}`, `{view}`, `{fields}`) | URL, body and headers of the flow routes (`authorizeRequest`, `pushedRequest`, `reviewRead`, `reviewDecision`, `tokenExchange`, `instanceRegister`, `ownerTokenMint`, `viewChange`, `instanceDisconnect`), never the start of a URL; `{request.<name>}` only in `authorizeRequest` and `pushedRequest` |
 
 `{declaration}`, `{declaration.source.name}`, `{stream.*}` and loops over `streams` are also allowed in the bodies of
 `declarationWithdraw` and `viewChange`. This list and the one above are the intake check (`allowedAt` and
@@ -953,7 +958,7 @@ resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind 
 no profile defines), `kind-case` (the kind is `Client`; for these two changes, when the product's `introspect` answer names the bearer an `owner` token, which has no grant, the grant argument is `token:<SHA-256 of the bearer, lowercase hex>` and the verb changes that one stored token), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
 `floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
 string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
-and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). Two more names serve the grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): `grant-read` changes nothing and prints the stored grant's SHA-256 and scope as `before` and `after`, and `grant-widen` rewrites the stored copy of the grant to the comma-separated field list in the selector while the grant's integrity record stays as issued. The verb prints
+and `binding-absent` (the stored record of the grant loses the member that binds it to its client, and is sealed again) and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). Two more names serve the grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): `grant-read` changes nothing and prints the stored grant's SHA-256 and scope as `before` and `after`, and `grant-widen` rewrites the stored copy of the grant to the comma-separated field list in the selector while the grant's integrity record stays as issued. The verb prints
 one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
 Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
 reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through
@@ -1081,7 +1086,7 @@ metadata. When that endpoint answers 404 or 405, the suite plays the step: it se
 reply named. A played step is named as played, so AS-1 does not read it as the product's entry, and the suite reports
 which request parameters the route carried. Besides the request values of section 6.3, `authorizeRequest` may carry any
 other parameter of the client's request as `{request.<name>?}` (for example `{request.client_display?}`); a parameter
-the route does not carry was not sent. A request without a value the route requires is not sent, and the case is not
+the route does not carry was not sent. `pushedRequest` may carry the same members (`{request.client_display?}` in its body) for a pushed request that names the client's display. A request without a value the route requires is not sent, and the case is not
 run. A location the product gives itself is read back to its session through the same `reviewEntry` address.
 `recoveryRequest` is the pushed request of a lifecycle recovery (Core 1804: one `grant-lifecycle` detail naming the grants); a kit whose `pushedRequest` takes both alike omits it. The session of a recovery review is read from the page's location, or an address the page fetched, that matches the `recoveryReview` URL; `recoveryApprove` is the owner's approval by route, and the code it returns is redeemed at `tokenExchange`, the second approval's code as the kit's second client (`client2`).
 
@@ -1105,6 +1110,7 @@ Case values these routes may carry, each only as a whole optional value except `
 |---|---|---|
 | `{ownerChoices?}`, `{ownerChoicesJson?}` | `reviewRead`, `reviewDecision` | the owner's narrowing: per stream `fields`, `instance_ids`, `resources`, `time_range`, or `null` to drop it (as JSON, or as JSON text) |
 | `{ownerNarrowing?}` | `reviewRead`, `reviewDecision` | the same narrowing by kind, for a product whose decision takes it so: `declined_streams` (names the owner dropped), `fields` (per kept stream, its fields), `time_ranges` (per kept stream, `since` and `until`); a member the choice does not use is absent |
+| `{ownerReviewQuery}` | `reviewRead` (in the address, after the `?`; the suite supplies it empty when the case narrows nothing) | the owner's narrowing as the review route reads it from its query: `field[stream]=name` for each kept field, `since[stream]=` and `until[stream]=` for a window, `decline[stream]=1` for a dropped stream, percent-encoded by the suite. For a product that digests the review it was read with: the suite reads the review again with the choice and decides with that digest, so a decision carrying `{ownerNarrowing?}` or `{ownerChoicesJson?}` is not refused as stale |
 | `{ownerExpiresAt?}`, `{ownerLanguage?}` | `reviewRead`, `reviewDecision` | the expiry and the language the owner chose |
 | `{grantVersion}`, `{grantVersion?}` | `authorizeRequest` | the grant schema version a case asks for |
 | `{request.<name>?}` | `authorizeRequest` | another parameter of the client's own request |

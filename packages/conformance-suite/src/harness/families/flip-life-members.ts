@@ -268,7 +268,8 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       if (!route) {
         throw stop.control(choice === "delete" ? "grantErase" : "grantEnd", choice === "delete" ? "A route that ends the grant and erases what the client holds (parameters.routes.grantErase)" : "A route by which the owner ends one grant (parameters.routes.grantEnd)");
       }
-      const sent = await send(route, { grantId });
+      // An ending that deletes is an erasure now: a route that asks for its timing is told the erasure is not deferred.
+      const sent = await send(route, { grantId, timing: "now", advance: false });
       if (sent.reply.status < 200 || sent.reply.status >= 300) {
         acknowledged = false;
         status = sent.reply.status;

@@ -18,6 +18,7 @@ import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
 import { ownerErasureConfirmationFromKit, ownerReceiptViewFromKit } from "./flip-owner-evidence.ts";
+import { inspectStoredCredentials } from "./token-storage.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -42,6 +43,8 @@ export interface KitTokensParts {
   readonly run?: KitRun;
   /** Makes the product hold the kit's `confidential` client (a start with the `confidentialClient` configuration), once per run. */
   readonly confidentialClient?: () => Promise<void>;
+  /** The run's read-only search of the product's state folder (case channel `search-state`), when the run offers a channel. */
+  readonly searchState?: Parameters<typeof inspectStoredCredentials>[1];
   /** The owner lifecycle fixture, when the run offers a lifecycle deployment (flip-owner-lifecycle.ts). */
   readonly openOwnerLifecycle?: TokenLifecycleFamily["openOwnerLifecycle"];
   /** The owner-side controls the kit's routes support (tokens-owner-controls.ts). */
@@ -120,6 +123,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     ...(parts.run && { ...optional("observeOwnerReceiptView", ownerReceiptViewFromKit(parts.run)), ...optional("observeOwnerErasureConfirmation", ownerErasureConfirmationFromKit(parts.run)) }),
     approve,
     ...(parts.run && parts.confidentialClient && confidentialDeclared(parts.run) && { confidentialClient: confidentialClientOf(parts.run, client.redirectUri, parts.confidentialClient) }),
+    ...(parts.searchState && { inspectCredentialStorage: (credentials: readonly string[]) => inspectStoredCredentials(credentials, parts.searchState as NonNullable<KitTokensParts["searchState"]>) }),
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
     // The kit's registered client whose grants end a few real seconds after issuance (parameters.clients[expiry]); the
     // owner's browser returns to the same listener as for every client of the kit.

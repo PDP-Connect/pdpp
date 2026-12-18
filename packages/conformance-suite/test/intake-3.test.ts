@@ -204,6 +204,11 @@ describe("version 3 intake of the owner-history and ending routes", () => {
     assert.match(reviewOf({ signIn: { method: "POST", url: "{as}/login/{instanceId}", as: "none", body: { login: "{actor.login}" } } }), /\{instanceId\} not allowed in the URL of route signIn/u);
   });
 
+  it("accepts the client's display name in the body of the pushed request", () => {
+    const pushed = { method: "POST", url: "{as}/oauth/par", as: "none", body: { client_display: "{request.client_display?}", requests: [{ source_id: "{authorizationDetails.0.source.id}" }] } };
+    assert.doesNotMatch(reviewOf({ pushedRequest: pushed }), /request\.client_display/u);
+  });
+
   it("accepts the erase timing in the body of grantErase only, as {timing} or {advance}", () => {
     const erase = { method: "POST", url: "{as}/api/grants/{grantId}/erase", as: "owner", body: { advance: "{advance}", timing: "{timing}" } };
     assert.doesNotMatch(reviewOf({ grantErase: erase }), /advance|timing/u);

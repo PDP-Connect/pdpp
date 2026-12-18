@@ -15,6 +15,7 @@ import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
 import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
@@ -134,6 +135,19 @@ describe("the authorization family built from a product's parameters", () => {
     const callback = new URL(reply?.headers.get("location") ?? "");
     assert.equal(callback.searchParams.get("error"), "access_denied");
     assert.equal(callback.searchParams.get("code"), null);
+  });
+
+  it("sends a pushed request's arrival at the authorization endpoint without the owner's session", async () => {
+    const product = await listener();
+    try {
+      const { journey } = journeyAt(product.origin);
+      const run = { bases: {}, multiInstance: false, secrets: {}, parameters: { authorizationEntry: { flow: "pushed-authorization-request" } } } as unknown as KitRun;
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${product.origin}/m`, run });
+      await family.request(new Request(`${product.origin}/authorize?request_uri=r&client_id=c`));
+      assert.equal(product.seen[0]?.cookie, undefined);
+    } finally {
+      await product.close();
+    }
   });
 
   it("sends the session to an authorization endpoint on another declared origin than the issuer's, where it was opened", async () => {
@@ -260,5 +274,17 @@ describe("the client-visible status channels", () => {
     const body = { active: true, authorization_details: [{ grant: { streams: [{ required_fields: ["id"] }] } }] };
     const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", introspect: async () => ({ status: 200, body }) });
     assert.deepEqual(await family.introspect?.("t"), body);
+  });
+});
+
+describe("the page a sign-in redirect returns to", () => {
+  it("is the owner's review address, not the sign-in page", async () => {
+    const { pageToReturnTo } = await import("../src/harness/families/authorization-from-kit.ts");
+    assert.equal(
+      pageToReturnTo("http://127.0.0.1:1/login?next=%2Fpdpp%2Fauthorize%3Fclient_id%3Dc%26request_uri%3Du"),
+      "http://127.0.0.1:1/pdpp/authorize?client_id=c&request_uri=u"
+    );
+    assert.equal(pageToReturnTo("http://127.0.0.1:1/login?next=https%3A%2F%2Felsewhere.example%2Fx"), "http://127.0.0.1:1/login?next=https%3A%2F%2Felsewhere.example%2Fx");
+    assert.equal(pageToReturnTo("http://127.0.0.1:1/pdpp/authorize?request_uri=u"), "http://127.0.0.1:1/pdpp/authorize?request_uri=u");
   });
 });

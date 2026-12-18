@@ -203,6 +203,7 @@ describe("the owner's review read for a product that plays the decision on its p
       const concluded = await family.observeReviewEntry?.(location);
       assert.ok(concluded instanceof Response, `got ${String(concluded)} decided ${JSON.stringify(live.decided)}`);
       assert.equal(concluded.status, 302);
+      assert.equal(new URL(concluded.headers.get("location") ?? "").searchParams.get("state"), "synthetic-authorization-state");
       assert.equal(live.decided[0]?.decision, "deny");
       assert.equal(live.decided[0]?.session, "s-1");
     } finally {

@@ -6,7 +6,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "../harness/answer-attribution.ts";
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
-import { DATA_ACCESS, object } from "../harness/client-selection.ts";
+import { CLIENT_REQUEST_STATE, DATA_ACCESS, object } from "../harness/client-selection.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { capturedExchangeEvidence } from "../harness/http.ts";
 import type {
@@ -624,7 +624,7 @@ export async function oauth(
       response_type: "code",
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      state: "synthetic-authorization-state",
+      state: CLIENT_REQUEST_STATE,
       authorization_details: JSON.stringify(details),
       ...changes,
     });
@@ -1030,7 +1030,7 @@ export function callback(response: Response, client: AuthorizationFamily["client
     url &&
     url.origin === expected.origin &&
     url.pathname === expected.pathname &&
-    url.searchParams.get("state") === "synthetic-authorization-state"
+    url.searchParams.get("state") === CLIENT_REQUEST_STATE
     ? url.searchParams
     : undefined;
 }

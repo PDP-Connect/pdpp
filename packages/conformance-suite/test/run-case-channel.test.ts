@@ -207,7 +207,11 @@ test("the fault action: a stored-state fault needs the instance stopped, a live 
   assert.equal(await asked(upUrl, true, "history-devices"), "out:history-devices");
   assert.match(await asked(upUrl, true, "drop-everything"), /closed list/u);
   assert.match(await asked(downUrl, false, "database-copy", "x"), /offers no fault/u);
-  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x"]);
+  // The stored-state faults of the authorization store are made on a stopped instance, like history loss.
+  assert.match(await asked(upUrl, true, "store-emptied"), /still answers/u);
+  assert.equal(await asked(downUrl, true, "store-version-unsupported"), "out:store-version-unsupported");
+  assert.equal(await asked(downUrl, true, "store-shape-malformed"), "out:store-shape-malformed");
+  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x", "store-version-unsupported", "store-shape-malformed"]);
   await new Promise<void>((resolve) => up.close(() => resolve()));
 });
 
@@ -223,4 +227,23 @@ test("a fault that brings the product back with a credential made again leaves t
   assert.equal(result.exit, 0, result.stderr);
   assert.deepEqual(seen.said, { before: { version: "1.0.0" }, after: { version: "9000.1.0" } });
   assert.equal(seen.context, "s3cret-made-again-after-fault");
+});
+
+test("search-state: the run reports whether each value occurs in the state folder, as booleans, and refuses a malformed ask", async () => {
+  const seen: Record<string, unknown> = {};
+  const result = await runCaptured(
+    withClock(),
+    throughChannel(async (client, context) => {
+      const { writeFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      writeFileSync(join(context.instance().stateDir, "store.db"), "header token-in-the-store trailer");
+      seen.search = await client.searchState?.(["token-in-the-store", "absent-value"]);
+      seen.empty = await client.searchState?.([]).then(() => "accepted", (error: Error) => error.message);
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  const search = seen.search as { files: number; found: boolean[] };
+  assert.ok(search.files >= 1);
+  assert.deepEqual(search.found, [true, false]);
+  assert.match(String(seen.empty), /search-state takes 1 to 64 non-empty strings/u);
 });
