@@ -98,6 +98,11 @@ export async function readOpenReview(
           : undefined;
   const retention = retentionOf(get("retention"));
   const requesterLabel = get("requesterLabel");
+  // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
+  // indicator (null); any other text is the positive indicator as written. A page that settled on its terms and has no
+  // badge shows none (null); a page that was not read leaves it unread.
+  const badge = get("trustIndicator");
+  const positiveTrustIndicator = badge !== undefined ? (/^\s*unverified\b/iu.test(badge) ? null : badge) : regions?.trustIndicator?.found === false && settled ? null : undefined;
   const streams = artifact?.streams.map(({ name }) => {
     const fields = listOf(get(`stream.${name}.fields`));
     const instanceIds = listOf(get(`stream.${name}.instances`));
@@ -122,6 +127,7 @@ export async function readOpenReview(
     ...(retention !== undefined && { retention }),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
+    ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
     ...(timeExplanation && { timeExplanation }),
     ...(allStreams && { streams: allStreams }),
   };

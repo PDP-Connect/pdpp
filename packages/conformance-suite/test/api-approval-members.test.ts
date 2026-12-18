@@ -76,7 +76,8 @@ async function product(faults: Faults = {}) {
       }
       if (url.pathname === "/api/review") {
         const session = url.searchParams.get("session") ?? "";
-        return send(200, { digest: `d-${session}`, source: SOURCE, streams: [{ name: "notes", fields: ["id", "title"] }], artifact: ARTIFACT });
+        const range = (seen.authorize.at(-1)?.authorization_details as { streams?: { time_range?: unknown }[] }[] | undefined)?.[0]?.streams?.[0]?.time_range;
+        return send(200, { digest: `d-${session}`, source: SOURCE, streams: [{ name: "notes", fields: ["id", "title"], ...(range !== undefined && { time_range: range }) }], artifact: ARTIFACT });
       }
       if (url.pathname === "/api/decide") {
         const decided = JSON.parse(body) as { session: string; decision: string; digest?: string };
@@ -230,10 +231,16 @@ describe("target members for a product whose owner approves by its own routes", 
         assert.deepEqual(detail?.retention, { max_duration: "P30D", on_expiry: "delete" });
       }));
 
-    it("asks for no grant when the case asks by view, time window or client claims, and sends nothing", () =>
+    it("sends a time window as the stream's time range, as the case asked it", () =>
+      withMembers({}, {}, async (members, live) => {
+        await members.issueGrant({ ...WANTED, timeConstraint: { field: "updated_at", from: "2026-01-01", to: "2026-02-01" } });
+        const [detail] = live.seen.authorize[0]?.authorization_details as { streams: { time_range?: unknown }[] }[];
+        assert.deepEqual(detail?.streams[0]?.time_range, { since: "2026-01-01", until: "2026-02-01" });
+      }));
+
+    it("asks for no grant when the case asks by view or client claims, and sends nothing", () =>
       withMembers({}, {}, async (members, live) => {
         assert.equal(await members.issueGrant({ streams: [{ name: "notes", fields: ["id"], view: "summary" }] }), null);
-        assert.equal(await members.issueGrant({ ...WANTED, timeConstraint: { field: "updated_at", from: "2026-01-01" } }), null);
         assert.equal(await members.issueGrant({ ...WANTED, clientClaims: { commitments: ["no resale"] } }), null);
         assert.equal(live.seen.authorize.length, 0);
       }));
@@ -272,6 +279,33 @@ describe("target members for a product whose owner approves by its own routes", 
   });
 
   describe("stageApproval and reviewExchange", () => {
+    it("reads the owner's own listing of an issued grant when the kit declares one, and offers nothing otherwise", async () => {
+      const live = await product({});
+      try {
+        const run = runFor(live.origin, {});
+        const without = apiApprovalMembers({ run, client: () => Promise.resolve({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }), session: () => Promise.resolve(undefined), sourceId: () => Promise.resolve(SOURCE) });
+        assert.equal((await without?.stageApproval(WANTED))?.storedGrant, undefined);
+        const asked: string[] = [];
+        const listed = apiApprovalMembers({
+          run,
+          client: () => Promise.resolve({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
+          session: () => Promise.resolve(undefined),
+          sourceId: () => Promise.resolve(SOURCE),
+          ownerGrantRow: (grantId) => {
+            asked.push(grantId);
+            return Promise.resolve({ grantId, readState: "consumed" });
+          },
+        });
+        const staged = await listed?.stageApproval({ ...WANTED, accessMode: "single_use" });
+        const issued = await staged?.approve(staged.reviewRevision);
+        const row = await staged?.storedGrant?.(issued?.grantId ?? "");
+        assert.deepEqual(asked, [issued?.grantId]);
+        assert.equal((row?.rawGrant as { status?: unknown }).status, "consumed");
+      } finally {
+        await live.close();
+      }
+    });
+
     it("stages before any decision, with the product's own review artifact and revision", () =>
       withMembers({}, {}, async (members, live) => {
         const staged = await members.stageApproval(WANTED);

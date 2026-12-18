@@ -450,6 +450,12 @@ registered `preregistered` (a fixed `clientId`, and a `secret` reference for a c
 `clientRegister` route, or by a client metadata document the suite publishes. A confidential client registered by route
 returns `clientId` and `clientSecret`; the suite keeps the secret in memory only (section 6.7).
 
+A case that waits for a grant to end names a short-lived client, `expiry`: `type` `public`, `registration` `preregistered`,
+and the `clientId` `lifecycle_expiry`, which the product registers with a grant lifetime of a few real seconds (about 20).
+The suite makes the grant as that client on the same flow routes as `client`; the ending the product answers is the
+deadline, and the ending the case asked for is a lower bound. A kit with no `expiry` entry leaves those cases `not-run`
+on `lifecycleDeployment.issue.identity`.
+
 A case that needs a client with a secret (the token-family and lifecycle cases that judge client authentication) uses a
 third entry, named `confidential`: `type` `confidential`, `registration` `preregistered`, its `clientId` and a `secret`
 reference. The product holds that client only after the suite starts it with the `confidentialClient` configuration
@@ -944,7 +950,7 @@ resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind 
 no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
 `floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
 string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
-and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). The verb prints
+and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). Two more names serve the grant-integrity trial (Core 10.3-1, cases AS-3 and RS-2): `grant-read` changes nothing and prints the stored grant's SHA-256 and scope as `before` and `after`, and `grant-widen` rewrites the stored copy of the grant to the comma-separated field list in the selector while the grant's integrity record stays as issued. The verb prints
 one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
 Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
 reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through

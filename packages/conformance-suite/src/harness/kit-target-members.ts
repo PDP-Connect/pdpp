@@ -13,6 +13,9 @@ import type { ResourceGrant, ResourceStreamSelection } from "./families/resource
 import { kitMultiInstance } from "./seed/multi-instance.ts";
 import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
 import { kitProjectionMeaning } from "./seed/projection-meaning.ts";
+import { kitOwnerReads } from "./families/tokens-owner-controls.ts";
+import { kitIntrospect } from "./seed/token-introspect.ts";
+import { productSourceId } from "./journey/api-approval.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
@@ -41,6 +44,8 @@ export interface KitTargetMemberParts extends SelectionMemberParts, FlipAuthPart
   readonly envelopeOwner?: () => Promise<AuthorizationJourney>;
   /** The run's launcher `fault` verb, resolved when the run says whether it offers it (see ApiApprovalMemberParts). */
   readonly storedFault?: ApiApprovalMemberParts["storedFault"];
+  /** The product's own introspection of a token, from the kit's `introspect` route (the grant-integrity trial). */
+  readonly introspect?: () => ((token: string) => Promise<{ readonly status: number; readonly body: unknown }>) | undefined;
   /** The run's whole-store copy and restore, set when the run's case channel offers one (HttpTarget.setup). */
   readonly wholeStore?: () => WholeStoreBackup | undefined;
   /** One grant the owner approves on the product's own pages, for a source the suite seeded (the run's authorization journey). */
@@ -80,8 +85,19 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
 /** The members the kit's routes support, for one target: each is the product's own answer to the request the case asked. */
 export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers {
   const { run } = parts;
-  const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(parts.storedFault && { storedFault: parts.storedFault }) });
-  const selection = selectionMembers(parts);
+  // The owner's grant list needs the credential the product accepts for the seeded source, so it is asked for it by name.
+  const ownerGrantRow = run.parameters.routes?.ownerGrants
+    ? kitOwnerReads(run, async () => {
+        const source = await parts.sourceId();
+        return { source, sourceAlias: productSourceId(run, source) };
+      }).grantRow
+    : undefined;
+  const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(ownerGrantRow && { ownerGrantRow }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
+  const introspect = kitIntrospect(run, async () => {
+    const source = await parts.sourceId();
+    return { source, sourceAlias: productSourceId(run, source) };
+  });
+  const selection = selectionMembers({ ...parts, ...(introspect && { introspectToken: introspect }) });
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });
   const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
@@ -117,7 +133,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     // flip:hosted
     ...hostedClientMembers({ run, sourceId: parts.sourceId }),
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
-    ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }) })),
+    ...(parts.legacy && kitPassiveEvidence({ legacy: parts.legacy, run, session: parts.session, sourceId: parts.sourceId, ...(parts.queryBase && { queryBase: parts.queryBase }), ...(parts.storedFault && { storedFault: parts.storedFault }), ...(parts.introspect && { introspect: parts.introspect }) })),
     ...flip,
   };
 }

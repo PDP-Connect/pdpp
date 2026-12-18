@@ -62,6 +62,8 @@ export function reviewTermsOf(returned: Readonly<Record<string, unknown>>): Auth
     ...(Object.keys(display).length > 0 && { clientDisplay: display }),
     ...(claims && { clientClaims: claims }),
     ...(text(returned.requesterLabel) && { requesterLabel: text(returned.requesterLabel) }),
+    // What the page's trust badge showed (null: no positive indicator); a reply of the route states none.
+    ...((returned.positiveTrustIndicator === null || typeof returned.positiveTrustIndicator === "string") && { positiveTrustIndicator: returned.positiveTrustIndicator }),
     ...(text(returned.purposeCode) && { purposeCode: text(returned.purposeCode) }),
     ...(text(returned.purposeDescription) && { purposeDescription: text(returned.purposeDescription) }),
     // The time wording as the surface read states it; absent when that surface gave none.

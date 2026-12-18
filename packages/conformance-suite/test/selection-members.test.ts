@@ -416,8 +416,9 @@ describe("the selection seed's connection setup order", () => {
   }
 });
 
-function membersOf(run: KitRun, seeded: { instanceId: string; countRecords?: NonNullable<SelectionFixture["countRecords"]> } | null = { instanceId: "inst-1" }) {
+function membersOf(run: KitRun, seeded: { instanceId: string; countRecords?: NonNullable<SelectionFixture["countRecords"]> } | null = { instanceId: "inst-1" }, introspect?: (token: string) => Promise<{ status: number; body: unknown }>) {
   return selectionMembers({
+    ...(introspect && { introspectToken: introspect }),
     run,
     client: () => Promise.resolve({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
     session: () => Promise.resolve(undefined),
@@ -509,6 +510,33 @@ describe("selection requests and the selection fixture on the product's own rout
         assert.equal(decision?.outcome.status, 200);
         assert.deepEqual(live.seen.decisions[0]?.choices, undefined);
       }));
+
+    it("carries the product's own answer of which stored instance each client handle names, and none when it gives none", async () => {
+      const live = await product({});
+      try {
+        const asked: string[] = [];
+        const answer = (rows: unknown) => (token: string) => {
+          asked.push(token);
+          return Promise.resolve({ status: 200, body: { active: true, pdpp_instance_bindings: rows } });
+        };
+        const approved = async (introspect: ReturnType<typeof answer>) => {
+          const members = membersOf(runFor(live.origin, {}), { instanceId: "inst-1" }, introspect);
+          const fixture = await members?.selectionFixture();
+          const staged = await fixture?.submit([detailOf(["id", "title"])]);
+          const chosen = await staged?.choose?.();
+          assert.ok(chosen && "review" in chosen);
+          return chosen.review.approve();
+        };
+        const bound = await approved(answer([{ stream: "notes", instance_id: "handle-1", rs_instance: "inst-1" }, { stream: "notes", instance_id: 3 }]));
+        assert.equal(asked.length, 1);
+        assert.deepEqual(bound?.instanceBindings?.map(({ authority, clientHandle, clientId, ownerInstanceId, stream }) => ({ authority, clientHandle, clientId, ownerInstanceId, stream })), [
+          { authority: "rs-enforcement", clientHandle: "handle-1", clientId: "client-1", ownerInstanceId: "inst-1", stream: "notes" },
+        ]);
+        assert.equal((await approved(answer(undefined)))?.instanceBindings, undefined);
+      } finally {
+        await live.close();
+      }
+    });
 
     it("sends the owner's narrowing and reads the grant the product issued", () =>
       withMembers({}, {}, async (members, live) => {

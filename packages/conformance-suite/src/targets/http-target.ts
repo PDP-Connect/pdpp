@@ -43,7 +43,7 @@ import type {
 import { CaseStop, stop } from "../harness/case-stop.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
-import { request } from "../harness/http.ts";
+import { type InProcessResponse, type PdppResponse, request } from "../harness/http.ts";
 import { clientRevocation } from "../harness/families/flip-life-members.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
@@ -509,6 +509,13 @@ export class HttpTargetAdapter implements TargetAdapter {
               })
             );
           },
+          // The grant-integrity trial asks the product about each token it issued, as its own introspection answers.
+          introspect: () =>
+            kitIntrospect(kit, async () => {
+              const source = await this.seededSourceId(kit);
+              const instance = await this.seededFirstInstance(kit);
+              return { source, sourceAlias: productSourceId(kit, source), instance, instanceId: instance };
+            }),
           ...(kit.multiInstance && { ownerInstance: () => this.seededFirstInstance(kit) }),
           selectionSource: async () => {
             const seeded = await this.selectionSeed(await this.openJourney(kit));
@@ -1084,6 +1091,26 @@ export class HttpTargetAdapter implements TargetAdapter {
           : (returnedGrantStreams(body.grant, body.grant_id) ?? []),
       ...(body.grant === undefined ? {} : { rawGrant: body.grant }),
     };
+  }
+
+  /**
+   * What the product itself says of a token, asked through the kit's `introspect` route with a credential minted for the
+   * seeded source (Core Section 8's local equivalent, for a product that publishes no introspection endpoint the suite can
+   * authenticate to). Absent when the kit declares no such route, so the cases keep their reason.
+   */
+  async coLocatedIntrospect(accessToken: string): Promise<PdppResponse | InProcessResponse | null> {
+    const kit = this.config.kit;
+    if (!(kit?.parameters.routes?.introspect && this.queryBase && isQueryBasePath(this.queryBase))) return null;
+    const seeded = await this.seedOnce(kit, new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, ""));
+    if (seeded.error || !seeded.fixture) return null;
+    const { fixture } = seeded;
+    const ask = kitIntrospect(kit, async () => ({
+      source: fixture.sourceId,
+      sourceAlias: productSourceId(kit, fixture.sourceId),
+      instance: fixture.cast.instances.first,
+      instanceId: fixture.cast.instances.first,
+    }));
+    return (await ask?.(accessToken))?.response ?? null;
   }
 
   async revokeGrant(grantId: string): Promise<void> {
