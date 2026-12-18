@@ -13,6 +13,7 @@
 
 import { stop } from "../case-stop.ts";
 import type { GrantRequest, IssuedGrant } from "../adapter.ts";
+import { request, requestCore } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
@@ -24,6 +25,11 @@ export interface LifecycleRouteParts {
   /** The target's own grant issuance (the kit's routes answer it): the owner's approval of the request, as the product ran it. */
   readonly issueGrant: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
   readonly run: KitRun;
+  /**
+   * Where the ordinary protocol steps go: the records read on the resource server (`queryBase`) and the authorization
+   * server's discovery document, which names the RFC 7009 revocation endpoint. Left out, `read` and `revokeToken` are not built.
+   */
+  readonly protocol?: { readonly metadataUrl: string; readonly queryBase: string };
 }
 
 /** Two clocks may differ by this much between the product's `expires_in` and the moment the suite read the reply. */
@@ -77,6 +83,9 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }
     return await callRoute(route, { ...baseValues(run), ...values }, context);
   };
+
+  /** The grant each credential the fixture issued belongs to: a route that disables a token names the grant, not the token. */
+  const grantOfToken = new Map<string, string>();
 
   const issue: NonNullable<ProductLifecycleMembers["issue"]> = async (options) => {
     if (options.clientAuthentication === "confidential") {
@@ -148,6 +157,10 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (options.refresh === true && options.accessMode !== "single_use" && refreshToken === undefined) {
       throw stop.fixture("disposable-lifecycle-refresh", "The observed response did not issue a refresh token for this fixture");
     }
+    grantOfToken.set(issued.accessToken, issued.grantId);
+    if (refreshToken !== undefined) {
+      grantOfToken.set(refreshToken, issued.grantId);
+    }
     const fields = plainObject((Array.isArray(grant.streams) ? grant.streams : []).find((entry) => plainObject(entry).name === stream.name)).fields;
     return {
       accessToken: issued.accessToken,
@@ -207,9 +220,89 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     };
   };
 
+  const { securityEnd, tokenDisable } = run.parameters.routes ?? {};
+  const grantOf = (token: string, member: string): string => {
+    const grantId = grantOfToken.get(token);
+    if (grantId === undefined) {
+      throw stop.control(member, "A credential this fixture issued: the product's route names the grant, and the suite knows only the grants it issued");
+    }
+    return grantId;
+  };
+  const answerOk = (status: number) => status >= 200 && status < 300;
+
+  const disableToken: NonNullable<ProductLifecycleMembers["disableToken"]> = async (token) => {
+    if (!tokenDisable) {
+      throw stop.control("tokenDisable", "A route by which the owner disables a grant's tokens for lifecycle use (parameters.routes.tokenDisable)");
+    }
+    const sent = await send(tokenDisable, { grantId: grantOf(token, "lifecycleDeployment.open.disableToken") });
+    if (!answerOk(sent.reply.status)) {
+      throw stop.control("lifecycleDeployment.open.disableToken", `The product refused to disable the token (status ${sent.reply.status})`);
+    }
+  };
+
+  const securityRevoke: NonNullable<ProductLifecycleMembers["securityRevoke"]> = async (grantId, reason) => {
+    if (!securityEnd) {
+      throw stop.control("securityEnd", "A route by which the operator ends a grant for a security reason (parameters.routes.securityEnd)");
+    }
+    const sent = await callRoute(securityEnd, { ...baseValues(run), grantId, reason }, routeContext(run));
+    if (!answerOk(sent.reply.status)) {
+      throw stop.control("lifecycleDeployment.open.securityRevoke", `The product refused the operator's security ending (status ${sent.reply.status})`);
+    }
+  };
+
+  const protocol = parts.protocol && protocolMembers(run, parts.protocol);
+
   return {
+    ...protocol,
+    ...(tokenDisable ? { disableToken } : {}),
+    ...(securityEnd ? { securityRevoke } : {}),
     ...(grantEnd || grantErase ? { issue } : {}),
     ...(grantEnd || grantErase ? { ownerEnd } : {}),
     ...(grantErase ? { ownerErase } : {}),
   };
+}
+
+/**
+ * The two protocol steps a lifecycle case takes with a credential it holds, with no product route: an ordinary records
+ * read (Core RS, 0.1 pinned) and the client's own RFC 7009 revocation at the endpoint the AS's discovery names. Both are
+ * the client's requests, so the reply is the product's; nothing here says what a revocation did.
+ */
+function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; readonly queryBase: string }): ProductLifecycleMembers {
+  const stream = castStream().name;
+  const read: NonNullable<ProductLifecycleMembers["read"]> = async (accessToken, clientId) => {
+    if (clientId !== undefined) {
+      throw stop.control("lifecycleDeployment.open.read.client", "A read as a second client: the suite's fixture holds one provisioned client (parameters.clients)");
+    }
+    const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
+    return reply.status;
+  };
+  const client = run.parameters.clients?.find(({ name }) => name === "client");
+  const revokeToken: NonNullable<ProductLifecycleMembers["revokeToken"]> = async (token, hint, options) => {
+    if (options?.clientAuthentication === "confidential") {
+      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation by a separately provisioned confidential client (parameters.clients)");
+    }
+    if (options?.disposition !== undefined || options?.reportedAt !== undefined) {
+      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation that carries a keep or delete choice or a reported time: RFC 7009 has neither, and the suite invents no extension");
+    }
+    if (client?.clientId === undefined) {
+      throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a revocation names");
+    }
+    const metadata = await request(where.metadataUrl, "");
+    const endpoint = text(plainObject(metadata.json).revocation_endpoint);
+    if (endpoint === undefined) {
+      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation_endpoint in the authorization server's discovery document");
+    }
+    try {
+      const reply = await request(endpoint, "", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId }).toString(),
+      });
+      return reply.status;
+    } catch {
+      // The transport broke before an answer: the case reads null as an interrupted revocation.
+      return null;
+    }
+  };
+  return { read, revokeToken };
 }

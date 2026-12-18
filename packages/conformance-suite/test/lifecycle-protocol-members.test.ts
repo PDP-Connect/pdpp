@@ -1,0 +1,134 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The steps a lifecycle case takes with a credential it holds, made by the suite from the kit's routes and the AS's
+// discovery document: an ordinary read, the client's RFC 7009 revocation, the owner's token disable and the operator's
+// security ending. Protected risk: a revocation sent to a URL the kit made up, a credential disabled by a grant the suite
+// never issued, or a keep/delete choice put into a request RFC 7009 does not define.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import { lifecycleMembersFromRoutes } from "../src/harness/families/flip-life-members.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { OWNER_TOKEN, runFor } from "./fixtures/kit-stand-in.ts";
+
+const OPERATOR_TOKEN = "operator-token";
+
+async function product() {
+  const seen: { method: string | undefined; url: string | undefined; authorization: string | undefined; version: string | undefined; body: string }[] = [];
+  let origin = "";
+  const server = createServer((incoming, outgoing) => {
+    let body = "";
+    incoming.on("data", (chunk) => {
+      body += chunk;
+    });
+    incoming.on("end", () => {
+      seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, version: String(incoming.headers["pdpp-version"]), body });
+      const reply = (status: number, json: unknown) => {
+        outgoing.writeHead(status, { "content-type": "application/json", "pdpp-version": "0.1" }).end(JSON.stringify(json));
+      };
+      if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { revocation_endpoint: `${origin}/revoke` });
+      else if (incoming.url?.startsWith("/streams/")) reply(incoming.headers.authorization === "Bearer live" ? 200 : 401, {});
+      else reply(200, {});
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const base = runFor(origin);
+  const run: KitRun = {
+    ...base,
+    secrets: { ...base.secrets, OPERATOR_TOKEN },
+    parameters: {
+      ...base.parameters,
+      clients: [{ name: "client", registration: "preregistered", clientId: "public-client" }],
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a credential reference, filled from the run's secrets
+      identities: { ...base.parameters.identities, operator: { credential: "${OPERATOR_TOKEN}", presentation: { kind: "bearer" } } },
+      routes: {
+        ...base.parameters.routes,
+        grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" },
+        tokenDisable: { method: "POST", url: "{as}/grants/{grantId}/disable-tokens", as: "owner" },
+        securityEnd: { method: "POST", url: "{as}/security-endings", as: "operator", body: { grants: ["{grantId}"], reason: "{reason}" } },
+      },
+    },
+  };
+  const members = lifecycleMembersFromRoutes({
+    run,
+    issueGrant: async () => ({
+      accessToken: "live",
+      grantId: "grt_1",
+      streams: [],
+      tokenResponseBody: { access_token: "live", refresh_token: "refresh-1", expires_in: 3600, authorization_details: [{ grant: { grant_id: "grt_1", client_id: "public-client" } }] },
+    }),
+    protocol: { metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin },
+  });
+  return { members, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+const stopped = (error: unknown) => error instanceof CaseStop && error.outcome.outcome === "not-run";
+
+describe("lifecycle protocol members from the kit", () => {
+  it("reads the records with the credential and Core's version, and returns the product's status", async () => {
+    const p = await product();
+    try {
+      assert.equal(await p.members.read?.("live"), 200);
+      assert.equal(await p.members.read?.("dead"), 401);
+      assert.deepEqual(p.seen.map(({ url, authorization, version }) => [url?.split("?")[0]?.startsWith("/streams/"), authorization, version]), [
+        [true, "Bearer live", "0.1"],
+        [true, "Bearer dead", "0.1"],
+      ]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("revokes at the endpoint the discovery document names, as the public client, with the hint", async () => {
+    const p = await product();
+    try {
+      assert.equal(await p.members.revokeToken?.("tok", "refresh_token"), 200);
+      const sent = p.seen.find(({ url }) => url === "/revoke");
+      assert.equal(sent?.method, "POST");
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(sent?.body)), { token: "tok", token_type_hint: "refresh_token", client_id: "public-client" });
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops, sending nothing, when the case asks for a revocation RFC 7009 cannot carry (broken twin)", async () => {
+    const p = await product();
+    try {
+      await assert.rejects(Promise.resolve(p.members.revokeToken?.("tok", "access_token", { disposition: "delete" })), stopped);
+      await assert.rejects(Promise.resolve(p.members.revokeToken?.("tok", "access_token", { clientAuthentication: "confidential" })), stopped);
+      assert.equal(p.seen.length, 0);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("disables the grant of a credential the fixture issued, and stops for one it did not", async () => {
+    const p = await product();
+    try {
+      await p.members.issue?.({});
+      await p.members.disableToken?.("refresh-1");
+      const sent = p.seen.at(-1);
+      assert.deepEqual([sent?.method, sent?.url, sent?.authorization], ["POST", "/grants/grt_1/disable-tokens", `Bearer ${OWNER_TOKEN}`]);
+      await assert.rejects(Promise.resolve(p.members.disableToken?.("someone-elses")), stopped);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("ends a grant for security as the operator with the reason the case gave", async () => {
+    const p = await product();
+    try {
+      await p.members.securityRevoke?.("grt_1", "key leaked");
+      const sent = p.seen.at(-1);
+      assert.equal(sent?.authorization, `Bearer ${OPERATOR_TOKEN}`);
+      assert.deepEqual(JSON.parse(sent?.body ?? ""), { grants: ["grt_1"], reason: "key leaked" });
+    } finally {
+      await p.close();
+    }
+  });
+});
