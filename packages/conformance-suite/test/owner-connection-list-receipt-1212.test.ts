@@ -113,3 +113,23 @@ test("an owner route whose list differs from the bindings fails", async () => {
     }
   }
 });
+
+test("with no introspection answer the suite can decode, the context record is undecided and not failed", async () => {
+  assert.ok(CASE);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
+    clock: () => Date.parse("2026-12-01T00:00:00Z"),
+  });
+  try {
+    // A kit run has no route to introspect with the resource server's credential: the family's `introspect` stops.
+    const family = {
+      ...peer.tokenLifecycle,
+      introspect: () => Promise.reject(new Error("no introspection route")),
+    } as TokenLifecycleFamily;
+    const rows = await runFamilyAssertions(CASE, { families: { tokens: family } });
+    const context = rows.find(({ caseId }) => caseId.endsWith("@8.L2006a"))?.outcome;
+    assert.notEqual(context, "fail");
+    assert.equal(context, rows.find(({ caseId }) => caseId.endsWith("@8.L2001a"))?.outcome);
+  } finally {
+    await peer.close();
+  }
+});

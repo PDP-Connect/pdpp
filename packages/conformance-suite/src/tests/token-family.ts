@@ -4674,12 +4674,13 @@ const introspectionMembers = defineCase(
             "The client token's introspection carried its expiry and its subject.",
             "The client token's introspection lacked its expiry or its subject."
           ),
-          ...[
+          // With no decoded introspection response there is no detail to judge (as for 8.L2001a): that is unresolved, not a failure.
+          member(
             issuedIntrospectionGrantMatches(granted.grant, details) === true &&
-              grantSchemaViolations(object(details[0]).grant).length === 0
-              ? observed(source, true, "The authorization detail carried the exact issued grant.", "")
-              : observed(source, false, "", "The authorization detail did not carry the exact issued grant."),
-          ],
+              grantSchemaViolations(object(details[0]).grant).length === 0,
+            "The authorization detail carried the exact issued grant.",
+            "The authorization detail did not carry the exact issued grant."
+          ),
           clientBindingEntries(source, decoded, body, granted.grant),
           ownerScope.context,
         ]), "case", OWNER_LIST_ROUTE),
