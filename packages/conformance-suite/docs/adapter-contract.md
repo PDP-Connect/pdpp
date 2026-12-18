@@ -884,7 +884,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | `text` of `set-expiry`, `set-language`, `elect-identifier` respectively |
 | `{version}`, `{declaration.source.version}` | body of `declarationSubmit` and `declarationWithdraw` |
 | `{timing}`, `{advance}` | body of `grantErase` |
-| the flow and review values of the rows above (`{clientId}` to `{requestUri}`, `{view}`, `{fields}`) | URL, body and headers of the flow routes (`authorizeRequest`, `pushedRequest`, `reviewRead`, `reviewDecision`, `tokenExchange`, `instanceRegister`, `ownerTokenMint`, `viewChange`, `instanceDisconnect`), never the start of a URL; `{request.<name>}` only in `authorizeRequest` |
+| the flow and review values of the rows above (`{clientId}` to `{requestUri}`, `{view}`, `{fields}`) | URL, body and headers of the flow routes (`authorizeRequest`, `pushedRequest`, `reviewRead`, `reviewDecision`, `tokenExchange`, `instanceRegister`, `ownerTokenMint`, `viewChange`, `instanceDisconnect`), never the start of a URL; `{request.<name>}` only in `authorizeRequest` and `pushedRequest` |
 
 `{declaration}`, `{declaration.source.name}`, `{stream.*}` and loops over `streams` are also allowed in the bodies of
 `declarationWithdraw` and `viewChange`. This list and the one above are the intake check (`allowedAt` and
@@ -1081,7 +1081,7 @@ metadata. When that endpoint answers 404 or 405, the suite plays the step: it se
 reply named. A played step is named as played, so AS-1 does not read it as the product's entry, and the suite reports
 which request parameters the route carried. Besides the request values of section 6.3, `authorizeRequest` may carry any
 other parameter of the client's request as `{request.<name>?}` (for example `{request.client_display?}`); a parameter
-the route does not carry was not sent. A request without a value the route requires is not sent, and the case is not
+the route does not carry was not sent. `pushedRequest` may carry the same members (`{request.client_display?}` in its body) for a pushed request that names the client's display. A request without a value the route requires is not sent, and the case is not
 run. A location the product gives itself is read back to its session through the same `reviewEntry` address.
 `recoveryRequest` is the pushed request of a lifecycle recovery (Core 1804: one `grant-lifecycle` detail naming the grants); a kit whose `pushedRequest` takes both alike omits it. The session of a recovery review is read from the page's location, or an address the page fetched, that matches the `recoveryReview` URL; `recoveryApprove` is the owner's approval by route, and the code it returns is redeemed at `tokenExchange`, the second approval's code as the kit's second client (`client2`).
 

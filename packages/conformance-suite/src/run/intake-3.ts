@@ -196,8 +196,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (name === "document") return position === "body" && route === "declarationDocumentSubmit";
   // The declaration version the suite sends travels with the declaration it versions.
   if (name === "version" || name === "declaration.source.version") return position === "body" && (route === "declarationSubmit" || route === "declarationWithdraw");
-  // Any other parameter of the client's own request, carried on the played entry route (journey/api-approval-entry.ts).
-  if (name.startsWith("request.")) return route === "authorizeRequest" && position !== "url-start";
+  // Any other parameter of the client's own request, carried on the played entry route (journey/api-approval-entry.ts) or on the pushed request itself.
+  if (name.startsWith("request.")) return (route === "authorizeRequest" || route === "pushedRequest") && position !== "url-start";
   if (name === "as" || name === "rs" || name === "app") return position === "url-start";
   if (name === "issuer" || name.startsWith("peer.")) return position === "body" && (route === "clientRegister" || route === "declarationSubmit" || app);
   if (name.startsWith("client.")) {
