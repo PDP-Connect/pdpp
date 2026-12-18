@@ -368,6 +368,8 @@ export interface DeploymentLifetimes {
 export interface LifecycleFixture {
   /** The short lifetimes the deployment was started with (see {@link DeploymentLifetimes}). */
   readonly lifetimes?: DeploymentLifetimes;
+  /** The product's clock now, with every move `advanceTo` made. Offered by a fixture the run built. */
+  readonly now?: () => number;
   advanceTo: (time: number) => Promise<void>;
   /** Exercise the normal OAuth/RAR authorization request with the exact supplied details. */
   authorizeDetails?: (

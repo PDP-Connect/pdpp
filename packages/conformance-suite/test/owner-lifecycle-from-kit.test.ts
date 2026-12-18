@@ -1,0 +1,144 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The token family's owner lifecycle fixture for a kit (flip-owner-lifecycle.ts). Protected risk: a case that needs the
+// owner's endings reading the target as having none (the whole fixture missing), a view or a stored ledger the kit's
+// routes do not serve answered by the suite instead of stopping the case naming the member, and a clock that does not
+// follow the moves the suite made.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import type { CaseChannelAbilities, CaseChannelClient } from "../src/harness/case-channel-client.ts";
+import { ownerHistoryFromKit, ownerLifecycleFromKit } from "../src/harness/families/flip-owner-lifecycle.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { runLifecycleDeployment } from "../src/harness/run-lifecycle-deployment.ts";
+import { OWNER_TOKEN, runFor } from "./fixtures/kit-stand-in.ts";
+
+async function product(declare: { readonly listing: boolean; readonly securityEnd: boolean }) {
+  const seen: { method: string | undefined; url: string | undefined; authorization: string | undefined; body: string }[] = [];
+  let origin = "";
+  const server = createServer((incoming, outgoing) => {
+    let body = "";
+    incoming.on("data", (chunk) => {
+      body += chunk;
+    });
+    incoming.on("end", () => {
+      seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, body });
+      const json = incoming.url === "/.well-known/oauth-authorization-server" ? { revocation_endpoint: `${origin}/revoke` } : { grants: [{ grant_id: "grt_1" }] };
+      outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(json));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const base = runFor(origin);
+  const run: KitRun = {
+    ...base,
+    secrets: { ...base.secrets, OPERATOR_TOKEN: "operator-token" },
+    parameters: {
+      ...base.parameters,
+      clients: [{ name: "client", registration: "preregistered", clientId: "public-client" }],
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a credential reference, filled from the run's secrets
+      identities: { ...base.parameters.identities, operator: { credential: "${OPERATOR_TOKEN}", presentation: { kind: "bearer" } } },
+      ownerLifecycleView: [{ url: "{as}/grants", grants: { path: "grants", facts: { grantId: "grant_id" } } }],
+      routes: {
+        ...base.parameters.routes,
+        grantEnd: { method: "POST", url: "{as}/grants/{grantId}/end", as: "owner" },
+        ...(declare.listing && { ownerGrants: { method: "GET", url: "{as}/grants?state=all", as: "owner", returns: { grantIds: "$.grants[*].grant_id" } } }),
+        ...(declare.securityEnd && { securityEnd: { method: "POST", url: "{as}/security-endings", as: "operator", body: { grants: ["{grantId}"], reason: "{reason}" } } }),
+      },
+    },
+  };
+  const parts = { run, metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin };
+  return { parts, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+const codeOf = async (action: () => unknown): Promise<string> => {
+  try {
+    await action();
+  } catch (error) {
+    assert.ok(error instanceof CaseStop, String(error));
+    return error.outcome.reason.code;
+  }
+  return "no stop";
+};
+
+describe("the owner lifecycle fixture from a kit", () => {
+  it("serves the owner's views and ending from the kit's routes, bound to the exact URL of each", async () => {
+    const p = await product({ listing: true, securityEnd: true });
+    try {
+      const history = ownerHistoryFromKit(p.parts, {});
+      const view = await history.view("erasure");
+      assert.deepEqual(view.json, { grants: [{ grant_id: "grt_1" }] });
+      assert.equal(p.seen.at(-1)?.authorization, `Bearer ${OWNER_TOKEN}`);
+      assert.equal(history.captures?.endpoints.erasure, `${p.parts.run.bases.as}/grants`);
+      assert.equal(history.captures?.endpoints.securityEnd, `${p.parts.run.bases.as}/security-endings`);
+      assert.equal(history.captures?.ownerLifecycleView?.length, 1);
+      assert.equal(history.endingSurfaces[0]?.kind, "programmatic");
+      await history.endingSurfaces[0]?.submit({ grantId: "grt_1" }, { grt_1: "keep" });
+      assert.deepEqual([p.seen.at(-1)?.method, p.seen.at(-1)?.url], ["POST", "/grants/grt_1/end"]);
+      await history.securityEnd("grt_1", "key leaked");
+      assert.equal(p.seen.at(-1)?.authorization, "Bearer operator-token");
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops naming the member for what the kit's routes do not serve (broken twin)", async () => {
+    const p = await product({ listing: false, securityEnd: false });
+    try {
+      const history = ownerHistoryFromKit(p.parts, {});
+      // The stored ledger code is the one the cases tolerate as "no readback" (owner-lifecycle-kit.ts storedInstruction).
+      assert.equal(await codeOf(() => history.instruction("grt_1")), "control:tokens.openOwnerLifecycle.ownerHistory.instruction");
+      assert.equal(await codeOf(() => history.view("erasure")), "control:tokens.openOwnerLifecycle.ownerHistory.view.erasure");
+      assert.equal(await codeOf(() => history.securityEnd("grt_1", "x")), "control:tokens.openOwnerLifecycle.ownerHistory.securityEnd");
+      assert.equal(p.seen.length, 0);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("has the grant's own client revoke its refresh token for an ending the owner did not ask for", async () => {
+    const p = await product({ listing: true, securityEnd: false });
+    try {
+      const reply = await ownerHistoryFromKit(p.parts, {}).unrequestedEnd?.({ accessToken: "at", refreshToken: "rt", clientId: "public-client", expiresAt: 0, grantId: "grt_1", tokenExpiresAt: 0 });
+      assert.equal(reply?.status, 200);
+      const sent = p.seen.find(({ url }) => url === "/revoke");
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(sent?.body)), { token: "rt", token_type_hint: "refresh_token", client_id: "public-client" });
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("carries a clock that follows every move the suite made, and the history beside the run's process members", async () => {
+    const p = await product({ listing: true, securityEnd: false });
+    try {
+      const abilities: CaseChannelAbilities = { crash: true, startAgain: true, stopProduct: true, state: true, clock: true, lifetimes: true, secondInstance: false };
+      const channel: CaseChannelClient = {
+        abilities: async () => abilities,
+        crash: async () => ({ killed: 1 }),
+        startAgain: async () => undefined,
+        stopProduct: async () => ({ clean: true }),
+        saveState: async () => "s",
+        restoreState: async () => undefined,
+        operatorEvents: async () => "",
+        moveClock: async () => undefined,
+        secondInstance: async () => {
+          throw new Error("not used");
+        },
+      };
+      const opened = await runLifecycleDeployment({ abilities, adapterId: "t", channel, metadataUrl: p.parts.metadataUrl }).open(Date.now());
+      assert.ok(opened?.now);
+      const fixture = ownerLifecycleFromKit({ ...opened, now: opened.now }, p.parts);
+      const before = fixture.now();
+      await fixture.advanceTo(Date.now() + 3_600_000);
+      assert.ok(fixture.now() - before >= 3_599_000, "the fixture's clock moved with advanceTo");
+      assert.ok(fixture.ownerHistory);
+      assert.equal(typeof fixture.restartAfterCrash, "function");
+    } finally {
+      await p.close();
+    }
+  });
+});

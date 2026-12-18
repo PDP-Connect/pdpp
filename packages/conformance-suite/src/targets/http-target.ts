@@ -48,6 +48,8 @@ import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../h
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { fixtureMembers, type KitTargetMembers, kitTargetMembers } from "../harness/kit-target-members.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
+import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.ts";
+import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
 import { type KitRun, ownerReadScopeOf, routeContext } from "../harness/kit/kit-config.ts";
 import type { TemplateValues } from "../harness/kit/route-template.ts";
 import { productSourceId } from "../harness/journey/api-approval.ts";
@@ -266,6 +268,33 @@ export class HttpTargetAdapter implements TargetAdapter {
     return Promise.resolve({});
   }
 
+  /**
+   * `openOwnerLifecycle` for the token family: a lifecycle fixture of the run, with the owner's history the kit's routes
+   * serve. Offered only when the run offers a lifecycle deployment; otherwise the cases keep their missing-member reason.
+   */
+  private ownerLifecycleOpener(
+    kit: KitRun,
+    metadataUrl: string,
+    queryBase: string
+  ): { readonly openOwnerLifecycle?: NonNullable<TokenLifecycleFamily["openOwnerLifecycle"]> } {
+    const deployment = this.lifecycleDeployment;
+    if (!deployment) {
+      return {};
+    }
+    return {
+      openOwnerLifecycle: async (options) => {
+        const fixture = await deployment.open(Date.now(), options?.lifetimes);
+        if (fixture === null) {
+          throw stop.control("tokens.openOwnerLifecycle", "A lifecycle fixture from the run: the deployment offered none");
+        }
+        if (fixture.now === undefined) {
+          throw stop.suiteError("The run's lifecycle fixture carries no clock.");
+        }
+        return ownerLifecycleFromKit({ ...fixture, now: fixture.now }, { run: kit, metadataUrl, queryBase });
+      },
+    };
+  }
+
   /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
   private async buildRunLifecycle(): Promise<void> {
     const channel = caseChannelFromEnv();
@@ -440,6 +469,7 @@ export class HttpTargetAdapter implements TargetAdapter {
                 instanceId: seeded.fixture?.cast.instances.first,
               })),
               run: kit,
+              ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
               fixture: {
                 sourceId: seeded.fixture.sourceId,
                 stream: primary.name,

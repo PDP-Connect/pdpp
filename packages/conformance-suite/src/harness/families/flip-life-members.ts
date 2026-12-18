@@ -11,9 +11,9 @@
 // case asked (a second client, a second owner, a confidential client) ends the case `not-run` naming that input, as the
 // self-test fixture would, never a grant of another kind.
 
-import { stop } from "../case-stop.ts";
+import { CaseStop, stop } from "../case-stop.ts";
 import type { GrantRequest, IssuedGrant } from "../adapter.ts";
-import { request, requestCore } from "../http.ts";
+import { type PdppResponse, request, requestCore } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
@@ -276,7 +276,6 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
     const reply = await requestCore(where.queryBase, `/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
     return reply.status;
   };
-  const client = run.parameters.clients?.find(({ name }) => name === "client");
   const revokeToken: NonNullable<ProductLifecycleMembers["revokeToken"]> = async (token, hint, options) => {
     if (options?.clientAuthentication === "confidential") {
       throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation by a separately provisioned confidential client (parameters.clients)");
@@ -284,25 +283,41 @@ function protocolMembers(run: KitRun, where: { readonly metadataUrl: string; rea
     if (options?.disposition !== undefined || options?.reportedAt !== undefined) {
       throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation that carries a keep or delete choice or a reported time: RFC 7009 has neither, and the suite invents no extension");
     }
-    if (client?.clientId === undefined) {
-      throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a revocation names");
-    }
-    const metadata = await request(where.metadataUrl, "");
-    const endpoint = text(plainObject(metadata.json).revocation_endpoint);
-    if (endpoint === undefined) {
-      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation_endpoint in the authorization server's discovery document");
-    }
     try {
-      const reply = await request(endpoint, "", {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId }).toString(),
-      });
-      return reply.status;
-    } catch {
+      return (await clientRevocation(run, where.metadataUrl, token, hint)).status;
+    } catch (error) {
+      if (error instanceof CaseStop) {
+        throw error;
+      }
       // The transport broke before an answer: the case reads null as an interrupted revocation.
       return null;
     }
   };
   return { read, revokeToken };
+}
+
+/**
+ * The grant's own client revokes a credential (RFC 7009) at the `revocation_endpoint` of the AS's discovery document,
+ * naming itself as the public client. The product's reply is returned as it came.
+ */
+export async function clientRevocation(
+  run: KitRun,
+  metadataUrl: string,
+  token: string,
+  hint: "access_token" | "refresh_token"
+): Promise<PdppResponse> {
+  const client = run.parameters.clients?.find(({ name }) => name === "client");
+  if (client?.clientId === undefined) {
+    throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a revocation names");
+  }
+  const metadata = await request(metadataUrl, "");
+  const endpoint = text(plainObject(metadata.json).revocation_endpoint);
+  if (endpoint === undefined) {
+    throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation_endpoint in the authorization server's discovery document");
+  }
+  return await request(endpoint, "", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token, token_type_hint: hint, client_id: client.clientId }).toString(),
+  });
 }
