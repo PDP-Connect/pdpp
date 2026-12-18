@@ -1299,6 +1299,57 @@
             }
           ]
         },
+        "recoveryRequest": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["none", "appUser"]
+                },
+                "method": {
+                  "enum": ["POST"]
+                }
+              }
+            }
+          ]
+        },
+        "recoveryReview": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["GET", "POST"]
+                }
+              }
+            }
+          ]
+        },
+        "recoveryApprove": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST", "PUT"]
+                }
+              }
+            }
+          ]
+        },
         "tokenExchange": {
           "allOf": [
             {

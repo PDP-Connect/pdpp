@@ -242,7 +242,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   applicability?: ApplicabilityDeclarations;
   private probeRows: readonly AbsenceProbeRow[] | undefined;
   private readonly config: HttpTargetConfig;
-  private journey: Promise<AuthorizationJourney> | undefined;
+  protected journey: Promise<AuthorizationJourney> | undefined;
   private seeding: ReturnType<HttpTargetAdapter["seed"]> | undefined;
   /** The members the kit's routes give this target (harness/kit-target-members.ts); the same function builds a product's own module's. */
   private readonly members: KitTargetMembers;

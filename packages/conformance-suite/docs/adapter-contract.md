@@ -700,6 +700,9 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
+| `recoveryRequest` | `none`, `appUser` (K-a) | POST |
+| `recoveryReview` | `owner` | GET, POST |
+| `recoveryApprove` | `owner` | POST, PUT |
 | `reviewDecision` | `owner` | POST, PUT |
 | `instanceRegister` | `owner` | POST, PUT |
 | `ownerTokenMint` | `owner` | POST |
@@ -973,6 +976,7 @@ which request parameters the route carried. Besides the request values of sectio
 other parameter of the client's request as `{request.<name>?}` (for example `{request.client_display?}`); a parameter
 the route does not carry was not sent. A request without a value the route requires is not sent, and the case is not
 run. A location the product gives itself is read back to its session through the same `reviewEntry` address.
+`recoveryRequest` is the pushed request of a lifecycle recovery (Core 1804: one `grant-lifecycle` detail naming the grants); a kit whose `pushedRequest` takes both alike omits it. The session of a recovery review is read from the page's location, or an address the page fetched, that matches the `recoveryReview` URL; `recoveryApprove` is the owner's approval by route, and the code it returns is redeemed at `tokenExchange`, the second approval's code as the kit's second client (`client2`).
 
 `returns` names the suite reads on these routes (each a plain path; a name the kit does not map is not observed, never
 filled from the request or a default):
@@ -983,6 +987,8 @@ filled from the request or a default):
 | `reviewRead` | `streams` (Core stream rows: `name`, `fields`, `instance_ids`, `required_fields`, `resources`, `time_constraint`), `source`, `reviewDigest`, `state`, `accessMode`, `purposeCode`, `purposeDescription`, `retention` (`max_duration`, `on_expiry`), `expiresAt`, `clientId`, `clientDisplay`, `requesterLabel`, `clientClaims`, `artifact` (the review's approval artifact, handed to cases unparsed) |
 | `reviewDecision` | `code`, `state`, `grantId`, `redirectUri` (the product's own redirect to the client) |
 | `ownerGrants` | `grants` (the owner's grant rows in Core's names; the suite reads the retained grant there) |
+| `recoveryReview` | parallel lists `grantIds`, `clientIds`, `sourceIds`, `issuedAts`, `purposeDescriptions`, `purposeCodes` (one entry per grant the lifecycle recovery lists, from one path each), `reviewDigest` and `statement` (the review's words on what recovery permits). A review is a row only when its grant has all of grant, client, source, issue date and a purpose |
+| `recoveryApprove` | `redirectUri` (the product's own redirect to the client, carrying the code) |
 
 Case values these routes may carry, each only as a whole optional value except `{grantVersion}`:
 

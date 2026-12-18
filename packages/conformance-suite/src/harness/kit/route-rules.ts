@@ -42,6 +42,10 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // A representative's approval is the grantor's decision on the same route (owner-review.approve-as-grantor); the second
   // owner is the representative session with no authority over this owner's request.
   reviewDecision: { actors: ["owner"], requires: [["sessionId"], ["decision"]], suiteSendsAs: ["grantor", "secondOwner"] },
+  // A lifecycle recovery (Core 1804) is asked for like any pushed request, read like a review and approved like a decision.
+  recoveryRequest: { actors: CLIENT_SIDE, requires: REQUEST_VALUES },
+  recoveryReview: { actors: ["owner"], requires: [["sessionId"]] },
+  recoveryApprove: { actors: ["owner"], requires: [["sessionId"]] },
   tokenExchange: { actors: CLIENT_SIDE, requires: [["code"], ["codeVerifier"]] },
   instanceRegister: { actors: ["owner"], requires: [["instanceId"]] },
   // A product may scope an owner credential by instance or by source (round-5 section 1.8: ownerNarrow, ownerForeign). The

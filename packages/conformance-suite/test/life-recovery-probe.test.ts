@@ -1,0 +1,150 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The staged recovery probe a kit's recovery routes give the lifecycle cases.
+// Protected risk: the recovery cases ended "No staged recovery review" on a kit that declares the routes; or a review row, an
+// approval or a foreign redemption was made up instead of read from the product's own replies.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { recoveryProbeFromKit, recoveryRows } from "../src/harness/families/flip-life-recovery-probe.ts";
+import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-approval.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { runFor } from "./fixtures/kit-stand-in.ts";
+
+const SESSION = "sess_1";
+
+async function product(options: { refusePush?: boolean } = {}) {
+  const seen: string[] = [];
+  const redeemed: { client?: string | null; redirect?: string | null; verifier?: string | null }[] = [];
+  const server = createServer((incoming, outgoing) => {
+    let body = "";
+    incoming.on("data", (chunk) => {
+      body += chunk;
+    });
+    incoming.on("end", () => {
+      seen.push(`${incoming.method} ${incoming.url}`);
+      const json = (status: number, value: unknown) => outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+      if (incoming.url === "/par") return options.refusePush ? json(400, { error: "invalid_request" }) : json(201, { request_uri: "urn:req:1", expires_in: 60 });
+      if (incoming.url === `/rec/${SESSION}/review`) {
+        return json(200, {
+          recovery: {
+            review_digest: "digest-1",
+            statement: "Recovery lets the app ask about those grants, report erasure and convey erasure requests; it gives no read access.",
+            grants: [{ grant_id: "g1", client: { client_id: "c1" }, source_id: "s1", purpose_description: "Export", issued_at: "2026-12-01T00:00:00Z" }],
+          },
+        });
+      }
+      if (incoming.url === `/rec/${SESSION}/approve`) return json(200, { redirect_uri: "http://127.0.0.1:1/callback?code=code-1&state=ignored" });
+      if (incoming.url === "/token") {
+        const form = new URLSearchParams(body);
+        redeemed.push({ client: form.get("client_id"), redirect: form.get("redirect_uri"), verifier: form.get("code_verifier") });
+        return form.get("client_id") === "c1"
+          ? json(200, { authorization_details: [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] }] })
+          : json(400, { error: "invalid_grant" });
+      }
+      return json(404, {});
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const base = runFor(origin);
+  const run: KitRun = {
+    ...base,
+    bases: { ...base.bases, app: origin },
+    parameters: {
+      ...base.parameters,
+      addresses: { ...base.parameters.addresses, consentEntry: "{app}/consent?request_uri={requestUri}" },
+      routes: {
+        ...base.parameters.routes,
+        recoveryRequest: {
+          method: "POST", url: "{app}/par", as: "none",
+          body: { client_id: "{clientId}", redirect_uri: "{redirectUri}", state: "{state}", response_type: "{responseType}", code_challenge: "{codeChallenge}", code_challenge_method: "{codeChallengeMethod}", authorization_details: "{authorizationDetails}" },
+        },
+        recoveryReview: {
+          method: "GET", url: "{app}/rec/{sessionId}/review", as: "owner",
+          returns: { grantIds: "$.recovery.grants[*].grant_id", clientIds: "$.recovery.grants[*].client.client_id", sourceIds: "$.recovery.grants[*].source_id", issuedAts: "$.recovery.grants[*].issued_at", purposeDescriptions: "$.recovery.grants[*].purpose_description", reviewDigest: "$.recovery.review_digest", statement: "$.recovery.statement" },
+        },
+        recoveryApprove: { method: "POST", url: "{app}/rec/{sessionId}/approve", as: "owner", body: { review_digest: "{reviewDigest?}" }, returns: { redirectUri: "$.redirect_uri" } },
+        tokenExchange: { method: "POST", url: "{app}/token", as: "none", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "grant_type=authorization_code&code={code}&client_id={clientId}&redirect_uri={redirectUri}&code_verifier={codeVerifier}" },
+      },
+    },
+  };
+  return { run, seen, redeemed, origin, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+function owner(origin: string, opts: { second?: boolean } = {}): PushedOwner {
+  const outcome = { kind: "awaiting-decision" as const, url: `${origin}/consent?x`, captures: [], finalOrigin: origin, ran: [] };
+  return {
+    client: () => ({ id: "c1", redirectUri: "http://127.0.0.1:9/callback" }),
+    ...(opts.second && { otherClient: () => ({ id: "c2", redirectUri: "http://localhost:9/callback" }) }),
+    authorizationEndpoint: () => `${origin}/authorize`,
+    ownerSession: async () => ({ cookie: "k=v", origin }),
+    openReview: async () => ({ outcome, arrivedBefore: 0 }),
+    decideOpenReview: async () => ({ outcome }),
+    lastArrival: () => undefined,
+    shownRefusal: async () => undefined,
+    pageAddresses: async () => [`${origin}/rec/${SESSION}/review`],
+  } as unknown as PushedOwner;
+}
+
+describe("the staged recovery a kit's routes give", () => {
+  it("reads the review's grants and statement, approves, and redeems as the client and as the second client", async () => {
+    const p = await product();
+    try {
+      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => owner(p.origin, { second: true }) });
+      assert.ok(probe);
+      const staged = await probe.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] }]);
+      assert.equal(staged.status, 201);
+      assert.deepEqual(staged.review?.grants, [{ grantId: "g1", clientId: "c1", sourceId: "s1", purpose: "Export", issuedAt: "2026-12-01T00:00:00Z" }]);
+      assert.match(staged.review?.prose?.[0] ?? "", /no read access/u);
+      assert.equal(staged.review?.exchange?.status, 200);
+      const approved = await staged.approve?.();
+      assert.deepEqual(approved?.approved, { clientId: "c1", grantIds: ["g1"] });
+      assert.equal(approved?.oneStoredRow, true);
+      assert.equal(approved?.foreignRedemption?.clientId, "c2");
+      assert.equal(approved?.foreignRedemption?.status, 400);
+      // The foreign redemption is the same redirect address and verifier as the first, only the client differs.
+      const [first, foreign] = p.redeemed;
+      assert.equal(foreign?.client, "c2");
+      assert.equal(foreign?.redirect, first?.redirect);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("returns the product's refusal of the push as the answer, and no review", async () => {
+    const p = await product({ refusePush: true });
+    try {
+      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => owner(p.origin) });
+      const staged = await probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: [] }]);
+      assert.equal(staged?.status, 400);
+      assert.deepEqual(staged?.body, { error: "invalid_request" });
+      assert.equal(staged?.review, undefined);
+      assert.equal(staged?.approve, undefined);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops a request by another client, and offers no probe when the kit declares no review route (broken twin)", async () => {
+    const p = await product();
+    try {
+      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => owner(p.origin) });
+      await assert.rejects(Promise.resolve(probe?.stage("c9", "owner-1", [])), /second separately provisioned client/u);
+      const routes = { ...p.run.parameters.routes, recoveryReview: undefined as never };
+      assert.equal(recoveryProbeFromKit({ run: { ...p.run, parameters: { ...p.run.parameters, routes } }, owner: async () => owner(p.origin) }), undefined);
+      assert.equal(p.seen.length, 0);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("leaves out a grant row that lacks a fact instead of filling it in", () => {
+    assert.deepEqual(recoveryRows({ grantIds: ["a", "b"], clientIds: ["c", "c"], sourceIds: ["s", ""], issuedAts: ["t", "t"], purposeDescriptions: ["p", "p"] }), [
+      { grantId: "a", clientId: "c", sourceId: "s", purpose: "p", issuedAt: "t" },
+    ]);
+  });
+});
