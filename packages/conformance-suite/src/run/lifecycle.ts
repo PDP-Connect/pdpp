@@ -859,7 +859,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         }
         const { view, entry } = live();
         const before = await productClock(view);
-        const moved = await verb("clock", { ...entry.env, PDPP_INSTANCE: "1" }, DEFAULT_VERB_MS, [`--${move}`, String(seconds)], entry.n);
+        const moved = await verb("clock", { ...entry.env, PDPP_INSTANCE: "1", ...(entry.envFile && { PDPP_ENV_FILE: entry.envFile }) }, DEFAULT_VERB_MS, [`--${move}`, String(seconds)], entry.n);
         refuseUnless(moved, "clock", DEFAULT_VERB_MS);
         if (moved?.status === "not-offered") {
           return "not-offered";
