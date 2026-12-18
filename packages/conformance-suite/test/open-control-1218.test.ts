@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The owner's apps page lists a source only after the owner types it in. Protected risk: an ending or an erasure on the
-// apps page stopped with "The page offers nothing matching pdpp-grants-list-..." because the source was never listed.
+// The owner's apps page shows a source's grants only after "Show apps" is pressed once the page's script has taken over.
+// Protected risk: an ending or an erasure stopped with "The page offers nothing matching pdpp-grants-list-..." because the
+// first press came too early and nothing pressed it again.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,12 +18,14 @@ import { browserInstalled } from "./fixtures/kit-stand-in.ts";
 type Json = Record<string, unknown>;
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")) as Json;
 
-const ENSURE: PageCommand = ["ensure", "css", '[data-testid="row-{source}"]', '[data-testid="add"]', "{source}", '[data-testid="add-submit"]'];
-const PAGE = `<input data-testid="add"><button data-testid="add-submit" type="button" onclick="
-  const v = document.querySelector('[data-testid=add]').value; const d = document.createElement('div'); d.setAttribute('data-testid','row-'+v); document.body.append(d)">Add</button>`;
-const LISTED = `<div data-testid="row-src1"></div><input data-testid="add"><button data-testid="add-submit" type="button" onclick="document.body.append('DONE')">Add</button>`;
+const OPEN: PageCommand = ["open", "css", '[data-testid="show"]', '[data-testid="list"]'];
+// The page's script takes over only after a moment: a press before that does nothing.
+const LATE = `<button data-testid="show" type="button">Show</button><script>setTimeout(() => {
+  document.querySelector('[data-testid=show]').addEventListener('click', () => document.body.insertAdjacentHTML('beforeend', '<ul data-testid=list>grants</ul>'));
+}, 1500)</script>`;
+const OPEN_ALREADY = `<ul data-testid="list">grants</ul><button data-testid="show" type="button" onclick="document.body.append('DONE')">Show</button>`;
 
-describe("the ensure page command", { skip: !browserInstalled }, () => {
+describe("the open page command", { skip: !browserInstalled }, () => {
   async function play(html: string, commands: readonly PageCommand[]): Promise<{ result: string; body: string }> {
     const server = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(html));
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -43,27 +46,27 @@ describe("the ensure page command", { skip: !browserInstalled }, () => {
     }
   }
 
-  it("adds the source when the page does not list it", async () => {
-    const { result, body } = await play(PAGE, [ENSURE, ["wait", "css", '[data-testid="row-src1"]', 2]]);
+  it("presses again until the page has taken over and shows the list", async () => {
+    const { result, body } = await play(LATE, [OPEN]);
     assert.equal(result, "ran");
-    assert.match(body, /row-src1/u);
+    assert.match(body, /data-testid="list"/u);
   });
 
-  it("presses nothing when the source is already listed", async () => {
-    const { result, body } = await play(LISTED, [ENSURE]);
+  it("presses nothing when the list already shows", async () => {
+    const { result, body } = await play(OPEN_ALREADY, [OPEN]);
     assert.equal(result, "ran");
     assert.equal(body.endsWith("DONE"), false);
   });
 });
 
-describe("the parameters schema takes the ensure command", () => {
+describe("the parameters schema takes the open command", () => {
   const ajv = new Ajv2020({ allErrors: true, strict: false });
   ajv.addSchema(read("../schema/adapter-io-3.schema.json"));
   const valid = ajv.compile(read("../schema/adapter-parameters-3.schema.json"));
   const base = read("../examples/adapter-3/server/parameters.json");
   const accepts = (command: unknown) => valid({ ...base, pages: [...(base.pages as Json[]).filter(({ task }) => task !== "narrow"), { task: "narrow", match: "{request}/consent*", commands: [command, ["click", "css", "#go"]] }] });
-  it("accepts the source value and refuses any other", () => {
-    assert.equal(accepts(ENSURE), true, JSON.stringify(valid.errors));
-    assert.equal(accepts(["ensure", "css", "#r", "#f", "{decision.grantId}", "#s"]), false);
+  it("accepts the command and refuses a missing target", () => {
+    assert.equal(accepts(OPEN), true, JSON.stringify(valid.errors));
+    assert.equal(accepts(["open", "css", "#r"]), false);
   });
 });

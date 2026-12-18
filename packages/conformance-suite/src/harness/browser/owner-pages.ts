@@ -27,11 +27,11 @@ export type PageCommand =
    */
   | readonly ["each", string, string, readonly PageCommand[]]
   /**
-   * `["ensure", by, rowSelector, fieldSelector, value, submitSelector]`: make a row exist on the page. When nothing matches
-   * `rowSelector`, type `value` (one case value, `{source}` or `{sourceAlias}`) into the field and press submit, and repeat
-   * until the row shows or the wait runs out; a press made before the page's script took over only reloads it.
+   * `["open", by, controlSelector, targetSelector]`: press a control until its target shows. Nothing is pressed when the
+   * target already shows. A press made before the page's script took over does nothing, so the press is repeated until the
+   * target appears or the wait runs out.
    */
-  | readonly ["ensure", string, string, string, string, string]
+  | readonly ["open", string, string, string]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
   | readonly ["capture", string, string, "text" | "render" | "content"];
@@ -237,6 +237,8 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 }
 
 const WAIT_MS = 10_000;
+/** How long a control pressed until its target shows is given: the page may not have taken over yet. */
+const OPEN_MS = 60_000;
 /** How long a control the kit marks `if-offered` is given to appear before it counts as not offered. */
 const OPTIONAL_MS = 1_500;
 /** How long a region is looked for once an earlier region of the same task has been read. */
@@ -351,15 +353,15 @@ async function runCommand(
   if (command[0] === "each") {
     throw new Error("A repeat was not written out before the task ran.");
   }
-  if (command[0] === "ensure") {
-    const [, by, row, field, value, submit] = command;
-    const rowFound = finder(by, fillSelector(row, values));
-    const deadline = Date.now() + 60_000;
-    while (!(await page.evaluate<boolean>(`${rowFound} !== null`))) {
-      if (Date.now() > deadline) throw new Error(`The page did not show ${row} after the owner added it.${await nearbyControls(page, row)}`);
-      // biome-ignore lint/performance/noAwaitInLoops: each press is made only after the row was looked for again.
-      await runCommand(page, ["text", by, field, value], secrets, values, captured);
-      await runCommand(page, ["click", by, submit], secrets, values, captured);
+  if (command[0] === "open") {
+    const [, by, control, target] = command;
+    const targetFound = finder(by, fillSelector(target, values));
+    const controlFound = finder(by, fillSelector(control, values));
+    const deadline = Date.now() + OPEN_MS;
+    while (!(await page.evaluate<boolean>(`${targetFound} !== null`))) {
+      if (Date.now() > deadline) throw new Error(`The page did not show ${target} after the owner pressed ${control}.${await nearbyControls(page, target)}`);
+      // biome-ignore lint/performance/noAwaitInLoops: each press is made only after the target was looked for again.
+      if (await page.evaluate<boolean>(`${controlFound} !== null`)) await page.evaluate(`${controlFound}.click()`);
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
     return;
