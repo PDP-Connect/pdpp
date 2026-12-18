@@ -12,6 +12,7 @@ import type { EnvelopeConsentFixture } from "../record-operator-fixture.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import type { CapturedRegion, RanTask } from "../browser/owner-pages.ts";
+import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { ResourceStreamSelection } from "./resources.ts";
 
 type Declared = NonNullable<KitRun["parameters"]["envelopeConsent"]>;
@@ -34,7 +35,7 @@ export function matchesAll(patterns: readonly string[], text: string): boolean {
   });
 }
 
-export function envelopeConsentFromKit(parts: { readonly journey: () => Promise<AuthorizationJourney>; readonly run: KitRun; readonly sourceId: () => Promise<string> }): (() => Promise<EnvelopeConsentFixture | null>) | undefined {
+export function envelopeConsentFromKit(parts: { readonly journey: () => Promise<AuthorizationJourney>; readonly run: KitRun }): (() => Promise<EnvelopeConsentFixture | null>) | undefined {
   const declared: Declared | undefined = parts.run.parameters.envelopeConsent;
   if (declared === undefined) return undefined;
   const selection = (necessity: "optional" | "required"): readonly ResourceStreamSelection[] => [
@@ -50,7 +51,8 @@ export function envelopeConsentFromKit(parts: { readonly journey: () => Promise<
     restrictedStream: declared.restrictedStream,
     openReview: async (necessity) => {
       const journey = await parts.journey();
-      const sourceId = await parts.sourceId();
+      // The suite's selection fixture source: the one whose streams the kit declares for this request.
+      const sourceId = SELECTION_FIXTURE.source;
       // Read the review before any decision: the owner declines it, and the page tasks that ran show what it said.
       const previewed = await journey.decide(selection(necessity), { sourceId, decision: "deny" });
       if (previewed.kind !== "refused") return null;

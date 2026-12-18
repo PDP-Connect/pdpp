@@ -28,22 +28,22 @@ function journey(calls: unknown[], previewed: "refused" | "granted" = "refused",
 
 describe("envelopeConsentFromKit", () => {
   it("is absent when the kit declares no wording", () => {
-    assert.equal(envelopeConsentFromKit({ journey: journey([]), run: { parameters: {} } as KitRun, sourceId: async () => "s" }), undefined);
+    assert.equal(envelopeConsentFromKit({ journey: journey([]), run: { parameters: {} } as KitRun }), undefined);
   });
   it("reads the disclosure from the kit's patterns and asks each stream with its necessity", async () => {
     const calls: { selection: { name: string; necessity: string; fields: string[] }[] }[] = [];
-    const fixture = await envelopeConsentFromKit({ journey: journey(calls), run, sourceId: async () => "s" })?.();
+    const fixture = await envelopeConsentFromKit({ journey: journey(calls), run })?.();
     const review = await fixture?.openReview("optional");
     assert.deepEqual(review?.disclosure, { identifiesRecord: true, explainsIdentifierRemainsWhenFieldWithheld: true });
     assert.deepEqual(calls[0]?.selection.map(({ name, necessity, fields }) => [name, necessity, fields]), [["ctl", "required", ["id"]], ["res", "optional", ["secret"]]]);
   });
   it("finds the wording missing when the review does not carry it", async () => {
-    const fixture = await envelopeConsentFromKit({ journey: journey([], "refused", ["nothing", "nothing"]), run, sourceId: async () => "s" })?.();
+    const fixture = await envelopeConsentFromKit({ journey: journey([], "refused", ["nothing", "nothing"]), run })?.();
     assert.deepEqual((await fixture?.openReview("required"))?.disclosure, { identifiesRecord: false, explainsIdentifierRemainsWhenFieldWithheld: false });
   });
   it("declines an optional stream by narrowing, a required one by denying, and approves when accepted", async () => {
     const calls: { decision?: string; choice?: unknown }[] = [];
-    const fixture = await envelopeConsentFromKit({ journey: journey(calls), run, sourceId: async () => "s" })?.();
+    const fixture = await envelopeConsentFromKit({ journey: journey(calls), run })?.();
     const optional = await fixture?.openReview("optional");
     assert.deepEqual(await optional?.decide(false), { outcome: "issued", grantedStreams: ["ctl"] });
     assert.equal(calls.at(-1)?.decision, "narrow");

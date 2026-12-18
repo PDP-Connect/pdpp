@@ -102,7 +102,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
           submit: async () => (await (flip.selectionFixture ?? selection?.selectionFixture)?.())?.submit,
         })
       : undefined;
-  const envelopeConsentFixture = parts.envelopeOwner && envelopeConsentFromKit({ journey: parts.envelopeOwner, run, sourceId: parts.sourceId });
+  const envelopeConsentFixture = parts.envelopeOwner && envelopeConsentFromKit({ journey: parts.envelopeOwner, run });
   return {
     ...(approval && { ...approval }),
     ...(envelopeConsentFixture && { envelopeConsentFixture }),
