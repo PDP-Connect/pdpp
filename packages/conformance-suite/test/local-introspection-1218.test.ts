@@ -48,6 +48,19 @@ async function product() {
 }
 
 describe("the co-located facet", () => {
+  it("offers the product's own answer to a token question, unedited, for the cases that judge a token's resolved context", async () => {
+    const p = await product();
+    try {
+      const facet = kitLocalIntrospection({ introspect: p.introspect, queryBase: `${p.origin}/v1` });
+      const answer = await facet.introspect?.("tok1");
+      assert.equal(answer?.status, 200);
+      assert.deepEqual(answer?.body, (await p.introspect("tok1")).body);
+      assert.equal((await facet.introspect?.("unknown"))?.status, 200);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("records each protected read with the product's own resolution of the bearer, before the case sees the reply", async () => {
     const p = await product();
     try {

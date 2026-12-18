@@ -390,6 +390,11 @@ export interface ResourceIntrospectionFacet {
   readonly bindPeer?: (address: string) => Promise<() => void>;
   calls: () => readonly ResourceIntrospectionCall[];
   /**
+   * The product's own answer to the question "what do you say of this token?", asked with the owner's credential. A
+   * co-located facet offers it so a case can judge the resolved context (Core AS-9, 8.15-10) without a separated capture.
+   */
+  readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /**
    * Declared by a co-located facet whose `answer` changes the stored state the resource server resolves in its own
    * process (Core 1957, 2006: "a local equivalent"), so no RS-to-AS call exists to capture. A case then judges the read
    * from the product's HTTP answer alone and does not require a captured call; the facet's `answer` must itself confirm

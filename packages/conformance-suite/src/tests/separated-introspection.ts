@@ -7,7 +7,9 @@ import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
-import { capturedExchanges, isNonDecision } from "../harness/http.ts";
+import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
+import { capturedExchanges, evidenceOf, isNonDecision, requestCore } from "../harness/http.ts";
+import { grantOf } from "./resource-family-kit.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type {
@@ -862,6 +864,184 @@ function judgeTimeSelection(
   return timeRecordResult(overall, comparison, validity);
 }
 
+
+// ---- Co-located routes for the four duties that need a capture of the token's resolved context ----------------------
+//
+// A co-located product resolves the token context in its own process (Core 1957, 2006), but it still answers the owner's
+// question "what do you say of this token?" (the facet's `introspect`). Each route below takes an ordinary grant through
+// the family's own approval, asks that question, and judges the answer against the token response the client received and
+// the fixture's own facts. A product without the question stops with the control named.
+
+interface LocalCapture {
+  readonly family: ResourcesFamily;
+  readonly grant: ResourceGrant;
+  readonly introspection: IntrospectionExchange;
+  readonly tokenResult: IntrospectionExchange;
+  readonly issuedAt: number;
+  readonly answeredAt: number;
+}
+
+const isVerdictValue = (value: LocalCapture | CaseVerdict): value is CaseVerdict => "outcome" in value;
+
+async function localCapture(adapter: TargetAdapter): Promise<LocalCapture | CaseVerdict> {
+  const family = adapter.families?.resources;
+  if (!family) {
+    return notRun(reason.control("families.resources", "The resources family: an ordinary client grant and the read under it."));
+  }
+  const facet = family.introspection;
+  if (!facet?.introspect) {
+    return notRun(
+      reason.control(
+        "resources.introspection.introspect",
+        "The product's own answer to a token question (parameters.routes.introspect), asked with the owner's credential"
+      )
+    );
+  }
+  const { streams } = family.fixture.cast;
+  const stream = family.fixture.streams.find(({ name }) => name === streams.primary);
+  const issuedAt = Date.now();
+  const grant = await grantOf(family, [
+    {
+      name: streams.primary,
+      fields: [...new Set([...(stream?.requiredFields ?? []), "id", "title"])],
+      instanceIds: [family.fixture.cast.instances.first],
+    },
+  ]);
+  const issued = grant.issuanceCapture;
+  if (!issued) {
+    return notRun(
+      reason.fixture("issuance-capture", "The token response the client received for the grant, to compare with the product's own answer.")
+    );
+  }
+  const answer = await facet.introspect(grant.token);
+  return {
+    family,
+    grant,
+    introspection: { status: answer.status, body: answer.body },
+    tokenResult: { status: issued.status, body: issued.json },
+    issuedAt,
+    answeredAt: Date.now(),
+  };
+}
+
+/** Core 8.15-10: the positive answer for an expiring client token reports its expiry as an integer matching the token response. */
+async function localKnownExpiry(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const captured = await localCapture(adapter);
+  if (isVerdictValue(captured)) {
+    return captured;
+  }
+  const { introspection, tokenResult, issuedAt, answeredAt } = captured;
+  const evidence = capturedExchanges(introspection, tokenResult);
+  if (isNonDecision(introspection.status)) {
+    return inconclusive("A deciding introspection response for the issued client token.", evidence);
+  }
+  const context = object(introspection.body);
+  const lifetime = object(tokenResult.body)?.expires_in;
+  if (!(typeof lifetime === "number" && Number.isFinite(lifetime) && lifetime > 0)) {
+    return notRun(
+      reason.fixture(
+        "independent-client-token-expiry",
+        "Requires an expiring client token: the token response named no positive expires_in to compare the reported expiry with."
+      ),
+      evidence
+    );
+  }
+  // The product stamped the token between the request to issue it and its answer; one second absorbs the integer rounding.
+  const earliest = Math.floor(issuedAt / 1000 + lifetime) - 1;
+  const latest = Math.ceil(answeredAt / 1000 + lifetime) + 1;
+  return introspection.status === 200 &&
+    context?.active === true &&
+    Number.isSafeInteger(context.exp) &&
+    (context.exp as number) >= earliest &&
+    (context.exp as number) <= latest
+    ? pass(evidence)
+    : fail(
+        `Positive introspection did not report the client access token's expiry as an integer within [${earliest}, ${latest}] (expires_in ${lifetime}).`,
+        evidence
+      );
+}
+
+/** Core AS-9: the context for a client token is the issued grant and the approved bindings, with no private identity. */
+async function localClientContext(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const captured = await localCapture(adapter);
+  if (isVerdictValue(captured)) {
+    return captured;
+  }
+  const { family, grant, introspection, tokenResult } = captured;
+  const { streams, instances } = family.fixture.cast;
+  const delivered = coreGrant(tokenResult.body);
+  const handle = grant.handles?.[instances.first];
+  const requiredFields = family.fixture.streams.find(({ name }) => name === streams.primary)?.requiredFields;
+  const clientId = object(delivered?.client)?.client_id;
+  const revision = object(delivered?.source_declaration)?.version;
+  if (!(handle && requiredFields && typeof clientId === "string" && typeof revision === "string")) {
+    return notRun(
+      reason.fixture(
+        "seeded-streams",
+        "Requires a normal issued Core client grant with the handle the client was given for the stored instance."
+      ),
+      capturedExchanges(introspection, tokenResult)
+    );
+  }
+  const problem = issuanceProblem({
+    approved: {
+      clientId,
+      ...(family.fixture.internalSubjectId ? { internalSubject: family.fixture.internalSubjectId } : {}),
+      revision,
+      sourceId: family.fixture.sourceId,
+      streams: [{ name: streams.primary, requiredFields, instances: [{ handle, stored: instances.first }] }],
+    },
+    introspection,
+    tokenResult,
+  });
+  const evidence = capturedExchanges(introspection, tokenResult);
+  return problem === undefined
+    ? pass(evidence)
+    : fail(`The product's own context for the client token disagreed with its issued grant or the seeded facts: ${problem}.`, evidence);
+}
+
+/** Core 7.4-6: a client's list read discloses neither the internal subject nor an RS-only binding. */
+async function localRecordsOmitInternalSubject(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const captured = await localCapture(adapter);
+  if (isVerdictValue(captured)) {
+    return captured;
+  }
+  const { family, grant, introspection } = captured;
+  const internal = family.fixture.internalSubjectId;
+  const context = object(introspection.body);
+  if (!(internal && context?.subject_id === internal)) {
+    return notRun(
+      reason.fixture(
+        "distinct-internal-subject",
+        "Requires a distinct synthetic internal subject, which the product's own answer for the client token names as its subject."
+      )
+    );
+  }
+  const list = await requestCore(
+    family.queryBase,
+    `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`,
+    { token: grant.token, query: { limit: "100" } }
+  );
+  const evidence = evidenceOf(list);
+  if (isNonDecision(list.status)) {
+    return inconclusive("A protocol decision for the client's list read.", evidence);
+  }
+  const listed = object(list.json);
+  const leaked =
+    includesPrivate(list.json, internal) ||
+    exposesIdentity(String(listed?.next_cursor ?? ""), internal) ||
+    [...list.headers].some(([name, value]) => PUBLIC_LINK_HEADERS.has(name.toLowerCase()) && exposesIdentity(value, internal));
+  if (leaked) {
+    return fail("The client's list read exposed the internal subject or RS-only bindings.", evidence);
+  }
+  return list.status === 200 && Array.isArray(listed?.data)
+    ? pass(evidence)
+    : notRun(
+        reason.fixture("authenticated-bounded-read", "Requires a successful bounded read under the client's grant."),
+        evidence
+      );
+}
+
 export const SEPARATED_INTROSPECTION_CASES = [
   separatedCase(
     { requirementId: "AS-9" },
@@ -883,7 +1063,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
             `The separated context disagreed with the approved floor, instance mapping, client or issued grant: ${problem}.`,
             capturedExchanges(client.introspection, client.tokenResult)
           );
-    }
+    },
+    undefined,
+    localClientContext
   ),
   separatedCase(
     { requirementId: "AS-29" },
@@ -1035,7 +1217,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
       return introspection.status === 200 && context?.active === true && context.exp === tokenExpiry
         ? pass(capturedExchanges(introspection))
         : fail("Positive introspection did not report the recorded client access token expiry as an integer.");
-    }
+    },
+    undefined,
+    localKnownExpiry
   ),
   separatedCase(
     { requirementId: "AS-51" },
@@ -1112,7 +1296,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
               "Requires a distinct synthetic internal subject observed only in the authenticated context."
             )
           );
-    }
+    },
+    undefined,
+    localRecordsOmitInternalSubject
   ),
   // 8.3-16 binds every RS, and a co-located RS takes the local route that measures it. 8.3-10 states the separated RS
   // only (Core 1991), so it has its own case below and the target's `separated-topology` declaration can close exactly it.

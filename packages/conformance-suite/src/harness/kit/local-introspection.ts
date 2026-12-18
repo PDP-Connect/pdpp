@@ -224,6 +224,7 @@ export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceI
       await sleep(Math.ceil(seconds * 1000));
     },
     answer,
+    introspect: (token) => parts.introspect(token),
     calls: () => [],
     requests: () => {
       arm();
