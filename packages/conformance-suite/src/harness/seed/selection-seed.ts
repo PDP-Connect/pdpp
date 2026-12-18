@@ -23,7 +23,7 @@ import { sourceCredential } from "./source-connection.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
 /** The suite's handle for the fixture source's one connection, for kits whose routes name it and give no alias. */
-const SELECTION_CONNECTION = "suite-selection-connection";
+export const SELECTION_CONNECTION = "suite-selection-connection";
 const DATE = "2026-01-15";
 const DATE_TIME = "2026-01-15T12:00:00Z";
 
@@ -250,4 +250,60 @@ export async function seedSelectionSource(options: {
     );
   }
   return { instanceId, declaration: document, sourceId };
+}
+
+/**
+ * Register one more connection of the fixture source under `handle`, and write the cast's records into it, through the
+ * kit's own routes (`instanceRegister`, `ownerTokenMint` when the kit has it, `ingest`). The declaration is not sent
+ * again. The records read back through the owner read, as the first seed does, are the owner's check; this writes only.
+ */
+export async function connectSelectionInstance(options: {
+  readonly handle: string;
+  readonly run: KitRun;
+  readonly session?: RouteContext["session"];
+  /** Write no records: the connection is registered and nothing more (a second instance the owner holds). */
+  readonly registerOnly?: boolean;
+}): Promise<void> {
+  const { handle, run, session } = options;
+  const { routes = {}, sourceAliases = {} } = run.parameters;
+  const { ingest, instanceRegister, ownerTokenMint } = routes;
+  const context = routeContext(run, session);
+  const ownerToken = context.credentials.owner;
+  const alias = sourceAliases[SELECTION_SOURCE.id];
+  if (!(ingest && instanceRegister && ownerToken !== undefined && alias !== undefined)) {
+    throw stop.control("seed", "The instance registration and ingest routes, an owner credential and the source alias, to connect the fixture source again");
+  }
+  const { streams } = selectionDescriptors();
+  const values = {
+    ...baseValues(run),
+    source: SELECTION_SOURCE.id,
+    sourceAlias: alias,
+    streams: streams.map((stream) => ({ ...stream, views: stream.views.length > 0 ? stream.views : undefined })),
+    instance: handle,
+    instanceId: handle,
+  };
+  let owner = ownerToken;
+  if (ownerTokenMint) {
+    const credential = await sourceCredential({ instanceRegister, ownerTokenMint }, values, context, run.parameters.connectionSetup);
+    if ("refused" in credential) {
+      const { status, body, method, url } = credential.refused;
+      throw new ProductAnswer("authorization.seed", { status, body, request: { method, url } });
+    }
+    owner = credential.token;
+  } else {
+    const registered = await callRoute(instanceRegister, values, context);
+    if (!accepted(registered.reply.status) && registered.reply.status !== 409) {
+      throw new ProductAnswer("authorization.seed", { status: registered.reply.status, body: registered.reply.json, request: { method: instanceRegister.method, url: registered.url } });
+    }
+  }
+  if (options.registerOnly) return;
+  const { renew: _renew, ...unrenewed } = context;
+  const writer: RouteContext = { ...(owner === ownerToken ? context : unrenewed), credentials: { ...context.credentials, owner } };
+  for (const stream of streams) {
+    const row = { ...recordFor(stream), emittedAt: DATE_TIME };
+    const sent = await callRoute(ingest, { ...values, stream: stream.name, records: [row] }, writer);
+    if (!accepted(sent.reply.status)) {
+      throw new ProductAnswer("authorization.seed", { status: sent.reply.status, body: sent.reply.json, request: { method: ingest.method, url: `${run.bases.rs ?? ""}` } });
+    }
+  }
 }

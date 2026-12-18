@@ -39,9 +39,31 @@ export function clientMetadataDocument(clientId: string, redirectUris: readonly 
 
 /** The clients a run registered by document, keyed by their contract name, and the means to remove their documents. */
 export interface HostedClients {
-  readonly byName: ReadonlyMap<string, { readonly clientId: string }>;
+  /** Each client's id (its document's address) and the redirect address its document lists. */
+  readonly byName: ReadonlyMap<string, { readonly clientId: string; readonly redirectUri: string }>;
+  /** The three hosted identities the hosted-identity cases judge (AS-50a, AS-50b, 6.R1033). */
+  readonly identities: HostedIdentities;
   readonly close: () => Promise<void>;
 }
+
+export interface HostedIdentities {
+  /** A document whose `client_id` is its own address and whose redirect addresses name the suite's. */
+  readonly valid: { readonly id: string; readonly redirectUri: string };
+  /** A document that answers, but whose `client_id` names another address than the one fetched (Core 6.1-4). */
+  readonly invalid: { readonly id: string; readonly redirectUri: string };
+  /** An address on a host no admission policy lists, so the product denies it by local policy before any fetch. */
+  readonly policyDenied: { readonly id: string; readonly redirectUri: string };
+}
+
+/** The suite's own listener under another host name. Core 1429: with no sector identifier, the redirect host is the sector. */
+export const otherSectorRedirect = (redirectUri: string): string => {
+  const url = new URL(redirectUri);
+  url.hostname = "localhost";
+  return url.href;
+};
+
+/** An address under a reserved domain, so it is never fetched and no host admits it. */
+const POLICY_DENIED_ID = "https://not-admitted.conformance.invalid/client-metadata.json";
 
 /**
  * Publish the document of every `clients` entry registered `metadata-document`. `redirectUri` is the suite's own redirect
@@ -58,13 +80,24 @@ export async function registerMetadataClients(run: KitRun, redirectUri: string):
     await shared?.close();
     throw stop.control("clients.client", `A public HTTPS host for the client's metadata document (the machine's document host named by ${DOCUMENT_HOST_ENV}, answering now)`);
   }
-  const byName = new Map<string, { readonly clientId: string }>();
+  const byName = new Map<string, { readonly clientId: string; readonly redirectUri: string }>();
   for (const client of wanted) {
     const document = host.publish("");
-    document.set(clientMetadataDocument(document.url, [redirectUri], client.name === "client2" ? "Conformance second client" : undefined));
-    byName.set(client.name, { clientId: document.url });
+    // The second client sits in another sector, so identifiers the product gives each client can be told apart.
+    const redirect = client.name === "client2" ? otherSectorRedirect(redirectUri) : redirectUri;
+    document.set(clientMetadataDocument(document.url, [redirect], client.name === "client2" ? "Conformance second client" : undefined));
+    byName.set(client.name, { clientId: document.url, redirectUri: redirect });
   }
-  return { byName, close: () => shared.close() };
+  const valid = host.publish("");
+  const invalid = host.publish("");
+  valid.set(clientMetadataDocument(valid.url, [redirectUri], "Conformance hosted client"));
+  invalid.set(clientMetadataDocument(valid.url, [redirectUri], "Conformance hosted client"));
+  const identities: HostedIdentities = {
+    valid: { id: valid.url, redirectUri },
+    invalid: { id: invalid.url, redirectUri },
+    policyDenied: { id: POLICY_DENIED_ID, redirectUri },
+  };
+  return { byName, identities, close: () => shared.close() };
 }
 
 /** What the offer needs of the run, from the parameters' `hostedClients` and the suite's seeded source. */

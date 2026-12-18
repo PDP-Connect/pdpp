@@ -113,7 +113,8 @@ async function enter(parts: PublicEntryParts): Promise<readonly AuthorizationPri
 export function publicEntryFromKit(parts: PublicEntryParts): PublicEntry | undefined {
   const { routes = {}, addresses = {} } = parts.run.parameters;
   const { instanceDisconnect, instanceRegister } = routes;
-  if (!(routes.pushedRequest && addresses.consentEntry !== undefined && (parts.setEligible || (instanceDisconnect && instanceRegister && parts.instanceId !== undefined)))) {
+  const restorable = parts.run.parameters.instanceRemoval !== "retires-handle";
+  if (!(routes.pushedRequest && addresses.consentEntry !== undefined && (parts.setEligible || (restorable && instanceDisconnect && instanceRegister && parts.instanceId !== undefined)))) {
     return undefined;
   }
   const values = { ...baseValues(parts.run), ...(parts.instanceId !== undefined && { instanceId: parts.instanceId }) };

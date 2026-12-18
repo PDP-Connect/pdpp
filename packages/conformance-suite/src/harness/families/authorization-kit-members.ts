@@ -1,0 +1,145 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Members of the authorization family the suite builds from a product's parameters alone: the clients the product
+// registered in each requester identity state, and the owner's eligibility, made through the kit's own owner routes.
+// Each is left out when the parameters declare nothing for it, so a case that needs it stops naming the member.
+
+import { randomUUID } from "node:crypto";
+import { stop } from "../case-stop.ts";
+import { baseValues, connectionOf, type KitIdentityClient, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import { mintedOwner } from "../seed/minted-owner.ts";
+import { routeRefusal } from "../seed/record-writes.ts";
+import { connectSelectionInstance, SELECTION_CONNECTION } from "../seed/selection-seed.ts";
+import type { IdentityClient, IdentityState } from "../selection-fixture.ts";
+import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
+import type { AuthorizationControls, AuthorizationFamily, OwnerEligibility } from "./authorization.ts";
+
+const sameSources = (declared: readonly string[], asked: readonly string[]) =>
+  declared.length === asked.length && declared.every((source) => asked.includes(source));
+
+/**
+ * `controls.identityClient`: the client the kit declares in the asked state. The state with no name source and no trust
+ * is the suite's own client, which carries no identity. A state the kit declares no client for answers null.
+ */
+export function identityClientMember(
+  declared: readonly KitIdentityClient[] | undefined,
+  main: { readonly id: string; readonly redirectUri: string }
+): NonNullable<AuthorizationControls["identityClient"]> {
+  return (state: IdentityState): Promise<IdentityClient | null> => {
+    if (state.sources.length === 0 && !state.trusted) {
+      return Promise.resolve({ id: main.id, names: {}, redirectUri: main.redirectUri });
+    }
+    const entry = declared?.find((client) => client.trusted === state.trusted && sameSources(client.sources, state.sources));
+    return Promise.resolve(
+      entry === undefined ? null : { id: entry.clientId, names: entry.names ?? {}, redirectUri: entry.redirectUri ?? main.redirectUri }
+    );
+  };
+}
+
+const accepted = (status: number) => status >= 200 && status < 300;
+
+export interface EligibilityParts {
+  readonly run: KitRun;
+  readonly session?: RouteContext["session"];
+}
+
+export interface EligibilityMembers {
+  readonly controls: Pick<AuthorizationControls, "setEligibility" | "setSecondInstance">;
+  /** Put the owner's connection back, with the cast's records, and remove a second one a case registered. */
+  readonly restore: () => Promise<void>;
+}
+
+/**
+ * The owner's eligibility from the kit's owner routes: `eligible` is a connection of the fixture source holding the
+ * suite's records, `no-instance` is none. A product that retires a removed connection's handle for good gets a new
+ * handle for each connection the suite registers (the kit's `passive.instanceIdPrefix` and a fresh id). Any other
+ * state is a change to what the owner privately accepted, which no owner route of the kit makes: the case stops naming
+ * the state. Undefined when the kit lacks a route this needs.
+ */
+export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers | undefined {
+  const { run, session } = parts;
+  const { instanceDisconnect, instanceRegister, ingest } = run.parameters.routes ?? {};
+  if (!(instanceDisconnect && instanceRegister && ingest)) return undefined;
+  const first = connectionOf(run, SELECTION_SOURCE.id, SELECTION_CONNECTION);
+  if (first === undefined) return undefined;
+  const prefix = run.parameters.passive?.instanceIdPrefix ?? "";
+  const present = new Set<string>([first]);
+  let second: string | undefined;
+
+  const disconnect = async (handle: string) => {
+    const values = { ...baseValues(run), source: SELECTION_SOURCE.id, sourceAlias: run.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id };
+    const context = routeContext(run, session);
+    // A product whose owner credential reaches no connection ends one under a credential minted for it.
+    const minted = mintedOwner(run, context, values);
+    const sent = await callRoute(instanceDisconnect, { ...values, instance: handle, instanceId: handle }, minted ? await minted.mintOnlyWriter(handle) : context);
+    // A connection the product no longer holds is the state asked for.
+    if (!accepted(sent.reply.status) && sent.reply.status !== 404) {
+      throw routeRefusal("instanceDisconnect", "instance removal route", sent.reply, instanceDisconnect.as !== "none");
+    }
+    present.delete(handle);
+  };
+
+  const connect = async (registerOnly: boolean) => {
+    const handle = `${prefix}${randomUUID()}`;
+    await connectSelectionInstance({ handle, registerOnly, run, ...(session && { session }) });
+    present.add(handle);
+    return handle;
+  };
+
+  const setEligibility = async (eligibility: OwnerEligibility): Promise<void> => {
+    if (eligibility === "eligible") {
+      if (present.size === 0) await connect(false);
+      return;
+    }
+    if (eligibility === "no-instance") {
+      for (const handle of [...present]) {
+        // biome-ignore lint/performance/noAwaitInLoops: one removal at a time keeps the product's order stable
+        await disconnect(handle);
+      }
+      second = undefined;
+      return;
+    }
+    throw stop.control(
+      "controls.setEligibility",
+      `The owner eligibility state ${eligibility}: a change to what the owner privately accepted, which the kit's owner routes (instance registration and removal) do not make`
+    );
+  };
+
+  const setSecondInstance = async (): Promise<void> => {
+    if (present.size === 0) await connect(false);
+    second ??= await connect(true);
+  };
+
+  const restore = async (): Promise<void> => {
+    if (second !== undefined) {
+      const handle = second;
+      second = undefined;
+      if (present.has(handle)) await disconnect(handle);
+    }
+    if (present.size === 0) await connect(false);
+  };
+
+  return { controls: { setEligibility, setSecondInstance }, restore };
+}
+
+/** The parts of the kit's authorization family that come from the run's journey and the kit's own declarations. */
+export async function authorizationKitMembers(
+  journey: {
+    readonly otherClient: () => { readonly id: string; readonly redirectUri: string } | undefined;
+    readonly hostedIdentities: () => NonNullable<AuthorizationFamily["hostedClients"]> | undefined;
+    readonly ownerSession: () => Promise<RouteContext["session"]>;
+  },
+  run: KitRun | undefined,
+  seeded: boolean
+) {
+  const otherClient = journey.otherClient();
+  const hostedClients = journey.hostedIdentities();
+  const eligibility = run && seeded ? eligibilityFromKit({ run, session: await journey.ownerSession() }) : undefined;
+  return {
+    ...(otherClient && { otherClient }),
+    ...(hostedClients && { hostedClients }),
+    ...(eligibility && { eligibility }),
+  };
+}

@@ -441,6 +441,11 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly view: string;
     readonly close: () => Promise<void>;
   }>;
+  /**
+   * Returns the deployment to its starting state before each case (the owner's connection back, a second one removed),
+   * as `ResourcesFamily.beforeCase` does. Nothing is called when no case changed it.
+   */
+  readonly beforeCase?: () => Promise<void>;
   readonly otherClient?: AuthorizationFamily["client"];
   /**
    * A client the deployment's operator has given a grant lifetime, offered only by a target whose ordinary `client` has

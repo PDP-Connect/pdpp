@@ -464,6 +464,38 @@
         }
       ]
     },
+    "instanceRemoval": {
+      "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
+      "enum": ["restorable", "retires-handle"]
+    },
+    "identityClients": {
+      "description": "Clients the product registered before the run, one per requester identity state the identity cases ask for: which name sources the requester has (`sources`) and whether the product's registry gives it a positive trust signal (`trusted`). The suite runs the ordinary request as the client in a state and changes none. A state with no entry here is not judged. The state with no sources and no trust is the `client` entry.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["clientId", "sources", "trusted"],
+        "properties": {
+          "clientId": { "type": "string", "minLength": 1 },
+          "sources": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "enum": ["binding", "registration", "statement"] }
+          },
+          "trusted": { "type": "boolean" },
+          "names": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "binding": { "type": "string" },
+              "registration": { "type": "string" },
+              "statement": { "type": "string" }
+            }
+          },
+          "redirectUri": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "hostedClients": {
       "description": "What the suite needs to offer a client identified by the URL of its metadata document (Core Section 6). The document host is not named here; the run is given the machine's document host state file in the PDPP_RUN_DOCUMENT_HOST environment variable. A client registered `metadata-document` needs only that host. `offer` is the request the suite pushes on the `pushedRequest` route to see whether the product fetches and admits a document it names.",
       "type": "object",

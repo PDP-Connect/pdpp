@@ -18,6 +18,7 @@ import type { KitRun } from "../kit/kit-config.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
+import { type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -48,6 +49,12 @@ export interface KitAuthorizationParts {
    * (`reviewEntry`): the entry is sent, or played, by journey/api-approval-entry.ts and the review is read from the routes.
    */
   readonly run?: KitRun;
+  /** The kit's second client, when the run registered one (in another sector than `client`). */
+  readonly otherClient?: { readonly id: string; readonly redirectUri: string } | undefined;
+  /** The valid, malformed and policy-denied hosted client ids the run published. */
+  readonly hostedClients?: AuthorizationFamily["hostedClients"] | undefined;
+  /** The owner's eligibility made through the kit's owner routes. */
+  readonly eligibility?: EligibilityMembers | undefined;
 }
 
 /** True when the owner's review of this run is read from the product's routes rather than played on its pages. */
@@ -161,6 +168,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       "The suite sent each request itself and played the owner in its own browser on the product's pages. The redirect to the client is the one the suite's listener received.",
     ],
     client: target,
+    ...(parts.otherClient && { otherClient: parts.otherClient }),
+    ...(parts.hostedClients && { hostedClients: parts.hostedClients }),
+    ...(parts.eligibility && { beforeCase: parts.eligibility.restore }),
+    controls: {
+      ...(parts.run?.parameters.identityClients !== undefined && { identityClient: identityClientMember(parts.run.parameters.identityClients, target) }),
+      ...parts.eligibility?.controls,
+    },
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
     metadataUrl: parts.metadataUrl,
