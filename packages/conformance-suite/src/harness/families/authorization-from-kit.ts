@@ -18,6 +18,7 @@ import type { KitRun } from "../kit/kit-config.ts";
 import { baseValues, routeContext } from "../kit/kit-config.ts";
 import { text } from "../kit/reply-reading.ts";
 import { callRoute } from "../kit/route-template.ts";
+import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
@@ -211,6 +212,27 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       },
     };
   };
+  // The product's own admission, over the kit's `declarationDocumentSubmit` route: the exact document a case wrote, and the
+  // product's answer to it. The suite's own copy of the seeded declaration is a test input only (it names the presets and
+  // views); it is not something the product served back and never stands in for `declarations.read`.
+  const submitDocument = parts.run && declarationDocumentMember({ run: parts.run, session: () => journey.signedInOwner() });
+  const seeded = parts.selection && "seeded" in parts.selection ? parts.selection.seeded : undefined;
+  const declarations: AuthorizationFamily["declarations"] | undefined =
+    seeded === undefined && submitDocument === undefined
+      ? undefined
+      : {
+          admit: async (document: unknown, protectedResource?: string) => {
+            if (submitDocument === undefined || protectedResource !== undefined) {
+              throw stop.control("declarations.admit", "A route that submits a declaration document to the product's own admission");
+            }
+            return admissionClass(await submitDocument(document as Readonly<Record<string, unknown>>));
+          },
+          ...(submitDocument && { submit: submitDocument }),
+          ...(seeded && {
+            input: (sourceId: string, revision: string) =>
+              Promise.resolve(sourceId === seeded.sourceId && revision === seeded.declaration.declaration_version ? seeded.declaration : null),
+          }),
+        };
   return {
     kind: "authorization",
     limits: [
@@ -228,22 +250,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
-    ...(parts.selection && "seeded" in parts.selection && {
-      // The declaration as a test input only: the suite's own copy, which names the presets and views. It is not something the
-      // product served back and never stands in for `declarations.read`.
-      declarations: {
-        admit: () => {
-          throw stop.control("declarations.admit", "A route that submits a declaration document to the product's own admission");
-        },
-        input: (sourceId: string, revision: string) =>
-          Promise.resolve(
-            parts.selection && "seeded" in parts.selection && sourceId === parts.selection.seeded.sourceId &&
-              revision === parts.selection.seeded.declaration.declaration_version
-              ? parts.selection.seeded.declaration
-              : null
-          ),
-      },
-    }),
+    ...(declarations !== undefined && { declarations }),
     request,
     review,
     // The representative sessions are kit actors the suite may send the decision as: the grantor has authority over the
