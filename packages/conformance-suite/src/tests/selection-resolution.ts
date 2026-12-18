@@ -2075,7 +2075,7 @@ export const SELECTION_RESOLUTION_CASES = [
         name: FIXTURE.dateTime,
         fields: [FIXTURE.instantField],
         time_range: INSTANT_MINIMUM_CEILING,
-        minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
+        minimum: { fields: [FIXTURE.instantField], time_range: ORDINARY_INSTANT_RANGE },
         necessity: "required",
       };
       const request = detail([stream]);
@@ -2100,7 +2100,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const window = object(row?.time_constraint);
       const sameInstant = (issued: unknown, asked: string) => compareConsentTimes(issued, asked, "date-time") === 0;
       const emptyStream = row?.name === stream.name &&
-        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
+        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.instantField]) &&
         window?.field === FIXTURE.instantField &&
         window.type === "date-time" &&
         sameInstant(window.since, ORDINARY_INSTANT_RANGE.since) &&
