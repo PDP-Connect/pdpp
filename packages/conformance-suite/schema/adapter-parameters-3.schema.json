@@ -1416,6 +1416,7 @@
             "enum": [
               "sign-in",
               "show",
+              "choose-accounts",
               "approve",
               "deny",
               "narrow",
@@ -1557,6 +1558,17 @@
             "properties": {
               "task": {
                 "const": "set-expiry"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "task": {
+                "const": "choose-accounts"
               }
             }
           },

@@ -910,7 +910,7 @@ on its command line, never from the kit and never from the runner's own environm
 
 ### 6.5 Page tasks
 
-Tasks: `sign-in`, `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`,
+Tasks: `sign-in`, `show`, `choose-accounts`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`,
 `approve-as-grantor`, `end`, `erase`, `recover`, `show-ending`, `history`, `pending-actions`, `app-show`,
 `app-disconnect`, at most one each. Each has `match` (R6; a trailing `*` matches any rest of the path and query) and
 `commands`: `["text", by, selector, value]`, `["click", by, selector]`, `["wait", by, selector, seconds?]` (seconds 1
@@ -923,7 +923,7 @@ page has no such control. `["each", list, name, commands]` repeats `commands` on
 supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
 `{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
 the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. Only decision tasks that
-narrow take these lists, and `approve` takes two more: `decision.pickInstances` (one item per connected account the owner
+narrow take these lists, and `choose-accounts` (run before `show`, when the product asks which accounts to share) takes two more: `decision.pickInstances` (one item per connected account the owner
 picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
 any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
 cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)

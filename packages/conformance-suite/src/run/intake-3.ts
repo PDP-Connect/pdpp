@@ -140,7 +140,7 @@ const SELECTOR_FOR: Readonly<Record<string, readonly string[]>> = {
 export const EACH_FOR: Readonly<Record<string, readonly string[]>> = {
   narrow: ["decision.dropStreams", "decision.keepFields", "decision.dropFields", "decision.timeBounds"],
   // A request that names no connected account of a stream: the owner picks which to share, then presses Continue once.
-  approve: ["decision.pickInstances", "decision.afterPicks"],
+  "choose-accounts": ["decision.pickInstances", "decision.afterPicks"],
 };
 const TEXT_FOR: Readonly<Record<string, readonly string[]>> = {
   "sign-in": ["actor.login", "actor.secret"],

@@ -481,7 +481,7 @@ export async function playOwner(options: {
     if (here.length === 0) {
       return stuck(url, `No page of the browser script matches the page the owner is on, ${addressOf(url)}.${await said(page)}${await heldCookies(page, url)}`);
     }
-    const task = (decision === "none" ? ["sign-in", "show"] : ["sign-in", "show", decision])
+    const task = (decision === "none" ? ["sign-in", "choose-accounts", "show"] : ["sign-in", "choose-accounts", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))
       .find((candidate) => candidate !== undefined && (ran.get(`${url}\n${candidate.task}`) ?? 0) === 0);
     if (!task) {
@@ -506,6 +506,8 @@ export async function playOwner(options: {
       return stuck(url, error instanceof Error ? error.message : String(error));
     }
     ran.set(`${url}\n${task.task}`, 1);
+    // A request that picks no account needs no choice: the task has nothing to do and the owner stays where they are.
+    if (task.task === "choose-accounts" && commands.length === 0) continue;
     const captured: Record<string, CapturedRegion> = {};
     const ranTask: RanTask = { address: addressOf(url), task: task.task, commands };
     tasksRun.push(ranTask);
