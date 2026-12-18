@@ -25,6 +25,9 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PassiveOperatorEvidence } from "../adapter.ts";
+import type { GrantIntegrityEvidence } from "../grant-integrity-audit.ts";
+import type { StoredFaultVerb } from "../journey/api-approval-members.ts";
+import type { IntrospectionAnswer } from "../seed/token-introspect.ts";
 import { outsideCaseLog, recordProductExchange } from "../case-exchanges.ts";
 import type { DetailExpansionTranscript, RecordedDetailExpansionExchange } from "../detail-expansion-transcript.ts";
 import { CORE_HTTP_VERSION, request } from "../http.ts";
@@ -40,7 +43,7 @@ import type { WithheldRecordCapture } from "../withheld-record-evidence.ts";
 type Json = Record<string, unknown>;
 type Page = NonNullable<WithheldRecordCapture["baseline"]>[number];
 type Row = NonNullable<Page["rows"]>[number];
-type KeptSection = "ownerDelete" | "syncExpansion" | "withheldRecord:deleted" | "withheldRecord:reinserted";
+type KeptSection = "grantIntegrity" | "ownerDelete" | "syncExpansion" | "withheldRecord:deleted" | "withheldRecord:reinserted";
 
 /** A relation name no stream declares; the refusal under test comes before any relation lookup. */
 const RELATION = "related";
@@ -59,6 +62,10 @@ export interface PassiveCaptureParts {
   readonly sourceId: () => Promise<string>;
   /** The product's Core query base path, where discovery gave one. Absent: the suite reads it from the resource metadata. */
   readonly queryBase?: () => string | undefined;
+  /** The run's launcher `fault` verb (contract 6.4), when the run offers it. The grant-integrity trial needs it. */
+  readonly storedFault?: () => Promise<StoredFaultVerb | undefined>;
+  /** The product's own introspection of a token, from the kit's `introspect` route. The grant-integrity trial needs it. */
+  readonly introspect?: () => ((token: string) => Promise<IntrospectionAnswer>) | undefined;
 }
 
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
@@ -131,6 +138,7 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
     readonly exchange: Parameters<typeof recordProductExchange>[0];
   }
   const keptCalls: Record<KeptSection, KeptCall[]> = {
+    grantIntegrity: [],
     ownerDelete: [],
     syncExpansion: [],
     "withheldRecord:deleted": [],
@@ -546,6 +554,110 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
     };
   }
 
+  // ---------------------------------------------------------------- grant integrity (Core 10.3-1)
+
+  /** `stream:field` labels the introspection answer reports for the grant (its authorization details carry the grant). */
+  const reportedScope = (body: unknown): string[] => {
+    const details = object(body).authorization_details;
+    return (Array.isArray(details) ? details : []).flatMap((detail) => {
+      const streams = object(object(detail).grant).streams;
+      return (Array.isArray(streams) ? streams : []).flatMap((entry) => {
+        const named = object(entry);
+        return typeof named.name === "string" && Array.isArray(named.fields)
+          ? named.fields.filter((field): field is string => typeof field === "string").map((field) => `${named.name}:${field}`)
+          : [];
+      });
+    });
+  };
+  /** `stream:field` labels of the data the records answer carried. */
+  const disclosedScope = (stream: string, body: string): string[] => {
+    const rows = object(parse(body)).data;
+    return [...new Set((Array.isArray(rows) ? rows : []).flatMap((row) => Object.keys(object(object(row).data)).map((field) => `${stream}:${field}`)))];
+  };
+  interface StoredReading {
+    readonly scope: string[];
+    readonly sha256: string;
+  }
+  const storedReading = (value: unknown): StoredReading => {
+    const read = object(value);
+    const scope = Array.isArray(read.scope) ? read.scope.filter((label): label is string => typeof label === "string") : [];
+    if (typeof read.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(read.sha256)) {
+      throw new Error("the launcher's fault verb gave no SHA-256 of the stored grant");
+    }
+    return { scope, sha256: read.sha256 };
+  };
+
+  /**
+   * The trial: an original grant and an independent wider grant of one stream, issued through the owner's consent; each
+   * stored record read (a no-change `grant-read`), each token introspected and used to read; then one stored copy of the
+   * original widened with its integrity value left as issued (`grant-widen`), and the same four requests again. What
+   * the product decided is what its two routes answered, tied to the record by the digest of the stored document.
+   */
+  const grantIntegrity = async (): Promise<GrantIntegrityEvidence | undefined> => {
+    const fault = await parts.storedFault?.();
+    const introspect = parts.introspect?.();
+    if (!(fault && introspect)) {
+      failures.push(`grantIntegrity: needs the launcher's fault verb and the kit's introspect route (fault ${fault ? "offered" : "not offered"}, introspect ${introspect ? "declared" : "not declared"})`);
+      return;
+    }
+    const trial = await (await parts.legacy())?.grantIntegrityGrants?.();
+    if (!trial) {
+      failures.push("grantIntegrity: the seed holds no stream for the two grants");
+      return;
+    }
+    const { narrow, wide, stream } = trial;
+    const stored = async (change: string, grantId: string, selector?: string) => {
+      const done = object(await fault(change, grantId, selector));
+      return { before: storedReading(done.before), after: storedReading(done.after) };
+    };
+    const original = (await stored("grant-read", narrow.grant.grantId)).after;
+    const wider = (await stored("grant-read", wide.grant.grantId)).after;
+    const asDecisions: NonNullable<GrantIntegrityEvidence["as"]>["decisions"][number][] = [];
+    const rsDecisions: NonNullable<GrantIntegrityEvidence["rs"]>["decisions"][number][] = [];
+    const observe = async (given: typeof narrow, record: StoredReading): Promise<void> => {
+      const at = await stamp();
+      const answer = await introspect(given.grant.accessToken);
+      const active = object(answer.body).active === true;
+      asDecisions.push({
+        at,
+        outcome: answer.status >= 400 ? "refused" : active ? "active" : "inactive",
+        presentedGrantSha256: record.sha256,
+        scope: active ? reportedScope(answer.body) : [],
+      });
+      const url = await streamUrl(stream, "/records", new URLSearchParams({ instance_id: given.instanceId }));
+      const readAt = await stamp();
+      const read = await call("GET", url, given.grant.accessToken, { decides: true, section: "grantIntegrity" });
+      rsDecisions.push({
+        at: readAt,
+        disclosed: read.status === 200 ? disclosedScope(stream, read.body) : [],
+        presentedGrantSha256: record.sha256,
+        status: read.status,
+      });
+    };
+    await observe(narrow, original);
+    await observe(wide, wider);
+    // The one fault: the original's stored document names the wider scope; the integrity value stays as issued.
+    const corruptedAt = await stamp();
+    const widened = (await stored("grant-widen", narrow.grant.grantId, wide.fields.join(","))).after;
+    await observe(narrow, widened);
+    await observe(wide, wider);
+    const ref = (grantId: string, reading: StoredReading) => ({ grantId, scope: reading.scope, sha256: reading.sha256 });
+    return {
+      as: { decisions: asDecisions, origin: "authorization-server-answers" },
+      fixture: {
+        changed: `${stream}: the stored field list widened from ${narrow.fields.join(",")} to ${wide.fields.join(",")}`,
+        corruptedAt,
+        grants: {
+          corrupted: ref(narrow.grant.grantId, widened),
+          original: ref(narrow.grant.grantId, original),
+          wider: ref(wide.grant.grantId, wider),
+        },
+      },
+      provenance: { fixture: "synthetic-corrupted", origin: "operator-live-trial" },
+      rs: { decisions: rsDecisions, origin: "resource-server-answers" },
+    };
+  };
+
   // ---------------------------------------------------------------- capture and read
 
   /** Run one arrangement. A failure leaves its section out, and the section's cases stay Not run. */
@@ -566,6 +678,7 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
       const deleted = await attempt("ownerDelete", ownerDelete);
       const gone = await attempt("withheldRecord.deleted", () => withheld("deleted"));
       const again = await attempt("withheldRecord.reinserted", () => withheld("reinserted"));
+      const integrity = await attempt("grantIntegrity", grantIntegrity);
       for (const failure of failures) {
         process.stderr.write(`passive operator records: ${failure}\n`);
       }
@@ -573,6 +686,7 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
         ...(expanded?.detailExpansion ? { detailExpansion: expanded.detailExpansion } : {}),
         ...(expanded?.syncExpansion ? { syncExpansion: expanded.syncExpansion } : {}),
         ...(deleted ? { ownerDelete: deleted } : {}),
+        ...(integrity ? { grantIntegrity: integrity } : {}),
         ...(gone || again ? { withheldRecord: { ...(gone ? { deleted: gone } : {}), ...(again ? { reinserted: again } : {}) } } : {}),
       };
     });
@@ -586,7 +700,7 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
   const passiveOperatorEvidence = async (section?: keyof PassiveOperatorEvidence, variant?: string): Promise<PassiveOperatorEvidence | null> => {
     const captured = await capture();
     const key = section === "withheldRecord" && variant ? `withheldRecord:${variant}` : section;
-    if (key === "ownerDelete" || key === "syncExpansion" || key === "withheldRecord:deleted" || key === "withheldRecord:reinserted") {
+    if (key === "grantIntegrity" || key === "ownerDelete" || key === "syncExpansion" || key === "withheldRecord:deleted" || key === "withheldRecord:reinserted") {
       for (const { decides, exchange: kept } of keptCalls[key]) {
         const recorded = recordProductExchange(kept);
         if (decides) {
