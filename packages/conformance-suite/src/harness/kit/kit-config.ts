@@ -186,6 +186,11 @@ export interface KitParameters {
    * (the owner ending a connection and the next case reading it) is not offered.
    */
   readonly instanceRemoval?: "restorable" | "retires-handle";
+  /**
+   * The subject the product holds the owner under, as a `${NAME}` launcher value the launcher computed outside the product (for a
+   * product that keys the owner by an address, that address). The suite compares the product's own answers about tokens with it.
+   */
+  readonly internalSubject?: string;
   /** The id the product names request-carried recipient terms with, and where it comes from (case AS-45). */
   readonly recipientTerms?: { readonly id: string; readonly source: string };
   /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
@@ -523,6 +528,14 @@ export function connectionOf(run: KitRun, source: string, suiteHandle: string, w
     return value ?? "";
   });
   return missing || handle.includes("${") ? undefined : handle;
+}
+
+/** The owner's internal subject the kit names by a launcher value, or undefined when it names none or the run holds no value. */
+export function internalSubjectOf(run: KitRun): string | undefined {
+  const named = run.parameters.internalSubject;
+  const match = named === undefined ? null : REFERENCE.exec(named);
+  const value = match?.[1] === undefined ? undefined : run.secrets[match[1]];
+  return value === undefined || value === "" ? undefined : value;
 }
 
 /** The kit's owner lifecycle view decoders with their addresses on the product's bases. Run `validateKit` first. */
