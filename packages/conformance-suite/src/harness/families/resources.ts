@@ -477,6 +477,12 @@ export interface OwnerQueryFixture {
    */
   readonly ownerSubjectExchange?: () => Promise<unknown>;
   readonly blobScope?: OwnerBlobScopeFixture;
+  /**
+   * An owner credential holding one instance of the stream only, and the instance it leaves out: the narrower owner session
+   * the session-comparison observer reads beside the client's grant. A product that mints an owner credential per connection
+   * supplies it; `pageCursor.narrowerScope` is the same thing when the page-cursor matrix is supplied whole.
+   */
+  readonly sessionScope?: { readonly token: string; readonly excludedInstance: string };
   readonly changeView?: (fields: readonly string[]) => Promise<void>;
   readonly crossSourceReference?: {
     readonly ownerToken: string;

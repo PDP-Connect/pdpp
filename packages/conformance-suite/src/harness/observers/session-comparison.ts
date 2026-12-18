@@ -66,7 +66,7 @@ export async function observeSessionComparison(
       scope: { stream: streams.primary, instances: [instances.first], fields: ["id", "title"] },
     });
   }
-  const narrower = ctx.fixture.ownerQuery?.pageCursor?.narrowerScope;
+  const narrower = ctx.fixture.ownerQuery?.pageCursor?.narrowerScope ?? ctx.fixture.ownerQuery?.sessionScope;
   if (narrower) {
     accesses.push({
       actor: "owner-session",

@@ -13,10 +13,15 @@ import { observeSessionComparison } from "../src/harness/observers/session-compa
 import { judgeSessionComparison } from "../src/harness/session-comparison-receipt.ts";
 import { type Fault, observerStandIn } from "./fixtures/observer-stand-in.ts";
 
-async function observe(fault: Fault, omit: readonly (keyof ObserverContext)[] = []) {
+async function observe(fault: Fault, omit: readonly (keyof ObserverContext)[] = [], sessionScopeOnly = false) {
   const product = await observerStandIn(fault);
   try {
-    const receipts = await observeSessionComparison(product.context({}, omit));
+    const context = product.context({}, omit);
+    // The owner's narrower session as a product that mints a credential per connection supplies it, without the page-cursor matrix.
+    const { pageCursor, ...ownerQuery } = context.fixture.ownerQuery as unknown as { pageCursor: { narrowerScope: unknown } };
+    const receipts = await observeSessionComparison(
+      sessionScopeOnly ? { ...context, fixture: { ...context.fixture, ownerQuery: { ...ownerQuery, sessionScope: pageCursor.narrowerScope } } as ObserverContext["fixture"] } : context
+    );
     return { receipts, writes: product.writes };
   } finally {
     await product.close();
@@ -51,5 +56,11 @@ describe("the suite's session comparison", () => {
   it("builds the owner's half alone when no grant can be issued", async () => {
     const { receipts } = await observe("clean", ["grant"]);
     assert.deepEqual(Object.keys(receipts), ["owner-session"]);
+  });
+
+  it("takes the owner's narrower session from the kit's per-connection credential, without the page-cursor matrix", async () => {
+    const { receipts } = await observe("clean", [], true);
+    assert.equal(judgeSessionComparison(receipts["owner-session"], "owner-session"), "pass");
+    assert.equal(judgeSessionComparison(receipts["client-grant"], "client-grant"), "pass");
   });
 });
