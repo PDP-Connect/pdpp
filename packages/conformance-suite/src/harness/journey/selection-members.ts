@@ -24,7 +24,7 @@ const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
 
 export interface SelectionMemberParts {
   readonly run: KitRun;
-  readonly client: () => Promise<{ readonly id: string; readonly redirectUri: string }>;
+  readonly client: (name?: string) => Promise<{ readonly id: string; readonly redirectUri: string }>;
   readonly session: () => Promise<RouteContext["session"]>;
   /** The source a bare selection request names: the source the suite seeded. */
   readonly sourceId: () => Promise<string>;

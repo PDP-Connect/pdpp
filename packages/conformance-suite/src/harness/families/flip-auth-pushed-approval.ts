@@ -36,6 +36,8 @@ import { pushedStartUrl } from "../journey/pushed-request.ts";
  */
 export interface PushedOwner {
   client(): { readonly id: string; readonly redirectUri: string };
+  /** The kit's second client (`client2`), when the run registered one that the owner's browser can be sent back to. */
+  otherClient?(): { readonly id: string; readonly redirectUri: string } | undefined;
   /** The endpoint the product's metadata names; read only when the kit declares no `consentEntry`. */
   authorizationEndpoint(): string;
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
@@ -62,6 +64,24 @@ export interface PushStageOptions {
   readonly shows?: readonly ResourceStreamSelection[];
   /** The instance a stream that names none asks for (PushedApprovalParts.ownerInstance). */
   readonly instanceId?: string;
+  /** The client that asks, when it is not the journey's own. */
+  readonly client?: { readonly id: string; readonly redirectUri: string };
+}
+
+/**
+ * The client a request names: the journey's own, or the kit's second client. A name no run can ask as, or a second client
+ * the run did not register for the owner's browser to return to, stops the case naming the client.
+ */
+export function clientByName(
+  owner: Pick<PushedOwner, "client" | "otherClient">,
+  name: string | undefined
+): { readonly id: string; readonly redirectUri: string } {
+  if (name === undefined || name === "client") return owner.client();
+  const other = name === "client2" ? owner.otherClient?.() : undefined;
+  if (other === undefined) {
+    throw stop.control("clients.client2", `The suite's second client app (parameters.clients[${name}]), registered so that the owner's browser can be sent back to the suite's listener`);
+  }
+  return other;
 }
 
 /** The session the owner's page opened, by the kit's `reviewEntry` address: the newest address the page fetched, then its location. */
@@ -105,7 +125,7 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
     // Nobody read what the owner would approve, so no grant is credited for it (the same bar as the api-approval flow).
     throw stop.control("owner-review", "a review the suite can read and compare with the request (route reviewRead, returning streams and source)");
   }
-  const client = owner.client();
+  const client = options.client ?? owner.client();
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(12).toString("base64url");
   const sourceAlias = productSourceId(run, sourceId);
@@ -239,12 +259,13 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
   }
   return approvalMembersOver({
     run,
-    client: async () => (await parts.owner()).client(),
+    client: async (name) => clientByName(await parts.owner(), name),
     requestRoute: routes.pushedRequest,
     tokenExchange: routes.tokenExchange,
-    stage: async ({ selection, terms, values }) =>
+    stage: async ({ selection, terms, values, client }) =>
       stageByPush(selection, {
         run,
+        client,
         owner: await parts.owner(),
         sourceId: await parts.sourceId(),
         terms,

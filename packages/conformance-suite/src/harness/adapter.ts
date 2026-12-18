@@ -1160,6 +1160,11 @@ export interface BlobFixture {
 
 /** The grant shape a test needs. The adapter arranges consent out of band. */
 export interface GrantRequest {
+  /**
+   * The kit's name of the client that asks (`parameters.clients[].name`), for a case that needs a second client. Absent: the
+   * kit's `client`. A target that cannot ask as the named client says so and issues no grant.
+   */
+  readonly client?: string;
   readonly accessMode?: "single_use" | "continuous" | "recurring";
   /**
    * Client-authored, non-enforceable statements about THIS authorization

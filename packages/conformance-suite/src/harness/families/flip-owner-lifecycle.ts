@@ -89,7 +89,7 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
       return endings.view(view, grantId);
     },
     unknownToken: () => Promise.resolve(randomBytes(32).toString("base64url")),
-    unrequestedEnd: (grant) => clientRevocation(run, parts.metadataUrl, grant.refreshToken ?? grant.accessToken, grant.refreshToken ? "refresh_token" : "access_token"),
+    unrequestedEnd: (grant) => clientRevocation(run, parts.metadataUrl, grant.refreshToken ?? grant.accessToken, grant.refreshToken ? "refresh_token" : "access_token", grant.clientId),
     ...(fixture.disableToken && { disableLifecycle: fixture.disableToken }),
   };
 }

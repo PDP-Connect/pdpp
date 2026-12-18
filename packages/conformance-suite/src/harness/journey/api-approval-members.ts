@@ -25,7 +25,8 @@ import { grantedHandles } from "./authorization-journey.ts";
 /** What the members need from the run: the client the journey registered, the owner's session, the source the suite seeded. */
 export interface ApiApprovalMemberParts {
   readonly run: KitRun;
-  readonly client: () => Promise<{ readonly id: string; readonly redirectUri: string }>;
+  /** The client that asks: the kit's `client`, or the one a case names (`GrantRequest.client`). */
+  readonly client: (name?: string) => Promise<{ readonly id: string; readonly redirectUri: string }>;
   readonly session: () => Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
   readonly sourceId: () => Promise<string>;
 }
@@ -142,7 +143,7 @@ export function approvalMembersOver(parts: {
       process.stderr.write(`grant members: no grant asked; the shared steps cannot send ${asked.unsent} as the case asked it\n`);
       return null;
     }
-    const client = await parts.client();
+    const client = await parts.client(wanted.client);
     const staged = await parts.stage({ selection: asked.selection, terms: asked.terms, client, ...(values && { values }) });
     reviews.set(staged.sessionId, staged.read);
     return { staged, clientId: client.id };
@@ -198,7 +199,7 @@ export function approvalMembersOver(parts: {
     },
     issueRefreshableGrant: async (wanted) => {
       const decided = await issue(wanted);
-      return decided === null ? null : refreshableOf((await parts.client()).id, decided.exchanged, decided.exchanged.reply.status);
+      return decided === null ? null : refreshableOf((await parts.client(wanted.client)).id, decided.exchanged, decided.exchanged.reply.status);
     },
     stageApproval: async (wanted) => {
       const staged = await stage(wanted);
