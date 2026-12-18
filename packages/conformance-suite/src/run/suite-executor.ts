@@ -14,6 +14,7 @@ import type { Executor, ExecContext, ExecResult } from "./executor.ts";
 import { readSuiteRevision } from "../suite-revision.ts";
 import { checkAssessment } from "./assessment-check.ts";
 import { launcherEnv } from "./launcher.ts";
+import { RUN_DEADLINE_VARIABLE } from "../harness/case-time-limit.ts";
 import { CASE_CHANNEL_VARIABLE, openCaseChannel } from "./case-channel.ts";
 import { DOCUMENT_HOST_ENV } from "./flip-hosted-document-host.ts";
 import { writePrivate } from "./output.ts";
@@ -105,6 +106,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
           ...own?.env,
           [CASE_CHANNEL_VARIABLE]: channel.address,
           ...suiteChildSettings(process.env),
+          ...runDeadlineSetting(context.caseTimeoutMs, startedAt),
         },
         stdio: ["ignore", stdout, stderr],
       });
@@ -184,6 +186,16 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
  * suite's settings, not the product's, so they are passed whatever `--pass-env` says; no credential is among them.
  */
 const SUITE_CHILD_SETTINGS = ["PDPP_CONFORMANCE_BROWSER", "PDPP_CONFORMANCE_BROWSER_NO_SANDBOX", "PDPP_CONFORMANCE_SCRATCH", DOCUMENT_HOST_ENV];
+
+/**
+ * The suite's own deadline for its cases: a margin before the executor would stop the whole command line, so the suite
+ * records the cases it cannot reach as Error and writes its assessment instead of being killed with none.
+ */
+export function runDeadlineSetting(caseTimeoutMs: number | undefined, startedAt: number): Record<string, string> {
+  if (!caseTimeoutMs || caseTimeoutMs <= 0) return {};
+  const margin = Math.min(120_000, Math.round(caseTimeoutMs / 4));
+  return { [RUN_DEADLINE_VARIABLE]: String(startedAt + caseTimeoutMs - margin) };
+}
 
 export function suiteChildSettings(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(SUITE_CHILD_SETTINGS.flatMap((name) => (env[name] ? [[name, env[name]]] : [])));
