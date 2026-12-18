@@ -82,7 +82,7 @@ const codeOf = async (action: () => unknown): Promise<string> => {
 
 describe("the owner lifecycle fixture from a kit", () => {
   it("names the kit's two preregistered clients as the two the issuer holds, and none when the kit declares one", async () => {
-    const p = await product({ listing: true });
+    const p = await product({ listing: true, securityEnd: false });
     try {
       assert.equal(ownerHistoryFromKit(p.parts, {}).clients, undefined);
       const run = {
