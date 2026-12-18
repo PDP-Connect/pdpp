@@ -251,6 +251,17 @@ describe("resource reference fixture", () => {
     });
   });
 
+  it("names a restricted leg: a grant over the referring stream alone, so the reference must come back redacted (4.11-1)", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { fixtures } = await built(product, runFor(product.origin));
+      const fixture = await fixtures.resourceReferenceFixture?.();
+      assert.equal(fixture?.restricted.length, 1);
+      const [leg] = fixture?.restricted ?? [];
+      assert.equal(leg?.constraint, "stream");
+      assert.deepEqual(leg?.grant.streams, [{ name: "legacy_referrers", fields: ["id", "ref"] }]);
+    });
+  });
+
   it("the referring stream has a second visible row that sorts first, so the referring row is on the second page of a two-row session", async () => {
     await withProduct((product) => (product.flags.multi = true), async (product) => {
       const { queryBase } = await built(product, twoInstanceRun(product), { scopes: true });

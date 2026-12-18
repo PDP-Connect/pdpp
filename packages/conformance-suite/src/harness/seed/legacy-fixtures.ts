@@ -187,6 +187,10 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
       { name: related, instanceIds: [first], fields: ["id"] },
     ];
     const given = await grant(selection);
+    // The same referring record under a grant that does not list the target's stream: the reference must come back redacted in
+    // place (Core 4.11-1). The grant varies target authorization only; the referring stream, field and instance are the same.
+    const referrersOnly = [{ name: LEGACY_STREAMS.referrers, instanceIds: [first], fields: ["id", "ref"] }];
+    const streamLeg = await grant(referrersOnly);
     // Two owner credentials that read the same referring record and differ only in whether they reach the target:
     // the second instance holds a copy of the referring record and not the target. They exist where the product keeps two.
     const scope = input.ownerScope?.();
@@ -203,7 +207,7 @@ export function legacyFixtures(input: LegacyFixtureInput): LegacyFixtures {
         },
       }),
       referring: { stream: LEGACY_STREAMS.referrers, id: REFERRING_ID, field: "ref" },
-      restricted: [],
+      restricted: [{ constraint: "stream" as const, grant: issued(streamLeg, referrersOnly), referringInstanceId: clientHandle(streamLeg, "first") }],
       // The owner deletes the target and puts it back through the store control; nothing else is touched.
       sync: {
         deleteTarget: async () => {
