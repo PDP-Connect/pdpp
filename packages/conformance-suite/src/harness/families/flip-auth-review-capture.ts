@@ -62,7 +62,16 @@ export async function readOpenReview(
   const context = routeContext(run, sessionId !== undefined && route !== undefined ? await owner.ownerSession() : undefined);
   const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId, ...(sourceAlias !== undefined && { sourceAlias }) }, context) : undefined;
   const returned = read?.reply.status === 200 ? read.returned : {};
-  const artifact = reviewTermsOf(returned);
+  // The declaration's name as the review bound it (identity, exact string, chosen language): the review's display values.
+  const boundName = Array.isArray(returned.displayValues)
+    ? (returned.displayValues as Array<Record<string, unknown>>).find((row) => row?.id === "display.name")
+    : undefined;
+  const boundLabel =
+    boundName && typeof boundName.value === "string"
+      ? { member: "display.name", language: typeof boundName.language === "string" ? boundName.language : null, text: boundName.value }
+      : undefined;
+  const bound = reviewTermsOf(returned);
+  const artifact = bound && boundLabel ? { ...bound, declarationLabel: boundLabel } : bound;
   // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
   if (regions && onePage && owner.readRegion) {
     for (const command of onePage.commands) {
@@ -84,6 +93,8 @@ export async function readOpenReview(
   const accessMode = access === "continuous" || /^ongoing access\b/u.test(access ?? "") ? "continuous"
     : access === "single_use" || /^one-time access\b/u.test(access ?? "") ? "single_use" : undefined;
   const timeExplanation = get("timeExplanation");
+  // The language the explanation is written in, as the page marks it (its own mark, else the document's).
+  const timeExplanationLanguage = regions?.timeExplanation?.found === true ? regions.timeExplanation.lang ?? regions.timeExplanation.pageLang : undefined;
   const expiry = get("expiresAt");
   const settled = regions?.accessMode?.found === true || regions?.purposeCode?.found === true;
   // The region the kit names for the expiry, absent from a page that otherwise showed its terms, is an observed absence.
@@ -129,7 +140,7 @@ export async function readOpenReview(
   const monogramText = get("requesterMonogram");
   const requesterMonogram = monogramText !== undefined ? monogramText : absent("requesterMonogram") ? null : undefined;
   const nameRegion = shownRegion("declarationLabel");
-  const declarationLabel = nameRegion?.text ? { member: "display.name", language: nameRegion.lang ?? null, text: nameRegion.text } : undefined;
+  const declarationLabel = nameRegion?.text ? { member: "display.name", language: nameRegion.lang ?? boundLabel?.language ?? null, text: nameRegion.text } : undefined;
   const claimItems = shownRegion("claimsList")?.items;
   const claimsSection = shownRegion("claimsSection");
   const attributionWords = shownRegion("claimsAttribution")?.text;
@@ -164,6 +175,7 @@ export async function readOpenReview(
     ...(requesterLabel && { requesterLabel }),
     ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
     ...(timeExplanation && { timeExplanation }),
+    ...(timeExplanation && timeExplanationLanguage && { timeExplanationLanguage }),
     ...(allStreams && { streams: allStreams }),
   };
   return {

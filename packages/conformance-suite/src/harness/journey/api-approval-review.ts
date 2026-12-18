@@ -73,6 +73,7 @@ export function reviewTermsOf(returned: Readonly<Record<string, unknown>>): Auth
     ...(text(returned.purposeDescription) && { purposeDescription: text(returned.purposeDescription) }),
     // The time wording as the surface read states it; absent when that surface gave none.
     ...(text(returned.timeExplanation) && { timeExplanation: text(returned.timeExplanation) }),
+    ...(text(returned.timeExplanationLanguage) && { timeExplanationLanguage: text(returned.timeExplanationLanguage) }),
     ...((retention.max_duration !== undefined || retention.on_expiry !== undefined) && { retention: retention as AuthorizationReviewTerms["retention"] }),
     // An expiry the reply states as null is an observed absence; one it does not state is unread.
     ...((typeof returned.expiresAt === "string" || returned.expiresAt === null) && { expiresAt: returned.expiresAt as string | null }),
