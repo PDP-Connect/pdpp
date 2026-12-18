@@ -2946,7 +2946,24 @@
         },
         {
           "$ref": "#/$defs/eachCommand"
+        },
+        {
+          "$ref": "#/$defs/ensureCommand"
         }
+      ]
+    },
+    "ensureCommand": {
+      "description": "[\"ensure\", by, rowSelector, fieldSelector, value, submitSelector]: make a row exist on the page. When nothing matches the row selector, the suite types the case value ({source} or {sourceAlias}) into the field and presses submit, until the row shows.",
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "prefixItems": [
+        { "const": "ensure" },
+        { "enum": ["id", "css", "xpath"] },
+        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } },
+        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } },
+        { "enum": ["{source}", "{sourceAlias}"] },
+        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
       ]
     },
     "jsonTemplate": {
