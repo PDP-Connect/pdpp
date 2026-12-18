@@ -898,6 +898,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const fixture = {
         ...cast.fixture,
         ...(internalSubjectId !== undefined && { internalSubjectId }),
+        ...(productSourceId(kit, cast.fixture.sourceId) !== cast.fixture.sourceId && { productSourceId: productSourceId(kit, cast.fixture.sourceId) }),
         get ownerQuery() {
           const order = legacy.ownerOrder();
           return { ...cast.fixture.ownerQuery, ...scopes?.current(), ...(order && { order }) };

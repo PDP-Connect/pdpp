@@ -988,7 +988,7 @@ async function localClientContext(adapter: TargetAdapter): Promise<CaseVerdict> 
       clientId,
       ...(family.fixture.internalSubjectId ? { internalSubject: family.fixture.internalSubjectId } : {}),
       revision,
-      sourceId: family.fixture.sourceId,
+      sourceId: family.fixture.productSourceId ?? family.fixture.sourceId,
       streams: [{ name: streams.primary, requiredFields, instances: [{ handle, stored: instances.first }] }],
     },
     introspection,
@@ -1019,7 +1019,8 @@ async function localRecordsOmitInternalSubject(adapter: TargetAdapter): Promise<
   }
   const list = await requestCore(
     family.queryBase,
-    `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`,
+    // The query base is a URL with its own path (`/v1`); a bare `/streams/...` would resolve against the origin and lose it.
+    `${family.queryBase}/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`,
     { token: grant.token, query: { limit: "100" } }
   );
   const evidence = evidenceOf(list);
