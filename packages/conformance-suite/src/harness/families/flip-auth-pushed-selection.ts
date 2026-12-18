@@ -28,10 +28,12 @@ import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
+import { narrowingByKind } from "../journey/api-approval-review.ts";
+import { routeCarries } from "../journey/api-approval-members.ts";
 import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
-import { decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -109,6 +111,23 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return id !== undefined && version !== undefined ? { id, version } : undefined;
   };
 
+  /** The owner's approval with its narrowing, on the product's decision route (the route says it carries the narrowing). */
+  const narrowOnRoute = async (
+    review: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
+    streams: NonNullable<ReturnType<typeof choiceOf>["streams"]>
+  ): Promise<Awaited<ReturnType<PushedOwner["decideOpenReview"]>>> => {
+    const route = run.parameters.routes?.reviewDecision;
+    if (route === undefined) throw stop.control("owner-review.narrow", "A decision route that carries the owner's narrowing");
+    const reply = await callRoute(
+      route,
+      { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: review.revision, ownerNarrowing: narrowingByKind(streams), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },
+      routeContext(run, await (await parts.owner()).ownerSession())
+    );
+    const redirect = text(reply.returned.redirectUri);
+    const ok = redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300;
+    return { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: `The decision route answered HTTP ${reply.reply.status}` }, ...(ok && { arrival: new URL(redirect).searchParams }) } as unknown as Awaited<ReturnType<PushedOwner["decideOpenReview"]>>;
+  };
+
   /** The client's callback as the browser arrived at it: its registered address with the query the product sent. */
   const redirectOf = (registeredUri: string, query: URLSearchParams) => ({ location: `${registeredUri}?${query.toString()}`, registeredUri });
 
@@ -171,14 +190,21 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
         // A narrowing the product's own page tasks can play is played on the page with the approval; any other cannot be taken.
         let plan: PageChoicePlan | undefined;
-        // The same choice as the values the decision route carries, for a control the page does not offer.
+        // A decision route that declares it carries the owner's narrowing takes the whole choice: no page task need play it.
+        // Otherwise the page plays it, and what the page has no control for goes to the decision route with the same choice.
+        let routed: ReturnType<typeof choiceOf> | undefined;
         let routeChoice: Readonly<Record<string, unknown>> | undefined;
         if (selection !== undefined && !narrowsNothing(selection, details)) {
           const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
-          const planned = planOwnerPageChoice(choiceOf(selection, requested), pageTasks, (await parts.selectionSource())?.declaredFields ?? (() => undefined));
-          if (planned === undefined || isUnplayable(planned)) return null;
-          plan = planned;
-          routeChoice = ownerChoiceValues(run, choiceOf(selection, requested));
+          const wanted = choiceOf(selection, requested);
+          if (routeCarries(run.parameters.routes?.reviewDecision, "ownerNarrowing")) {
+            routed = wanted;
+          } else {
+            const planned = planOwnerPageChoice(wanted, pageTasks, (await parts.selectionSource())?.declaredFields ?? (() => undefined));
+            if (planned === undefined || isUnplayable(planned)) return null;
+            plan = planned;
+            routeChoice = ownerChoiceValues(run, wanted);
+          }
         }
         const named = plainObject(details[0]).source;
         const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id));
@@ -187,22 +213,25 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             shown: review.terms,
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
-              const decided = await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice);
-              let callback = decided.arrival;
+              const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;
+              const decided = narrowed ?? (await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice));
+              let callback = narrowed === undefined ? decided.arrival : arrivalFromRoute(decided.arrival, state);
+              let routedNote = "";
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
               if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
-                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve", pageCannotCarry ? routeChoice : undefined);
-                if (routed !== undefined && routed.arrival === undefined) {
-                  const body = plainObject(routed.reply.reply.json);
+                const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry ? routeChoice : undefined);
+                if (viaRoute !== undefined && viaRoute.arrival === undefined) {
+                  const body = plainObject(viaRoute.reply.reply.json);
                   const errorCode = text(body.error);
-                  return { outcome: { status: routed.reply.reply.status, body, ...(errorCode !== undefined && { errorCode }) } };
+                  return { outcome: { status: viaRoute.reply.reply.status, body, ...(errorCode !== undefined && { errorCode }) } };
                 }
-                callback = routed?.arrival;
+                callback = arrivalFromRoute(viaRoute?.arrival, state);
+                routedNote = viaRoute === undefined ? "; the product's decision route was not available" : `; the product's decision route answered ${viaRoute.reply.reply.status}${callback === undefined ? " with no redirect" : ` with a redirect carrying ${[...callback.keys()].join(", ") || "no parameters"}`}`;
               }
               if (callback?.get("state") !== state) {
-                throw stop.control("owner-review", `The product's response to this owner review, with the client's state (${describeDecision(decided.outcome)})`);
+                throw stop.control("owner-review", `The product's response to this owner review, with the client's state (${describeDecision(decided.outcome)}${routedNote})`);
               }
               const error = callback.get("error");
               const code = callback.get("code");

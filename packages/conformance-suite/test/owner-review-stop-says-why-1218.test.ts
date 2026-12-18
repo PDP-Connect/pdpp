@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { describeDecision } from "../src/harness/families/flip-auth-pushed-selection.ts";
-import { pageCannotCarryChoice } from "../src/harness/families/flip-auth-review-capture.ts";
+import { arrivalFromRoute, pageCannotCarryChoice } from "../src/harness/families/flip-auth-review-capture.ts";
 
 describe("an owner decision the page did not carry out", () => {
   it("says how the page ended, where, and why, without the query", () => {
@@ -25,8 +25,16 @@ describe("a choice the owner's page has no control for", () => {
     assert.ok(pageCannotCarryChoice(stuck('The page offers nothing matching [data-testid="pdpp-stream-keep-items"]. The page shows: x')));
     assert.ok(pageCannotCarryChoice(stuck('The page keeps [data-testid="f"] ticked and does not let the owner change it.')));
   });
-  it("is not a page that simply did not move on, nor a returned decision", () => {
-    assert.ok(!pageCannotCarryChoice(stuck("Every task for this page ran and the page did not move on.")));
+  it("includes a page whose Approve does nothing once every optional stream is declined, and is not a returned decision", () => {
+    assert.ok(pageCannotCarryChoice(stuck("Every task for this page ran and the page did not move on.")));
     assert.ok(!pageCannotCarryChoice({ kind: "returned" } as never));
+  });
+});
+
+describe("the arrival read from the decision route's reply", () => {
+  it("takes the request's state when the reply's address leaves it off, and keeps one the reply carries", () => {
+    assert.equal(arrivalFromRoute(new URLSearchParams("code=c"), "s1")?.get("state"), "s1");
+    assert.equal(arrivalFromRoute(new URLSearchParams("code=c&state=other"), "s1")?.get("state"), "other");
+    assert.equal(arrivalFromRoute(undefined, "s1"), undefined);
   });
 });
