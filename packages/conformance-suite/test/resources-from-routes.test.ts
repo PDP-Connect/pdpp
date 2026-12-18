@@ -384,3 +384,63 @@ test("a view change sends the source-level view list with the changed fields, fo
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("widenView sends a new revision whose named view has one more field, and refuses a view or field the declaration lacks", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const server = createServer((incoming, response) => {
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+    incoming.on("end", () => {
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown>);
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const declaration: SentDeclaration = {
+      source: { id: "https://fixture.invalid/source", name: "Fixture", version: "1" },
+      streams: [{ name: "notes", properties: { id: {}, title: {}, body: {} }, views: [{ id: "title", label: "Titles", fields: ["id", "title"] }] } as { name: string }],
+    };
+    const run = kit(origin, ["declarationSubmit"]);
+    const built = declarationControlsFromRoutes({ declaration, ownerReadScope: {}, ownerToken: () => Promise.resolve("owner"), primary: "notes", queryBase: `${origin}/v1`, run, sourceAlias: "https://fixture.invalid/source" });
+    assert.ok(built.widenView);
+    assert.deepEqual(await built.widenView("notes", "title", "body"), ["id", "title", "body"]);
+    assert.equal(bodies.length, 1);
+    assert.equal(await built.widenView("notes", "absent", "body"), null);
+    assert.equal(await built.widenView("notes", "title", "not_a_field"), null);
+    assert.equal(await built.widenView("notes", "title", "id"), null);
+    assert.equal(bodies.length, 1, "nothing is sent for a view or field the declaration lacks");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("publishPreset sends a new revision whose one preset names the streams and fields, and restore sends the seed back without it", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const server = createServer((incoming, response) => {
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+    incoming.on("end", () => {
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown>);
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const declaration: SentDeclaration = {
+      source: { id: "https://fixture.invalid/source", name: "Fixture", version: "1" },
+      streams: [{ name: "notes", properties: { id: {}, title: {}, body: {} } } as { name: string }],
+    };
+    const built = declarationControlsFromRoutes({ declaration, ownerReadScope: {}, ownerToken: () => Promise.resolve("owner"), primary: "notes", queryBase: `${origin}/v1`, run: kit(origin, ["declarationSubmit"]), sourceAlias: "https://fixture.invalid/source" });
+    assert.ok(built.publishPreset);
+    await built.publishPreset("disposable-reader", [{ name: "notes", fields: ["id", "body"], instanceIds: [] }]);
+    assert.deepEqual((bodies[0] as unknown as SentDeclaration).presets, [{ id: "disposable-reader", name: "disposable-reader", label: "disposable-reader", streams: [{ name: "notes", fields: ["id", "body"] }] }]);
+    assert.notEqual((bodies[0] as unknown as SentDeclaration).source.version, "1", "a new declaration version");
+    await built.restore();
+    assert.equal((bodies[1] as unknown as SentDeclaration).presets, undefined);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

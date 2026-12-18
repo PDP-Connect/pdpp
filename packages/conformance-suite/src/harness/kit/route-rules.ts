@@ -61,6 +61,8 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // The owner's reads of what a disposition would apply to: one named grant, and a decommission's affected set.
   ownerOffer: { actors: ["owner"], requires: [["grantId"]] },
   ownerDecommission: { actors: ["owner"], requires: [] },
+  // Section 6.2: the product's trace of its own lookups for one request, read by the operator (the request id is in the URL).
+  lookupTrace: { actors: ["operator"], requires: [["requestId"]] },
 };
 
 /** The routes a flow cannot start without. */

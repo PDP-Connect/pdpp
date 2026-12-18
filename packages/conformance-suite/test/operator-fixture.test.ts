@@ -20,6 +20,8 @@ const OWNER = "owner-token";
 const RECEIPT = { outcome: "$.results[0].outcome", flag: "$.results[0].flag", accepted: "accepted", duplicate: "unchanged", conflict: "append_only_conflict" };
 
 async function product() {
+  // A restart makes the product stop honouring the credentials it issued before it: only the current generation is accepted.
+  let generation = 0;
   const held = new Map<string, string>();
   const connections: string[] = [];
   const server = createServer((request, response) => {
@@ -34,8 +36,8 @@ async function product() {
         connections.push(url.slice("/connections/".length));
         return void response.writeHead(201).end("{}");
       }
-      if (url === "/owner-token" && auth === `Bearer ${OWNER}`) return void response.writeHead(200).end(JSON.stringify({ access_token: `scoped-${JSON.parse(body).instance_id}` }));
-      if (url.startsWith("/ingest/") && auth.startsWith("Bearer scoped-")) {
+      if (url === "/owner-token" && auth === `Bearer ${OWNER}`) return void response.writeHead(200).end(JSON.stringify({ access_token: `scoped-${generation}-${JSON.parse(body).instance_id}` }));
+      if (url.startsWith("/ingest/") && auth.startsWith(`Bearer scoped-${generation}-`)) {
         const sent = JSON.parse(body) as { instance: string; key: string; data: unknown }[];
         const [row] = sent;
         if (!row || typeof row.key !== "string" || row.key === "") return void response.writeHead(422).end("{}");
@@ -51,7 +53,7 @@ async function product() {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { origin, connections, close: () => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())); } };
+  return { origin, connections, restart: () => { generation += 1; }, close: () => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())); } };
 }
 
 const runFor = (origin: string, extra: Partial<KitRun["parameters"]> = {}): KitRun => ({
@@ -86,7 +88,7 @@ describe("recordOperatorFixture from a kit's routes", () => {
       assert.equal(second?.stream, "operator_mutable");
       assert.notEqual(first?.instanceId, second?.instanceId);
       assert.match(first?.instanceId ?? "", /^conn_[0-9a-f-]{36}$/u);
-      assert.equal(first?.ownerToken, `scoped-${first?.instanceId}`);
+      assert.equal(first?.ownerToken, `scoped-0-${first?.instanceId}`);
       assert.deepEqual(live.connections.sort(), [first?.instanceId, second?.instanceId].sort());
     } finally {
       await live.close();
@@ -124,5 +126,52 @@ describe("producerDecision", () => {
     assert.equal(producerDecision(receipt, { status: 200, json: {} }), "rejected");
     const { flag: _flag, ...noFlag } = receipt;
     assert.equal(producerDecision({ ...noFlag, conflict: "unchanged" }, { status: 200, json: { results: [{ outcome: "unchanged" }] } }), "conflict");
+  });
+});
+
+describe("a product that does not honour its earlier credentials after it starts again", () => {
+  it("writes and reads under credentials minted again after the whole-store copy, not the ones from before it (Core 315)", async () => {
+    const live = await product();
+    try {
+      const store = { capture: async () => (live.restart(), "c"), restore: async () => (live.restart(), undefined) };
+      const fixture = await kitRecordOperatorFixture({ run: runFor(live.origin), session: async () => undefined, wholeStore: () => store })?.("mutable_state");
+      assert.ok(fixture?.wholeStore);
+      const before = fixture.ownerToken;
+      const handle = await fixture.wholeStore.capture();
+      assert.notEqual(fixture.ownerToken, before);
+      assert.equal(await fixture.write({ ...SAMPLE("original"), stream: fixture.stream }), "accepted");
+      await fixture.wholeStore.restore(handle);
+      assert.equal(await fixture.write({ ...SAMPLE("original"), stream: fixture.stream, key: "later" }), "accepted");
+    } finally {
+      await live.close();
+    }
+  });
+});
+
+describe("what the record fixture carries for the history and time-window rules", () => {
+  it("offers the run's whole-store copy, and a time-bounded grant on the mutable stream only", async () => {
+    const live = await product();
+    try {
+      const store = { capture: async () => "c", restore: async () => undefined };
+      const asked: unknown[] = [];
+      const open = kitRecordOperatorFixture({
+        run: runFor(live.origin),
+        session: async () => undefined,
+        wholeStore: () => store,
+        grant: async (selection, options) => (asked.push([selection, options]), { grantId: "g", token: "tok", issuedGrant: { streams: [] }, handles: {} }),
+      });
+      const mutable = await open?.("mutable_state");
+      const append = await open?.("append_only");
+      assert.ok(mutable?.wholeStore);
+      assert.ok(mutable?.issueTimeBoundGrant);
+      assert.equal(append?.issueTimeBoundGrant, undefined);
+      const issued = await mutable?.issueTimeBoundGrant?.({ streams: [{ name: "operator_mutable", fields: ["id", "label", "event_at"] }], timeConstraint: { field: "event_at", from: "2026-01-01T00:00:00Z" } });
+      assert.equal(issued?.accessToken, "tok");
+      assert.equal(issued?.clientInstanceId, mutable?.instanceId);
+      assert.deepEqual(asked[0], [[{ name: "operator_mutable", fields: ["id", "label", "event_at"], instanceIds: [mutable?.instanceId], timeRange: { since: "2026-01-01T00:00:00Z" } }], { sourceId: OPERATOR_SOURCE.id }]);
+      assert.equal(await mutable?.issueTimeBoundGrant?.({ streams: [{ name: "other", fields: ["id"] }], timeConstraint: { field: "event_at", from: "x" } }), null);
+    } finally {
+      await live.close();
+    }
   });
 });

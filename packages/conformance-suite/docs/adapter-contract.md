@@ -557,6 +557,23 @@ writes through `ingest`. The product's reply to a submitted record is its own; a
 `producerReceipt`: `outcome` and `flag` are plain paths into the reply, `accepted` and `duplicate` the `outcome` values for a
 stored record and for an unchanged re-delivery, and `conflict` the `flag` value for a re-delivery with different data. The
 suite reads whether a record is stored through Core, never from this reply.
+Each operator stream also declares an optional number `amount` and string `unit`: for the projection-meaning rule (Core 4.3-8) the suite writes one record that holds both, and has the owner approve one client grant that names the unit and one that leaves it out.
+
+HTTP captures. The contract-version, projection and record-list time-window rules (Core 1508, 2247, 2490, 2494) read ordinary client
+lists of a disposable instance. The suite opens one of its operator source (as above), writes the rows, has the owner approve a
+client grant over that instance on the product's own pages, and reads the list itself over a socket that keeps the trailer
+section. It also reads the resource server's own base as the resource identifier. `operatorHttp.browser` (`credentialed`,
+`policyAllowsAnyOrigin`) is the cross-origin policy the product's operator states for its browser clients; the browser origin is
+the kit's `{app}` base, offered only when it is a loopback origin other than the resource server's. The same grant route gives the
+mutable-stream fixture its time-bounded client grant (4.4-5). A step the product refuses leaves that capture out, and the case that
+needs it stays not run naming it.
+
+Fan-in fixtures. For the fan-in rules (Core 2336) the suite opens two disposable instances of its operator source and writes
+records of distinct keys into them. Its owner scope is a credential minted for the whole source, so `ownerTokenMint` writes
+`instance_id` as `{instance?}` for a product that mints a source-wide credential when it is left out. It asks the owner for a client grant
+over both instances. A product that refuses one (Core 1184 and 1398 say what an explicit list means, not that a server issues it)
+gets the grant of the first instance alone, marked `fanInRefused`; the suite then also sends the same selection as the client and
+reads the product's refusal beside the owner's `ownerGrants` list before and after it, which shows that no grant lists two handles.
 
 ### 4.7 `lifecycle`
 
@@ -697,6 +714,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
 | `ownerOffer`, `ownerDecommission` | `owner` | GET |
+| `lookupTrace` | `operator` | GET |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
@@ -710,7 +728,11 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 
 An owner action bound as `operator` is refused: a record about what the owner can do passes only through an owner path.
 `grantConsent` reads the owner's retained record of what one grant approved (its URL carries `{grantId}`); the suite
-reads the request digest, review digest and approved minimum from its answer. `ownerClientEnd` is the owner's ending of
+reads the request digest, review digest and approved minimum from its answer. `lookupTrace` reads the product's own trace of the lookups it made for one request (its URL carries `{requestId}`, the
+`X-Pdpp-Request-Id` of the suite's own request); the product must run with that trace on. The suite sends an ordinary
+refusal and a control that does look up, reads the trace of each, and judges where the first stored-data lookup falls
+against the refusal decision (Core 4.7-15, 8.12-11, 8.13-3). A trace that is open, out of order, or from another request
+is not used, and the rule stays not run. `ownerClientEnd` is the owner's ending of
 every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner.
 `introspect` is the product's answer to a token question when the owner's credential asks it (the resource server's
 channel, Core 1957); the token goes in the body as `{token}`. A product whose owner credential only mints scoped
@@ -753,6 +775,7 @@ percent-encoded.
 | `{document}` | the exact declaration document a case wrote (section 4.4) |
 | `{version}`, `{declaration.source.version}`, `{sourceMethod}` | the declaration version the suite sends, and the product's method for a source |
 | `{stream.selection?}`, `{stream.query?}`, `{stream.relationships?}`, `{stream.views?}` | a stream descriptor's declared capabilities |
+| `{declaration.presets?}` | the selection presets of a declaration revision the suite sends (Core 1387: a grant issued from a preset keeps its fields when the preset later changes); absent in the seed's own declaration |
 | `{timing}`, `{advance}` | an erasure's timing: the case's word (`now`, `at-end`) or the same choice as a boolean |
 | `{view}`, `{fields}` | the view and fields a `viewChange` sets |
 | `{clientId}`, `{redirectUri}`, `{state}`, `{codeChallenge}`, `{codeChallengeMethod}`, `{responseType}`, `{authorizationDetails}`, `{authorizationDetailsJson}`, `{authorizationDetails.<path>}`, `{request.<name>}` | the client's authorization request (flow routes, K-b) |
@@ -840,7 +863,7 @@ defines (`client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_c
 ### 6.4 Launcher
 
 `launcher.command` is an argv array; fixed extra arguments are allowed (for example a fault switch on a suite-owned
-broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`; the suite calls
+broken twin, marked `subject.selfTest`). Verbs: `prepare`, `up`, `down`, `release`, `clock`, `collect`, `fault`; the suite calls
 `<command> <verb> [options]`. There is no `env` or `reset` verb: the env file replaces the one, and a new state
 directory replaces the other. The suite sets on every verb: `PDPP_STATE_DIR`, `PDPP_ENV_FILE`, `PDPP_CASE_NONCE` (a
 fresh random value per case, for log correlation only), `PDPP_RUN_ID`, `PDPP_LISTEN_<NAME>`, `PDPP_PEER_<KIND>_URL`,
@@ -850,6 +873,22 @@ instance, section 4.1) and `PDPP_OPERATOR_EVENTS`; with a second peer of a kind,
 these names from the environment it gives the product. `up --config <json>` passes the configuration the case needs (section 4.1), the same for
 every case that shares it; with no special need it is the default configuration. Exit codes: 0 done, 3 not offered
 (section 3.2), anything else failed (K4).
+
+`fault --change <name> --grant <grant id> [--selector <value>]` (a test-only control, in the way WebDriver and Web Platform
+Tests let a vendor declare one) changes the stored record of one grant of the running instance, as a writer of another kind or
+version would have left it, and brings the product back on the same state and the same listeners before it exits 0. A product that makes
+its credentials again at each boot says so by writing `$PDPP_ENV_FILE` again (the suite gives this verb the file `up` wrote)
+before it exits: the suite reads the names the kit declared back, and the cases that follow use the new values. The suite never learns a file name or a schema: it names the change and the grant, and it reads the grant id from
+the product's own `introspect` answer (`grant_id`). `<name>` is one of a closed list, in Core's words for what a co-located
+resource server then resolves (Core 1957, 2006, 2014): `kind-unknown` (the kind of the grant's access tokens is an absolute URI
+no profile defines), `kind-case` (the kind is `Client`), `floor-not-array`, `floor-not-granted`, `floor-absent`, `floor-emptied`,
+`floor-non-string`, `floor-duplicate` (the frozen `required_fields` of every stream, or of the stream the selector names, is a
+string, names a field the stream does not grant, is missing, empty, holds a non-string, or repeats a name), `declaration-revision`
+and `grant-major` (the revision the grant froze, or its schema version, is the selector, `9000.1.0` without one). The verb prints
+one JSON object `{"before": ..., "after": ...}` read back from the stored record; the suite cites it and judges nothing from it.
+Exit 3 for a name the product cannot make; the case then stops `not-run` naming the control. The change is not a verdict: each case
+reads the product's own HTTP answers to ordinary requests afterwards (introspection through `routes.introspect`, an ending through
+`routes.grantEnd`). A result that rests on it is product-declared, as the stored-state settlement in section 12 says.
 
 `prepare` ends its stdout with one line that names the commits it built: `{"built": {"product": <commit>,
 "components": {<name>: <commit>}}}` (`prepareOutput` in `adapter-io-3`), with every component `subject.pins` lists.
@@ -1974,8 +2013,8 @@ or record store is named in it), so the suite names no product-independent fault
 edits a stopped instance's stored rows, and `storeFault` gains no value for a damaged stored grant, a failed or
 interrupted child-grant write, or a failed pending-action write. In a generic run a case whose premise is such damage is
 `not-run` with the reason "no stored-state fault offered", the same shape as no lifetime control above, and the claim
-stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares; a result
-from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
+stays `incomplete` while it is selected. A product may supply its own fault through a product hook it declares (the launcher's `fault` verb, section 6.4, for the closed
+list of stored-grant changes); a result from that hook is labelled product-specific and closes no record for any other product. `internal-fault`, `historyLoss`
 and `durable` through `up --config` are unchanged.
 
 Settled: a whole declaration document has its own route, `declarationDocumentSubmit` (section 4.4), whose body is the

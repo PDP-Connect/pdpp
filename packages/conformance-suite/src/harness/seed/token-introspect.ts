@@ -8,7 +8,7 @@
 
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
-import { mintSourceCredential } from "./source-connection.ts";
+import { mintSourceWideCredential } from "./source-connection.ts";
 
 /** Minted again after this long: well inside the shortest owner credential lifetime seen (15 minutes). */
 const FRESH_MS = 8 * 60 * 1000;
@@ -35,7 +35,7 @@ export function kitIntrospect(
     if (!(mint && mintValues)) return Promise.resolve(undefined);
     if (kept && now() - kept.at < FRESH_MS) return kept.value;
     const value = (async () => {
-      const credential = await mintSourceCredential(mint, { ...baseValues(run), ...(await mintValues()) }, context);
+      const credential = await mintSourceWideCredential(mint, { ...baseValues(run), ...(await mintValues()) }, context);
       // A refused mint leaves the owner's own credential to ask; the product's answer to that stands.
       return "token" in credential ? credential.token : undefined;
     })();

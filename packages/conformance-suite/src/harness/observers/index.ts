@@ -12,6 +12,7 @@ import { observeBlobRange } from "./blob-range.ts";
 import { type ContractInventoryInput, observeContractInventory } from "./contract-inventory.ts";
 import type { ObserverContext } from "./context.ts";
 import { observeLookupOrder } from "./lookup-order.ts";
+import { observeServerLookupTrace } from "./server-lookup-trace.ts";
 import { observeSessionComparison } from "./session-comparison.ts";
 
 export interface ObserverInputs extends ObserverContext {
@@ -62,11 +63,18 @@ export async function observerReceipts(given: ObserverInputs): Promise<ObservedR
     return Object.keys(found).length > 0 ? found : undefined;
   });
   const lookupWire = await attempt("lookupOrder", () => observeLookupOrder(inputs));
+  const serverTrace = inputs.serverTrace
+    ? await attempt("serverLookupTrace", async () => {
+        const found = await observeServerLookupTrace(inputs, inputs.serverTrace as NonNullable<typeof inputs.serverTrace>);
+        return Object.keys(found).length > 0 ? found : undefined;
+      })
+    : undefined;
   const contractInventory = await attempt("contractInventory", () => observeContractInventory(inputs, inputs.contractInventory, run));
   const observed: ResourceReviewReceipts = {
     ...(blobRange && { blobRange }),
     ...(sessions && { sessionComparison: sessions }),
     ...(lookupWire && { lookupWire }),
+    ...serverTrace,
     ...(contractInventory && { contractInventory }),
   };
   return { notes, receipts: { ...observed, ...inputs.supplied } };
