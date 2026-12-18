@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { LIFECYCLE_RECOVERY } from "../src/harness/client-selection.ts";
-import { recoveryFromFamily } from "../src/harness/families/flip-life-recovery.ts";
+import { ordinaryAuthorizationFromFamily, recoveryFromFamily } from "../src/harness/families/flip-life-recovery.ts";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 
 async function authorizationServer() {
@@ -93,6 +93,23 @@ describe("lifecycle recovery over the token family", () => {
       const before = as.tokenForms.length;
       await assert.rejects(Promise.resolve(members.recover("someone-else", ["grt_1"])), (error: unknown) => error instanceof CaseStop && error.outcome.outcome === "not-run");
       assert.equal(as.tokenForms.length, before);
+    } finally {
+      await as.close();
+    }
+  });
+
+  it("sends exactly the details the case supplies as one ordinary request, and offers the family's ordinary detail", async () => {
+    const as = await authorizationServer();
+    try {
+      const members = ordinaryAuthorizationFromFamily(as.family);
+      assert.deepEqual(members.ordinaryDetail, { type: "data_access", marker: "ordinary" });
+      const reply = await members.authorizeDetails?.([{ type: "data_access", marker: "wide" }, { type: "data_access", marker: "narrow" }]);
+      assert.equal(reply?.status, 200);
+      assert.deepEqual(JSON.parse(as.asked[0]?.searchParams.get("authorization_details") ?? ""), [
+        { type: "data_access", marker: "wide" },
+        { type: "data_access", marker: "narrow" },
+      ]);
+      assert.ok(reply?.request, "the exchange carries its request for the case to cite");
     } finally {
       await as.close();
     }

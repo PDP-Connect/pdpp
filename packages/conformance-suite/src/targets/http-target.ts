@@ -585,7 +585,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const selection = await this.selectionSeed(journey);
         const kitMembers = await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection);
         this.revisions = kitMembers.revisions;
-        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }) };
+        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;
@@ -601,7 +601,8 @@ export class HttpTargetAdapter implements TargetAdapter {
         }
         requireHeld(seeded.fixture.storedInstances, selection);
         this.journey ??= AuthorizationJourney.open(kit);
-        return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId });
+        const instancePicks = unnamedInstancePicks(selection, seeded.fixture);
+        return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId, ...(instancePicks && { instancePicks }) });
       };
       const grantFromPreset: NonNullable<ResourceKitParts["grantFromPreset"]> = async (preset) => {
         if (!(kit && seeded) || seeded.error || !seeded.fixture) {
@@ -955,7 +956,8 @@ export class HttpTargetAdapter implements TargetAdapter {
         grant: async (selection) => {
           requireHeld(cast.fixture.storedInstances, selection);
           this.journey ??= AuthorizationJourney.open(kit);
-          return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId });
+          const instancePicks = unnamedInstancePicks(selection, cast.fixture);
+          return (await this.journey).grant(selection, { sourceId: cast.fixture.sourceId, ...(instancePicks && { instancePicks }) });
         },
         multiInstance: kit.multiInstance,
         ownerToken: cast.freshOwnerReader,
@@ -1164,6 +1166,19 @@ export function queryBaseFromDiscovery(status: number, body: unknown, baseUrl: s
   return URL.parse(advertised)?.origin === origin
     ? { queryBase }
     : { queryBase, note: `note: pdpp_core_query_base ${JSON.stringify(advertised)} names the resource server ${origin} by another loopback name; taken as the same server` };
+}
+
+/**
+ * A product that holds several instances of the source asks which to share when a request names none for a stream. The owner
+ * then picks the cast's first instance for each such stream, as for a preset.
+ */
+export function unnamedInstancePicks(
+  selection: readonly { readonly name: string; readonly instanceIds: readonly string[] }[],
+  fixture: { readonly storedInstances?: readonly string[]; readonly cast: { readonly instances: { readonly first: string } } }
+): readonly { readonly stream: string; readonly instance: string }[] | undefined {
+  if ((fixture.storedInstances?.length ?? 0) < 2) return undefined;
+  const picks = selection.filter((stream) => stream.instanceIds.length === 0).map((stream) => ({ stream: stream.name, instance: fixture.cast.instances.first }));
+  return picks.length > 0 ? picks : undefined;
 }
 
 /**

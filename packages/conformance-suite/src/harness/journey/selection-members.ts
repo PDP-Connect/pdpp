@@ -17,7 +17,10 @@ import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteContext, type RouteReply } from "../kit/route-template.ts";
 import { type OwnerSelection, SELECTION_FIXTURE, type SelectionDecision, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
-import { sentRequestOf } from "./api-approval.ts";
+import { caseChannelFromEnv } from "../case-channel-client.ts";
+import { approvalLinkFromKit } from "../seed/approval-link.ts";
+import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
+import { productSourceId, sentRequestOf } from "./api-approval.ts";
 import { reviewBySession } from "./api-approval-review.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -178,7 +181,9 @@ export function selectionMembers(parts: SelectionMemberParts) {
     selectionFixture: async (): Promise<SelectionFixture | null> => {
       const seeded = await parts.selectionSource();
       if (seeded === undefined) return null;
-      return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
+      const approvalLink = approvalLinkFromKit(run);
+      return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit, ...completion, ...(approvalLink && { approvalLink }), ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }

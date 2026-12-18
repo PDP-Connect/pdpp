@@ -65,8 +65,13 @@ export function reviewDifference(
   // The source is judged against the id the request named. On the route flow that is the suite's id (the kit's alias says
   // what its templates send); a pushed request has no template, so it names the product's own id (productSourceId).
   if (reviewedSource !== sourceId) return { differs: "the source" };
-  if (!sameSet(reviewed.map(({ name }) => String(name)), selection.map(({ name }) => name))) return { differs: "the set of streams" };
-  for (const asked of selection) {
+  // A stream asked as "*" is shown as the streams it expands to (what it must expand to is the case's to judge, AS-3, AS-4):
+  // the review then lists those and any stream the request also names, and the named ones are compared as before.
+  const wildcardStreams = selection.some(({ name }) => name === "*");
+  const named = selection.filter(({ name }) => name !== "*");
+  const shownNames = reviewed.map(({ name }) => String(name));
+  if (wildcardStreams ? !named.every(({ name }) => shownNames.includes(name)) : !sameSet(shownNames, selection.map(({ name }) => name))) return { differs: "the set of streams" };
+  for (const asked of named) {
     const shown = reviewed.find(({ name }) => name === asked.name) as Record<string, unknown>;
     // What the request narrows must be shown: a review that leaves it out could hide a wider grant.
     if (asked.fields.length > 0 && !Array.isArray(shown.fields)) return { unreadable: `the fields of ${asked.name}` };
