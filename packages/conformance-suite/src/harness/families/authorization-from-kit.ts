@@ -188,7 +188,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   };
   const kit0: KitRun | undefined = parts.run;
   const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
-  const review = async (location: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+  const review = async (entered: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+    const location = pageToReturnTo(entered);
     const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {
       const sessionId = sessionOfLocation(parts.run, location);
@@ -415,7 +416,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     review,
     // The owner's follow-up to a review the product refused: declining it, on the same session, so the client's callback is seen.
     ...(kit0?.parameters.routes?.reviewDecision !== undefined && {
-      observeReviewEntry: async (location: string) => {
+      observeReviewEntry: async (entered: string) => {
+        const location = pageToReturnTo(entered);
         const refused = refusedReviews.get(location);
         if (refused === undefined || kit0 === undefined) return review(location);
         refusedReviews.delete(location);
@@ -453,4 +455,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
 /** The authorization family comes from the suite, not the kit, when the run says so (the per-family switch). */
 export function suiteBuildsAuthorizationFamily(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PDPP_CONFORMANCE_SUITE_AUTHORIZATION === "suite";
+}
+
+/**
+ * A sign-in redirect names the page it returns to (`/login?next=<path>`). The owner's browser is already signed in, so the
+ * review is the page it names, not the sign-in page: the same address on the same origin, or the address given unchanged.
+ */
+export function pageToReturnTo(location: string): string {
+  const url = URL.parse(location);
+  const back = url === null ? null : (["next", "returnTo", "return_to", "redirect_to"] as const).map((name) => url.searchParams.get(name)).find((value) => value !== null && value !== "");
+  const target = url === null || back === null || back === undefined ? null : URL.parse(back, url);
+  return url !== null && target !== null && target.origin === url.origin ? target.href : location;
 }

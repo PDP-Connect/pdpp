@@ -262,3 +262,15 @@ describe("the client-visible status channels", () => {
     assert.deepEqual(await family.introspect?.("t"), body);
   });
 });
+
+describe("the page a sign-in redirect returns to", () => {
+  it("is the owner's review address, not the sign-in page", async () => {
+    const { pageToReturnTo } = await import("../src/harness/families/authorization-from-kit.ts");
+    assert.equal(
+      pageToReturnTo("http://127.0.0.1:1/login?next=%2Fpdpp%2Fauthorize%3Fclient_id%3Dc%26request_uri%3Du"),
+      "http://127.0.0.1:1/pdpp/authorize?client_id=c&request_uri=u"
+    );
+    assert.equal(pageToReturnTo("http://127.0.0.1:1/login?next=https%3A%2F%2Felsewhere.example%2Fx"), "http://127.0.0.1:1/login?next=https%3A%2F%2Felsewhere.example%2Fx");
+    assert.equal(pageToReturnTo("http://127.0.0.1:1/pdpp/authorize?request_uri=u"), "http://127.0.0.1:1/pdpp/authorize?request_uri=u");
+  });
+});
