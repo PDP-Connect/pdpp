@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
-import { type OwnerDecision, type OwnerOutcome, type PageCapture, playOwner } from "../browser/owner-pages.ts";
+import { type OwnerDecision, type OwnerOutcome, type PageCapture, type PageDecision, type PageLists, playOwner } from "../browser/owner-pages.ts";
 import { signOwnerIn } from "../browser/owner-sign-in.ts";
 import { installOwnerSigner } from "../browser/owner-signer.ts";
 // flip:pages — the owner's page session, presented before the owner is taken to a request.
@@ -38,6 +38,12 @@ function object(value: unknown): Record<string, unknown> {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** What the owner chose on the review, as the page tasks read it: the values and lists the task's commands name. */
+export interface OwnerPageChoice {
+  readonly lists: PageLists;
+  readonly values: Readonly<Record<string, string>>;
 }
 
 /** A review `openReview` left open for the owner's decision, and how many redirects had come back before it. */
@@ -263,7 +269,11 @@ export class AuthorizationJourney {
    * The owner has one tab: when another request's review was opened on it since, the owner goes back to this request's
    * review page first, so the decision and the redirect that answers it belong to this request.
    */
-  decideOpenReview(decision: OwnerDecision, opened: OpenedReview): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
+  decideOpenReview(
+    decision: PageDecision,
+    opened: OpenedReview,
+    choice?: OwnerPageChoice
+  ): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
     const next = this.queue.then(async () => {
       const reviewUrl = opened.outcome.kind === "awaiting-decision" ? opened.outcome.url : undefined;
       const page = await this.ownerPage();
@@ -275,14 +285,14 @@ export class AuthorizationJourney {
       }
       // Redirects that came back since the review was opened answered other requests, not this one.
       const arrivedBefore = this.arrivalLog.length;
-      const outcome = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, arrivedBefore);
+      const outcome = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, arrivedBefore, choice);
       return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.arrivalLog.at(-1) as URLSearchParams }) };
     });
     this.queue = next.catch(() => undefined);
     return next;
   }
 
-  private async playOwnerOn(startUrl: string | undefined, decision: OwnerDecision | "none", arrivedBefore: number): Promise<OwnerOutcome> {
+  private async playOwnerOn(startUrl: string | undefined, decision: PageDecision | "none", arrivedBefore: number, choice?: OwnerPageChoice): Promise<OwnerOutcome> {
     const owner = this.run.parameters.identities?.owner;
     return await this.asOwner((page) => playOwner({
       decision,
@@ -292,7 +302,9 @@ export class AuthorizationJourney {
       script: this.run.parameters.pages ?? [],
       secrets: this.run.secrets,
       ...(startUrl !== undefined && { startUrl }),
+      ...(choice && { lists: choice.lists }),
       values: {
+        ...choice?.values,
         ...this.run.bases,
         request: new URL(this.authorizeUrl).origin,
         "actor.login": owner?.login ?? "",

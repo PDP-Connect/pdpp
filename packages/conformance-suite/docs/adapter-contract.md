@@ -826,7 +826,15 @@ Tasks: `sign-in`, `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-langua
 `app-disconnect`, at most one each. Each has `match` (R6; a trailing `*` matches any rest of the path and query) and
 `commands`: `["text", by, selector, value]`, `["click", by, selector]`, `["wait", by, selector, seconds?]` (seconds 1
 to 60, default 10), where `by` is `id`, `css` or `xpath`. A `text` value is exactly one case value, never kit-written
-text. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
+text. A `text` into a date or date-time control is the instant the case chose, written as that control keeps it; a value the
+control would change (a time of day in a date control) or its own bounds refuse stops the task. `["check", by, selector]` and
+`["uncheck", by, selector]` put a checkbox in the stated state and press it only when it is in the other state; a
+disabled control that would have to change stops the task, and a fourth member `"if-offered"` leaves the command out when the
+page has no such control. `["each", list, name, commands]` repeats `commands` once for each item of a list the case
+supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `decision.dropFields` with `{stream}` and
+`{field}`, `decision.timeBounds` with `{stream}`, `{bound}` (`since` or `until`) and `{value}`); inside it `{name.key}` is
+the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. Only decision tasks that
+narrow take these lists. The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
 cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)
 reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
 (markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the
