@@ -17,7 +17,7 @@ import { stop } from "../case-stop.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
-import type { OwnerSelection, SelectionFixture, SelectionSubmission } from "../selection-fixture.ts";
+import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
@@ -67,7 +67,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   if (run.parameters.authorizationEntry?.flow !== "pushed-authorization-request" || pushedRequest === undefined) return undefined;
 
   /** Push one request as the client; then, when the product took it, open it on the owner's page for any refusal there. */
-  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1]): Promise<SelectionSubmission> => {
+  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const client = owner.client();
     const verifier = randomBytes(32).toString("base64url");
@@ -75,7 +75,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const values = {
       ...baseValues(run),
       clientId: options?.clientId ?? client.id,
-      redirectUri: client.redirectUri,
+      redirectUri: redirectUriOverride ?? client.redirectUri,
       state,
       responseType: "code",
       codeChallenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -148,6 +148,35 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     };
   };
 
+  /** A reserved host that no client registers: never a redirect destination. */
+  const UNREGISTERED_CALLBACK = "https://unregistered.conformance.invalid/callback";
+  /**
+   * The same ordinary request pushed with the registered callback, taken to the owner's approval, and with an unregistered one.
+   * The registered flow's responses are the push answer and the callback the owner's browser was sent to (what the suite's own
+   * listener received); the unregistered request's are the product's answer to it, a refusal it decoded or none.
+   */
+  const redirectValidation: NonNullable<SelectionFixture["redirectValidation"]> = async () => {
+    const seeded = await parts.selectionSource();
+    if (seeded === undefined) return null;
+    const owner = await parts.owner();
+    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, await parts.sourceId()));
+    const answer = (outcome: SelectionOutcome) => ({ status: outcome.status, ...(outcome.errorCode !== undefined && { decodedDecision: true as const }) });
+    const registered = await send([detail]);
+    const chosen = await registered.choose?.();
+    if (chosen && "review" in chosen) await chosen.review.approve();
+    const arrival = owner.lastArrival();
+    const callback = arrival === undefined ? undefined : `${owner.client().redirectUri}?${arrival.toString()}`;
+    if (callback === undefined) return null;
+    const unregistered = await send([detail], undefined, UNREGISTERED_CALLBACK);
+    return [
+      {
+        entry: "pushed-request",
+        registered: { redirectUri: owner.client().redirectUri, responses: [answer(registered.outcome), { status: 302, location: callback, decodedDecision: true }] },
+        unregistered: { redirectUri: UNREGISTERED_CALLBACK, responses: [answer(unregistered.outcome)] },
+      },
+    ];
+  };
+
   return {
     submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()))])).outcome,
     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
@@ -158,7 +187,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
         return send(details, options);
       };
-      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      return { redirectValidation, clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }
