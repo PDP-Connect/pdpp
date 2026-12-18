@@ -490,6 +490,8 @@ document. `declarationWithdraw` may map `returns.streams`, the stream names the 
 change; the suite uses that list for the withdrawn-stream arrangement instead of Core's owner roster, which lists the streams
 that hold records and so still lists a withdrawn stream whose records the product keeps.
 
+`recipientTerms` (`{ id, source }`) is the id the product names recipient terms with when it keeps no standing terms and the request's own terms stand (Core 1274); the suite takes the version from the declaration revision it last sent, and compares both with the `recipient_terms` of the retained consent record read through `grantConsent` (case AS-45). `source` says where the id comes from.
+
 `declarationAcceptance` (`{ scope, source }`) says whose state the acceptance of a source's declaration is: `public` (every
 owner) or `owner` (private, per owner, so the check is deferred to the owner's review; Core 1214, 1220, 1222, 2543). The
 product says it; a request that only the declaration makes invalid is judged against it. Without it those records are not run.

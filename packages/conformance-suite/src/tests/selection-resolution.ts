@@ -1924,7 +1924,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      if (!(result.decision.retained && grantFrom(result.decision))) {
+      if (!((result.decision.retained ?? result.decision.retainedRecipientTerms) && grantFrom(result.decision))) {
         return notRun(
           reason.fixture(
             "approval-and-retained-consent",
@@ -1932,7 +1932,7 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const terms = result.decision.retained.recipientTerms;
+      const terms = result.decision.retainedRecipientTerms ?? result.decision.retained?.recipientTerms;
       return terms?.id === authority.id && terms.version === authority.version
         ? pass(decisive(result.decision.outcome))
         : fail("Retained consent did not identify the applicable recipient terms and version.");

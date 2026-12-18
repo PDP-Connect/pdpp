@@ -186,6 +186,8 @@ export interface KitParameters {
    * (the owner ending a connection and the next case reading it) is not offered.
    */
   readonly instanceRemoval?: "restorable" | "retires-handle";
+  /** The id the product names request-carried recipient terms with, and where it comes from (case AS-45). */
+  readonly recipientTerms?: { readonly id: string; readonly source: string };
   /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
   readonly declarationAcceptance?: { readonly scope: "public" | "owner"; readonly source: string };
   /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
