@@ -16,3 +16,8 @@ test("a seeded stream names the semantics its declaration gave", () => {
   } as unknown as Parameters<typeof seededStreamsOf>[0]);
   assert.equal(streams[0]?.semantics, "mutable_state");
 });
+
+import { readFileSync } from "node:fs";
+test("a kit may use {stream.semantics} as a case value", () => {
+  assert.match(readFileSync(new URL("../src/run/intake-3.ts", import.meta.url), "utf8"), /"stream\.semantics"/);
+});
