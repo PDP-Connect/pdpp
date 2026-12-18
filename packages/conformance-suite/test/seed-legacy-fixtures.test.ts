@@ -15,7 +15,7 @@ import { request } from "../src/harness/http.ts";
 import { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
-import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
+import { seedResourceCast, seededStreamsOf } from "../src/harness/seed/cast-seed.ts";
 import { legacySeedExtra } from "../src/harness/seed/legacy-extras.ts";
 import { declaredFieldControl } from "../src/harness/seed/legacy-declaration.ts";
 import { legacyFixtures } from "../src/harness/seed/legacy-fixtures.ts";
@@ -540,6 +540,17 @@ describe("the owner-delete records", () => {
       const { seededStreamsOf } = await import("../src/harness/seed/cast-seed.ts");
       const disposable = seededStreamsOf(seeded).find((stream) => stream.name === "legacy_disposable");
       assert.equal(disposable?.disposableOwnerRecords?.some(({ id }) => id === "disp_3"), false);
+    });
+  });
+});
+
+describe("a stream with a compound primary key", () => {
+  it("is declared with both key fields required, and listed among the seeded streams for the owner schema rule (RS-14)", async () => {
+    await withProduct(() => undefined, async (product) => {
+      const { seeded } = await built(product, runFor(product.origin));
+      const compound = seededStreamsOf(seeded).find((stream) => stream.primaryKey.length > 1);
+      assert.deepEqual(compound?.primaryKey, ["owner_id", "item_id"]);
+      assert.deepEqual(seeded.declaration.streams.find(({ name }) => name === compound?.name)?.required, ["owner_id", "item_id"]);
     });
   });
 });

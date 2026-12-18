@@ -165,6 +165,14 @@ export function judgeFirstLookupOrder(
     return { outcome: "not-run", reason: need };
   }
   const seen = required.map((category) => matchingLeg(capture, category));
+  // Name what is missing, so a reader sees which leg the capture lacks and not only that the capture is short.
+  const lacking = required.filter((_, index) => !seen[index]);
+  const complete = (leg: LookupOrderLeg | undefined): boolean => Boolean(leg) && completeControl(leg as LookupOrderLeg, capture);
+  const incomplete = required.filter((_, index) => seen[index] && !complete(seen[index]));
+  const needNaming = reason.control(
+    "reviewReceipts.firstLookupOrder",
+    `${need.text} Missing a matched leg: ${lacking.join(", ") || "none"}. Present without a complete control: ${incomplete.join(", ") || "none"}.`
+  );
   const requestAliases = capture.legs
     .flatMap((leg) => [leg?.refusal?.requestAlias, leg?.control?.requestAlias])
     .filter((alias) => Boolean(alias));
@@ -192,7 +200,7 @@ export function judgeFirstLookupOrder(
       ],
     };
   }
-  return { outcome: "not-run", reason: need };
+  return { outcome: "not-run", reason: needNaming };
 }
 
 /**

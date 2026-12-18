@@ -130,3 +130,13 @@ test("a valid fan-in refusal cannot hide an adverse owner trace or any supplied 
   const secondClient = captureLeg("client-detail-missing-instance", "duplicate", "client", "record");
   assert.equal(verdict(ownerSelector, clientSelector, secondClient), "not-run", "multiple supplied client legs are not absent");
 });
+
+test("a lookup-order capture that is short names the category it lacks", () => {
+  const capture = { provenance: "independent-authorized-capture", buildAlias: "b", fixtureAlias: "f", legs: [] } as const satisfies LookupOrderCapture;
+  const result = judgeFirstLookupOrder(["client-detail-missing-instance", "owner-detail-missing-instance"], capture);
+  assert.equal(result.outcome, "not-run");
+  if (result.outcome === "not-run") {
+    assert.match(result.reason.text, /Missing a matched leg: client-detail-missing-instance, owner-detail-missing-instance/u);
+    assert.equal(result.reason.code, "control:reviewReceipts.firstLookupOrder");
+  }
+});
