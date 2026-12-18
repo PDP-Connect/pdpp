@@ -158,7 +158,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
         return send(details, options);
       };
-      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit };
+      return { clientId: (await parts.owner()).client().id, instanceId: seeded.instanceId, submit, ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }) };
     },
   };
 }

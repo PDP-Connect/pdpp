@@ -468,6 +468,16 @@
       "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
       "enum": ["restorable", "retires-handle"]
     },
+    "declarationAcceptance": {
+      "description": "Whose state the acceptance of a source's declaration is on this product (Core 1214, 1220, 1222, 2543): `public` (accepted for every owner, so a request that only the declaration makes invalid is refused before the owner's review) or `owner` (accepted privately, per owner, so the check is deferred to the owner's review). Without it the suite cannot tell a deferral from an accepted invalid request, and the records that depend on it are not run. `source` is the product's own statement of why.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "source"],
+      "properties": {
+        "scope": { "enum": ["public", "owner"] },
+        "source": { "type": "string", "minLength": 1 }
+      }
+    },
     "identityClients": {
       "description": "Clients the product registered before the run, one per requester identity state the identity cases ask for: which name sources the requester has (`sources`) and whether the product's registry gives it a positive trust signal (`trusted`). The suite runs the ordinary request as the client in a state and changes none. A state with no entry here is not judged. The state with no sources and no trust is the `client` entry.",
       "type": "array",

@@ -34,8 +34,10 @@ const carries = (template: string, name: string) => template.includes(`{${name}}
  */
 export function uncarried(template: string, submission: SourceDeclarationSubmission): string[] {
   if (carries(template, "declaration")) return [];
-  const set = new Set<string>(["declaration (the declaration version)", "stream.properties"]);
-  if (submission.selectionPresets !== undefined) set.add("declaration (the presets)");
+  const set = new Set<string>(["stream.properties"]);
+  // The version and the presets travel in the whole `{declaration}`, or each in its own member of it.
+  if (!carries(template, "declaration.source.version")) set.add("declaration (the declaration version)");
+  if (submission.selectionPresets !== undefined && !carries(template, "declaration.presets")) set.add("declaration (the presets)");
   for (const stream of submission.streams) {
     for (const member of ["cursorField", "consentTimeField", "primaryKey"] as const) {
       if (stream[member] !== undefined && !carries(template, CARRIED_BY[member] as string)) set.add(CARRIED_BY[member] as string);
@@ -121,12 +123,35 @@ export function declarationDocumentMember(input: {
     const { status, json } = sent.reply;
     const body = plainObject(json);
     const errorCode = text(body.error) ?? text(plainObject(body.error).code);
+    // Where the kit maps `returns.declarationVersion`, a reply that names the version the document carried is the
+    // product's decoded admission, as for `declarationSubmit`.
+    const admitted = text(sent.returned.declarationVersion);
+    const retainedDigest = text(sent.returned.retainedDigest);
+    const decoded = status >= 200 && status < 300 && admitted !== undefined && admitted === text(document.declaration_version);
     return {
       accepted: status >= 200 && status < 300,
       status,
       body: json,
       request: sentRequestOf(sent),
+      ...(decoded && { decisionSource: "decoded-admission" as const }),
+      // What the acknowledgment names as the retained revision, where the kit maps `returns.retainedDigest` (5.10-4 judges
+      // equivocation from it when the product serves no readback).
+      ...(retainedDigest !== undefined && /^[0-9a-f]{64}$/u.test(retainedDigest) && decoded && { retainedDigest }),
       ...(errorCode !== undefined && { errorCode }),
     };
   };
+}
+
+/**
+ * The product's class of answer to one declaration document, for the cases that only need to know whether it was admitted:
+ * `accepted` (2xx), `rejected` (a 4xx the product wrote as a refusal with its own error code), and `violation` for any
+ * other answer, which says nothing about the document (no credential accepted, a 5xx, a throttle, no code). A credential
+ * the product did not accept never reads as a refusal of the document.
+ */
+export function admissionClass(outcome: DeclarationOutcome | null): "accepted" | "rejected" | "violation" {
+  if (outcome === null || outcome.status === undefined) return "violation";
+  if (outcome.accepted) return outcome.status >= 200 && outcome.status < 300 ? "accepted" : "violation";
+  const { status } = outcome;
+  const refusal = status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status) && typeof outcome.errorCode === "string" && /^[a-z][a-z0-9_:-]*$/u.test(outcome.errorCode);
+  return refusal ? "rejected" : "violation";
 }

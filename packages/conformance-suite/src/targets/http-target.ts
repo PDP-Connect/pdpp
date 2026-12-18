@@ -71,6 +71,8 @@ import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
 import type { ResourceControls } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
+import { readTopologyEvidence } from "../harness/kit/topology-evidence.ts";
+import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { AbsenceProbeRow } from "../harness/absence-probes.ts";
 import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
@@ -231,6 +233,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   declarations?: TargetDeclarations;
   /** What setup() decided from the declaration's `false` answers: contradictions, failed citations, not-run reasons. */
   absenceDecision?: AbsenceDecision;
+  /** The topology the kit declared, with the product's own discovery documents as its evidence (set by setup(), only when they show it). */
+  applicability?: ApplicabilityDeclarations;
   private probeRows: readonly AbsenceProbeRow[] | undefined;
   private readonly config: HttpTargetConfig;
   private journey: Promise<AuthorizationJourney> | undefined;
@@ -265,6 +269,23 @@ export class HttpTargetAdapter implements TargetAdapter {
    */
   protected lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
     return Promise.resolve({});
+  }
+
+  /**
+   * The kit's declared topology, with the evidence the product's own discovery documents give for it (harness/kit/
+   * topology-evidence.ts). Nothing is set when the documents do not show the declared state.
+   */
+  private async observeTopology(): Promise<void> {
+    const kit = this.config.kit;
+    const declaration = this.config.declaration;
+    if (!(kit && declaration && this.roles.includes("authorization-server") && this.roles.includes("resource-server"))) return;
+    const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
+    const topology = await readTopologyEvidence({
+      declared: declaration.topology,
+      authorizationServerUrl: `${as}/.well-known/oauth-authorization-server`,
+      resourceServerUrl: new URL(this.wellKnownPath ?? "/.well-known/oauth-protected-resource", this.baseUrl).href,
+    });
+    if (topology) this.applicability = { ...this.applicability, topology };
   }
 
   /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
@@ -358,6 +379,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       throw new Error(`Target ${this.targetId} at ${this.baseUrl} did not answer an HTTP probe.`);
     }
     await this.buildRunLifecycle();
+    await this.observeTopology();
     if (suiteBuildsAuthorizationFamily() && this.roles.includes("authorization-server") && this.config.kit) {
       // A journey that cannot open (no registered client, unreachable metadata) leaves the family out: the cases then
       // stop on the missing family with the product's own answer, never on a verdict the suite did not observe.

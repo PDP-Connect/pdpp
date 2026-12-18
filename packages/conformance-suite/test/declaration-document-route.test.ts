@@ -14,14 +14,14 @@ import { runFor } from "./fixtures/kit-stand-in.ts";
 
 const DOCUMENT = { protocol_version: "0.1.0", source: { kind: "connector", id: "https://fixture.invalid/source" }, streams: [{ name: "notes", semantics: "sometimes" }], x_unknown_member: { kept: true } };
 
-async function capture(): Promise<{ origin: string; bodies: string[]; close: () => Promise<void> }> {
+async function capture(answer: { status: number; body: unknown } = { status: 400, body: { error: "invalid_declaration" } }): Promise<{ origin: string; bodies: string[]; close: () => Promise<void> }> {
   const bodies: string[] = [];
   const server = createServer((request, response) => {
     let text = "";
     request.on("data", (chunk) => (text += chunk));
     request.on("end", () => {
       bodies.push(text);
-      response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "invalid_declaration" }));
+      response.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
     });
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -56,4 +56,34 @@ test("broken twin: a route whose body rebuilds the document is refused before an
 
 test("no input: a kit with no such route has no member, so the cases keep their missing-member reason", () => {
   assert.equal(declarationDocumentMember({ run: kitWith("http://127.0.0.1:9") }), undefined);
+});
+
+const VERSIONED = { ...DOCUMENT, declaration_version: "v-baseline" };
+const ROUTE = { method: "POST", url: "{as}/declarations", as: "owner", body: "{document}" };
+
+test("an accepted document whose reply names its version, where the kit maps it, is the product's decoded admission", async () => {
+  const server = await capture({ status: 200, body: { version: "v-baseline" } });
+  try {
+    const run = kitWith(server.origin, { ...ROUTE, returns: { declarationVersion: "$.version" } });
+    validateKit(run);
+    const outcome = await declarationDocumentMember({ run })?.(VERSIONED);
+    assert.equal(outcome?.accepted, true);
+    assert.equal(outcome?.decisionSource, "decoded-admission");
+  } finally {
+    await server.close();
+  }
+});
+
+test("broken twin: no mapping, or a reply naming another version, is not a decoded admission", async () => {
+  const server = await capture({ status: 200, body: { version: "v-other" } });
+  try {
+    for (const route of [ROUTE, { ...ROUTE, returns: { declarationVersion: "$.version" } }]) {
+      const run = kitWith(server.origin, route);
+      const outcome = await declarationDocumentMember({ run })?.(VERSIONED);
+      assert.equal(outcome?.accepted, true);
+      assert.equal(outcome?.decisionSource, undefined);
+    }
+  } finally {
+    await server.close();
+  }
 });

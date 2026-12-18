@@ -42,6 +42,11 @@ export interface ResourceKitParts {
   readonly ownerGrantList?: ResourcesFamily["ownerGrantList"];
   /** `[]` when the kit's declaration answers that the resource implements no extension profile, so no profile token kind. */
   readonly profileTokenKindProbes?: ResourcesFamily["profileTokenKindProbes"];
+  /**
+   * The kit's declaration answers that no extension profile is installed and lists none (`profiles`, which intake holds
+   * against the discovery documents in both directions): the deployment is Core-only, and the suite's own family is it.
+   */
+  readonly coreOnlyDeployment?: true;
   readonly fixture: () => ResourcesFamily["fixture"];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly grant: ResourcesFamily["grant"];
@@ -59,13 +64,14 @@ export interface ResourceKitParts {
 export function resourceStatementsOfKit(
   bases: Readonly<Record<string, string>>,
   declaration: Readonly<Record<string, unknown>> | undefined
-): Pick<ResourceKitParts, "authorizationServerInventory" | "profileTokenKindProbes"> {
+): Pick<ResourceKitParts, "authorizationServerInventory" | "profileTokenKindProbes" | "coreOnlyDeployment"> {
   const items = declaration?.items;
   const profiles = items && typeof items === "object" ? (items as Record<string, { answer?: unknown } | undefined>)["extension-profiles"] : undefined;
   const issuer = bases.as?.replace(/\/+$/u, "");
   return {
     ...(issuer && { authorizationServerInventory: [issuer] }),
     ...(profiles?.answer === false && { profileTokenKindProbes: [] }),
+    ...(profiles?.answer === false && (!Array.isArray(declaration?.profiles) || declaration.profiles.length === 0) && { coreOnlyDeployment: true as const }),
   };
 }
 
@@ -124,6 +130,15 @@ export async function resourceFamilyFromReads(
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
     ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
     ...(kit?.profileTokenKindProbes && { profileTokenKindProbes: kit.profileTokenKindProbes }),
+    ...(kit?.coreOnlyDeployment && {
+      // The inventory is the kit's own (no profile installed); the registered-evidence configuration is one this kit does not offer.
+      openExtensionDeployment: async (configuration: "core-only" | "registered-evidence") => {
+        if (configuration !== "core-only") {
+          throw stop.control("openExtensionDeployment.registered-evidence", "A deployment that installs the registered evidence profile");
+        }
+        return { family, installedProfiles: [] as readonly string[], close: () => Promise.resolve() };
+      },
+    }),
     ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
     ...(kit?.disconnectOwnerInstance && { disconnectOwnerInstance: kit.disconnectOwnerInstance }),
     ...(initialToken && { ownerToken: initialToken }),

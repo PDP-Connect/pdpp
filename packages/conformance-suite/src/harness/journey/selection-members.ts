@@ -142,7 +142,7 @@ export function selectionMembers(parts: SelectionMemberParts) {
     selectionFixture: async (): Promise<SelectionFixture | null> => {
       const seeded = await parts.selectionSource();
       if (seeded === undefined) return null;
-      return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit };
+      return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit, ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }) };
     },
   };
 }

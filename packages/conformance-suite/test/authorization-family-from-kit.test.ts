@@ -18,6 +18,7 @@ import type { AuthorizationJourney } from "../src/harness/journey/authorization-
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
+import { runFor } from "./fixtures/kit-stand-in.ts";
 
 interface Seen {
   readonly cookie: string | undefined;
@@ -173,5 +174,62 @@ describe("the suite's authorization fixture source", () => {
     assert.deepEqual((main?.properties[SELECTION_FIXTURE.timeField] as { format?: string }).format, SELECTION_FIXTURE.timeFieldFormat);
     assert.deepEqual((document.selection_presets as { id: string }[]).map(({ id }) => id), ["basic"]);
     assert.equal((document.source as { id: string }).id, SELECTION_FIXTURE.source);
+  });
+});
+
+describe("the product's own declaration admission, over the kit's document route", () => {
+  const DOCUMENT = { declaration_version: "v1", source: { id: "urn:test", kind: "connector" } };
+  async function admitting(answer: (body: string) => { status: number; body: unknown }) {
+    const server = createServer((request, response) => {
+      let text = "";
+      request.on("data", (chunk) => (text += chunk));
+      request.on("end", () => {
+        const { status, body } = answer(text);
+        response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const base = runFor(origin);
+    const route = { method: "POST", url: "{rs}/declarations", as: "owner", body: "{document}", returns: { declarationVersion: "$.version", retainedDigest: "$.digest" } };
+    const run = { ...base, parameters: { ...base.parameters, routes: { ...base.parameters.routes, declarationDocumentSubmit: route } } } as typeof base;
+    const { journey } = journeyAt(origin);
+    return { family: authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run }), close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  }
+
+  it("classes the product's answer: accepted, refused with its code, and no decision at all", async () => {
+    const product = await admitting((body) => {
+      const { declaration_version: version } = JSON.parse(body) as { declaration_version: string };
+      if (version === "v1") return { status: 200, body: { version, digest: "a".repeat(64) } };
+      if (version === "bad") return { status: 400, body: { error: "invalid_document" } };
+      return { status: 401, body: { error: "unauthorized" } };
+    });
+    try {
+      const declarations = product.family.declarations;
+      assert.equal(await declarations?.admit(DOCUMENT), "accepted");
+      assert.equal(await declarations?.admit({ ...DOCUMENT, declaration_version: "bad" }), "rejected");
+      assert.equal(await declarations?.admit({ ...DOCUMENT, declaration_version: "x" }), "violation", "a refused credential says nothing about the document");
+      const submitted = await declarations?.submit?.(DOCUMENT);
+      assert.equal(submitted?.decisionSource, "decoded-admission");
+      assert.equal(submitted?.retainedDigest, "a".repeat(64));
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("broken twin: a family built with no document route has no admission, and stops naming the control", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run: runFor("http://127.0.0.1:1") });
+    assert.equal(family.declarations, undefined);
+  });
+});
+
+describe("whose state declaration acceptance is", () => {
+  it("is the product's own statement in its parameters, and absent when the kit states none", () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const run = runFor("http://127.0.0.1:1");
+    const stated = { scope: "owner" as const, source: "The product checks acceptance in the owner's review" };
+    assert.deepEqual(authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run: { ...run, parameters: { ...run.parameters, declarationAcceptance: stated } } }).declarationAcceptance, stated);
+    assert.equal(authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run }).declarationAcceptance, undefined);
   });
 });

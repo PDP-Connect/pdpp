@@ -158,6 +158,8 @@ export interface KitParameters {
    * (the owner ending a connection and the next case reading it) is not offered.
    */
   readonly instanceRemoval?: "restorable" | "retires-handle";
+  /** Whose state the acceptance of a source's declaration is: the product's own statement (section 4.4). */
+  readonly declarationAcceptance?: { readonly scope: "public" | "owner"; readonly source: string };
   /** Order of registering a seeded connection and minting its credential; default "register-first" (section 6.3). */
   readonly connectionSetup?: "register-first" | "mint-first";
 }

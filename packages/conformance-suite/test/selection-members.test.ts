@@ -463,6 +463,15 @@ describe("selection requests and the selection fixture on the product's own rout
   });
 
   describe("selectionFixture", () => {
+    it("carries whose state declaration acceptance is only when the kit states it", () =>
+      withMembers({}, {}, async (members) => {
+        assert.equal((await members.selectionFixture())?.declarationAcceptance, undefined);
+        const stated = { scope: "owner" as const, source: "The product checks acceptance in the owner's review" };
+        const run = runFor("http://127.0.0.1:9", {});
+        const withAcceptance = membersOf({ ...run, parameters: { ...run.parameters, declarationAcceptance: stated } });
+        assert.deepEqual((await withAcceptance?.selectionFixture())?.declarationAcceptance, stated);
+      }));
+
     it("names the client and the seeded instance, and approves the review as shown", () =>
       withMembers({}, {}, async (members, live) => {
         const fixture = await members.selectionFixture();

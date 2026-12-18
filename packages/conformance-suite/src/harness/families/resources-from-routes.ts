@@ -102,7 +102,13 @@ export function declarationControlsFromRoutes(options: {
 
   const ownerRead = async (path: string) => request(queryBase, `${queryBase}${path}`, { token: await ownerToken(), query: { ...ownerReadScope } });
 
-  async function submit(sent: SentDeclaration): Promise<void> {
+  /** The stream names a route's reply says the product retains, where the kit maps them (`returns.streams`); else undefined. */
+  const retainedBy = (sent: { readonly returned: Readonly<Record<string, unknown>> }): readonly string[] | undefined => {
+    const names = sent.returned.streams;
+    return Array.isArray(names) && names.every((name) => typeof name === "string") ? (names as string[]) : undefined;
+  };
+
+  async function submit(sent: SentDeclaration): Promise<readonly string[] | undefined> {
     if (!declarationSubmit) {
       throw stop.control("declarationSubmit", "A route that submits the suite's source declaration");
     }
@@ -110,6 +116,7 @@ export function declarationControlsFromRoutes(options: {
     if (!accepted(reply.reply.status)) {
       throw routeRefusal("declarationSubmit", "declaration route", reply.reply, declarationSubmit.as !== "none");
     }
+    return retainedBy(reply);
   }
 
   /** The streams Core lists for the source now: the owner's roster read, not the route's reply. Null when Core will not say. */
@@ -138,9 +145,9 @@ export function declarationControlsFromRoutes(options: {
   const withdrawStream: DeclarationControls["withdrawStream"] = declarationWithdraw
     ? async (stream, withdrawn) => {
         if (!withdrawn) {
-          await submit(fresh(declaration));
+          const retained = await submit(fresh(declaration));
           changed = false;
-          return roster();
+          return retained ?? roster();
         }
         changed = true;
         // The declaration the product is to hold afterwards, for a route that writes the whole declaration.
@@ -150,7 +157,10 @@ export function declarationControlsFromRoutes(options: {
         if (!accepted(sent.reply.status)) {
           throw routeRefusal("declarationWithdraw", "declaration withdrawal route", sent.reply, declarationWithdraw.as !== "none");
         }
-        return roster();
+        // Core's owner roster lists the streams that hold records, so a product that keeps the records of a withdrawn stream
+        // still lists it. A kit that maps `returns.streams` gives the names the product says it retains in its declaration; that
+        // is the arrangement the case needs, and the case then reads the withdrawn stream through Core to see the effect.
+        return retainedBy(sent) ?? roster();
       }
     : undefined;
 
