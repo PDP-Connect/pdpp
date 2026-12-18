@@ -27,6 +27,11 @@ export interface RouteTemplate {
   readonly body?: unknown;
   /** flip:res. `blobUpload` only: the body is the blob's own octets (`values.blob.bytes`), sent as they are. */
   readonly bodyBytes?: true;
+  /**
+   * `as: "owner"` only: the bearer is the owner's token for the source (minted through `ownerTokenMint`, as `{ownerToken}`
+   * is), not the owner's boot credential. A product whose own list and read routes take only a token it issued says so here.
+   */
+  readonly ownerBearer?: true;
   readonly headers?: Readonly<Record<string, string>>;
   readonly method: string;
   /** JSON paths into the reply the suite extracts: `{ "clientId": "$.client_id" }`. These arrange a case; they never decide a result. */
@@ -324,7 +329,7 @@ export async function callRoute(
   context: RouteContext
 ): Promise<RouteReply> {
   let values = withSourceMethod(suppliedValues);
-  if (context.mintOwnerToken && !Object.hasOwn(values, "ownerToken") && route.as === "owner" && JSON.stringify(route.headers ?? {}).includes("{ownerToken}")) {
+  if (context.mintOwnerToken && !Object.hasOwn(values, "ownerToken") && route.as === "owner" && (route.ownerBearer === true || JSON.stringify(route.headers ?? {}).includes("{ownerToken}"))) {
     values = { ...values, ownerToken: await context.mintOwnerToken(values) };
   }
   const url = declaredAddress(expandAddress(route.url, values, context.secrets), context.origins, `route ${route.method} ${route.url.slice(0, 60)}`);
@@ -357,7 +362,7 @@ export async function callRoute(
     headers["content-type"] = "application/json";
   }
   const send = () => {
-    const token = route.as === "none" ? undefined : context.credentials[route.as];
+    const token = route.as === "none" ? undefined : route.ownerBearer === true && route.as === "owner" && typeof values.ownerToken === "string" ? values.ownerToken : context.credentials[route.as];
     return request(url, "", {
       method: route.method,
       headers,
