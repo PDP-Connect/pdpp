@@ -28,5 +28,5 @@ test("the floor read names each stream's key and required fields as the product 
 
 test("a stream the product does not serve gives no floor read", async () => {
   const facts = await declarationFacts(async () => undefined, { declaration_version: SELECTION_FIXTURE.revision });
-  assert.equal(await facts.readTwoStreamFloorDeclaration?.(), null);
+  assert.equal(facts.readTwoStreamFloorDeclaration, undefined);
 });
