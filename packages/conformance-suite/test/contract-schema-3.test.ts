@@ -286,3 +286,13 @@ describe("the kit form as a view of the version 3 parameters", () => {
     assert.deepEqual([...KIT_ACTOR_NAMES].sort(), names("identities"));
   });
 });
+
+describe("the client-visible status channel inventory", () => {
+  it("is refused when it has no source or an unnamed channel, and accepted when it lists none", () => {
+    const about = (privacyStatusChannels: unknown) => errorsOf("parameters", { privacyStatusChannels }).filter((error) => error.includes("privacyStatusChannels"));
+    assert.deepEqual(about({ source: "The route registry", channels: [] }), []);
+    assert.ok(about({ source: "", channels: [] }).length > 0);
+    assert.ok(about({ source: "x", channels: [{ name: "", missingObservationOwner: "suite" }] }).length > 0);
+    assert.ok(about({ source: "x", channels: [{ name: "status page", missingObservationOwner: "nobody" }] }).length > 0);
+  });
+});

@@ -341,6 +341,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(declarations !== undefined && { declarations }),
     // Whose state the acceptance of the fixture source's declaration is, as the product states it (parameters.declarationAcceptance).
     ...(parts.run?.parameters.declarationAcceptance && { declarationAcceptance: parts.run.parameters.declarationAcceptance }),
+    ...(parts.run?.parameters.privacyStatusChannels && { privacyStatusChannels: parts.run.parameters.privacyStatusChannels }),
     request,
     review,
     ...(parts.run?.parameters.routes?.grantConsent !== undefined && {

@@ -489,6 +489,27 @@
         "source": { "type": "string", "minLength": 1 }
       }
     },
+    "privacyStatusChannels": {
+      "description": "The product's own inventory of the places a client can read the status of an authorization transaction (a status route, a polling route, a front-channel page), established from its route registry and not from any sample (Core privacy of owner decisions). An empty `channels` list states there is none. `source` is how the inventory was established. Without it the matched-refusal case cannot say it saw every channel, and is not run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "channels"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "missingObservationOwner"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "missingObservationOwner": { "enum": ["target", "suite"] }
+            }
+          }
+        }
+      }
+    },
     "identityClients": {
       "description": "Clients the product registered before the run, one per requester identity state the identity cases ask for: which name sources the requester has (`sources`) and whether the product's registry gives it a positive trust signal (`trusted`). The suite runs the ordinary request as the client in a state and changes none. A state with no entry here is not judged. The state with no sources and no trust is the `client` entry.",
       "type": "array",
