@@ -238,9 +238,8 @@ describe("target members for a product whose owner approves by its own routes", 
         assert.deepEqual(detail?.streams[0]?.time_range, { since: "2026-01-01", until: "2026-02-01" });
       }));
 
-    it("asks for no grant when the case asks by view or client claims, and sends nothing", () =>
+    it("asks for no grant when the case asks with client claims, and sends nothing", () =>
       withMembers({}, {}, async (members, live) => {
-        assert.equal(await members.issueGrant({ streams: [{ name: "notes", fields: ["id"], view: "summary" }] }), null);
         assert.equal(await members.issueGrant({ ...WANTED, clientClaims: { commitments: ["no resale"] } }), null);
         assert.equal(live.seen.authorize.length, 0);
       }));
@@ -489,3 +488,14 @@ describe("stageUnredeemed: the owner's approval without the redemption", () => {
   });
 });
 
+
+describe("a grant asked by view", () => {
+  it("names the view and lists no fields in the request, as Core section 5 has it", async () => {
+    const { requestDetails } = await import("../src/harness/journey/api-approval.ts");
+    const [details] = requestDetails([{ name: "notes", fields: ["title"], instanceIds: [], view: "titles" }], "src-1");
+    assert.deepEqual(details?.streams, [{ name: "notes", view: "titles" }]);
+    // A stream with no view is still asked by its fields.
+    const [plain] = requestDetails([{ name: "notes", fields: ["title"], instanceIds: [] }], "src-1");
+    assert.deepEqual(plain?.streams, [{ name: "notes", fields: ["title"] }]);
+  });
+});

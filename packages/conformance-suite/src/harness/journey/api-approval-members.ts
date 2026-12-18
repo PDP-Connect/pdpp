@@ -63,18 +63,18 @@ export const routeCarries = (route: RouteTemplate | undefined, name: string): bo
   route !== undefined && (JSON.stringify(route).includes(`{${name}}`) || JSON.stringify(route).includes(`{${name}?}`));
 
 /**
- * The request a case asked for, as the shared steps send it, or the part of it they cannot send. A grant asked by view, with
+ * The request a case asked for, as the shared steps send it, or the part of it they cannot send. A grant with
  * client claims would be a different request from the one the case judges, so none is sent.
  */
 function requestOf(wanted: GrantRequest): { readonly selection: ResourceStreamSelection[]; readonly terms: ApiRequestTerms } | { readonly unsent: string } {
   if (wanted.clientClaims?.commitments?.length) return { unsent: "client claims" };
-  if (wanted.streams.some((stream) => stream.view !== undefined)) return { unsent: "a view" };
   return {
     selection: wanted.streams.map((stream) => ({
       name: stream.name,
       fields: [...stream.fields],
       instanceIds: [],
       ...(stream.resources && { resources: [...stream.resources] }),
+      ...(stream.view !== undefined && { view: stream.view }),
       // The window the case asked for, on the stream's own declared consent-time field (the product freezes that field into the grant).
       ...(wanted.timeConstraint && (wanted.timeConstraint.from !== undefined || wanted.timeConstraint.to !== undefined) && {
         timeRange: { ...(wanted.timeConstraint.from !== undefined && { since: wanted.timeConstraint.from }), ...(wanted.timeConstraint.to !== undefined && { until: wanted.timeConstraint.to }) },

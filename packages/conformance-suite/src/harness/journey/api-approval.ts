@@ -182,7 +182,8 @@ export function requestDetails(selection: readonly ResourceStreamSelection[], so
       ...(terms.retention && { retention: { max_duration: terms.retention.maxDuration, on_expiry: terms.retention.onExpiry } }),
       streams: selection.map((stream) => ({
         name: stream.name,
-        fields: stream.fields,
+        // Core section 5: a stream asked by view names it and lists no fields; the review shows the fields the view resolves to.
+        ...(stream.view !== undefined ? { view: stream.view } : { fields: stream.fields }),
         ...(stream.instanceIds.length > 0 && { instance_ids: stream.instanceIds }),
         ...(stream.resources && { resources: stream.resources }),
         ...(stream.timeRange && { time_range: stream.timeRange }),
