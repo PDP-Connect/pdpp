@@ -87,7 +87,7 @@ const REQUIRED: Readonly<Record<string, readonly string[]>> = {
 /** Case values the suite supplies (section 6.3). */
 const CASE_VALUES = new Set([
   "as", "rs", "app", "request", "issuer", "client.name", "client.id", "client.redirectUri", "actor.login", "actor.secret",
-  "source", "sourceAlias", "stream", "streams", "instance", "records", "declaration", "declaration.source.name", "document",
+  "source", "sourceAlias", "sourceName", "stream", "streams", "instance", "records", "declaration", "declaration.source.name", "document",
   "record.key", "record.data", "record.emittedAt", "record.op?", "stream.name", "stream.properties", "stream.required",
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
   "grantId", "grantIds", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
@@ -130,8 +130,9 @@ const DECISION_TASKS = ["approve", "deny", "narrow", "set-expiry", "set-language
 /** The decision values a task may put in a selector, for a product whose controls are per value (flip:pages). */
 const SELECTOR_FOR: Readonly<Record<string, readonly string[]>> = {
   narrow: ["decision.streams", "decision.dropStream"],
-  end: ["decision.grantId", "decision.disposition"],
-  erase: ["decision.grantId", "decision.timing"],
+  end: ["decision.grantId", "decision.disposition", "sourceName"],
+  erase: ["decision.grantId", "decision.timing", "sourceName"],
+  history: ["sourceName"],
   "set-expiry": ["decision.expiresAt"],
   "set-language": ["decision.language"],
   "elect-identifier": ["decision.identifier"],

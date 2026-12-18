@@ -179,7 +179,9 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     if (this.#pages === undefined || run === undefined) return product;
     const scope = async () => {
       const source = await this.seededSourceIdFor(run);
-      return { source, sourceAlias: run.parameters.sourceAliases?.[source] ?? source };
+      const sourceAlias = run.parameters.sourceAliases?.[source] ?? source;
+      // The owner's pages name a source by the last part of its address ("conformance-notes"), then the owner's own address.
+      return { source, sourceAlias, sourceName: sourceAlias.replace(/\/+$/u, "").split("/").at(-1) ?? sourceAlias };
     };
     return withOwnerPages(product, { pages: this.#pages, scope });
   }

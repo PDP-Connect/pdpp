@@ -80,7 +80,7 @@ const SELECTOR_VALUE = /^[A-Za-z0-9_.:@/+-]{1,200}$/u;
  * cannot change the selector's shape are filled; any other placeholder is left as written.
  */
 export function fillSelector(selector: string, values: Readonly<Record<string, string>>): string {
-  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|stream|streams|instance|instanceId)\}/gu, (whole, name: string) => {
+  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|sourceName|stream|streams|instance|instanceId)\}/gu, (whole, name: string) => {
     const value = values[name];
     if (value === undefined) return whole;
     if (!SELECTOR_VALUE.test(value)) {

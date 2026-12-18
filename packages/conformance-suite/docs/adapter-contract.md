@@ -828,7 +828,7 @@ percent-encoded.
 | `{peer.<kind>}` | the origin of a suite peer, for example `{peer.client}` |
 | `{client.name}`, `{client.id}`, `{client.redirectUri}` | the client being registered or used |
 | `{actor.login}`, `{actor.secret}` | the actor signing in (`signIn` route and `sign-in` page task only) |
-| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | suite source name, its product alias, one or more streams, the source instance; `{instanceId}` is the same value under its round-5 name, placed as `{instance}` |
+| `{source}`, `{sourceAlias}`, `{sourceName}` (page selectors only: the last part of the alias, which the owner's pages put before the owner's address), `{stream}`, `{streams}`, `{instance}` | suite source name, its product alias, one or more streams, the source instance; `{instanceId}` is the same value under its round-5 name, placed as `{instance}` |
 | `{records}`, `{declaration}` | what the suite supplies to `ingest` and `declarationSubmit` |
 | `{declaration.source.name}` | the source's display name in the suite's declaration |
 | `{record.key}`, `{record.data}`, `{record.emittedAt}`, `{record.op?}` | one record, inside a loop over `records` or a per-record route |
