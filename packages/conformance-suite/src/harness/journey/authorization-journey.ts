@@ -124,7 +124,15 @@ export class AuthorizationJourney {
       const origins = declaredOrigins(run);
       // Adapter contract /3 section 1.6: discovery is read at the RFC 8414 well-known path under the issuer; a kit names
       // no discovery address.
-      const discovery = declaredAddress(`${authorizationServer.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`, origins, "authorization server discovery address");
+      // RFC 8414 section 3.1 puts the well-known segment between the host and an issuer's path, and the issuer's metadata is
+      // attributable to it only at that address (section 3.3). It is asked for there first; a product that publishes only under
+      // the issuer's path is then read there, and the cases that bind the metadata to the issuer say what they found.
+      const issuerBase = authorizationServer.replace(/\/$/u, "");
+      const appended = declaredAddress(`${issuerBase}/.well-known/oauth-authorization-server`, origins, "authorization server discovery address");
+      const issuerPath = new URL(issuerBase).pathname.replace(/\/$/u, "");
+      const rfc8414 = issuerPath === "" ? appended : declaredAddress(`${new URL(issuerBase).origin}/.well-known/oauth-authorization-server${issuerPath}`, origins, "authorization server discovery address");
+      const first = rfc8414 === appended ? undefined : await request(rfc8414, "");
+      const discovery = first !== undefined && first.status === 200 && Object.keys(object(first.json)).length > 0 ? rfc8414 : appended;
       // A product whose owner approves by its own routes names its endpoints in those routes, not in a metadata document.
       let authorizeUrl = "";
       let tokenUrl = "";

@@ -500,6 +500,15 @@ export async function seedResourceCast(options: {
   });
   const fixture: Fixture = {
     ...(Object.keys(authorized).length > 0 && { ownerAuthorizedInstances: authorized }),
+    // The records of the primary stream the owner may export, each one the suite wrote and read back as written.
+    ownerExportRecords: {
+      [seeded.cast.streams.primary]: [
+        ["first", seeded.cast.records.blobbed],
+        ["second", seeded.cast.records.secondOnly],
+      ].flatMap(([role, id]) => (present.has(itemKey(role as Role, seeded.cast.streams.primary, id as string)) ? [id as string] : [])),
+    },
+    // The streams the owner's store holds are the ones the suite declared for its source (the product lists no other).
+    ownerStreams: caseValues.declaration.streams.map(({ name }) => name),
     blobs: storedBlob
       ? [
           {
@@ -520,6 +529,8 @@ export async function seedResourceCast(options: {
     }),
     ownerQuery: {
       view: seeded.ownerView,
+      // The relations and related records the suite declared and wrote, so a product need not describe them.
+      expansion: structuredClone(seeded.expansion),
       ...(declarationControls.changeView && { changeView: declarationControls.changeView }),
       // A product that mints an owner credential per connection gives a narrower owner session: the first connection's own.
       ...(minted && run.multiInstance && handleOf.has("second") && { sessionScope: { token: await minted.instanceReader(first), excludedInstance: names.instances.second } }),

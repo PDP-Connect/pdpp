@@ -6,6 +6,7 @@ import { established, needed } from "../harness/case-stop.ts";
 import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { reason } from "../report/verdict.ts";
+import { producerKept } from "./resource-family-producer.ts";
 import {
   dataOf,
   decodedListReply,
@@ -78,14 +79,10 @@ export const OWNER_FILTER_CASE = {
         [recent, NEW],
       ] as const) {
         // biome-ignore lint/performance/noAwaitInLoops: arrange each independent fixture record before probing.
-        const reply = await submit(instance, {
-          stream,
-          key,
-          emitted_at: date,
-          data: { id: key, title: key, [field]: date },
-        });
+        const data = { id: key, title: key, [field]: date };
+        const reply = await submit(instance, { stream, key, emitted_at: date, data });
         established(
-          reply.status === 200 && object(reply.json).records_accepted === 1,
+          await producerKept(family, stream, instance, reply, { key, data }),
           reason.fixture(
             "accepted-producer-writes-two-current",
             "Accepted producer writes for the two current-scope owner records"
