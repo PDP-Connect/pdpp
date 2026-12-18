@@ -175,20 +175,22 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             approve: async () => {
               const decided = await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice);
               let callback = decided.arrival;
+              let routedNote = "";
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
               if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
-                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve", pageCannotCarry ? routeChoice : undefined);
+                const routed = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry ? routeChoice : undefined);
                 if (routed !== undefined && routed.arrival === undefined) {
                   const body = plainObject(routed.reply.reply.json);
                   const errorCode = text(body.error);
                   return { outcome: { status: routed.reply.reply.status, body, ...(errorCode !== undefined && { errorCode }) } };
                 }
                 callback = routed?.arrival;
+                routedNote = routed === undefined ? "; the product's decision route was not available" : `; the product's decision route answered ${routed.reply.reply.status}${callback === undefined ? " with no redirect" : ` with a redirect carrying ${[...callback.keys()].join(", ") || "no parameters"}`}`;
               }
               if (callback?.get("state") !== state) {
-                throw stop.control("owner-review", `The product's response to this owner review, with the client's state (${describeDecision(decided.outcome)})`);
+                throw stop.control("owner-review", `The product's response to this owner review, with the client's state (${describeDecision(decided.outcome)}${routedNote})`);
               }
               const error = callback.get("error");
               const code = callback.get("code");

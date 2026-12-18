@@ -158,7 +158,7 @@ export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome
 
 /** True when the owner's page has no control for a choice the owner made: a control it does not draw, or one it keeps fixed. */
 export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
-  outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || / does not let the owner change it\.$/u.test(outcome.reason));
+  outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || / does not let the owner change it\.$/u.test(outcome.reason));
 
 /**
  * The owner's decision on the product's own decision route, for a review whose page offered none (a disabled Approve, a
