@@ -81,6 +81,9 @@ export function kitTargetConfig(kit: KitHandoff, context: RunContext): HttpTarge
     const value = str(context.values[name]);
     if (value) bases[name] = value;
   }
+  // The listener named CALLBACK is where the suite's own client listener binds, so the product can register its address before the run.
+  const callback = str(context.values["listener.CALLBACK"]);
+  if (callback) bases.callback = callback;
   const baseUrl = bases.rs ?? bases.as ?? bases.app;
   if (!baseUrl) {
     throw new Error("the run gave no address for the product: name authorizationServer or resourceServer in `addresses`");

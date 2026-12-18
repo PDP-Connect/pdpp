@@ -59,6 +59,20 @@ describe("seeding under a credential minted for the connection", () => {
     }
   });
 
+  it("offers the owner-credential exchange as the recorded evidence of a single owner subject", async () => {
+    const product = await standIn();
+    product.flags.blobNeedsMintedToken = true;
+    try {
+      const seeded = await seed(product, mintingRun(product));
+      const before = product.registered.length;
+      await seeded.fixture?.ownerQuery?.ownerSubjectExchange?.();
+      assert.equal(typeof seeded.fixture?.ownerQuery?.ownerSubjectExchange, "function");
+      assert.ok(product.registered.length >= before);
+    } finally {
+      await product.close();
+    }
+  });
+
   it("registers the connection under the kit's handle for the cast source, the product's own form for it", async () => {
     const product = await standIn();
     product.flags.blobNeedsMintedToken = true;

@@ -125,6 +125,10 @@
         }
       }
     },
+    "ownerSubjects": {
+      "description": "`single`: the product serves exactly one owner per server. A second owner is then a second server, which the suite starts through the launcher's second instance (case channel `secondInstance`) and seeds with its own cast.",
+      "const": "single"
+    },
     "launcher": {
       "description": "The executable the suite runs for the deployment, clock and collect slots. command may carry fixed arguments (a twin's fault switch). An unlisted verb is absent.",
       "type": "object",
@@ -652,6 +656,20 @@
       },
       "additionalProperties": {
         "enum": ["{source}", "{sourceAlias}"]
+      }
+    },
+    "envelopeConsent": {
+      "description": "What the owner's review says about the identifying envelope (Core 4.3-5, 4.3-6), as the product words it. The kit's show task captures `envelopeIdentifiers` (the restricted stream's identifier line) and `envelopeStatement`; each pattern is a regular expression the captured text must match. The suite asks for controlStream (always granted, with controlField) and restrictedStream with only restrictedField.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["controlStream", "controlField", "restrictedStream", "restrictedField", "identifierPatterns", "statementPatterns"],
+      "properties": {
+        "controlStream": { "type": "string", "minLength": 1 },
+        "controlField": { "type": "string", "minLength": 1 },
+        "restrictedStream": { "type": "string", "minLength": 1 },
+        "restrictedField": { "type": "string", "minLength": 1 },
+        "identifierPatterns": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "statementPatterns": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
       }
     },
     "sourceAliases": {

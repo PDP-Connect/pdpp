@@ -80,7 +80,11 @@ export function reviewDifference(
     // (AS-4, AS-32), so here the review need only show a non-empty list.
     const wildcard = asked.fields.length === 1 && asked.fields[0] === "*";
     if (wildcard && Array.isArray(shown.fields) && shown.fields.length === 0) return { differs: `the fields of ${asked.name}` };
-    if (!wildcard && Array.isArray(shown.fields) && !sameSet(shown.fields.map(String), asked.fields)) return { differs: `the fields of ${asked.name}` };
+    // A review also lists the fields the product always grants with a stream (its required fields, the primary key); a
+    // listed field the request did not ask for is no difference when the review itself marks it required.
+    const alwaysGranted = new Set((Array.isArray(shown.required_fields) ? shown.required_fields : []).map(String));
+    const shownFields = Array.isArray(shown.fields) ? shown.fields.map(String).filter((field) => asked.fields.includes(field) || !alwaysGranted.has(field)) : [];
+    if (!wildcard && Array.isArray(shown.fields) && !sameSet(shownFields, asked.fields)) return { differs: `the fields of ${asked.name}` };
     if (asked.resources && !Array.isArray(shown.resources)) return { unreadable: `the resources of ${asked.name}` };
     if (Array.isArray(shown.resources) && !sameSet(shown.resources.map(String), asked.resources ?? [])) return { differs: `the resources of ${asked.name}` };
     // A review shows the window as `time_range` (what the request asked) or as `time_constraint` (the grant's own shape, with

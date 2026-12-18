@@ -154,9 +154,24 @@ export interface KitParameters {
    */
   readonly identityClients?: readonly KitIdentityClient[];
   readonly identities?: Readonly<Partial<Record<KitActorName, KitIdentity>>>;
+  /** `"single"`: the product serves exactly one owner per server, so a second owner is a second server the launcher starts. */
+  readonly ownerSubjects?: "single";
   /** Decoders for owner lifecycle views that are not the built-in shapes; each `url` starts at {as}, {rs} or {app}. */
   readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
+  /**
+   * What the owner's review says about the identifying envelope (Core 4.3-5, 4.3-6), as the product words it. The kit's `show`
+   * task captures `envelopeIdentifiers` (the restricted stream's identifier line) and `envelopeStatement`; each pattern is a regular expression the captured
+   * text must match. The suite asks for `controlStream` (always granted) and `restrictedStream` with only `restrictedField`.
+   */
+  readonly envelopeConsent?: {
+    readonly controlStream: string;
+    readonly controlField: string;
+    readonly identifierPatterns: readonly string[];
+    readonly restrictedField: string;
+    readonly restrictedStream: string;
+    readonly statementPatterns: readonly string[];
+  };
   readonly pages?: readonly PageTask[];
   /**
    * Where the product's reply to one submitted record (the `ingest` route) says what the producer decided: `outcome` and
@@ -236,7 +251,7 @@ export interface KitParameters {
 
 /** The parameters, the product's own base addresses, and the private values (`${NAME}` by name) of one run. */
 export interface KitRun {
-  /** `as`, `rs`: the product's own discovery bases, as the launcher reported them. */
+  /** `as`, `rs`: the product's own discovery bases, as the launcher reported them. `callback`: the suite's own client listener, when the kit names a listener CALLBACK. */
   readonly bases: Readonly<Record<string, string>>;
   /** Whether the product stores more than one instance of a source (declaration item `multi-instance`). */
   readonly multiInstance: boolean;
@@ -352,7 +367,9 @@ function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string
 /** The origins of the addresses the product declared (`as`, `rs`, `app`, `peer.*`). The suite sends nothing anywhere else. */
 export function declaredOrigins(run: KitRun): ReadonlySet<string> {
   const origins = new Set<string>();
-  for (const base of Object.values(run.bases)) {
+  for (const [name, base] of Object.entries(run.bases)) {
+    // `callback` is the suite's own client listener, not an address the product declared.
+    if (name === "callback") continue;
     try {
       origins.add(new URL(base).origin);
     } catch {

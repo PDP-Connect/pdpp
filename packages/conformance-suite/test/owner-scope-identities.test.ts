@@ -52,6 +52,8 @@ describe("owner credentials limited to one instance", () => {
       assert.equal(current?.scope?.insideToken, `scoped:${seeded.fixture.cast.instances.first}`);
       assert.equal(current?.scope?.outside[0]?.token, `scoped:${seeded.fixture.cast.instances.second}`);
       assert.equal(current?.scope?.outside[0]?.boundary, "connection");
+      // The narrower owner session the page-cursor and local-kind cases read: the first connection's credential, the second left out.
+      assert.deepEqual(current?.sessionScope, { token: `scoped:${seeded.fixture.cast.instances.first}`, excludedInstance: seeded.fixture.cast.instances.second });
       assert.equal(current?.blobScope?.restrictions[0]?.control?.id, seeded.fixture.cast.records.secondOnly);
     } finally {
       await product.close();

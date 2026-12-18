@@ -24,7 +24,7 @@ import { baseValues, connectionOf, internalSubjectOf, type KitRun, ownerReadScop
 import { withSourceViews } from "../kit/source-views.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
-import { DISPOSABLE_STREAMS, LEGACY_STREAMS } from "./legacy-extras.ts";
+import { DISPOSABLE_STREAMS, DISPOSABLE_VIEW, LEGACY_STREAMS } from "./legacy-extras.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { DEFAULT_NAMES, type DeclaredCapabilities, resourceData } from "../standins/resources-data.ts";
@@ -271,7 +271,7 @@ export async function seedResourceCast(options: {
     ...Object.fromEntries(planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))),
     ...Object.fromEntries((extra?.streams ?? []).map(({ cursorField, name }) => [name, cursorField] as const)),
   };
-  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, planned.declared, planned.cast.streams.primary,
+  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, { ...planned.declared, [LEGACY_STREAMS.disposable]: { query: {}, relationships: [], views: [{ ...DISPOSABLE_VIEW, fields: [...DISPOSABLE_VIEW.fields] }] } }, planned.cast.streams.primary,
     Object.fromEntries((extra?.streams ?? []).map(({ name, primaryKey }) => [name, primaryKey] as const)));
   // The product's own name for the source in its routes (`parameters.sourceAliases`).
   const caseValues = {
@@ -546,6 +546,9 @@ export async function seedResourceCast(options: {
       // The relations and related records the suite declared and wrote, so a product need not describe them.
       expansion: structuredClone(seeded.expansion),
       ...(declarationControls.changeView && { changeView: declarationControls.changeView }),
+      // A product that mints an owner credential for one connection names no second subject: one more request to its own mint
+      // route is the recorded exchange the cases cite for the subject leg that does not apply.
+      ...(minted && { ownerSubjectExchange: async () => void (await minted.instanceReader(first)) }),
       // A product that mints an owner credential per connection gives a narrower owner session: the first connection's own.
       ...(minted && run.multiInstance && handleOf.has("second") && { sessionScope: { token: await minted.instanceReader(first), excludedInstance: names.instances.second } }),
     },
@@ -690,9 +693,16 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
             {
               name: declared.name,
               fields: Object.keys(object(declared.properties)),
+              semantics: declared.semantics,
               primaryKey: [...(declared.primaryKey ?? ["id"])],
               recordCount: records.length,
               disposableOwnerRecords: records,
+              // The suite wrote the declaration, so the fields the owner's schema must name as required are its own.
+              expectedOwnerMetadata: {
+                schemaRequired: [...declared.required],
+                schemaFieldTypes: Object.fromEntries(Object.entries(object(declared.properties)).flatMap(([field, shape]) => typeof object(shape).type === "string" ? [[field, object(shape).type as string]] : [])),
+                ...(declared.views && declared.views.length > 0 && { views: structuredClone(declared.views) }),
+              },
               ...(declared.cursorField && { cursorField: declared.cursorField }),
               ...(declared.consentTimeField && (format === "date" || format === "date-time") && { consentTimeField: declared.consentTimeField, consentTimeFieldFormat: format }),
             },
