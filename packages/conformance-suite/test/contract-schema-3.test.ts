@@ -216,6 +216,13 @@ describe("the version 3 schemas with the owner-history and approval additions", 
     refused(withRoute("ownerClientEnd", { method: "DELETE", url: "{as}/api/clients/{client.id}/grants", as: "operator" }));
   });
 
+  it("accept an introspection route sent as the owner by POST only", () => {
+    const route = { method: "POST", url: "{as}/introspect", as: "owner", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "token={token}" };
+    accepted(withRoute("introspect", route));
+    refused(withRoute("introspect", { ...route, as: "operator" }));
+    refused(withRoute("introspect", { ...route, method: "GET" }));
+  });
+
   it("accept owner lifecycle view decoders as data, and refuse one with a query, no facts or an unknown member", () => {
     const view = { url: "{as}/api/owner/grants", grants: { path: "items", facts: { grantId: "id", stage: { path: "state", map: { done: "ended" } } } } };
     accepted({ ...server(), ownerLifecycleView: [view, { url: "{as}/api/owner/history", top: { complete: "complete" } }] });

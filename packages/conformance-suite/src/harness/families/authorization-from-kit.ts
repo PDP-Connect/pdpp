@@ -46,6 +46,8 @@ export interface KitAuthorizationParts {
   readonly hostedClients?: AuthorizationFamily["hostedClients"] | undefined;
   /** The owner's eligibility made through the kit's owner routes. */
   readonly eligibility?: EligibilityMembers | undefined;
+  /** The product's answer to a token question under the owner's credential, from the kit's `introspect` route. */
+  readonly introspect?: ((token: string) => Promise<{ readonly status: number; readonly body: unknown }>) | undefined;
   /**
    * The product keeps no owner language preference: the kit lists `owner-review.set-language` as not offered. The cases then
    * judge the request-language and default vectors and leave out the one that needs an owner preference (Core, Display language).
@@ -220,6 +222,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(parts.otherClient && { otherClient: parts.otherClient }),
     ...(parts.hostedClients && { hostedClients: parts.hostedClients }),
     ...(parts.eligibility && { beforeCase: parts.eligibility.restore }),
+    ...(parts.introspect && { introspect: parts.introspect }),
     controls: {
       ...(parts.run?.parameters.identityClients !== undefined && { identityClient: identityClientMember(parts.run.parameters.identityClients, target) }),
       ...parts.eligibility?.controls,

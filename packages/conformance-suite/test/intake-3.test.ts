@@ -216,6 +216,13 @@ describe("version 3 intake of the owner-history and ending routes", () => {
     assert.match(reviewOf({ grantEnd: { method: "POST", url: "{as}/api/grants/{grantId}/end", as: "owner", body: { s: "{authorizationDetails.0.source.id}" } } }), /authorizationDetails\.0\.source\.id/u);
   });
 
+  it("accepts {token} in the body of the introspection route, and nowhere else", () => {
+    const introspect = (route: Record<string, unknown>) => ({ method: "POST", url: "{as}/introspect", as: "owner", ...route });
+    assert.doesNotMatch(reviewOf({ introspect: introspect({ body: "token={token}" }) }), /\{token\}/u);
+    assert.match(reviewOf({ introspect: introspect({ url: "{as}/introspect/{token}" }) }), /\{token\} not allowed in the URL of route introspect/u);
+    assert.match(reviewOf({ grantEnd: { method: "POST", url: "{as}/api/grants/{grantId}/end", as: "owner", body: "token={token}" } }), /\{token\} not allowed in the body of route grantEnd/u);
+  });
+
   it("names the record a blob belongs to by {record.key} in the blob upload, and refuses the record's other values there", () => {
     const blobUpload = (body: Record<string, string>) => ({ method: "PUT", url: "{as}/api/streams/{stream}/records/{record.key}/blob", as: "owner", body });
     assert.doesNotMatch(reviewOf({ blobUpload: blobUpload({ path: "{blob.path}", text: "{blob.text}" }) }), /record\.key/u);

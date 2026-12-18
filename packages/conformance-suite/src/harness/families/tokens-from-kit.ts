@@ -13,7 +13,8 @@ import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
-import type { KitRun } from "../kit/kit-config.ts";
+import { type KitRun, routeContext } from "../kit/kit-config.ts";
+import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
@@ -34,6 +35,8 @@ export interface KitTokensParts {
   readonly queryBase: string;
   /** The owner's ending of one grant, when the product declares a route for it. */
   readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
+  /** The product's answer to a token question under the owner's credential, when the kit declares an `introspect` route. */
+  readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** The run, when its owner approves by the product's own routes (see authorization-from-kit.ts `reviewsByRoutes`). */
   readonly run?: KitRun;
 }
@@ -100,9 +103,12 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     ...(parts.endGrant && { controls: { endGrant: parts.endGrant } }),
     approve,
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
-    introspect: () => {
-      throw stop.control("introspection", "A route that asks the product to introspect a token with the resource server's credential");
-    },
+    introspect:
+      parts.introspect ??
+      (() => {
+        throw stop.control("introspection", "A route that asks the product to introspect a token with the resource server's credential (parameters.routes.introspect)");
+      }),
+    introspectAsClient: (token) => introspectAsClient(parts, client.id, token),
     // Setup only: the product's own token reply names the grant at the top level; the cases that judge where Core puts it read the reply themselves.
     legacyGrantIdForSetup: ({ grant_id }) => (typeof grant_id === "string" && grant_id !== "" ? grant_id : undefined),
     metadataUrl: parts.metadataUrl,
@@ -130,4 +136,28 @@ function callbackOf(arrival: URLSearchParams | undefined, redirectUri: string): 
   const callback = new URL(redirectUri);
   callback.search = arrival.toString();
   return callback.href;
+}
+
+/**
+ * The client's own question: the suite, as the client, posts its token and its client id to the introspection endpoint
+ * the product's metadata names. A public client has no secret to send. A refusal is the product's answer.
+ */
+async function introspectAsClient(
+  parts: KitTokensParts,
+  clientId: string,
+  token: string
+): Promise<{ readonly status: number; readonly body: unknown }> {
+  const metadata = (await (await fetch(parts.metadataUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })).json()) as { introspection_endpoint?: unknown };
+  if (typeof metadata.introspection_endpoint !== "string") {
+    throw stop.control("introspection_endpoint", "An introspection_endpoint in the authorization server's metadata, for the client's own question");
+  }
+  const endpoint = parts.run ? declaredEndpoint(metadata.introspection_endpoint, routeContext(parts.run).origins, "introspection_endpoint") : metadata.introspection_endpoint;
+  const reply = await fetch(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
+    body: new URLSearchParams({ token, client_id: clientId }).toString(),
+    redirect: "manual",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  return { status: reply.status, body: await reply.json().catch(() => undefined) };
 }

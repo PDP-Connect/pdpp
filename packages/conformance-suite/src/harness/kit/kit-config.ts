@@ -23,9 +23,10 @@ export type KitAddressName = (typeof KIT_ADDRESS_NAMES)[number];
 const BASE_ADDRESS_NAMES: ReadonlySet<string> = new Set(["authorizationServer", "resourceServer", "app"]);
 
 /**
- * Adapter contract /3 section 6.2's 28 route names, the nine round 5 adds (section 1.10), and two owner routes of section
- * 6.2: `grantConsent` (the retained record of what one grant approved) and `ownerClientEnd` (the owner ends every grant of
- * one client). No other name is read.
+ * Adapter contract /3 section 6.2's 28 route names, the nine round 5 adds (section 1.10), and three owner routes of section
+ * 6.2: `grantConsent` (the retained record of what one grant approved), `ownerClientEnd` (the owner ends every grant of
+ * one client) and `introspect` (the product's answer to a token question, asked with the owner's credential). No other
+ * name is read.
  */
 export const KIT_ROUTE_NAMES = [
   "signIn",
@@ -48,6 +49,7 @@ export const KIT_ROUTE_NAMES = [
   "securityEnd",
   "clientEnd",
   "ownerClientEnd",
+  "introspect",
   "decommission",
   "appAuthorize",
   "appSync",

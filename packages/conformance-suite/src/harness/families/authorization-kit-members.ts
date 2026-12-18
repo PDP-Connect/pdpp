@@ -10,6 +10,7 @@ import { stop } from "../case-stop.ts";
 import { baseValues, connectionOf, type KitIdentityClient, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
+import { kitIntrospect } from "../seed/token-introspect.ts";
 import { routeRefusal } from "../seed/record-writes.ts";
 import { connectSelectionInstance, SELECTION_CONNECTION } from "../seed/selection-seed.ts";
 import type { IdentityClient, IdentityState } from "../selection-fixture.ts";
@@ -137,9 +138,22 @@ export async function authorizationKitMembers(
   const otherClient = journey.otherClient();
   const hostedClients = journey.hostedIdentities();
   const eligibility = run && seeded ? eligibilityFromKit({ run, session: await journey.ownerSession() }) : undefined;
+  // The grants the cases issue are the selection source's, held on its first connection: the question is asked under a credential minted for that scope.
+  const first = run && seeded ? connectionOf(run, SELECTION_SOURCE.id, SELECTION_CONNECTION) : undefined;
+  const introspect =
+    run && seeded
+      ? kitIntrospect(run, () =>
+          Promise.resolve({
+            source: SELECTION_SOURCE.id,
+            sourceAlias: run.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id,
+            ...(first !== undefined && { instance: first, instanceId: first }),
+          })
+        )
+      : undefined;
   return {
     ...(otherClient && { otherClient }),
     ...(hostedClients && { hostedClients }),
     ...(eligibility && { eligibility }),
+    ...(introspect && { introspect }),
   };
 }

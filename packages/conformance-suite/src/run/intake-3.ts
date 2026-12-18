@@ -91,7 +91,7 @@ const CASE_VALUES = new Set([
   "record.key", "record.data", "record.emittedAt", "record.op?", "stream.name", "stream.properties", "stream.required",
   "stream.primaryKey", "stream.cursorField?", "stream.consentTimeField?", "blob.path", "blob.contentType", "blob.text",
   "grantId", "connectionId", "cursor", "decision.streams", "decision.dropStream", "decision.expiresAt",
-  "decision.language", "decision.identifier", "reason", "ownerToken",
+  "decision.language", "decision.identifier", "reason", "ownerToken", "token",
   // flip:res — the product's method for a source, the declaration version the suite sends, and the stream descriptors'
   // declared capabilities (docs/flip-needs/res.md item 1).
   "sourceMethod", "version", "declaration.source.version", "stream.selection?", "stream.query?", "stream.relationships?",
@@ -118,7 +118,7 @@ const FLOW_ROUTES = new Set([
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
-  "grantConsent", "ownerClientEnd",
+  "grantConsent", "ownerClientEnd", "introspect",
 ]);
 const LIFECYCLE_GRANT = new Set(["grantEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
@@ -203,6 +203,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   }
   // The operator's plain-text reason for a security ending (section 6.3).
   if (name === "reason") return position === "body" && route === "securityEnd";
+  // The token a case asks the product about travels in the introspection request's body.
+  if (name === "token") return position === "body" && route === "introspect";
   if (name.startsWith("actor.")) return position === "body" && route === "signIn";
   if (SCOPE.has(name)) {
     return route !== "signIn" && route !== "revealKey" && (position === "url" || position === "body" || (position === "header" && name !== "stream" && name !== "streams"));

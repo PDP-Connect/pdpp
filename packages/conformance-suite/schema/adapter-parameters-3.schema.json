@@ -980,6 +980,24 @@
             }
           ]
         },
+        "introspect": {
+          "description": "The product's answer to a token question, asked with the owner's credential (the resource server's channel). {token} names the token in the body.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": ["owner"]
+                },
+                "method": {
+                  "enum": ["POST"]
+                }
+              }
+            }
+          ]
+        },
         "decommission": {
           "allOf": [
             {

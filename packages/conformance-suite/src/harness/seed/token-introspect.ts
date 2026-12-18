@@ -1,0 +1,56 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Ask the product what it says about one token, through the kit's `introspect` route. This is the resource server's
+// channel (Core 1957): the owner's credential asks, and the answer decides nothing here; the case judges it.
+// A product whose owner credential only mints scoped credentials answers an owner token of the wrong scope as inactive,
+// so the question is sent under a credential minted for the case's source, when the kit declares the mint route.
+
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { callRoute, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
+import { mintSourceCredential } from "./source-connection.ts";
+
+/** Minted again after this long: well inside the shortest owner credential lifetime seen (15 minutes). */
+const FRESH_MS = 8 * 60 * 1000;
+
+export interface IntrospectionAnswer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+/**
+ * `mintValues`: the source's values (`source`, `sourceAlias`, `instance`) for the kit's `ownerTokenMint` route. Without
+ * them, or without the route, the owner's own credential asks. Undefined when the kit declares no `introspect` route.
+ */
+export function kitIntrospect(
+  run: KitRun,
+  mintValues?: () => Promise<TemplateValues>,
+  now: () => number = Date.now
+): ((token: string) => Promise<IntrospectionAnswer>) | undefined {
+  const route = run.parameters.routes?.introspect;
+  if (!route) return undefined;
+  const mint = run.parameters.routes?.ownerTokenMint;
+  let kept: { readonly at: number; readonly value: Promise<string | undefined> } | undefined;
+  const minted = (context: RouteContext): Promise<string | undefined> => {
+    if (!(mint && mintValues)) return Promise.resolve(undefined);
+    if (kept && now() - kept.at < FRESH_MS) return kept.value;
+    const value = (async () => {
+      const credential = await mintSourceCredential(mint, { ...baseValues(run), ...(await mintValues()) }, context);
+      // A refused mint leaves the owner's own credential to ask; the product's answer to that stands.
+      return "token" in credential ? credential.token : undefined;
+    })();
+    kept = { at: now(), value };
+    value.catch(() => {
+      kept = undefined;
+    });
+    return value;
+  };
+  return async (token) => {
+    const context = routeContext(run);
+    const owner = await minted(context);
+    const { renew: _renew, ...unrenewed } = context;
+    const asking: RouteContext = owner === undefined ? context : { ...unrenewed, credentials: { ...context.credentials, owner } };
+    const sent = await callRoute(route, { ...baseValues(run), token }, asking);
+    return { status: sent.reply.status, body: sent.reply.json };
+  };
+}

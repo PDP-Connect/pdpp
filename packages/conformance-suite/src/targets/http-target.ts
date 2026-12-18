@@ -56,6 +56,7 @@ import type { ContractInventoryInput } from "../harness/observers/contract-inven
 import { type ResourceKitParts, resourceFamilyFromReads, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
+import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
@@ -425,6 +426,12 @@ export class HttpTargetAdapter implements TargetAdapter {
         const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
         const seeded = await this.seedOnce(kit, queryBase);
         const primary = seeded?.fixture?.streams.find(({ name }) => name === seeded.fixture?.cast.streams.primary);
+        const mintValues = async () => ({
+          source: seeded?.fixture?.sourceId,
+          sourceAlias: productSourceId(kit, seeded?.fixture?.sourceId as string),
+          instance: seeded?.fixture?.cast.instances.first,
+          instanceId: seeded?.fixture?.cast.instances.first,
+        });
         if (seeded?.fixture && primary) {
           this.families = {
             ...this.families,
@@ -433,12 +440,8 @@ export class HttpTargetAdapter implements TargetAdapter {
               metadataUrl: journey.metadataUrl(),
               ...(kit.parameters.authorizationEntry && kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: kit.parameters.authorizationEntry.flow }),
               queryBase,
-              ...endGrantOf(kit, async () => ({
-                source: seeded.fixture?.sourceId,
-                sourceAlias: productSourceId(kit, seeded.fixture?.sourceId as string),
-                instance: seeded.fixture?.cast.instances.first,
-                instanceId: seeded.fixture?.cast.instances.first,
-              })),
+              ...endGrantOf(kit, mintValues),
+              ...introspectOf(kit, mintValues),
               run: kit,
               fixture: {
                 sourceId: seeded.fixture.sourceId,
@@ -912,6 +915,14 @@ function isQueryBasePath(value: string): boolean {
  */
 export function httpTargetFromConfig(config: HttpTargetConfig): HttpTargetAdapter {
   return new HttpTargetAdapter(config);
+}
+
+function introspectOf(
+  kit: KitRun,
+  mintValues?: () => Promise<TemplateValues>
+): { readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }> } {
+  const introspect = kitIntrospect(kit, mintValues);
+  return introspect ? { introspect } : {};
 }
 
 function endGrantOf(

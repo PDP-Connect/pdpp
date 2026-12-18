@@ -202,7 +202,7 @@ Six kit-trust rules state what the suite enforces on routes it drives (`src/harn
   `responseType`, and `authorizationDetails` or `authorizationDetailsJson`; `reviewRead` `sessionId`;
   `reviewDecision` `sessionId` and `decision`; `tokenExchange` `code` and `codeVerifier`; `instanceRegister`
   `instanceId`; `ownerTokenMint` `instanceId` or the source; `viewChange` `view` and `fields`; `instanceDisconnect`
-  `instanceId`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `declarationDocumentSubmit` exactly
+  `instanceId`; `grantConsent` `grantId`; `ownerClientEnd` `client.id`; `introspect` `token`; `declarationDocumentSubmit` exactly
   `{document}` as its whole body; the `consentEntry` address `requestUri`. A value counts as carried only in what the
   route sends (its URL, body or headers), never in `returns`. The kit decides where a value goes; it may not drop or
   fix one.
@@ -665,6 +665,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `streamWithdraw` | `owner` | POST, DELETE, PATCH |
 | `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
 | `ownerClientEnd` | `owner` | POST, DELETE |
+| `introspect` | `owner` | POST |
 | `authorizeRequest` | `none`, `appUser` (K-a) | GET, POST |
 | `pushedRequest`, `tokenExchange` | `none`, `appUser` (K-a) | POST |
 | `reviewRead` | `owner` | GET, POST |
@@ -680,6 +681,11 @@ An owner action bound as `operator` is refused: a record about what the owner ca
 `grantConsent` reads the owner's retained record of what one grant approved (its URL carries `{grantId}`); the suite
 reads the request digest, review digest and approved minimum from its answer. `ownerClientEnd` is the owner's ending of
 every grant they gave one client (`{client.id}`); `clientEnd` is the operator's ending of that client for every owner.
+`introspect` is the product's answer to a token question when the owner's credential asks it (the resource server's
+channel, Core 1957); the token goes in the body as `{token}`. A product whose owner credential only mints scoped
+credentials is asked again under one minted by `ownerTokenMint` for the case's source. The suite reads the status and
+the decoded body; a refusal is an answer. A client's own question is not this route: the suite sends it to the
+`introspection_endpoint` of the product's authorization server metadata, as the client.
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the
@@ -747,6 +753,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
 | `{grantId}` | URL and body of `grantEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd`, `grantConsent` |
 | `{reason}` | body of `securityEnd` |
+| `{token}` | body of `introspect` |
 | `{connectionId}`, `{cursor}` | URL and body of `app*` routes |
 | `{decision.streams}`, `{decision.dropStream}` | body of `grantNarrow` and `streamWithdraw`; selectors of the `narrow` task |
 | `{decision.expiresAt}`, `{decision.language}`, `{decision.identifier}` | `text` of `set-expiry`, `set-language`, `elect-identifier` respectively |
@@ -1974,7 +1981,7 @@ no fault of the kit):
   implements them.
 - Alias costs: a kit that maps several suite sources to one product source weakens the placement checks; how much is
   not stated.
-- A retained grant has no introspection route (`routes.introspect`) and no operator route to revise a declaration.
+- A retained grant has no introspection route and no operator route to revise a declaration (`routes.introspect` answers for a live token).
 - Ineligibility: how a seeded owner with no eligible instance is arranged, how the product ends that review, and a
   two-instance seed for the privacy fixture are not settled.
 - Owner-history views (instruction ledger, history currency, offer, decommission) have no route or URL binding per

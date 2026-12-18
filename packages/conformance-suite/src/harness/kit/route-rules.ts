@@ -56,6 +56,8 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // Section 6.2: the retained approval is read for one grant; an owner's client-wide ending names the client.
   grantConsent: { actors: ["owner"], requires: [["grantId"]] },
   ownerClientEnd: { actors: ["owner"], requires: [["client.id"]] },
+  // Section 6.2: the token the suite asks the product about, carried in the request body as the product's own form wants it.
+  introspect: { actors: ["owner"], requires: [["token"]] },
 };
 
 /** The routes a flow cannot start without. */
