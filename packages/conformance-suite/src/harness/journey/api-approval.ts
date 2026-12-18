@@ -23,6 +23,8 @@ import { ProductAnswer } from "../product-answer.ts";
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
 
 export interface ApiApprovalOptions {
+  /** Spend the code on a redemption with another verifier and grant nothing (see `DecideOptions`). */
+  readonly proveVerifier?: boolean;
   readonly clientId: string;
   readonly decision: "approve" | "deny";
   /** Where the suite's own listener receives redirects; the product registered the client with it. */
@@ -35,7 +37,8 @@ export interface ApiApprovalOptions {
 
 export type ApiApprovalResult =
   | { readonly kind: "granted"; readonly grant: ResourceGrant }
-  | { readonly kind: "refused"; readonly error: string; readonly description?: string };
+  | { readonly kind: "refused"; readonly error: string; readonly description?: string }
+  | { readonly kind: "verifier-enforced" };
 
 const sameSet = (left: readonly string[], right: readonly string[]) => left.length === right.length && new Set(left).size === left.length && right.every((item) => left.includes(item));
 
@@ -119,7 +122,18 @@ export type ApiDecision =
     }
   | { readonly kind: "refused"; readonly error: string; readonly description?: string }
   /** The product refused the approval on its decision route; nothing was redeemed. */
-  | { readonly kind: "approval-refused"; readonly decided: RouteReply };
+  | { readonly kind: "approval-refused"; readonly decided: RouteReply }
+  /** Only for `proveVerifier`: the product refused a redemption with another verifier. The code is spent; nothing was granted. */
+  | { readonly kind: "verifier-enforced" };
+
+/** What a decision may ask for beyond the owner's choice. */
+export interface DecideOptions {
+  /**
+   * Spend this request's code on a redemption with another verifier, which the product must refuse, and grant nothing.
+   * Only the case that decides the PKCE rules asks; every other decision redeems once with the right verifier.
+   */
+  readonly proveVerifier?: boolean;
+}
 
 /** A request the suite started and whose review it read and compared, before any decision. */
 export interface ApiStage {
@@ -132,7 +146,7 @@ export interface ApiStage {
    * Send the owner's decision. `reviewDigest` undefined sends the review's own digest, null sends none, a string sends that
    * value (a revision the product never issued, for a case that asks).
    */
-  readonly decide: (decision: "approve" | "deny", reviewDigest?: string | null) => Promise<ApiDecision>;
+  readonly decide: (decision: "approve" | "deny", reviewDigest?: string | null, options?: DecideOptions) => Promise<ApiDecision>;
 }
 
 /** The data-access detail of one request: the streams and the terms the case asked for, nothing the kit chose. */
@@ -225,7 +239,7 @@ export async function stageByApi(selection: readonly ResourceStreamSelection[], 
   }
   const reviewDigest = text(read.returned.reviewDigest);
 
-  const decide = async (decision: "approve" | "deny", digest?: string | null): Promise<ApiDecision> => {
+  const decide = async (decision: "approve" | "deny", digest?: string | null, decideOptions: DecideOptions = {}): Promise<ApiDecision> => {
     const sentDigest = digest === undefined ? reviewDigest : (digest ?? undefined);
     const decided = await callRoute(reviewDecision, { ...base, sessionId, decision, ...(sentDigest !== undefined && { reviewDigest: sentDigest }) }, context);
     noteState(decided.reply, text(decided.returned.state) ?? text(plainObject(decided.reply.json).state));
@@ -249,7 +263,7 @@ export async function stageByApi(selection: readonly ResourceStreamSelection[], 
     jsonObjectOf(decided.reply, "issueGrant");
     const code = mappedText(decided.returned, "code", "reviewDecision");
 
-    return redeemCode({ run, base, code, verifier, selection, handlesOf: options.handlesOf, context });
+    return redeemCode({ run, base, code, verifier, selection, handlesOf: options.handlesOf, context, ...(decideOptions.proveVerifier && { proveVerifier: true }) });
   };
   return { sessionId, read, ...(reviewDigest !== undefined && { reviewDigest }), decide };
 }
@@ -263,28 +277,36 @@ export interface RedeemInput {
   readonly selection: readonly ResourceStreamSelection[];
   readonly handlesOf: ApiApprovalOptions["handlesOf"];
   readonly context: RouteContext;
+  /** Spend the code on a redemption with another verifier instead of redeeming it (see `DecideOptions`). */
+  readonly proveVerifier?: boolean;
 }
 
 /**
- * Redeem a code the product issued on the kit's `tokenExchange` route, after one redemption with another verifier that
- * must be refused. Shared by every entry that ends in a code at the client (api-approval, pushed-authorization-request).
+ * Redeem a code the product issued on the kit's `tokenExchange` route, once, with the request's verifier. A product may
+ * spend a code on a refused attempt (a code is single-use), so no grant redeems a code twice. The one exception is the
+ * case that decides the PKCE rules: with `proveVerifier` the code is spent on a wrong verifier and nothing is granted.
+ * Shared by every entry that ends in a code at the client (api-approval, pushed-authorization-request).
  */
-export async function redeemCode(input: RedeemInput): Promise<Extract<ApiDecision, { kind: "granted" }>> {
+export async function redeemCode(input: RedeemInput & { readonly proveVerifier: true }): Promise<{ readonly kind: "verifier-enforced" }>;
+export async function redeemCode(input: RedeemInput): Promise<Extract<ApiDecision, { kind: "granted" }>>;
+export async function redeemCode(input: RedeemInput): Promise<Extract<ApiDecision, { kind: "granted" }> | { readonly kind: "verifier-enforced" }> {
   const { run, base, code, verifier, selection, context } = input;
   const tokenExchange = run.parameters.routes?.tokenExchange;
   if (!tokenExchange) {
     throw stop.control("owner-review", "the route tokenExchange");
   }
-  // The suite proves for itself that the product holds the challenge it sent and that the kit sends the verifier it is given:
-  // a redemption with another verifier must be refused. A product that took it enforces no PKCE, and a kit that wrote its own
-  // verifier would have redeemed the code here. A product that spends the code on a refused attempt leaves nothing to redeem.
-  const wrong = await callRoute(tokenExchange, { ...base, code, codeVerifier: randomBytes(32).toString("base64url") }, context);
-  const wrongBody = plainObject(wrong.reply.json);
-  if (wrong.reply.status >= 200 && wrong.reply.status < 300 && text(wrongBody.access_token) !== undefined) {
-    throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: { redeemedWithAnotherVerifier: true } });
-  }
-  if (wrong.reply.status < 400 || wrong.reply.status >= 500) {
-    throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: wrong.reply.json });
+  if (input.proveVerifier) {
+    // The kit sends the verifier it is given, and the product holds the challenge it was sent: a redemption with another
+    // verifier must be refused. A product that took it enforces no PKCE.
+    const wrong = await callRoute(tokenExchange, { ...base, code, codeVerifier: randomBytes(32).toString("base64url") }, context);
+    const wrongBody = plainObject(wrong.reply.json);
+    if (wrong.reply.status >= 200 && wrong.reply.status < 300 && text(wrongBody.access_token) !== undefined) {
+      throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: { redeemedWithAnotherVerifier: true } });
+    }
+    if (wrong.reply.status < 400 || wrong.reply.status >= 500) {
+      throw new ProductAnswer("pkceVerifier", { status: wrong.reply.status, body: wrong.reply.json });
+    }
+    return { kind: "verifier-enforced" };
   }
 
   const redeem = () => callRoute(tokenExchange, { ...base, code, codeVerifier: verifier }, context);
@@ -293,11 +315,6 @@ export async function redeemCode(input: RedeemInput): Promise<Extract<ApiDecisio
   const body = plainObject(exchanged.reply.json);
   const token = text(body.access_token);
   const grantId = text(body.grant_id);
-  if (exchanged.reply.status >= 400 && exchanged.reply.status < 500) {
-    // The code was refused after the suite's own refused attempt: the suite cannot tell a product that spends a code on a
-    // refused attempt from one that refuses the right verifier, so it decides nothing.
-    throw stop.control("owner-review", "a code that survives one refused redemption, so the suite can redeem it with the right verifier");
-  }
   if (exchanged.reply.status !== 200 || !(token && grantId)) {
     throw new ProductAnswer("issueGrant", { status: exchanged.reply.status, body: exchanged.reply.json });
   }
@@ -320,7 +337,7 @@ export async function redeemCode(input: RedeemInput): Promise<Extract<ApiDecisio
 
 export async function approveByApi(selection: readonly ResourceStreamSelection[], options: ApiApprovalOptions): Promise<ApiApprovalResult> {
   const staged = await stageByApi(selection, options);
-  const decided = await staged.decide(options.decision);
+  const decided = await staged.decide(options.decision, undefined, options.proveVerifier ? { proveVerifier: true } : {});
   if (decided.kind === "approval-refused") {
     throw new ProductAnswer("issueGrant", { status: decided.decided.reply.status, body: decided.decided.reply.json });
   }

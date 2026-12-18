@@ -376,6 +376,36 @@ export class AuthorizationJourney {
   }
 
   /**
+   * Prove the product refuses a redemption with another verifier than the request's challenge: one owner-approved request,
+   * its code redeemed once with a wrong verifier, a 4xx required, nothing granted. A product that takes it enforces no
+   * PKCE (`pkceVerifier`). The code is spent, so a case that also needs a grant asks `grant` for a second, fresh code.
+   * Only entries that send the redemption through the kit's `tokenExchange` route can be proved this way.
+   */
+  async proveVerifierEnforced(selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }): Promise<void> {
+    if (this.run.parameters.authorizationEntry?.flow !== "api-approval") {
+      throw stop.control("owner-review", "an authorization entry that redeems the code on the kit's tokenExchange route");
+    }
+    const next = this.queue.then(async () => {
+      const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
+      const proved = await approveByApi(selection, {
+        clientId: this.clientId,
+        decision: "approve",
+        redirectUri: `${origin}/callback`,
+        run: this.run,
+        session: await this.ownerSession(),
+        sourceId: options.sourceId,
+        handlesOf: grantedHandles,
+        proveVerifier: true,
+      });
+      if (proved.kind !== "verifier-enforced") {
+        throw new ProductAnswer("pkceVerifier", { status: 0, body: proved });
+      }
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
    * Take one decision on one request. A deny that ends in an error redirect is the owner's decision taking effect; an
    * approve that ends in an error redirect is the product refusing a request the owner approved. Both come back as
    * `refused` with the error the product sent, and the caller says which one it expected.
@@ -450,7 +480,7 @@ export class AuthorizationJourney {
     const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
     if (run.parameters.authorizationEntry?.flow === "api-approval") {
       if (options.preset !== undefined) throw kitFault("authorizationEntry", "a request by selection preset is sent through the product's consent pages, not the api-approval entry.");
-      return approveByApi(selection, {
+      const approved = await approveByApi(selection, {
         clientId: this.clientId,
         decision: options.decision ?? "approve",
         redirectUri: `${origin}/callback`,
@@ -459,6 +489,10 @@ export class AuthorizationJourney {
         sourceId: options.sourceId,
         handlesOf: grantedHandles,
       });
+      if (approved.kind === "verifier-enforced") {
+        throw new ProductAnswer("pkceVerifier", { status: 0, body: approved }); // not reachable: only `proveVerifier` returns it
+      }
+      return approved;
     }
     const state = randomBytes(12).toString("base64url");
     const verifier = randomBytes(32).toString("base64url");

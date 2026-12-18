@@ -155,7 +155,8 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     const answeredAt = Date.now();
     const token = plainObject(issued.tokenResponseBody);
     const grant = grantDocument(issued);
-    const clientId = text(grant.client_id) ?? text(plainObject(grant.client).id) ?? run.parameters.clients?.find(({ name }) => name === "client")?.clientId;
+    // Core section 7: the grant names its client as `client.client_id`.
+    const clientId = text(plainObject(grant.client).client_id) ?? run.parameters.clients?.find(({ name }) => name === "client")?.clientId;
     if (clientId === undefined) {
       throw stop.fixture("lifecycle-grant-client", "The client the product's approved grant names (the grant's client, or parameters.clients[client].clientId)");
     }

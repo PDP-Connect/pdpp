@@ -60,7 +60,7 @@ async function product() {
       accessToken: "live",
       grantId: "grt_1",
       streams: [],
-      tokenResponseBody: { access_token: "live", refresh_token: "refresh-1", expires_in: 3600, authorization_details: [{ grant: { grant_id: "grt_1", client_id: "public-client" } }] },
+      tokenResponseBody: { access_token: "live", refresh_token: "refresh-1", expires_in: 3600, authorization_details: [{ grant: { grant_id: "grt_1", client: { client_id: "public-client" } } }] },
     }),
     protocol: { metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin },
   });
