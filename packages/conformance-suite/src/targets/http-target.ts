@@ -458,6 +458,13 @@ export class HttpTargetAdapter implements TargetAdapter {
         this.journey ??= AuthorizationJourney.open(kit);
         return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId });
       };
+      const grantFromPreset: NonNullable<ResourceKitParts["grantFromPreset"]> = async (preset) => {
+        if (!(kit && seeded) || seeded.error || !seeded.fixture) {
+          throw seeded?.error;
+        }
+        this.journey ??= AuthorizationJourney.open(kit);
+        return (await this.journey).grant([], { sourceId: seeded.fixture.sourceId, preset });
+      };
       // The suite's own observations (blob ranges, session tokens, the wire half of lookup order, the contract
       // inventory) are made once, on the seeded store, and the store is put back before any case runs.
       const receipts =
@@ -488,6 +495,7 @@ export class HttpTargetAdapter implements TargetAdapter {
                 return seeded.fixture as NonNullable<typeof seeded.fixture>;
               },
               grant: grantFor,
+              grantFromPreset,
               ...(receipts && { reviewReceipts: receipts }),
               ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
             }
