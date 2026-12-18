@@ -521,6 +521,8 @@ function capabilityRecord(
 
 /** The result of each planned case of one record, and the verdicts they contribute. */
 interface CaseReading {
+  /** Every planned case of the record only observes it alongside (`failsOnly`): the case that decides it is not in this run. */
+  readonly alongsideOnly: boolean;
   readonly brokerModel: BrokerModel | undefined;
   readonly caseIds: readonly string[];
   readonly contributions: readonly Contribution[];
@@ -540,6 +542,7 @@ function readCases(cases: readonly AssertionPlanItem[], assessed: ReadonlyMap<st
   });
   const missing = cases.filter(({ caseId, failsOnly }) => !(failsOnly || assessed.has(caseId)));
   return {
+    alongsideOnly: cases.length > 0 && cases.every(({ failsOnly }) => failsOnly === true),
     caseIds: cases.map(({ caseId }) => caseId),
     results,
     brokerModel: results.find((result) => result.brokerModel !== undefined)?.brokerModel,
@@ -570,7 +573,7 @@ function triggerMeasuredAbsent(record: RequirementRecord, results: readonly Asse
 /** Section 3.1: the worst verdict of the cases, folded by level. `needs` adds what the record still waits for. */
 function recordFromReading(
   record: RequirementRecord,
-  { brokerModel, caseIds, contributions: read, results }: CaseReading,
+  { alongsideOnly, brokerModel, caseIds, contributions: read, results }: CaseReading,
   needs: readonly Contribution[] = []
 ): RecordResult {
   const contributions = [...read, ...needs];
@@ -588,6 +591,18 @@ function recordFromReading(
     return capabilityRecord(record, caseIds, measuredAbsent.condition, measuredAbsent.evidence, "observation");
   }
   const [head, ...tail] = contributions;
+  if (!head && alongsideOnly) {
+    // A restricted run kept only a case that observes this record beside the case that decides it, and nothing failed. That
+    // is a run that did not select the deciding case, not a suite fault.
+    return selectedRecord(record, caseIds, [
+      {
+        verdict: "not-run",
+        reason: reason.rerun(
+          `The case that decides ${record.id} was not selected in this run; the selected case (${caseIds.join(", ")}) only observes it beside that case and did not fail it. Select the deciding case and run it again.`
+        ),
+      },
+    ]);
+  }
   if (!head) {
     // Every case stood outside its trigger, or no case ran. An empty set is never Pass.
     const stood = results.flatMap((result) => (result.outcome === "not-applicable" ? [result] : []));

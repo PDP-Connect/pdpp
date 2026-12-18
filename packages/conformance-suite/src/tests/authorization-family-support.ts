@@ -1010,6 +1010,11 @@ export async function reviewFrom(
     }),
     reason.fixture("authenticated-owner-review", "Authenticated owner review observation")
   );
+  // A 200 page that carries the review inline (Core 1218) is a step on the way to it: once the owner's review was observed
+  // from it, the answer it led to is the one the case rests on, as when the owner's session followed it (`resolvedHop`).
+  if (response.status === 200 && absoluteLocation(response) === null) {
+    markFollowedPage(response);
+  }
   return {
     ...result,
     finish: async (decision: "approve" | "decline", revision: string) =>
