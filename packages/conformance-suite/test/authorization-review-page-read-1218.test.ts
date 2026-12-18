@@ -20,6 +20,7 @@ import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { PageCommand } from "../src/harness/browser/owner-pages.ts";
 
 const OWNER_TOKEN = "owner-token";
+const WINDOW = { field: "day", type: "date", since: "2026-01-01", until: "2026-06-30" } as const;
 
 async function product() {
   const decided: Record<string, unknown>[] = [];
@@ -36,7 +37,7 @@ async function product() {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/export",
             purpose_description: "Back up my notes.",
-            streams: [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"] }],
+            streams: [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"], time_constraint: WINDOW }],
           },
         });
       }
@@ -166,7 +167,7 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.equal(review?.revision, "d-1");
       assert.equal(review?.artifact?.purposeDescription, "Back up my notes.");
       assert.equal(review?.shown?.timeExplanation, "From 2026-01-01 to 2026-06-30.");
-      assert.deepEqual(review?.shown?.streams, [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"] }]);
+      assert.deepEqual(review?.shown?.streams, [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"], time_constraint: WINDOW }]);
       assert.equal(review?.shown?.purposeDescription, undefined, "a term the page did not show is not filled from the route");
       assert.equal(review?.renderedHtml, "<p>review</p>");
     } finally {
@@ -180,7 +181,7 @@ describe("the owner's review read for a product that plays the decision on its p
       const { journey } = journeyOn(live.origin, { ...PAGE, '[data-testid="fields-notes"]': "You are sharing: id, title" });
       const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
       const review = await family.review?.(`${live.origin}/review/s-1`);
-      assert.deepEqual(review?.shown?.streams, [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"] }]);
+      assert.deepEqual(review?.shown?.streams, [{ name: "notes", fields: ["id", "title"], instance_ids: ["inst-a"], time_constraint: WINDOW }]);
     } finally {
       await live.close();
     }
@@ -193,6 +194,18 @@ describe("the owner's review read for a product that plays the decision on its p
       const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
       const review = await family.review?.(`${live.origin}/review/s-1`);
       assert.deepEqual(review?.shown?.retention, { max_duration: "P30D", on_expiry: "delete" });
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("takes a stream's window from the route only when the page's time wording was read", async () => {
+    const live = await product();
+    try {
+      const { journey } = journeyOn(live.origin, PAGE, { timeExplanation: { found: false } });
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      assert.equal(review?.shown?.streams?.[0]?.time_constraint, undefined);
     } finally {
       await live.close();
     }

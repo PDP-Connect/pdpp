@@ -100,7 +100,12 @@ export async function readOpenReview(
     const required = listOf(get(`stream.${name}.requiredFields`));
     const resources = listOf(get(`stream.${name}.resources`));
     if (!fields || !instanceIds) return undefined;
+    // The page states a stream's window in the owner's own wording ("From January 1, 2026 (included)"), which carries no
+    // bound as a value. When the kit's page task read that wording, the route's `time_constraint` is the bound it states:
+    // the signed adapter read the window the same way. A review whose page showed no time wording takes no bound.
+    const window = timeExplanation ? artifact?.streams.find((row) => row.name === name)?.time_constraint : undefined;
     return {
+      ...(window && { time_constraint: window }),
       name, fields, instance_ids: instanceIds,
       ...(required && { required_fields: required }),
       ...(resources && { resources }),
