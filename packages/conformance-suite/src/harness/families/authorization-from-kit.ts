@@ -38,6 +38,7 @@ import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
 import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
+import { retainedTermsOf } from "./retained-terms.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
 
 /** The address a decision route answered, as the client receives it: the route may leave the client's state off, so the request's own is put on (arrivalFromRoute). */
@@ -322,7 +323,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       // Declaration wording the owner's steps before this review showed, from their own captures.
       ...(read !== undefined && read.earlierSteps.length > 0 && { earlierSteps: read.earlierSteps }),
       ...(shown !== undefined && { renderedHtml: shown }),
-      retained: () => Promise.resolve(null),
+      // The terms the owner's retained consent record keeps for this approval, found through the owner's own routes.
+      retained: async () => {
+        if (kit?.parameters.routes?.grantConsent === undefined || !digest || !read?.shown) return null;
+        const grantId = await grantOfReview(approvedCode, digest, read.sourceAlias);
+        if (!grantId) return null;
+        return retainedTermsOf(plainObject(plainObject(await retainedRecord(grantId, read.sourceAlias)).evidence), digest, read.shown);
+      },
       ...(kit?.parameters.routes?.grantConsent !== undefined && {
         retainedBinding: async () => {
           const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
