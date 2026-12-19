@@ -19,6 +19,14 @@ describe("a product that starts again prints new private values", () => {
     assert.equal(run.secrets.OWNER_TOKEN, "second-boot-token");
     assert.equal(run.secrets.ACCOUNT_SESSION, "new-session");
   });
+  it("reads the launcher's own env file too, which a verb that starts the product again rewrites", () => {
+    const dir = mkdtempSync(join(tmpdir(), "refresh-env-"));
+    const envFile = join(dir, "env.json");
+    const run = runWith({ OWNER_TOKEN: "first-boot-token" });
+    writeFileSync(envFile, JSON.stringify({ OWNER_TOKEN: "after-clock-move", OPERATOR_TOKEN: "operator" }));
+    assert.deepEqual([...refreshRunSecrets(run, undefined, envFile)].sort(), ["OPERATOR_TOKEN", "OWNER_TOKEN"]);
+    assert.equal(run.secrets.OWNER_TOKEN, "after-clock-move");
+  });
   it("keeps the earlier values when the file is absent or not readable", () => {
     const run = runWith({ OWNER_TOKEN: "first-boot-token" });
     assert.deepEqual(refreshRunSecrets(run, undefined), []);

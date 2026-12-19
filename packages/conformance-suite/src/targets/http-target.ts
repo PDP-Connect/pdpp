@@ -243,6 +243,11 @@ function satisfies(grant: PreprovisionedGrant, wanted: GrantRequest, seeded: rea
   });
 }
 
+/** True unless the kit declares its configurations and lists no `confidentialClient` build (the product then registers it on every start). */
+export function needsConfidentialRestart(parameters: { readonly configurations?: { readonly builds: readonly string[] } | undefined }): boolean {
+  return parameters.configurations === undefined || parameters.configurations.builds.includes("confidentialClient");
+}
+
 export class HttpTargetAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion: string;
@@ -509,7 +514,11 @@ export class HttpTargetAdapter implements TargetAdapter {
       let started: Promise<void> | undefined;
       // The running instance is stopped first: a launcher asked to start again while it runs reuses the running server.
       const stopped = () => (abilities.stopProduct ? channel.stopProduct() : channel.crash());
-      this.confidentialClient = () => (started ??= stopped().then(() => channel.startAgain({ confidentialClient: true })));
+      // A kit that lists no `confidentialClient` build registers the client on every start: no start again is needed, and
+      // one would drop the configuration the case set (a short access-token lifetime, say).
+      this.confidentialClient = needsConfidentialRestart(kit.parameters)
+        ? () => (started ??= stopped().then(() => channel.startAgain({ confidentialClient: true })))
+        : () => Promise.resolve();
       if (abilities.fault && kit?.parameters.configurations?.builds.includes("traceConnects")) {
         // The server is started again, once, under the launcher's trace of its connect calls (the state folder is kept).
         let traced: Promise<void> | undefined;
