@@ -766,7 +766,7 @@ export function recordedIssuance(decision: SelectionDecision, recorded: readonly
   const beforeIds = listedGrantIds(reads.before.body);
   const afterIds = listedGrantIds(reads.after.body);
   if (!(before >= 0 && request > before && after > request && after > lastWrite && beforeIds && afterIds)) {
-    process.stderr.write(`[issuance-reads] before ${before}, request ${request}, after ${after}, last write ${lastWrite} of ${recorded.length} recorded; ids read ${beforeIds ? beforeIds.size : "none"}/${afterIds ? afterIds.size : "none"}\n`);
+    process.stderr.write(`[issuance-reads] before ${before}, request ${request}, after ${after}, last write ${lastWrite} of ${recorded.length} recorded; ids read ${beforeIds ? beforeIds.size : "none"}/${afterIds ? afterIds.size : "none"}; last write ${recorded[lastWrite]?.request.method} ${recorded[lastWrite]?.wire?.request.target}\n`);
     return;
   }
   return [...afterIds].filter((id) => !beforeIds.has(id));
