@@ -114,6 +114,19 @@ describe("the authorization family built from a product's parameters", () => {
     assert.equal(asked.picks, undefined, "a review with no pick asks for none");
   });
 
+  it("hands the case the product's page refusal of several picked accounts as the product's answer", async () => {
+    const stuck = { outcome: { kind: "stuck", captures: [], url: "u", reason: "the page shows pdpp-consent-fatal" } };
+    const { journey } = journeyAt("http://127.0.0.1:1", { decide: stuck });
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
+    const review = await family.review?.("http://127.0.0.1:1/consent", { streams: { s: { instanceIds: ["a", "b"] } } });
+    await assert.rejects(
+      () => review?.finish("approve", "") ?? Promise.resolve(),
+      (error: unknown) => error instanceof ProductAnswer && error.status === 400 && error.errorCode === "invalid_request"
+    );
+    const one = await family.review?.("http://127.0.0.1:1/consent", { streams: { s: { instanceIds: ["a"] } } });
+    await assert.rejects(() => one?.finish("approve", "") ?? Promise.resolve(), (error: unknown) => error instanceof CaseStop, "one pick is not a fan-in refusal");
+  });
+
   it("hands the product's refusal on its page to the case as the product's answer", async () => {
     const { journey } = journeyAt("http://127.0.0.1:1", { openReview: { outcome: { kind: "stuck", captures: [], url: "u", reason: "r" }, arrivedBefore: 0 } });
     const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });

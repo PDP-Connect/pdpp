@@ -432,6 +432,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         }
         if (played.arrival === undefined) {
           const reason = played.outcome.kind === "stuck" ? played.outcome.reason : "The owner was never sent back to the client";
+          // Several accounts picked, and the product's page then refuses the request: that refusal is the product's answer to the pick.
+          if (picks !== undefined && picks.length > 1 && played.outcome.kind === "stuck") {
+            const refusal = await journey.shownRefusal();
+            if (refusal !== undefined) throw new ProductAnswer("authorization.review", { status: 400, body: refusal, request: { method: "GET", url: location } });
+          }
           if (taking !== undefined) {
             throw stop.control(`owner-review.${taking.decision === "narrow" ? "narrow" : taking.decision}`, `The product's own pages did not take this owner choice: ${reason}`);
           }
