@@ -27,11 +27,11 @@ export type PageCommand =
    */
   | readonly ["each", string, string, readonly PageCommand[]]
   /**
-   * `["ensure", by, rowSelector, fieldSelector, value, submitSelector]`: make a row exist on the page. When nothing matches
-   * `rowSelector`, type `value` (one case value, `{source}` or `{sourceAlias}`) into the field and press submit, and repeat
-   * until the row shows or the wait runs out; a press made before the page's script took over only reloads it.
+   * `["open", by, controlSelector, targetSelector]`: press a control until its target shows. Nothing is pressed when the
+   * target already shows. A press made before the page's script took over does nothing, so the press is repeated until the
+   * target appears or the wait runs out.
    */
-  | readonly ["ensure", string, string, string, string, string]
+  | readonly ["open", string, string, string]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
   | readonly ["capture", string, string, "text" | "render" | "content"];
@@ -89,7 +89,7 @@ const SELECTOR_VALUE = /^[A-Za-z0-9_.:@/+-]{1,200}$/u;
  * cannot change the selector's shape are filled; any other placeholder is left as written.
  */
 export function fillSelector(selector: string, values: Readonly<Record<string, string>>): string {
-  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|stream|streams|instance|instanceId)\}/gu, (whole, name: string) => {
+  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|sourceName|stream|streams|instance|instanceId)\}/gu, (whole, name: string) => {
     const value = values[name];
     if (value === undefined) return whole;
     if (!SELECTOR_VALUE.test(value)) {
@@ -246,6 +246,12 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 }
 
 const WAIT_MS = 10_000;
+/** How long a control pressed until its target shows is given: the page may not have taken over yet. */
+const OPEN_MS = 90_000;
+/** How many times the page's own "Try again" is pressed in its failed state. */
+const OPEN_RETRIES = 3;
+/** How long a pressed control gets to do something before it is pressed once more. */
+const OPEN_QUIET_MS = 12_000;
 /** How long a control the kit marks `if-offered` is given to appear before it counts as not offered. */
 const OPTIONAL_MS = 1_500;
 /**
@@ -296,7 +302,13 @@ async function nearbyControls(page: BrowserPage, selector: string): Promise<stri
   const shown = await page
     .evaluate<string[]>(`Array.from(document.querySelectorAll('[data-testid^="${named}"]')).slice(0, 12).map((el) => el.getAttribute("data-testid"))`)
     .catch(() => []);
-  return shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`;
+  const states = await page
+    .evaluate<string[]>(
+      `Array.from(document.querySelectorAll('[data-testid^="pdpp-grants-failed-"], [data-testid^="pdpp-grants-declined-"]')).map((el) => el.getAttribute("data-testid") + ": " + (el.textContent ?? "").trim().slice(0, 200))`
+    )
+    .catch(() => []);
+  const stateText = states.length === 0 ? "" : ` The page states: ${states.join(" | ")}.`;
+  return (shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`) + stateText;
 }
 
 /** The element a command points at, as a script that evaluates to the element or null. */
@@ -373,16 +385,30 @@ async function runCommand(
   if (command[0] === "each") {
     throw new Error("A repeat was not written out before the task ran.");
   }
-  if (command[0] === "ensure") {
-    const [, by, row, field, value, submit] = command;
-    const rowFound = finder(by, fillSelector(row, values));
-    const deadline = Date.now() + 60_000;
-    while (!(await page.evaluate<boolean>(`${rowFound} !== null`))) {
-      if (Date.now() > deadline) throw new Error(`The page did not show ${row} after the owner added it.${await nearbyControls(page, row)}`);
-      // biome-ignore lint/performance/noAwaitInLoops: each press is made only after the row was looked for again.
-      await runCommand(page, ["text", by, field, value], secrets, values, captured);
-      await runCommand(page, ["click", by, submit], secrets, values, captured);
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
+  if (command[0] === "open") {
+    const [, by, control, target] = command;
+    const targetFound = finder(by, fillSelector(target, values));
+    const controlFound = finder(by, fillSelector(control, values));
+    const deadline = Date.now() + OPEN_MS;
+    const failedFound = `document.querySelector('[data-testid^="pdpp-grants-failed-"], [data-testid^="pdpp-grants-declined-"]')`;
+    let retries = 0;
+    let lastPress = 0;
+    while (!(await page.evaluate<boolean>(`${targetFound} !== null`))) {
+      if (Date.now() > deadline) throw new Error(`The page did not show ${target} after the owner pressed ${control}.${await nearbyControls(page, target)}`);
+      const failed = await page.evaluate<boolean>(`${failedFound} !== null`);
+      if (failed) {
+        // The page's own failed state: wait, then press the "Try again" button inside it, at most three times.
+        if (retries >= OPEN_RETRIES) throw new Error(`The page stayed in its failed state after ${OPEN_RETRIES} tries.${await nearbyControls(page, target)}`);
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        retries += 1;
+        await page.evaluate(`(() => { const box = ${failedFound}; const button = box?.querySelector("button") ?? box?.closest("[role=alert], div")?.querySelector("button"); button?.click(); })()`);
+        lastPress = Date.now();
+      } else if (Date.now() - lastPress > OPEN_QUIET_MS && (await page.evaluate<boolean>(`${controlFound} !== null`))) {
+        // Pressed before the page took over, nothing happens: press once more only after a quiet spell with no failed state.
+        await page.evaluate(`${controlFound}.click()`);
+        lastPress = Date.now();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
     return;
   }

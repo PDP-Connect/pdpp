@@ -308,7 +308,7 @@ package generates this table from the selection expressions.
 | `routes` | name, actor and method from the table in section 6.2; URL on a checked base; each case value only in a route and position the table in section 6.3 allows; no reserved header | refusal |
 | `returns` | a plain path that selects exactly one value; each Core id resolved through Core (R5) | `error` |
 | `authorizeUrl` | the suite peer's authorization endpoint (R6) | `error`; the suite does not follow it |
-| `pages` | one task per name; display tasks only wait or capture; text values are case values the task may use (section 6.3); a decision task ends with its decision click, and `approve` and `deny` clicks differ (R10); `browser.extraOrigins` are `https` origins | refusal |
+| `pages` | one task per name; display tasks only wait, capture or `open`; text values are case values the task may use (section 6.3); a decision task ends with its decision click, and `approve` and `deny` clicks differ (R10); `browser.extraOrigins` are `https` origins | refusal |
 | page run | every navigation hop and request on the allowed origins or `extraOrigins`; no secret leaves for an extra origin; R10 | a blocked request is logged; a step that cannot finish, or a secret sent off the allowed origins, ends the case `error`; R10 as stated there |
 | `authorizationEntry.parameters` | no name Core or OAuth defines; each value a literal with no case value | refusal (schema) |
 | `ownerReadScope` | values exactly `{source}` or `{sourceAlias}`; no name Core's query interface defines | refusal |
@@ -836,7 +836,7 @@ percent-encoded.
 | `{peer.<kind>}` | the origin of a suite peer, for example `{peer.client}` |
 | `{client.name}`, `{client.id}`, `{client.redirectUri}` | the client being registered or used |
 | `{actor.login}`, `{actor.secret}` | the actor signing in (`signIn` route and `sign-in` page task only) |
-| `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | suite source name, its product alias, one or more streams, the source instance; `{instanceId}` is the same value under its round-5 name, placed as `{instance}` |
+| `{source}`, `{sourceAlias}`, `{sourceName}` (page selectors only: the last part of the alias, which the owner's pages put before the owner's address), `{stream}`, `{streams}`, `{instance}` | suite source name, its product alias, one or more streams, the source instance; `{instanceId}` is the same value under its round-5 name, placed as `{instance}` |
 | `{records}`, `{declaration}` | what the suite supplies to `ingest` and `declarationSubmit` |
 | `{declaration.source.name}` | the source's display name in the suite's declaration |
 | `{record.key}`, `{record.data}`, `{record.emittedAt}`, `{record.op?}` | one record, inside a loop over `records` or a per-record route |
@@ -1000,8 +1000,8 @@ supplies (`decision.dropStreams` with `{stream}`, `decision.keepFields` and `dec
 the item's value, `name` is a plain word other than `record`, and a repeat holds no repeat. Only decision tasks that
 narrow take these lists, and `choose-accounts` (run before `show`, when the product asks which accounts to share) takes two more: `decision.pickInstances` (one item per connected account the owner
 picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
-any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
-cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)
+any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait, capture or `open`: the kit
+cannot type, click or navigate before the capture, except that `["open", by, control, target]` presses a control again until a list the page keeps closed shows (the owner's apps page keeps each source's grants behind "Show apps"). `["capture", name, selector, "text" | "render"]` (a CSS selector)
 reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
 (markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the
 page lacks is recorded as not found, never as empty text. Any other task that carries a `capture` ends the owner's
