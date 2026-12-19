@@ -9,6 +9,8 @@
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 
+import { recordClockMove } from "./browser/product-clock.ts";
+
 export const CASE_CHANNEL_VARIABLE = "PDPP_RUN_CHANNEL";
 
 export interface CaseChannelAbilities {
@@ -203,6 +205,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     },
     moveClock: async (move) => {
       await call("clock", { ...move });
+      recordClockMove(move);
       await booted();
     },
     fault: async (name, argument) => String((await call("fault", { name, ...(argument !== undefined && { argument }) })).stdout ?? ""),

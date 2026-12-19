@@ -626,7 +626,6 @@ export async function playOwner(options: {
       if (decision === "none") {
         return { kind: "awaiting-decision", url, ...(await record()) };
       }
-      console.error(`[owner-pages-diag] stuck at ${url}; ran ${tasksRun.map((t) => `${t.address}:${t.task}`).join(" > ")}; page says: ${(await page.html().catch(() => "")).replace(/<script[\s\S]*?<\/script>/gu, "").replace(/<[^>]+>/gu, " ").replace(/\s+/gu, " ").slice(0, 400)}`);
       return stuck(url, PAGE_DID_NOT_MOVE);
     }
     // The consent page is captured before the task runs. A task that types into it could change what is approved

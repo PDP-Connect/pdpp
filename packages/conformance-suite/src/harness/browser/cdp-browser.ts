@@ -54,6 +54,8 @@ interface Pending {
 }
 
 /** A DevTools connection to one page. */
+import { clockShimScript, productClockOffsetMs } from "./product-clock.ts";
+
 export class BrowserPage {
   private readonly connection: WebSocket;
   private readonly pending = new Map<number, Pending>();
@@ -162,7 +164,24 @@ export class BrowserPage {
     });
   }
 
+  private shimmedFor = 0;
+  private shimId: string | undefined;
+
+  /** Make the page's `Date` agree with the product's clock when the run has moved it (product-clock.ts). */
+  private async followProductClock(): Promise<void> {
+    const offset = productClockOffsetMs();
+    if (offset === this.shimmedFor) return;
+    if (this.shimId !== undefined) await this.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: this.shimId });
+    this.shimId = undefined;
+    const source = clockShimScript(offset);
+    if (source !== "") {
+      this.shimId = ((await this.send("Page.addScriptToEvaluateOnNewDocument", { source })) as { identifier: string }).identifier;
+    }
+    this.shimmedFor = offset;
+  }
+
   async navigate(url: string): Promise<void> {
+    await this.followProductClock();
     const loaded = this.settled(10_000);
     const reply = (await this.send("Page.navigate", { url })) as { errorText?: string };
     // A refused navigation (for example an unreachable declared origin) must not read as a page that merely

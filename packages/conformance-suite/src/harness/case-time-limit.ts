@@ -10,6 +10,7 @@
 // makes fails at once. Work a case starts outside `fetch` (a child process, a browser, a bare timer) is not reached
 // here; it keeps running until it ends on its own.
 
+import { resetProductClock } from "./browser/product-clock.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync } from "node:fs";
 import { stop } from "./stop.ts";
@@ -153,6 +154,7 @@ export function startCaseTimeLimit(
       const timedOut = new Promise<never>((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
+      resetProductClock();
       return Promise.race([caseSignals.run({ signal, deadlineAt: startedAt + limitMs }, run), timedOut]);
     },
     end() {
