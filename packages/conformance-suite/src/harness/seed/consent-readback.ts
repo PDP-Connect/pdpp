@@ -121,3 +121,11 @@ export async function retainedDisplayFromKit(
   );
   return reply.status === 200 ? retainedDisplayOf(reply.json) : undefined;
 }
+
+/**
+ * Whether a retained display member is the label the fixture names. The record names a stream's label by the stream's own
+ * name (`streams[name].display.label`); the fixture's label names the stream by its alias (`streams.alias.display.label`).
+ */
+export function labelMemberMatches(retained: string, wanted: string, stream: string): boolean {
+  return retained === wanted || retained === wanted.replace(/^streams\.[^.]+\./u, `streams[${stream}].`);
+}

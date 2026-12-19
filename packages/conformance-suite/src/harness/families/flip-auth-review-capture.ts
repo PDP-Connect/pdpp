@@ -33,6 +33,12 @@ const listOf = (words: string | undefined): string[] | undefined => {
   return words !== undefined && colon > 0 ? words.slice(colon + 1).split(",").map((item) => item.trim()).filter(Boolean) : undefined;
 };
 
+/** The fields a page's floor line names. A line that words the floor as "none" is the explicit empty floor, not a field named none. */
+export const floorOf = (words: string | undefined): string[] | undefined => {
+  const named = listOf(words);
+  return named?.length === 1 && named[0]?.toLowerCase() === "none" ? [] : named;
+};
+
 /** Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
  * to look for. An uncaptured field stays unread even when the artifact states it. */
 export async function readOpenReview(
@@ -134,7 +140,7 @@ export async function readOpenReview(
   const streams = artifact?.streams.map(({ name }) => {
     const fields = listOf(get(`stream.${name}.fields`));
     const instanceIds = listOf(get(`stream.${name}.instances`));
-    const required = listOf(get(`stream.${name}.requiredFields`));
+    const required = floorOf(get(`stream.${name}.requiredFields`));
     const resources = listOf(get(`stream.${name}.resources`));
     if (!fields || !instanceIds) return undefined;
     // The page states a stream's window in the owner's own wording ("From January 1, 2026 (included)"), which carries no

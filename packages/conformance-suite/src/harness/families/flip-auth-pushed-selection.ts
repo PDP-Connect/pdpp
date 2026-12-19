@@ -30,7 +30,7 @@ import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type Sel
 import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
-import { coreConditionsOf, ownerGrantsListing, retainedDisplayFromKit } from "../seed/consent-readback.ts";
+import { coreConditionsOf, labelMemberMatches, ownerGrantsListing, retainedDisplayFromKit } from "../seed/consent-readback.ts";
 import { pairedIssuanceReads } from "./issuance-readback.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { narrowingByKind, ownerReviewQuery } from "../journey/api-approval-review.ts";
@@ -604,7 +604,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         ...(artifact !== undefined && { revisionDisplay: boundDisplay }),
         approveAndReadRetainedDisplay: async () => {
           const approved = chosen && "review" in chosen ? await chosen.review.approve() : null;
-          const retained = approved?.retainedDisplay?.filter(({ member }) => member === input.label.member);
+          const retained = approved?.retainedDisplay?.filter(({ member }) => labelMemberMatches(member, input.label.member, SELECTION_FIXTURE.stream)).map((entry) => ({ ...entry, member: input.label.member }));
           process.stderr.write(`[retained-label] member ${input.label.member}; approved ${approved === null ? "none" : "yes"}; retained ${JSON.stringify(approved?.retainedDisplay)}; bound ${JSON.stringify(boundDisplay)}; chose ${JSON.stringify(input.label.values)}\n`);
           return retained === undefined || retained.length === 0
             ? null

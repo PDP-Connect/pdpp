@@ -34,3 +34,24 @@ describe("the terms a retained consent record keeps", () => {
     assert.equal(terms.requesterLabel, "App");
   });
 });
+
+import { floorOf } from "../src/harness/families/flip-auth-review-capture.ts";
+
+describe("a page's required-fields line", () => {
+  it("reads 'none' as the explicit empty floor and other words as fields", () => {
+    assert.deepEqual(floorOf("Always included: none"), []);
+    assert.deepEqual(floorOf("Always included: id, title"), ["id", "title"]);
+    assert.equal(floorOf("no colon here"), undefined);
+    assert.equal(floorOf(undefined), undefined);
+  });
+});
+
+import { labelMemberMatches } from "../src/harness/seed/consent-readback.ts";
+
+describe("a retained display member", () => {
+  it("matches the fixture's label by the stream's own name as well as by its alias", () => {
+    assert.ok(labelMemberMatches("streams[fixture_items].display.label", "streams.items.display.label", "fixture_items"));
+    assert.ok(labelMemberMatches("display.name", "display.name", "fixture_items"));
+    assert.ok(!labelMemberMatches("streams[other].display.label", "streams.items.display.label", "fixture_items"));
+  });
+});
