@@ -459,7 +459,11 @@ function protocolMembers(
   };
   // The ordinary refresh grant (RFC 6749 section 6) at the token endpoint the AS's discovery names: the client's own request.
   const exchangeRefresh: NonNullable<ProductLifecycleMembers["exchangeRefresh"]> = async (token) => {
-    const reply = await clientRefresh(run, where.metadataUrl, token, clientOfToken.get(token));
+    // A grant the confidential client holds is refreshed with that client's own authentication.
+    const refreshClient = clientOfToken.get(token);
+    const held = confidentialHeld(run);
+    const authorization = held !== undefined && held.clientId === refreshClient ? held.authorization : undefined;
+    const reply = await clientRefresh(run, where.metadataUrl, token, refreshClient, authorization);
     const body = plainObject(reply.json);
     const access = text(body.access_token);
     const refresh = text(body.refresh_token);
@@ -486,7 +490,7 @@ function protocolMembers(
  * The grant's own public client presents a refresh token at the `token_endpoint` of the AS's discovery document (RFC 6749
  * section 6), naming itself as `clientRevocation` does. The product's reply is returned as it came.
  */
-export async function clientRefresh(run: KitRun, metadataUrl: string, refreshToken: string, clientId?: string): Promise<PdppResponse> {
+export async function clientRefresh(run: KitRun, metadataUrl: string, refreshToken: string, clientId?: string, authorization?: string): Promise<PdppResponse> {
   const client = clientId === undefined ? run.parameters.clients?.find(({ name }) => name === "client") : { clientId };
   if (client?.clientId === undefined) {
     throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a refresh names");
@@ -498,7 +502,7 @@ export async function clientRefresh(run: KitRun, metadataUrl: string, refreshTok
   }
   return await request(endpoint, "", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", ...(authorization !== undefined && { authorization }) },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: client.clientId }).toString(),
   });
 }
