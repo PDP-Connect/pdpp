@@ -28,6 +28,8 @@ export interface OwnerLifecycleParts {
   /** A client's recovery with its token endpoint reply captured, when the token family can run one (flip-life-recovery.ts). */
   readonly recoverWithCapture?: OwnerLifecycleFixture["recoverWithCapture"];
   readonly run: KitRun;
+  /** The ids of the run's two client apps, as the journey presents them (a client registered by metadata document has no id in the kit). */
+  readonly clients?: readonly [string, string];
 }
 
 const control = (member: string, text: string) => stop.control(`tokens.openOwnerLifecycle.ownerHistory.${member}`, text);
@@ -66,15 +68,19 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     unrequested: listing,
     decommission: endpointOf(run, routes.ownerDecommission) ?? endpointOf(run, routes.decommission),
     offer: endpointOf(run, routes.ownerOffer),
+    // The client redeems its code here: the capture that shows what the product issued.
+    issuance: endpointOf(run, routes.tokenExchange),
     securityEnd: endpointOf(run, routes.securityEnd),
     historyCurrency: endpointOf(run, routes.lifecycleHistory),
   };
-  const submitUrl = endpointOf(run, routes.grantEnd) ?? endpointOf(run, routes.ownerClientEnd);
+  const submitUrl = endpointOf(run, routes.grantsEnd);
   const submitBinding = submitUrl === undefined ? {} : { submitEndpoint: submitUrl };
   const views = endings.ownerLifecycleView;
+  const clients = registeredClients(run) ?? (parts.clients && parts.clients[0] !== parts.clients[1] ? parts.clients : undefined);
   const history = routes.lifecycleHistory;
   const restore = history && databaseOnlyRestoreFromKit(run, history, fixture);
   return {
+    ...(clients && { clients }),
     // The owner's own read of whether the history is current (the kit's `lifecycleHistory` route): the product's answer, as it came.
     ...(history && { historyCurrency: async () => (await callRoute(history, baseValues(run), routeContext(run))).reply }),
     ...(parts.introspect && { introspect: parts.introspect }),
@@ -83,8 +89,8 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
       endpoints: Object.fromEntries(Object.entries(endpoints).filter(([, url]) => url !== undefined)) as Record<string, string>,
       ...(views && { ownerLifecycleView: views }),
     },
-    // The expected POST is derived from the declared route, never from the returned capture.
-    endingSurfaces: endings.programmatic ? [{ ...endings.programmatic, ...submitBinding }] : [],
+    // The expected POST derives from the declared route, never from the returned capture.
+    endingSurfaces: [endings.programmatic, endings.interactive && { ...endings.interactive, ...submitBinding }].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined),
     instruction: () => {
       throw control("instruction", "The stored instruction and report ledger as { grantId, instruction, firstReturnedAt, reports } from one configured route: the kit declares none");
     },
@@ -105,6 +111,13 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     unrequestedEnd: (grant) => clientRevocation(run, parts.metadataUrl, grant.refreshToken ?? grant.accessToken, grant.refreshToken ? "refresh_token" : "access_token", grant.clientId),
     ...(fixture.disableToken && { disableLifecycle: fixture.disableToken }),
   };
+}
+
+/** The ids of the kit's two preregistered public clients (`client`, `client2`): the two separate clients one issuer holds. */
+function registeredClients(run: KitRun): readonly [string, string] | undefined {
+  const idOf = (name: string) => run.parameters.clients?.find((client) => client.name === name && client.registration === "preregistered")?.clientId;
+  const [first, second] = [idOf("client"), idOf("client2")];
+  return first !== undefined && second !== undefined && first !== second ? [first, second] : undefined;
 }
 
 type ReviewRow = LifecycleOwnerView["grants"][number];
@@ -182,9 +195,8 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
     return undefined;
   }
   return async (action, grantIds) => {
-    if (action !== "erasure" && action !== "security" && action !== "ending" && action !== "decommission") {
-      throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's ${action} review, which is a page the kit's routes do not serve`);
-    }
+    // The owner's disconnect or narrowing review shows the same grants as the erasure view does: the grant list's row and the
+    // choices the affected set offers for it (the signed adapter read both for these two actions the same way).
     const rows = (await read(action === "security" ? "security" : action === "decommission" ? "decommission" : "erasure"))
       .map((row) => reviewRowOf(row))
       .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));

@@ -23,8 +23,8 @@ import type { ExecContext, InstanceView } from "./executor.ts";
 export { CASE_CHANNEL_VARIABLE } from "../harness/case-channel-client.ts";
 const PROBE_MS = 1500;
 /** Section 4.12: the faults and what state the instance is in when the run calls them. */
-const STOPPED_FAULTS: ReadonlySet<string> = new Set(["history-loss", "database-copy", "database-restore"]);
-const RUNNING_FAULTS: ReadonlySet<string> = new Set(["child-write-arm", "child-write-observe", "evidence-write-arm", "evidence-write-release", "serving-instance", "stream-completeness", "stream-complete"]);
+const STOPPED_FAULTS: ReadonlySet<string> = new Set(["history-loss", "database-copy", "database-restore", "store-version-unsupported", "store-shape-malformed", "store-emptied"]);
+const RUNNING_FAULTS: ReadonlySet<string> = new Set(["child-write-arm", "child-write-observe", "pending-action-write-arm", "pending-action-write-observe", "evidence-write-arm", "evidence-write-release", "serving-instance", "outbound-mark", "outbound-since", "stream-completeness", "stream-complete"]);
 const ANY_STATE_FAULTS: ReadonlySet<string> = new Set(["history-devices"]);
 const MAX_BODY = 64 * 1024;
 const MAX_SEARCH_VALUES = 64;
@@ -45,7 +45,7 @@ export type ChannelAbilities = CaseChannelAbilities;
 /** The parts of the run's context the channel acts through. */
 export type ChannelContext = Pick<
   ExecContext,
-  "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startSecond" | "stopProduct" | "token"
+  "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startAgainMayRefuse" | "startSecond" | "stopProduct" | "token"
 > &
   Partial<Pick<ExecContext, "fault">>;
 
@@ -131,6 +131,13 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
         throw new ChannelError(400, "configuration is a JSON object");
       }
       stoppedClean = false;
+      if (body.mayRefuse === true) {
+        if (!context.startAgainMayRefuse) throw new ChannelError(409, "this run cannot start a product that may refuse");
+        const answer = await context.startAgainMayRefuse(configuration as Readonly<Record<string, unknown>> | undefined);
+        if (!answer.started) return { started: false, diagnostic: answer.diagnostic };
+        await expectUp("the suite started the product again");
+        return { started: true };
+      }
       await context.startAgain(configuration as Readonly<Record<string, unknown>> | undefined);
       await expectUp("the suite started the product again");
       return {};

@@ -245,6 +245,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       }),
       ...(issued.tokenRequest && { tokenRequest: issued.tokenRequest }),
       tokenResponseBody: issued.tokenResponseBody,
+      ...(issued.issuanceCapture && { issuanceCapture: issued.issuanceCapture }),
       ...(Array.isArray(fields) && fields.every((field) => typeof field === "string") && { fields: fields as string[] }),
       ...(refreshToken !== undefined && { refreshToken }),
     };
@@ -267,7 +268,8 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       if (!route) {
         throw stop.control(choice === "delete" ? "grantErase" : "grantEnd", choice === "delete" ? "A route that ends the grant and erases what the client holds (parameters.routes.grantErase)" : "A route by which the owner ends one grant (parameters.routes.grantEnd)");
       }
-      const sent = await send(route, { grantId });
+      // An ending that deletes is an erasure now: a route that asks for its timing is told the erasure is not deferred.
+      const sent = await send(route, { grantId, timing: "now", advance: false });
       if (sent.reply.status < 200 || sent.reply.status >= 300) {
         acknowledged = false;
         status = sent.reply.status;
@@ -308,7 +310,9 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (!tokenDisable) {
       throw stop.control("tokenDisable", "A route by which the owner disables a grant's tokens for lifecycle use (parameters.routes.tokenDisable)");
     }
-    const sent = await send(tokenDisable, { grantId: grantOf(token, "lifecycleDeployment.open.disableToken") });
+    // The route names the client the grant belongs to (`{client.id}`): the client the fixture issued the token to.
+    const clientId = clientOfToken.get(token);
+    const sent = await send(tokenDisable, { grantId: grantOf(token, "lifecycleDeployment.open.disableToken"), ...(clientId !== undefined && { client: { id: clientId } }) });
     if (!answerOk(sent.reply.status)) {
       throw stop.control("lifecycleDeployment.open.disableToken", `The product refused to disable the token (status ${sent.reply.status})`);
     }

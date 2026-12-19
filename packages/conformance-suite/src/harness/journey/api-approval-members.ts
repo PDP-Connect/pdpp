@@ -100,6 +100,7 @@ function issuedOf(decided: Extract<ApiDecision, { kind: "granted" }>, wanted: Gr
     tokenResponseBody: exchanged.reply.json,
     tokenResponseHeaders: lowerHeaders(exchanged.reply.headers),
     tokenResponseStatus: exchanged.reply.status,
+    issuanceCapture: exchanged.reply,
   };
 }
 
@@ -257,7 +258,7 @@ export function approvalMembersOver(parts: {
         ...(parts.ownerGrantRow && {
           storedGrant: async (grantId: string) => {
             const row = await parts.ownerGrantRow?.(grantId);
-            return row === undefined ? null : { rawGrant: { ...row, status: row.readState } };
+            return row === undefined ? null : { rawGrant: { ...row, status: row.status ?? row.readState } };
           },
         }),
         approve: async (revision) => {

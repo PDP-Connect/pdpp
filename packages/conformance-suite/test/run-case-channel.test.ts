@@ -172,6 +172,21 @@ test("broken twin: a start that returns while nothing answers is an error, not a
   }
 });
 
+test("a start that may be refused answers the launcher's own output when the product does not come up, and an ordinary start of the same product is still an error", async () => {
+  const run = await fakeRun({ startAgainMayRefuse: async () => ({ started: false, diagnostic: "operator-diagnostic: cannot validate" }) });
+  try {
+    assert.deepEqual(await run.client.startAgainMayRefuse?.(), { started: false, diagnostic: "operator-diagnostic: cannot validate" });
+  } finally {
+    await run.close();
+  }
+  const none = await fakeRun({});
+  try {
+    await assert.rejects(none.client.startAgainMayRefuse?.() ?? Promise.reject(new Error("no member")), /cannot start a product that may refuse/u);
+  } finally {
+    await none.close();
+  }
+});
+
 test("the fault action: a stored-state fault needs the instance stopped, a live fault needs it up, and a name outside the closed list or one the kit does not offer is refused", async () => {
   const up = createServer((_request, response) => response.end("ok"));
   await new Promise<void>((resolve) => up.listen(0, "127.0.0.1", resolve));
@@ -207,7 +222,11 @@ test("the fault action: a stored-state fault needs the instance stopped, a live 
   assert.equal(await asked(upUrl, true, "history-devices"), "out:history-devices");
   assert.match(await asked(upUrl, true, "drop-everything"), /closed list/u);
   assert.match(await asked(downUrl, false, "database-copy", "x"), /offers no fault/u);
-  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x"]);
+  // The stored-state faults of the authorization store are made on a stopped instance, like history loss.
+  assert.match(await asked(upUrl, true, "store-emptied"), /still answers/u);
+  assert.equal(await asked(downUrl, true, "store-version-unsupported"), "out:store-version-unsupported");
+  assert.equal(await asked(downUrl, true, "store-shape-malformed"), "out:store-shape-malformed");
+  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x", "store-version-unsupported", "store-shape-malformed"]);
   await new Promise<void>((resolve) => up.close(() => resolve()));
 });
 

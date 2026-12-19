@@ -212,6 +212,9 @@ export interface KitParameters {
    * time sends them under these names; with none declared the case stops naming the field. See `adapter-parameters-3`
    * `revocationExtension`.
    */
+  readonly revocationEndpoint?: { readonly url: string; readonly source: string };
+  /** The configurations the launcher can build (section 4.1 `builds`). */
+  readonly configurations?: { readonly builds: readonly string[] };
   readonly revocationExtension?: { readonly disposition?: string; readonly reportedAt?: string };
   /**
    * What removing a connection through `instanceDisconnect` does to its handle. `restorable` (the default): registering
@@ -219,6 +222,8 @@ export interface KitParameters {
    * flow that must put the connection back registers a new one instead, and a flow that can only restore the same handle
    * (the owner ending a connection and the next case reading it) is not offered.
    */
+  /** The grant-document versions the product's authorization reader supports; see `adapter-parameters-3` `persistedGrantVersions`. */
+  readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
   /**

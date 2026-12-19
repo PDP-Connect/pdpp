@@ -35,7 +35,11 @@ export interface RunLifecycleOptions {
   readonly channel: CaseChannelClient;
   /** The health route that reports the product's build; left out when the target does not know it. */
   readonly healthUrl?: string;
+  /** The RFC 7009 endpoint the kit states independently of the discovery document. */
+  readonly revocationUrl?: string;
   readonly metadataUrl: string;
+  /** The grant-document versions the product's reader supports (`persistedGrantVersions`); left out, the persisted-reader cases are not run. */
+  readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
   readonly detectedRestorePaths?: readonly RestorePath[];
   /** Features the product declares it does not offer, each with its own statement. */
@@ -167,6 +171,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ...product,
         metadataUrl: options.metadataUrl,
         ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
+        ...(options.revocationUrl !== undefined && { revocationUrl: options.revocationUrl }),
         ...(lifetimes && { lifetimes }),
         now: () => Date.now() + offsetMs,
         // Section 4.8 `clock --set-back`: the product's wall clock moved from outside it, read back from the `Date` header of
@@ -247,6 +252,22 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             await channel.fault("database-restore", handle);
             await restart();
           },
+          // Section 6.4 `binding-absent`, `grant-major`, `floor-absent` and `grant-shape`: one of two issued grants has its stored record
+          // damaged (sealed again) and the other stays as issued; what the file holds for each is read back from the file.
+          ...(options.persistedGrantVersions && {
+            openPersistedAuthorization: async (controlId: string, candidateId: string, example: "unknown-version" | "unsupported-shape" | "missing-binding") => {
+              const [change, selector] = { "unknown-version": ["grant-major", "0.9.0"], "unsupported-shape": ["floor-absent", undefined], "missing-binding": ["binding-absent", undefined] }[example];
+              await channel.storedFault?.(change as string, candidateId, selector);
+              const read = async (grantId: string) => {
+                const said = (await channel.storedFault?.("grant-shape", grantId))?.after as { version?: unknown; bound?: unknown; floor?: unknown } | undefined;
+                return said && typeof said.version === "string"
+                  ? { grantId, grantShape: said.floor === true ? ("object" as const) : ("other" as const), hasClientBinding: said.bound === true, version: said.version }
+                  : undefined;
+              };
+              const [control, candidate] = [await read(controlId), await read(candidateId)];
+              return control && candidate ? { inputs: [control, candidate], supportedVersions: options.persistedGrantVersions as readonly string[] } : null;
+            },
+          }),
           historyStorageDevices: async () => parseHistoryDevices(await channel.fault("history-devices")),
           // Section 4.12 `serving-instance`: the identity of the process answering now, as the launcher reads it from the machine.
           servingInstance: async () => (await channel.fault("serving-instance")).trim() || null,
@@ -261,6 +282,18 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             childWrite = {};
             if (seen === undefined) return null;
             return parseChildWrite(await channel.fault("child-write-observe", JSON.stringify(seen)), seen);
+          },
+          // Section 4.12 `pending-action-write-arm` and `pending-action-write-observe`: the record of the next owner action taken
+          // while history is unavailable fails to write once; the machine's own trace says whether it did.
+          failNextPendingActionWrite: async () => {
+            await channel.fault("pending-action-write-arm");
+          },
+          observePendingActionWriteFailure: async () => {
+            try {
+              return (JSON.parse(await channel.fault("pending-action-write-observe")) as { failed?: unknown }).failed === true;
+            } catch {
+              return false;
+            }
           },
           // Section 4.12 `evidence-write-arm`: the next write of terminal-event currency evidence fails once; the write
           // after the next terminal-event request answers is made as before.

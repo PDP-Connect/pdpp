@@ -74,7 +74,11 @@ const FORBIDDEN_HEADERS = new Set([
 
 const TOKEN = /\$\{([A-Z][A-Z0-9_]*)\}|\{([A-Za-z][A-Za-z0-9_.]*)(\?)?\}/gu;
 const WHOLE = /^\{([A-Za-z][A-Za-z0-9_.]*)(\?)?\}$/u;
-const BASE_ADDRESS = /^(?:as|rs|app|peer\..+)$/u;
+/**
+ * Names whose value goes into an address as it is: the product's base addresses, and `ownerReviewQuery`, the owner's choice
+ * as the review route's query (`field[stream]=name&since[stream]=...`), which the suite builds and percent-encodes itself.
+ */
+const BASE_ADDRESS = /^(?:as|rs|app|peer\..+|ownerReviewQuery)$/u;
 const LOOP_NAME = /^[a-z][A-Za-z0-9]*$/u;
 
 function lookup(values: TemplateValues, path: string, optional = false): unknown {
@@ -324,6 +328,8 @@ export async function callRoute(
   context: RouteContext
 ): Promise<RouteReply> {
   let values = withSourceMethod(suppliedValues);
+  // A review route that names `{ownerReviewQuery}` reads the owner's choice; with none, the query is empty.
+  if (!Object.hasOwn(values, "ownerReviewQuery")) values = { ...values, ownerReviewQuery: "" };
   if (context.mintOwnerToken && !Object.hasOwn(values, "ownerToken") && route.as === "owner" && JSON.stringify(route.headers ?? {}).includes("{ownerToken}")) {
     values = { ...values, ownerToken: await context.mintOwnerToken(values) };
   }

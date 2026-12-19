@@ -11,7 +11,9 @@ import type { PdppResponse } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
+import { stop } from "../case-stop.ts";
 import { routeRefusal } from "../seed/record-writes.ts";
+import type { WholeStoreBackup } from "../whole-store-backup.ts";
 import type { ResourcesFamily } from "./resources.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
@@ -31,19 +33,29 @@ export function ownerInstanceControl(options: {
   readonly session?: RouteContext["session"];
   readonly sourceAlias: string;
   readonly sourceId: string;
+  /** The run's whole-store backup, read when needed (it opens after the seed). A product that retires a removed handle is put back with it. */
+  readonly wholeStore?: () => WholeStoreBackup | undefined;
 }): OwnerInstanceControl | undefined {
   const { originals, run, session, sourceAlias, sourceId } = options;
   const { ingest, instanceDisconnect, instanceRegister } = run.parameters.routes ?? {};
   if (!(instanceDisconnect && instanceRegister && ingest && run.multiInstance)) return undefined;
-  // The connection is put back under its own handle: a product that retires a removed handle for good cannot take it.
-  if (run.parameters.instanceRemoval === "retires-handle") return undefined;
+  // A product that retires a removed handle for good cannot take it again: the connection is put back by restoring the
+  // whole store as it was before the owner ended it, and a run with no whole-store backup does not offer the ending.
+  const retires = run.parameters.instanceRemoval === "retires-handle";
+  if (retires && !options.wholeStore) return undefined;
   const context = routeContext(run, session);
   const values = { ...baseValues(run), source: sourceId, sourceAlias };
   const valuesFor = (instanceId: string) => ({ ...values, instance: instanceId, instanceId });
   const minted = mintedOwner(run, context, values);
   const ended = new Set<string>();
 
+  let copy: string | undefined;
   const disconnectOwnerInstance = async (instanceId: string): Promise<PdppResponse> => {
+    if (retires && copy === undefined) {
+      const backup = options.wholeStore?.();
+      if (!backup) throw stop.control("resources.disconnectOwnerInstance", "A whole-store backup to put the connection back with: the run offers none");
+      copy = await backup.capture();
+    }
     const owner = minted ? await minted.mintOnlyWriter(instanceId) : context;
     const sent = await callRoute(instanceDisconnect, valuesFor(instanceId), owner);
     // Marked even when the product refused: a restore of a connection that is still there answers 409, which is allowed.
@@ -52,6 +64,14 @@ export function ownerInstanceControl(options: {
   };
 
   const restore = async (): Promise<void> => {
+    if (retires) {
+      if (copy === undefined) return;
+      const held = copy;
+      copy = undefined;
+      ended.clear();
+      await options.wholeStore?.()?.restore(held);
+      return;
+    }
     for (const instanceId of [...ended]) {
       const writer = minted ? await minted.registerWriter(instanceId) : context;
       if (!minted) {

@@ -39,6 +39,7 @@ function recordingChannel(): { readonly calls: string[]; readonly channel: CaseC
     moveClock: async (move) => void calls.push(`clock ${JSON.stringify(move)}`),
     fault: async (name, argument) => {
       calls.push(`fault ${name}${argument === undefined ? "" : ` ${argument}`}`);
+      if (name === "pending-action-write-observe") return JSON.stringify({ failed: true });
       return name === "history-devices" ? JSON.stringify({ files: [{ name: "database", device: "64768", read: "st_dev of x" }] }) : "";
     },
     secondInstance: async () => {
@@ -276,6 +277,16 @@ test("a terminal-evidence write failure is armed on the machine and released onc
   assert.deepEqual(calls, [], "released once: a later ending is not touched");
 });
 
+test("the record of an owner action is failed once through the launcher and the machine's trace is read back", async () => {
+  const { calls, channel } = recordingChannel();
+  const fixture = await runLifecycleDeployment({ abilities: { ...ALL, fault: true }, adapterId: "t", channel, metadataUrl: "http://as/m", product: async () => ({}) as never }).open(Date.now());
+  assert.ok(fixture?.failNextPendingActionWrite && fixture.observePendingActionWriteFailure);
+  calls.length = 0;
+  await fixture.failNextPendingActionWrite();
+  assert.equal(await fixture.observePendingActionWriteFailure(), true);
+  assert.deepEqual(calls, ["fault pending-action-write-arm", "fault pending-action-write-observe"]);
+});
+
 test("a kit that declares packages absent gives the deployment that claim with its source, and a kit that declares none gives no capabilities", () => {
   const { channel } = recordingChannel();
   const base = { abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" };
@@ -344,4 +355,12 @@ test("a revocation crash is the run's own kill: in the request a kill follows th
 
   const without = await runLifecycleDeployment({ abilities: { ...ALL, crash: false }, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
   assert.equal(without?.crashDuringRevocation, undefined);
+});
+
+test("the kit's stated RFC 7009 endpoint is the fixture's revocation address, and absent without one", async () => {
+  const { channel } = recordingChannel();
+  const stated = runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m", revocationUrl: "http://as/pdpp/v1/token/revoke" });
+  assert.equal((await stated.open(Date.now()))?.revocationUrl, "http://as/pdpp/v1/token/revoke");
+  const none = runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" });
+  assert.equal((await none.open(Date.now()))?.revocationUrl, undefined);
 });
