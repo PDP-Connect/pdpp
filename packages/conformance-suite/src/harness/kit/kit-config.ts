@@ -191,7 +191,7 @@ export interface KitParameters {
    * What the product's operator states about its own HTTP deployment, which no response under test can show (Core 2494):
    * the cross-origin policy its browser clients meet. The browser origin is the kit's `{app}` base.
    */
-  readonly operatorHttp?: { readonly browser?: { readonly credentialed: boolean; readonly policyAllowsAnyOrigin: boolean } };
+  readonly operatorHttp?: { readonly browser?: { readonly credentialed: boolean; readonly policyAllowsAnyOrigin: boolean }; readonly retainedRevision?: Readonly<Record<string, unknown>> };
   /** The prefix the product gives the instance ids the suite's passive records open (flip:passive). */
   readonly passive?: { readonly instanceIdPrefix?: string };
   readonly routes?: Readonly<Partial<Record<KitRouteName, RouteTemplate>>>;

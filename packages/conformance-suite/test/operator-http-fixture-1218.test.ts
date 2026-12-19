@@ -86,4 +86,28 @@ describe("operatorHttpFixture from a kit's routes", () => {
       await live.close();
     }
   });
+
+  const withRevision = (origin: string): KitRun => {
+    const base = run(origin);
+    return { ...base, parameters: { operatorHttp: { ...base.parameters.operatorHttp, retainedRevision: { declaration_version: "operator-v1", streams: [] } } } } as unknown as KitRun;
+  };
+  const introspect = async () => ({ status: 200, body: { authorization_details: [{ type: "https://pdpp.dev/data-access", grant: { version: "0.1", streams: [] } }] } });
+
+  it("captures a retained grant only from a revision the product says it admitted, read and introspected after it", async () => {
+    const live = await product();
+    try {
+      const sent: Record<string, unknown>[] = [];
+      const publish = async (document: Readonly<Record<string, unknown>>) => (sent.push({ ...document }), { accepted: true, body: { version: document.declaration_version, digest: "d" } });
+      const made = await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open, grant, publish, introspect })?.();
+      assert.equal(sent.length, 1);
+      assert.notEqual(sent[0]?.declaration_version, "operator-v1");
+      assert.equal(made?.retainedGrant?.currentDeclarationRevision, sent[0]?.declaration_version);
+      assert.equal(made?.retainedGrant?.read.response.status, 200);
+      // Broken twin: a reply that names another version is not an admission of this one.
+      const wrong = async () => ({ accepted: true, body: { version: "other", digest: "d" } });
+      assert.equal((await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open, grant, publish: wrong, introspect })?.())?.retainedGrant, undefined);
+    } finally {
+      await live.close();
+    }
+  });
 });
