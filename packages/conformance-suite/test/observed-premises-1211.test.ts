@@ -132,7 +132,10 @@ async function transaction(arm: Arm, decision: SelectionDecision): Promise<Selec
     });
   }
   const last = await listing();
-  if (arm.mintsAfterRead) await post("/owner/token", { source_id: "synthetic-source" });
+  if (arm.mintsAfterRead) {
+    await post("/owner/token", { source_id: "synthetic-source" });
+    await post("/introspect", { token: "synthetic" });
+  }
   const reads =
     arm.reads === "none"
       ? undefined
@@ -190,7 +193,7 @@ test("6.12-14, 6.16-19: a supplied empty issuance list with no recorded reads pa
   assert.equal(supplied.outcome, "not-run", JSON.stringify(supplied));
 });
 
-test("6.12-14, 6.16-19: an owner credential minted after the last listing read is no write to the grant history", async () => {
+test("6.12-14, 6.16-19: an owner credential minted or a token introspected after the last listing read is no write to the grant history", async () => {
   issued += 1;
   const own = { ...grant, grant_id: `synthetic-grant-${issued}` };
   const control = () => transaction({ writes: own.grant_id, decide: "/approve", mintsAfterRead: true }, included([{ phase: "approved", grant: own }], own));
