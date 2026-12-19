@@ -605,6 +605,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         approveAndReadRetainedDisplay: async () => {
           const approved = chosen && "review" in chosen ? await chosen.review.approve() : null;
           const retained = approved?.retainedDisplay?.filter(({ member }) => member === input.label.member);
+          process.stderr.write(`[retained-label] member ${input.label.member}; approved ${approved === null ? "none" : "yes"}; retained ${JSON.stringify(approved?.retainedDisplay)}; bound ${JSON.stringify(boundDisplay)}; chose ${JSON.stringify(input.label.values)}\n`);
           return retained === undefined || retained.length === 0
             ? null
             : retained.map(({ language, member, text }) => ({ member, text, ...(language ? { language } : {}) }));

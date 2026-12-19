@@ -3067,6 +3067,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         "The expanded streams and fields shown in authenticated owner review."
       );
     }
+    process.stderr.write(`[wildcard] c1=${c1} c2=${c2} c3=${c3} c4=${c4} c5=${c5} c6=${c6}; expected ${JSON.stringify(expectedNames)}; grant rows ${JSON.stringify(rows.map((row) => ({ name: row.name, instances: row.instance_ids, fields: row.fields })))}; review ${JSON.stringify(wildcard.review.shown?.streams?.map((row) => ({ name: row.name, fields: row.fields })))}; preset ${JSON.stringify(presetRows.map((row) => ({ name: row.name, fields: row.fields })))}; field wildcard ${JSON.stringify(fieldWildcardRow && { name: fieldWildcardRow.name, fields: fieldWildcardRow.fields })}\n`);
     return withExchangeEvidence(
       observed(
         "Owner review and resulting grants for wildcard and declared preset",
@@ -5362,6 +5363,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       // A row that states a wrong floor fails the record whatever else is missing; only a clean set is gated.
       const present = surfaces.filter((row) => row !== undefined);
       const matches = present.every(explicitlyEmpty);
+      process.stderr.write(`[empty-floor] ${surfaceNames.map((surface, index) => `${surface}: ${surfaces[index] === undefined ? "unstated" : JSON.stringify(record(surfaces[index]).required_fields)}`).join("; ")}\n`);
       const all = observed(
         "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
         matches,
