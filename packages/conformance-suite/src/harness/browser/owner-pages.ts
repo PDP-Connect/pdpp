@@ -267,7 +267,7 @@ const OPTIONAL_MS = 1_500;
  * own `wait` found the page). A grant with a short lifetime ends 20 seconds after the request: a review with sixteen regions
  * it does not draw must not spend those seconds looking for them.
  */
-export const SETTLED_WAIT_MS = 100;
+export const SETTLED_WAIT_MS = 0;
 const MAX_TASKS = 12;
 
 // Address patterns such as "<star>/consent?<star>": a star matches any run of characters.
@@ -377,7 +377,7 @@ export async function captureRegion(page: BrowserPage, selector: string, mode: s
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: polling the page until the region appears.
     const region = await page.evaluate<CapturedRegion>(REGION_READER(selector, mode));
-    if (region.found || Date.now() > deadline) return region;
+    if (region.found || Date.now() >= deadline) return region;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
