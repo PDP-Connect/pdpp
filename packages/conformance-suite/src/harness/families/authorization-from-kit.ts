@@ -173,14 +173,21 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const known = code === undefined ? undefined : grantByApprovalCode.get(code);
     if (known) return known;
     const kit = parts.run;
-    if (code === undefined || !revision || kit === undefined) return undefined;
+    if (code === undefined || !revision || kit === undefined) {
+      process.stderr.write(`[retained-grant] not looked up: ${code === undefined ? "no approval code" : !revision ? "no review digest" : "no kit"}\n`);
+      return undefined;
+    }
     const listing = await ownerGrantsListing(kit, await journey.signedInOwner()).catch(() => undefined);
     const listed = plainObject(listing === undefined ? undefined : (() => { try { return JSON.parse(listing.body); } catch { return undefined; } })()).grants;
     const ids = (Array.isArray(listed) ? listed : []).flatMap((row) => { const id = text(plainObject(row).grant_id); return id ? [id] : []; });
+    const seen: string[] = [];
     for (const id of ids.slice(-40).reverse()) {
       const record = await retainedRecord(id, source).catch(() => null);
-      if (plainObject(plainObject(record).evidence).review_digest === revision) return id;
+      const digest = plainObject(plainObject(record).evidence).review_digest;
+      if (digest === revision) return id;
+      if (seen.length < 3) seen.push(`${id.slice(0, 12)}:${record === null ? "unread" : typeof digest === "string" ? digest.slice(0, 10) : "no digest"}`);
     }
+    process.stderr.write(`[retained-grant] no listed grant of ${ids.length} names review ${revision.slice(0, 10)}; newest: ${seen.join(", ") || "none"}\n`);
     return undefined;
   };
   const request = async (outbound: Request): Promise<Response> => {
