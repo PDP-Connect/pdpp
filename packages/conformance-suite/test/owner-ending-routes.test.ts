@@ -146,6 +146,19 @@ describe("what the routes cannot carry is not made up", () => {
     }
   });
 
+  it("sends an interactive ending with no choice as the case's own per-grant choices, so the product decides whether to refuse it", async () => {
+    const p = await product(200);
+    try {
+      const routes = { ...p.run.parameters.routes, ownerOffer: { method: "GET", url: "{as}/offer/{grantId}", as: "owner" as const }, grantsEnd: { method: "POST", url: "{as}/grants/end", as: "owner" as const, body: { grant_ids: "{grantIds}", disposition: "{disposition?}", dispositions: "{dispositions?}" } } };
+      const run: KitRun = { ...p.run, parameters: { ...p.run.parameters, routes } };
+      const reply = await ownerEndingsFromKit(run).interactive?.submit({ grantId: "grt_1" }, {});
+      assert.equal(reply?.status, 200);
+      assert.deepEqual(JSON.parse(p.seen[0]?.body ?? "{}"), { grant_ids: ["grt_1"], dispositions: {} });
+    } finally {
+      await p.close();
+    }
+  });
+
   it("ends every grant of one client through the owner's client route, with the client's id", async () => {
     const p = await product(200);
     try {

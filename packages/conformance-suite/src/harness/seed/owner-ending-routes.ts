@@ -166,8 +166,9 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
             throw stop.control("grantsEnd", "A route that ends grants with one disposition (parameters.routes.grantsEnd)");
           }
           const choice = choices[scope.grantId];
+          // A missing or invalid choice goes as the per-grant `{dispositions}` the case gave, so the product is asked whether it refuses it.
           if (choice !== "keep" && choice !== "delete") {
-            throw stop.control("grantsEnd.disposition", "A way to send an ending with no keep or delete choice, which the route's one disposition cannot carry");
+            return await send(grantsEnd, { grantId: scope.grantId, grantIds: [scope.grantId], dispositions: choices });
           }
           return await send(grantsEnd, { grantId: scope.grantId, grantIds: [scope.grantId], disposition: choice });
         },
