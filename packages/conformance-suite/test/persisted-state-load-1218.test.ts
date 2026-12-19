@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CaseChannelClient } from "../src/harness/case-channel-client.ts";
-import { persistedStateLoader } from "../src/harness/seed/persisted-state-load.ts";
+import { missingBindingLoader, persistedStateLoader } from "../src/harness/seed/persisted-state-load.ts";
 
 function channel(start: { started: true } | { started: false; diagnostic: string }) {
   const calls: string[] = [];
@@ -38,4 +38,16 @@ test("a malformed state and a clean one name their own faults, and a product tha
 test("broken twin: a start that ends with no diagnostic from the product is not a refusal, and grants cannot be written", async () => {
   await assert.rejects(() => channel({ started: false, diagnostic: "port in use" }).load({ version: "unsupported", grants: [] }), /diagnostic/u);
   await assert.rejects(() => channel({ started: true }).load({ version: "0.1", grants: [{ id: "g" }] }), /cannot write grants/u);
+});
+
+test("a missing client binding is made by the launcher on the stopped store, and a refusal is read from the product's own line", async () => {
+  const calls: string[] = [];
+  const channel = {
+    abilities: async () => ({ fault: true }),
+    stopProduct: async () => void calls.push("stop"),
+    fault: async (name: string, argument?: string) => void calls.push(`fault ${name} ${argument}`),
+    startAgainMayRefuse: async () => ({ started: false, diagnostic: "noise\noperator-diagnostic: grant g1 has no client\n" }),
+  } as unknown as CaseChannelClient;
+  assert.deepEqual(await missingBindingLoader(() => channel)("g1"), { refusedToServe: true, diagnostic: "grant g1 has no client" });
+  assert.deepEqual(calls, ["stop", "fault store-binding-absent g1"]);
 });

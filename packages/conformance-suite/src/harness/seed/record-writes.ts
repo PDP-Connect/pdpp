@@ -206,7 +206,7 @@ export function kitResourceControls(options: {
     }
     const stored = check(await ownerRead(change.stream, change.id, change.instanceId));
     if (stored.status !== 200 || !holds(data, object(object(stored.json).data))) {
-      throw stop.fixture("write-not-applied", "The product does not hold the test record as it was written");
+      throw stop.fixture("write-not-applied", `The product does not hold the test record as it was written (stream ${change.stream}, owner read ${stored.status}${stored.status === 200 ? ", a stored member differs" : ""})`);
     }
   };
 

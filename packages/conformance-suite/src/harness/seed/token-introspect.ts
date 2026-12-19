@@ -55,7 +55,9 @@ export function kitIntrospect(
     const owner = asOwner ?? (await minted(context));
     const { renew: _renew, ...unrenewed } = context;
     const asking: RouteContext = owner === undefined ? context : { ...unrenewed, credentials: { ...context.credentials, owner } };
-    const sent = await callRoute(route, { ...baseValues(run), token }, asking);
+    // The route's own renewal of a refused credential mints for the source the values name: the case's, never the default one.
+    const source = asOwner === undefined && mintValues ? await mintValues() : undefined;
+    const sent = await callRoute(route, { ...baseValues(run), ...(typeof source?.sourceAlias === "string" && { sourceAlias: source.sourceAlias }), token }, asking);
     return { status: sent.reply.status, body: sent.reply.json, response: sent.reply };
   };
 }

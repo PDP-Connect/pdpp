@@ -11,7 +11,9 @@
 // not run naming it.
 
 import { request as httpRequest } from "node:http";
-import type { IssuedGrant } from "../adapter.ts";
+import type { DeclarationOutcome, IssuedGrant } from "../adapter.ts";
+import { randomUUID } from "node:crypto";
+import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
 import { CORE_HTTP_VERSION } from "../http.ts";
 import type { KitRun } from "../kit/kit-config.ts";
@@ -40,6 +42,10 @@ export interface OperatorHttpParts {
   readonly queryBase: () => string;
   /** A fresh disposable instance of the operator source's stream of this semantics (`kitRecordOperatorFixture`). */
   readonly open: (semantics: FixtureSemantics) => Promise<RecordOperatorFixture | null>;
+  /** A revision of the operator source's declaration, sent through the kit's declaration route (`submitDeclarationDocument`). */
+  readonly publish?: (document: Readonly<Record<string, unknown>>) => Promise<DeclarationOutcome | null>;
+  /** The product's introspection of one token (the resource server's channel, Core 1957). */
+  readonly introspect?: (token: string, asOwner?: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** One grant the owner approves on the product's own pages. */
   readonly grant: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
 }
@@ -200,13 +206,44 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
       : undefined;
   };
 
-  let captures: Promise<Pick<OperatorHttpFixture, "oneContract" | "projection" | "recordListTimeWindow">> | undefined;
+  // A retained grant outlives a later revision of the declaration (Core 0.1). The revision is the kit's declared document under
+  // a version of this run's own; it counts only when the product's reply names that version and a digest. The grant's own
+  // issuance, the read made after the revision, and the product's introspection of the same token are three separate captures.
+  const retainedGrant = async (): Promise<OperatorHttpFixture["retainedGrant"] | undefined> => {
+    const revision = run.parameters.operatorHttp?.retainedRevision;
+    if (!(revision && parts.publish && parts.introspect)) return undefined;
+    const id = "retained-1";
+    const data = { id, label: "Retained grant row", event_at: "2026-02-03T04:05:06Z" };
+    const opened = await written(parts, [{ id, data, at: data.event_at }]);
+    if (!opened) return undefined;
+    const { given, handle } = await granted(parts, opened, ["id", "label"]);
+    const version = `retained-${randomUUID()}`;
+    const published = await parts.publish({ ...revision, declaration_version: version });
+    const body = object(published?.body);
+    if (!(published?.accepted && body.version === version && typeof body.digest === "string")) return undefined;
+    const got = await read(opened, given)({}, CORE_HTTP_VERSION);
+    // Asked by the owner credential of the source the grant reads: another source's owner sees the token as inactive.
+    const asked = await parts.introspect(given.token, opened.fixture.ownerToken);
+    const details = object(asked.body).authorization_details;
+    const resolved = (Array.isArray(details) ? details : []).map(object).find(({ type }) => type === DATA_ACCESS);
+    if (!(got && resolved?.grant && given.issuedGrant !== undefined)) return undefined;
+    return {
+      currentDeclarationRevision: version,
+      issuedGrant: given.issuedGrant,
+      read: got,
+      resolvedGrant: resolved.grant,
+      rows: [rowOf(opened, handle, id, { id, label: data.label })],
+    };
+  };
+
+  let captures: Promise<Pick<OperatorHttpFixture, "oneContract" | "projection" | "recordListTimeWindow" | "retainedGrant">> | undefined;
   const capture = async () => {
     // One owner browser, so the grants are approved one at a time.
     const first = await none(projection());
     const second = await none(oneContract());
     const third = await none(timeWindow());
-    return { ...(first && { projection: first }), ...(second && { oneContract: second }), ...(third && { recordListTimeWindow: third }) };
+    const fourth = await none(retainedGrant());
+    return { ...(first && { projection: first }), ...(second && { oneContract: second }), ...(third && { recordListTimeWindow: third }), ...(fourth && { retainedGrant: fourth }) };
   };
   return async () => {
     captures ??= capture();

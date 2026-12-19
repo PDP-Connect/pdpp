@@ -26,23 +26,32 @@ function classify(state: unknown): Requested {
   return "store-emptied";
 }
 
-export function persistedStateLoader(channel: () => CaseChannelClient | undefined = caseChannelFromEnv): (state: unknown) => Promise<boolean | PersistedStateRefusal> {
-  return async (state) => {
-    const requested = classify(state);
-    const client = channel();
-    if (!client) throw stop.control(NEED, "A run channel: this run has none");
-    if (!(await client.abilities()).fault) throw stop.control(NEED, "A launcher with the fault verb");
-    if (!client.startAgainMayRefuse) throw stop.control(NEED, "A run that can start the product again when it may refuse");
-    await client.stopProduct();
-    await client.fault(requested);
-    const started = await client.startAgainMayRefuse();
-    if (started.started) return true;
-    const diagnostic = started.diagnostic
-      .split("\n")
-      .find((line) => line.startsWith(MARK))
-      ?.slice(MARK.length)
-      .trim();
-    if (!diagnostic) throw stop.control(NEED, "A refusal with the product's own diagnostic: the product did not start and the launcher gave none");
-    return { refusedToServe: true, diagnostic };
-  };
+type Loaded = boolean | PersistedStateRefusal;
+
+/** Stop the product, make one stopped-state fault, start it again where it may refuse; read the refusal as the header says. */
+async function startOnDamagedState(channel: () => CaseChannelClient | undefined, need: string, fault: string, argument?: string): Promise<Loaded> {
+  const client = channel();
+  if (!client) throw stop.control(need, "A run channel: this run has none");
+  if (!(await client.abilities()).fault) throw stop.control(need, "A launcher with the fault verb");
+  if (!client.startAgainMayRefuse) throw stop.control(need, "A run that can start the product again when it may refuse");
+  await client.stopProduct();
+  await client.fault(fault, argument);
+  const started = await client.startAgainMayRefuse();
+  if (started.started) return true;
+  const diagnostic = started.diagnostic
+    .split("\n")
+    .find((line) => line.startsWith(MARK))
+    ?.slice(MARK.length)
+    .trim();
+  if (!diagnostic) throw stop.control(need, "A refusal with the product's own diagnostic: the product did not start and the launcher gave none");
+  return { refusedToServe: true, diagnostic };
+}
+
+export function persistedStateLoader(channel: () => CaseChannelClient | undefined = caseChannelFromEnv): (state: unknown) => Promise<Loaded> {
+  return async (state) => await startOnDamagedState(channel, NEED, classify(state));
+}
+
+/** `loadStateMissingBindingFact`: the stopped store's copy of one grant loses the member that binds it to its client. */
+export function missingBindingLoader(channel: () => CaseChannelClient | undefined = caseChannelFromEnv): (grantId: string) => Promise<Loaded> {
+  return async (grantId) => await startOnDamagedState(channel, "controls.loadStateMissingBindingFact", "store-binding-absent", grantId);
 }

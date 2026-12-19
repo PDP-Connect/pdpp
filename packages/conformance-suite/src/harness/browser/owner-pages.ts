@@ -514,7 +514,11 @@ export async function runCommands(
       );
     }
     // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
+    const startedAt = Date.now();
     await runCommand(page, command, secrets, values, captured, settled);
+    // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
+    const took = Date.now() - startedAt;
+    if (took >= 1000) console.error(`[owner-pages] ${command[0]} ${typeof command[2] === "string" ? command[2].slice(0, 80) : ""} took ${took} ms`);
     if (command[0] === "wait") settled = true;
   }
 }

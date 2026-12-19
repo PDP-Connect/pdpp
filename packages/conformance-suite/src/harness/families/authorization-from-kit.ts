@@ -62,6 +62,7 @@ export interface KitAuthorizationParts {
   readonly hostedClients?: AuthorizationFamily["hostedClients"] | undefined;
   /** The persisted authorization state loaded through the launcher's stored-state faults (contract 4.12). */
   readonly persistedState?: AuthorizationControls["loadAuthorizationState"] | undefined;
+  readonly missingBinding?: AuthorizationControls["loadStateMissingBindingFact"] | undefined;
   /** The owner's eligibility made through the kit's owner routes. */
   readonly eligibility?: EligibilityMembers | undefined;
   /** The product's answer to a token question under the owner's credential, from the kit's `introspect` route. */
@@ -411,6 +412,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       ...parts.eligibility?.controls,
       ...parts.revisions?.controls,
       ...(parts.persistedState && { loadAuthorizationState: parts.persistedState }),
+      ...(parts.missingBinding && { loadStateMissingBindingFact: parts.missingBinding }),
     },
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
