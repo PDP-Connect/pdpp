@@ -67,7 +67,10 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     decommission: endpointOf(run, routes.ownerDecommission) ?? endpointOf(run, routes.decommission),
     offer: endpointOf(run, routes.ownerOffer),
     securityEnd: endpointOf(run, routes.securityEnd),
+    historyCurrency: endpointOf(run, routes.lifecycleHistory),
   };
+  const submitUrl = endpointOf(run, routes.grantEnd) ?? endpointOf(run, routes.ownerClientEnd);
+  const submitBinding = submitUrl === undefined ? {} : { submitEndpoint: submitUrl };
   const views = endings.ownerLifecycleView;
   const history = routes.lifecycleHistory;
   const restore = history && databaseOnlyRestoreFromKit(run, history, fixture);
@@ -80,7 +83,8 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
       endpoints: Object.fromEntries(Object.entries(endpoints).filter(([, url]) => url !== undefined)) as Record<string, string>,
       ...(views && { ownerLifecycleView: views }),
     },
-    endingSurfaces: endings.programmatic ? [endings.programmatic] : [],
+    // The expected POST is derived from the declared route, never from the returned capture.
+    endingSurfaces: endings.programmatic ? [{ ...endings.programmatic, ...submitBinding }] : [],
     instruction: () => {
       throw control("instruction", "The stored instruction and report ledger as { grantId, instruction, firstReturnedAt, reports } from one configured route: the kit declares none");
     },

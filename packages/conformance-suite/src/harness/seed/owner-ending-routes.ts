@@ -85,7 +85,7 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
           if (choice === "delete" && !grantErase) {
             throw stop.control("grantErase", "A route that ends the grant and erases what the client holds (parameters.routes.grantErase)");
           }
-          return await send(choice === "delete" ? (grantErase as RouteTemplate) : grantEnd, { grantId: scope.grantId });
+          return await send(choice === "delete" ? (grantErase as RouteTemplate) : grantEnd, { grantId: scope.grantId, disposition: choice });
         },
       } satisfies OwnerEndingSurface,
     }),
