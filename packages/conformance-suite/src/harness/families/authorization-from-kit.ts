@@ -350,13 +350,19 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         // `restart-server` fault. A launcher that offers no such fault, or a run with no case channel, leaves the case Not run.
         retainedBindingAfterRestart: async () => {
           const channel = caseChannelFromEnv();
-          if (channel === undefined) return null;
-          try {
-            await channel.fault("restart-server");
-          } catch {
+          if (channel === undefined) {
+            process.stderr.write("[restart-readback] no case channel\n");
             return null;
           }
-          return await retainedBinding();
+          try {
+            await channel.fault("restart-server");
+          } catch (error) {
+            process.stderr.write(`[restart-readback] fault refused: ${String(error instanceof Error ? error.message : error).slice(0, 300)}\n`);
+            return null;
+          }
+          const again = await retainedBinding();
+          process.stderr.write(`[restart-readback] after restart ${again === null ? "no record" : "record read"}\n`);
+          return again;
         },
         retainedDisplay: async () => {
           const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);

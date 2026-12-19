@@ -98,7 +98,7 @@ export const decodeProblemsOf = (reply: PdppResponse) => decodeProblems.get(repl
 export const decodedAnswer = (reply: PdppResponse) =>
   available(reply) && (Array.isArray(body(reply).grants) || typeof body(reply).error === "string");
 
-const ownerSources = new WeakMap<PdppResponse, { label: string; bound: boolean }>();
+const ownerSources = new WeakMap<PdppResponse, { label: string; bound: boolean; expected?: string | undefined; reused?: boolean }>();
 
 function matchesEndpoint(reply: PdppResponse, endpoint: string | undefined) {
   const actual = URL.parse(requestUrlOnWire(reply.evidence) ?? "");
@@ -182,10 +182,11 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
         requestHeaderOnWire(reply.evidence, "authorization") === `Bearer ${binding.bearer}`) &&
       (binding?.grantId === undefined || reply.status !== 200 || body(snapshot).grantId === binding.grantId) &&
       (binding?.matches?.(reply) ?? true);
+    const reused = reply.evidence ? used.has(reply.evidence) : false;
     if (reply.evidence) {
       used.add(reply.evidence);
     }
-    ownerSources.set(snapshot, { label, bound });
+    ownerSources.set(snapshot, { label, bound, expected: endpoint, reused });
     return snapshot;
   }
   const inventory = captures?.endingInventory;
@@ -292,7 +293,7 @@ export function undeclaredView(replies: readonly PdppResponse[], description: st
 }
 
 /** Where a reply's exchange went on the wire and whether it is bound to its declared address, for a diagnostic. */
-export const captureFacts = (reply: PdppResponse) => ({ wire: requestUrlOnWire(reply.evidence), unbound: unboundCapture(reply) ?? null, matches: matchesCapturedResponse(reply) });
+export const captureFacts = (reply: PdppResponse) => ({ wire: requestUrlOnWire(reply.evidence), unbound: unboundCapture(reply) ?? null, matches: matchesCapturedResponse(reply), expected: ownerSources.get(reply)?.expected ?? null, reused: ownerSources.get(reply)?.reused ?? null });
 
 export function unboundCapture(reply: PdppResponse): string | undefined {
   const source = ownerSources.get(reply);
