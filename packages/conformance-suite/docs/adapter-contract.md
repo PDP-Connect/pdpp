@@ -800,7 +800,7 @@ forwards the owner's own token needs it there. A refused mint stops the case nam
 | `securityEnd`, `clientEnd`, `decommission` | `operator` | POST, DELETE |
 | `ownerClientEnd` | `owner` | POST, DELETE |
 | `introspect` | `owner` | POST |
-| `ownerOffer`, `ownerDecommission` | `owner` | GET |
+| `ownerOffer`, `ownerClientOffer`, `ownerDecommission` | `owner` | GET |
 | `lifecycleHistory` | `owner` | GET |
 | `lifecycleReestablish` | `owner` | POST |
 | `sourceAcceptance` | `none`, `owner`, `operator` | GET |
@@ -900,7 +900,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{as}`, `{rs}`, `{app}` | the start of a route URL, `addresses`, a page `match` |
 | `{request}` | a page `match` |
 | `{issuer}`, `{peer.<kind>}` | bodies of `clientRegister`, `declarationSubmit` and `app*` routes |
-| `{client.name}`, `{client.id}`, `{client.redirectUri}` | URL and body of `clientRegister` and `clientTrust`; `{client.id}` also in `ownerClientEnd` |
+| `{client.name}`, `{client.id}`, `{client.redirectUri}` | URL and body of `clientRegister` and `clientTrust`; `{client.id}` also in `ownerClientEnd` and `ownerClientOffer` |
 | `{actor.login}`, `{actor.secret}` | the `signIn` route body; `text` commands of the `sign-in` task |
 | `{source}`, `{sourceAlias}`, `{stream}`, `{streams}`, `{instance}` | URL and body of any route except `signIn` and `revealKey`; `ownerReadScope` (`{source}`, `{sourceAlias}`); page selectors |
 | `{records}`, `{record.*}`, loops over `records` | URL and body of `ingest` and `ingestDelete`; `{record.key}` also in `blobUpload`, naming the record the blob belongs to |
