@@ -513,7 +513,12 @@ export class HttpTargetAdapter implements TargetAdapter {
             await trace();
             return Number(await channel.fault("outbound-mark"));
           },
-          since: async (mark) => JSON.parse(await channel.fault("outbound-since", String(mark))),
+          since: async (mark) => {
+            const connects = JSON.parse(await channel.fault("outbound-since", String(mark))) as readonly { family: string; address: string; port: number }[];
+            // The suite's own log (not a verdict): which connections the trace saw, so a refused measurement can be read.
+            if (connects.length > 0) process.stderr.write(`outbound trace since ${mark}: ${connects.map(({ address, port }) => `${address}:${port}`).join(", ")}\n`);
+            return connects;
+          },
         };
       }
     }

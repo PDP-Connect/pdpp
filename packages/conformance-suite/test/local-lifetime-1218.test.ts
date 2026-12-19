@@ -13,9 +13,10 @@ import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 async function product(afterExp: number) {
   let clock = 1_000_000;
   const exp = clock / 1000 + 100;
-  const server = createServer((_req, res) => {
+  const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
-    res.setHeader("PDPP-Version", "0.1");
+    // Core answers the version only to a request that names it.
+    if (req.headers["pdpp-version"] === "0.1") res.setHeader("PDPP-Version", "0.1");
     res.statusCode = clock >= exp * 1000 ? afterExp : 200;
     res.end("{}");
   });

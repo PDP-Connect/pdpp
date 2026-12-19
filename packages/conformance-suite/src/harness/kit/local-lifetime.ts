@@ -60,7 +60,7 @@ export function capturedLocalLifetime(family: () => ResourcesFamily, parts: Loca
       );
     }
     const read = () =>
-      requestCore(parts.queryBase, `/streams/${encodeURIComponent(streams.primary)}/records`, { token, query: { limit: "1" } });
+      requestCore(parts.queryBase, `/streams/${encodeURIComponent(streams.primary)}/records`, { token, headers: { "PDPP-Version": "0.1" }, query: { limit: "1" } });
     const validationStartedAt = now();
     const control = await read();
     if (control.status !== 200) return null;
