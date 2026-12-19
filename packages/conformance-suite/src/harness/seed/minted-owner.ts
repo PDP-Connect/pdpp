@@ -10,7 +10,7 @@
 import { kitFault, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { ProductAnswer } from "../product-answer.ts";
-import { refreshRunSecrets } from "../kit/run-secrets-refresh.ts";
+import { describeCredentialState, refreshRunSecrets } from "../kit/run-secrets-refresh.ts";
 import { mintSourceCredential, type SourceCredential, sourceCredential } from "./source-connection.ts";
 
 /** Minted again after this long: well inside the shortest owner credential lifetime seen (15 minutes). */
@@ -38,10 +38,10 @@ export interface MintedOwner {
   registerWriter(instance: string): Promise<RouteContext>;
 }
 
-function refusal(step: "mint" | "register", status: number, body: unknown, method: string, url: string): Error {
+function refusal(step: "mint" | "register", status: number, body: unknown, method: string, url: string, held?: string): Error {
   const what = step === "mint" ? "owner credential mint route" : "instance registration route";
   if (status === 401 || status === 403) {
-    return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${status} to ${method} ${url}${typeof body === "string" ? `: ${body.slice(0, 120)}` : ""}), so the product was not asked the question.`);
+    return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${status} to ${method} ${url}${typeof body === "string" ? `: ${body.slice(0, 120)}` : ""}${held ? `; ${held}` : ""}), so the product was not asked the question.`);
   }
   return new ProductAnswer("seed", { status, body, request: { method, url } });
 }
@@ -78,7 +78,7 @@ export function mintedOwner(run: KitRun, context: RouteContext, values: Template
     }
     if ("refused" in credential) {
       const { step, status, body, method, url } = credential.refused;
-      throw refusal(step, status, body, method, url);
+      throw refusal(step, status, body, method, url, status === 401 ? describeCredentialState(run, process.env.PDPP_RUN_CONTEXT) : undefined);
     }
     return credential.token;
   };
