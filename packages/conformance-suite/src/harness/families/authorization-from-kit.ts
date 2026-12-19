@@ -421,7 +421,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             ? await context.mintOwnerToken(sourceAlias ? { sourceAlias } : {})
             : context.credentials.owner;
           if (typeof view !== "string" || !ownerToken) {
-            throw stop.control("openClientView", "A companion Resource Server that trusts the assessed issuer and serves a published current view");
+            const missing = typeof view === "string" ? "no owner token for the seeded source" : `no published current view with fields (${views.length} views in the stream metadata)`;
+            throw stop.control("openClientView", `A companion Resource Server that trusts the assessed issuer and serves a published current view: ${missing}`);
           }
           return { queryBase: parts.clientViewQueryBase as string, ownerToken, view, close: async () => {} };
         }

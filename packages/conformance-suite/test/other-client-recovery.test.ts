@@ -20,5 +20,5 @@ test("recovery accepts the family's other client and still stops for an unknown 
   } as never;
   const recovery = recoveryFromFamily(family);
   // An unknown holder stops before any request is sent.
-  await assert.rejects(() => recovery.recover("someone-else", ["grant-1"]), /lifecycleDeployment\.open\.recover\.client|second separately provisioned/);
+  await assert.rejects(() => recovery.recover("someone-else", ["grant-1"]), /second separately provisioned.*asked as someone-else, the family's client is client, its second client is /);
 });
