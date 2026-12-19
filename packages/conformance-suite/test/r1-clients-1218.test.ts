@@ -131,8 +131,9 @@ test("eligibility is the owner's connection: removed for no-instance, registered
   assert.match(fresh ?? "", /^conn_[0-9a-f-]{36}$/u, "a retired handle is never registered again");
   assert.ok(p.records.length > 0 && p.records.every((row) => row.startsWith(`${fresh}:`)), "the cast's records are written into the new connection");
 
-  await setSecondInstance();
+  const listed = await setSecondInstance();
   assert.equal(p.held.size, 2);
+  assert.deepEqual([...(listed ?? [])].sort(), [...p.held].sort(), "the owner's two connections are listed for the owner to pick together");
   await eligibility.restore();
   assert.deepEqual([...p.held], [fresh], "a second connection a case registered is removed before the next case");
 

@@ -90,9 +90,12 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
     );
   };
 
-  const setSecondInstance = async (): Promise<void> => {
+  // The handles of the owner's connections to the fixture source, as the owner registered them: the choices the owner's
+  // review offers, which 7-1398-4 asks the owner to pick together.
+  const setSecondInstance = async (): Promise<readonly string[]> => {
     if (present.size === 0) await connect(false);
     second ??= await connect(true);
+    return [...present];
   };
 
   const restore = async (): Promise<void> => {
