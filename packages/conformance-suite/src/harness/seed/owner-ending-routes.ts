@@ -9,6 +9,7 @@
 //
 // A route the kit does not declare gives no member, so the case that needs it keeps its not-run reason, naming the route.
 
+import { randomUUID } from "node:crypto";
 import { stop } from "../case-stop.ts";
 import type { PdppResponse } from "../http.ts";
 import { baseValues, defaultOwnerSourceValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
@@ -25,6 +26,8 @@ export interface KitOwnerEndings {
   readonly programmatic?: OwnerEndingSurface;
   /** The owner's review of one grant's ending (the `ownerOffer` route) and its confirmation on `grantsEnd`, as the interactive surface. */
   readonly interactive?: OwnerEndingSurface;
+  /** The surface a declared interface of this kind of use drives (`revoke`, `decommission`, `account`), when the kit declares its routes. */
+  readonly driven?: (use: string, endpoint?: string) => OwnerEndingSurface | undefined;
   /** The decoders the kit declared for the owner's own views (data the suite applies to answers it captured itself). */
   readonly ownerLifecycleView?: OwnerLifecycleCapture["ownerLifecycleView"];
   /** The owner's views that the grant list route serves (`erasure`, `security`, `unrequested`): the exact reply of that route. */
@@ -57,7 +60,7 @@ async function withEarlierEndingsKept(
 
 /** Members that need the owner to be listed or reviewed on a page have no route form; they are not built here. */
 export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
-  const { ownerGrants, ownerOffer, ownerClientOffer, ownerDecommission, grantEnd, grantsEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
+  const { ownerGrants, ownerOffer, ownerClientOffer, ownerDecommission, ownerRevoke, ownerRevokeNoChoice, decommissionConfirm, accountEnd, grantEnd, grantsEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) => {
     const all = { ...baseValues(run), ...defaultOwnerSourceValues(run), ...values };
     const context = routeContext(run);
@@ -88,7 +91,71 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
     return answer;
   };
   const views = ownerLifecycleViewsOf(run);
+  const listOf = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null) : []);
+  /** The grants an ending of this scope acts on, as the owner's own review lists them (`effect`: end, or record for one that already ended). */
+  const grantsOf = async (scope: OwnerEndingScope): Promise<{ readonly id: string; readonly effect: unknown }[]> => {
+    if ("grantId" in scope) return [{ id: scope.grantId, effect: "end" }];
+    if (!ownerClientOffer) throw stop.control("ownerClientOffer", "A route by which the owner reviews ending every grant they gave one client (parameters.routes.ownerClientOffer)");
+    const reply = await send(ownerClientOffer, { client: { id: scope.clientId } });
+    if (reply.status !== 200) throw stop.fixture("owner-ending-scope", "The owner's own read of the grants an ending acts on (parameters.routes.ownerClientOffer)");
+    return listOf((reply.json as { grants?: unknown } | null)?.grants).map((row) => ({ id: String(row.grant_id), effect: row.effect }));
+  };
+  const isChoice = (value: unknown): value is LifecycleDisposition => value === "keep" || value === "delete";
+  const declared = run.parameters.ownerEndings;
+  const driven = (use: string, endpoint?: string): OwnerEndingSurface | undefined => {
+    const entry = declared?.interfaces.find((item) => item.use === use);
+    if (!entry) return undefined;
+    const base = { kind: entry.kind, id: entry.id, ...(endpoint !== undefined && { endpoint }) };
+    switch (use) {
+      case "revoke":
+        // One grant per request, each with its own choice. A scope with a grant that has no valid choice sends only the requests
+        // for those grants (the missing or invalid value as given): sending the others would end them, and the case asks
+        // whether a missing choice is refused. The reply handed back is the first that is not a 200, else the last.
+        return ownerRevoke && ownerRevokeNoChoice && {
+          ...base,
+          submit: async (scope, choices) => {
+            const grantIds = (await grantsOf(scope)).filter(({ effect }) => effect !== "record").map(({ id }) => id);
+            if (grantIds.length === 0) throw stop.fixture("owner-ending-scope", "At least one grant the owner's review lists for the ending's scope");
+            const lacking = grantIds.filter((id) => !isChoice(choices[id]));
+            const replies: PdppResponse[] = [];
+            for (const grantId of lacking.length > 0 ? lacking : grantIds) {
+              const given = choices[grantId];
+              // biome-ignore lint/performance/noAwaitInLoops: one grant's request at a time, in the scope's order.
+              replies.push(await send(given === undefined ? ownerRevokeNoChoice : ownerRevoke, given === undefined ? { grantId } : { grantId, disposition: given }));
+            }
+            return replies.find(({ status }) => status !== 200) ?? (replies[replies.length - 1] as PdppResponse);
+          },
+        };
+      case "decommission":
+        // Ends every active grant of the server, so the owner must decide each one. The scope is one client; the grants of every
+        // other client are kept, so what is judged is whether the scope's grants without a choice are refused.
+        return decommissionConfirm && ownerDecommission && {
+          ...base,
+          submit: async (scope, choices) => {
+            const view = await send(ownerDecommission, {});
+            if (view.status !== 200) throw stop.fixture("owner-ending-scope", "The owner's own read of the grants a decommission would end (parameters.routes.ownerDecommission)");
+            const inScope = (row: Record<string, unknown>) => ("grantId" in scope ? row.grant_id === scope.grantId : row.client_id === scope.clientId);
+            const others = Object.fromEntries(listOf((view.json as { grants?: unknown } | null)?.grants).filter((row) => !(inScope(row) || row.disposition)).map((row) => [String(row.grant_id), "keep"]));
+            return await send(decommissionConfirm, { dispositions: { ...others, ...choices } });
+          },
+        };
+      case "account":
+        // The owner app's own ending route: the choices go to the server unchanged, and the app refuses what it cannot forward.
+        return accountEnd && {
+          ...base,
+          submit: async (scope, choices) => {
+            const earlier = "clientId" in scope ? (await grantsOf(scope)).filter(({ effect }) => effect === "record").map(({ id }) => id) : [];
+            const dispositions = { ...Object.fromEntries(earlier.map((id) => [id, "keep"])), ...choices };
+            const actionId = `act_${randomUUID()}`;
+            return await send(accountEnd, "grantId" in scope ? { action: "revoke", grantIds: [scope.grantId], actionId, dispositions } : { action: "disconnect_client", client: { id: scope.clientId }, actionId, dispositions });
+          },
+        };
+      default:
+        return undefined;
+    }
+  };
   return {
+    driven,
     ...(views.length > 0 && { ownerLifecycleView: views }),
     ...((ownerGrants || ownerOffer || ownerDecommission) && {
       view: async (view: Exclude<OwnerHistoryView, "ending">, grantId?: string) => {
