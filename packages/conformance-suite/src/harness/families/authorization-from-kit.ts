@@ -14,7 +14,8 @@ import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
-import { stageByApi } from "../journey/api-approval.ts";
+import { productSourceId, stageByApi } from "../journey/api-approval.ts";
+import { mintedOwner } from "../seed/minted-owner.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
 import { narrowingByKind, ownerReviewQuery, reviewBySession } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
@@ -533,6 +534,20 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         const arrival = arrivalFromRoute(routed?.arrival, CLIENT_REQUEST_STATE);
         if (arrival === undefined) return null;
         return new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${arrival}`).href } });
+      },
+    }),
+    // A client's token and the owner's source-wide credential each read the fixture stream's records on the product's resource
+    // address, so the review's connection and the grant's client handle for it can be compared by what they read.
+    ...(parts.run?.bases.rs !== undefined && parts.run.parameters.routes?.ownerTokenMint !== undefined && {
+      instanceRecords: {
+        client: (token: string, stream: string) =>
+          fetch(`${(parts.run as KitRun).bases.rs?.replace(/\/$/u, "")}/v1/streams/${encodeURIComponent(stream)}/records`, { headers: { authorization: `Bearer ${token}` } }),
+        owner: async (stream: string) => {
+          const run = parts.run as KitRun;
+          const alias = productSourceId(run, SELECTION_FIXTURE.source);
+          const token = await mintedOwner(run, routeContext(run, await journey.signedInOwner()), { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: alias })?.reader();
+          return fetch(`${run.bases.rs?.replace(/\/$/u, "")}/v1/streams/${encodeURIComponent(stream)}/records`, { headers: { authorization: `Bearer ${token ?? ""}` } });
+        },
       },
     }),
     ...(parts.run?.parameters.routes?.grantConsent !== undefined && {

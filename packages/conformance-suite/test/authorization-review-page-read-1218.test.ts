@@ -529,3 +529,28 @@ describe("a display task's regions", () => {
     }
   });
 });
+
+describe("the reads that bind a review's connection to the client's handle", () => {
+  it("offers a client read of the stream's records on the resource address only when the kit can mint an owner credential", async () => {
+    const seen: { url: string; auth: string | undefined }[] = [];
+    const server = createServer((request, response) => {
+      seen.push({ url: request.url ?? "", auth: request.headers.authorization });
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const { journey } = journeyOn(origin, {});
+      const plain = authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run: kitRun(origin) });
+      assert.equal(plain.instanceRecords, undefined, "no mint route, no owner read to compare with");
+      const run = kitRun(origin);
+      const minting: KitRun = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, ownerTokenMint: { method: "POST", url: "{as}/owner/token", as: "owner", returns: { token: "$.access_token" } } } } };
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run: minting });
+      await family.instanceRecords?.client("tok", "notes");
+      assert.deepEqual(seen, [{ url: "/v1/streams/notes/records", auth: "Bearer tok" }]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
