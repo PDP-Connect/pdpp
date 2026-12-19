@@ -169,6 +169,22 @@ describe("the staged recovery a kit's routes give", () => {
     }
   });
 
+  it("returns the page's own refusal as the answer when the product opened no session for the request", async () => {
+    const p = await product();
+    try {
+      const refusing = { ...owner(p.origin), pageAddresses: async () => [], shownRefusal: async () => ({}) } as unknown as PushedOwner;
+      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => refusing, reviewWaitMs: 0 });
+      const staged = await probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: [] }]);
+      assert.equal(staged?.status, 400);
+      assert.equal(staged?.review, undefined);
+      const silent = { ...owner(p.origin), pageAddresses: async () => [] } as unknown as PushedOwner;
+      const stuck = recoveryProbeFromKit({ run: p.run, owner: async () => silent, reviewWaitMs: 0 });
+      await assert.rejects(Promise.resolve(stuck?.stage("c1", "owner-1", [])), /named by the page's location/u);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("stops a request by another client, and offers no probe when the kit declares no review route (broken twin)", async () => {
     const p = await product();
     try {

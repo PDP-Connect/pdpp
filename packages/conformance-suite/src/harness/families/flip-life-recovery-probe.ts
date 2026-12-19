@@ -28,6 +28,8 @@ const PAGE_READS_REVIEW_MS = 15_000;
 export interface RecoveryProbeParts {
   readonly owner: () => Promise<PushedOwner>;
   readonly run: KitRun;
+  /** How long to wait for the page to read its review (a test shortens it). */
+  readonly reviewWaitMs?: number;
 }
 
 type Stage = Awaited<ReturnType<LifecycleRecoveryProbe["stage"]>>;
@@ -131,8 +133,11 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
       }
       // The page may name the session at the kit's ordinary review address before it fetches the recovery
       // review (the signed adapter read both addresses); either names the same session.
-      const sessionId = (await sessionOfPage(sessionRun, owner, opened.outcome.url, PAGE_READS_REVIEW_MS)) ?? (await sessionOfPage(run, owner, opened.outcome.url));
+      const sessionId = (await sessionOfPage(sessionRun, owner, opened.outcome.url, parts.reviewWaitMs ?? PAGE_READS_REVIEW_MS)) ?? (await sessionOfPage(run, owner, opened.outcome.url));
       if (sessionId === undefined) {
+        // A request the product refuses at its authorize route opens no session; the page then shows its refusal, which is the product's answer.
+        const refusal = await owner.shownRefusal();
+        if (refusal !== undefined) return { status: 400, body: refusal, request: pushed };
         const fetched = ((await owner.pageAddresses?.()) ?? []).map((address) => (URL.canParse(address) ? new URL(address).pathname : address)).filter((path) => !/^\/(?:_next|__nextjs)\//u.test(path)).slice(-12);
         throw stop.control("owner-review", `the session the product's page opened for the recovery request, named by the page's location or by the recoveryReview address it fetched (the page is at ${new URL(opened.outcome.url).pathname}; it fetched ${fetched.join(", ") || "nothing"})`);
       }
@@ -194,7 +199,7 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
   async function foreignRedemption(owner: PushedOwner, details: readonly unknown[], other: { readonly id: string }) {
     const second = await open(owner, details);
     if (second.opened.outcome.kind !== "awaiting-decision") return undefined;
-    const sessionId = (await sessionOfPage(sessionRun, owner, second.opened.outcome.url, PAGE_READS_REVIEW_MS)) ?? (await sessionOfPage(run, owner, second.opened.outcome.url));
+    const sessionId = (await sessionOfPage(sessionRun, owner, second.opened.outcome.url, parts.reviewWaitMs ?? PAGE_READS_REVIEW_MS)) ?? (await sessionOfPage(run, owner, second.opened.outcome.url));
     if (sessionId === undefined) return undefined;
     const read = await callRoute(reviewRoute, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession()));
     const approved = await approveCode(owner, sessionId, text(read.returned.reviewDigest), second.state);
