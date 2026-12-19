@@ -4675,7 +4675,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             "AS-30a": decideMinima(
               "Resolved terms in the valid final owner review",
               "Before approval, the review resolved the retained stream, concrete handles, exact fields and the requested time window.",
-              `The final review did not resolve the retained stream, handles, fields and requested time window of the valid narrowing (read: ${JSON.stringify(review)}; time wording: ${JSON.stringify(approved.review.shown?.timeExplanation ?? null)}).`,
+              `The final review did not resolve the retained stream, handles, fields and requested time window of the valid narrowing (read: ${JSON.stringify(review)}; time wording: ${JSON.stringify(approved.review.shown?.timeExplanation ?? null)}; page test ids: ${JSON.stringify([...new Set(String(approved.review.renderedHtml ?? "").match(/data-testid="[^"]*(?:time|stream|window|date)[^"]*"/gu) ?? [])].slice(0, 40))}).`,
               review === undefined
                 ? undefined
                 : review.length === 2 && // the required and the optional stream, as requested
