@@ -176,7 +176,7 @@ export function kitResourceControls(options: {
         throw stop.control("seed.remove", "A route that removes one test record");
       }
       // Adapter contract /3 section 6: the suite calls ingestDelete once per record, with that record in scope.
-      const record = { id: change.id, key: change.id, emittedAt: EMITTED };
+      const record = { id: change.id, key: compoundKey(change.id) ?? change.id, emittedAt: EMITTED };
       const sent = await callRoute(ingestDelete, { ...caseValues, record, records: [record] }, await writerFor(change.instanceId));
       if (!accepted(sent.reply.status)) {
         throw routeRefusal("ingestDelete", "record removal route", sent.reply, ingestDelete.as !== "none");
@@ -188,7 +188,9 @@ export function kitResourceControls(options: {
       return;
     }
     // A product admits a row only when its key is a member of its data, so a record the suite adds carries its own key.
-    let data: Record<string, unknown> = change.kind === "upsert" ? { id: change.id, ...change.data } : change.data;
+    // A compound key is named by its components (a canonical JSON array, Core's encoding): the product keys the row by them, from the data.
+    const compound = compoundKey(change.id);
+    let data: Record<string, unknown> = change.kind === "upsert" && !compound ? { id: change.id, ...change.data } : change.data;
     if (change.kind === "patch") {
       const current = check(await ownerRead(change.stream, change.id, change.instanceId));
       if (current.status !== 200) {
@@ -198,7 +200,7 @@ export function kitResourceControls(options: {
     }
     const sent = await callRoute(
       ingest,
-      { ...caseValues, records: [{ id: change.id, key: change.id, emittedAt: EMITTED, data }] },
+      { ...caseValues, records: [{ id: change.id, key: compound ?? change.id, emittedAt: EMITTED, data }] },
       await writerFor(change.instanceId)
     );
     if (!accepted(sent.reply.status)) {
@@ -249,4 +251,15 @@ export function kitResourceControls(options: {
     touched.clear();
   };
   return { controls: { write }, submitRecord, restore };
+}
+
+/** The components of a compound key's canonical JSON-array name; undefined for a plain id. */
+function compoundKey(id: string): unknown[] | undefined {
+  if (!id.startsWith("[")) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(id);
+    return Array.isArray(parsed) && parsed.length > 1 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
 }
