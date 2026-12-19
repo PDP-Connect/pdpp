@@ -583,7 +583,9 @@ export async function playOwner(options: {
   };
   const stuck = async (url: string, reason: string): Promise<OwnerOutcome> => ({ kind: "stuck", url, reason, ...(await record()) });
   if (startUrl !== undefined) {
+    const navStart = Date.now();
     await page.navigate(startUrl);
+    console.error(`[approval-timing] navigate ${Date.now() - navStart} ms`);
   }
   for (let step = 0; step < MAX_TASKS; step++) {
     if (returned()) {
@@ -635,8 +637,10 @@ export async function playOwner(options: {
     if (task.task !== "sign-in") {
       captures.push({ url, task: task.task, phase: "before", html });
     }
+    const taskStart = Date.now();
     try {
       await runCommands(page, commands, origins, secrets, values, captured);
+      console.error(`[approval-timing] task ${task.task} commands ${Date.now() - taskStart} ms`);
     } catch (error) {
       return stuck(url, `${error instanceof Error ? error.message : String(error)}${await said(page)}`);
     }
