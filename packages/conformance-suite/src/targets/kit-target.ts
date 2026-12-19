@@ -170,7 +170,7 @@ class LifecycleKitTarget extends HttpTargetAdapter {
             ...this.protocolWhere(run),
             ...(introspection && { introspect: introspection as NonNullable<LifecycleRouteParts["introspect"]> }),
           }),
-          ...stagedCodeMembers(this.stageUnredeemed && ((request) => this.stageUnredeemed?.(request) ?? Promise.resolve(null))),
+          ...stagedCodeMembers(this.stageUnredeemed && ((request) => this.stageUnredeemed?.(request) ?? Promise.resolve(null)), run),
           ...(reviewed && { ownerReview: reviewed }),
           ...(evidence && { erasureEvidence: evidence }),
           ...(probe && { recoveryProbe: probe }),

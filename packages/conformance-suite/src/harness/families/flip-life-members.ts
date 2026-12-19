@@ -18,7 +18,7 @@ import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
 import { baseValues, confidentialClientAuthorization, defaultOwnerSourceValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
-import { historyNotCurrent } from "../kit/history-recovery.ts";
+import { historyNotCurrent, reestablishHistory } from "../kit/history-recovery.ts";
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
 import type { ProductLifecycleMembers } from "../run-lifecycle-deployment.ts";
@@ -562,13 +562,32 @@ export async function clientRevocation(
 }
 
 /**
+ * The code's exchange, sent again as the owner's declared recovery allows: a redemption made after an earlier one answered 200
+ * and refused with 503 `temporarily_unavailable` while the history is not current is sent again once the owner has
+ * re-established it. The first exchange is never retried; a failed recovery returns the original answer.
+ */
+function recoveringAfterRedemption(attempt: StagedCodeAttempt, run: KitRun) {
+  let redeemed = false;
+  return async () => {
+    let reply = await attempt();
+    const refusedFailClosed =
+      redeemed && reply.status === 503 && plainObject(reply.body).error === "temporarily_unavailable";
+    if (refusedFailClosed && (await historyNotCurrent(run)) && (await reestablishHistory(run))) reply = await attempt();
+    if (reply.status === 200) redeemed = true;
+    return reply;
+  };
+}
+type StagedCodeAttempt = NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["stageUnredeemed"]>>>>["attempt"];
+
+/**
  * `stageSingleUseCode` and `stageAuthorizationCode`: the owner's ordinary approval of a fresh request, stopping before the
  * client redeems the code (the target's `stageUnredeemed`). The attempt is the kit's own code exchange, sent as often as the
  * case asks; every answer is the product's. A product whose decision answer names no grant leaves `stageAuthorizationCode`
  * unable to hand the owner the grant to end, so it stops naming the route value the kit would have to map.
  */
 export function stagedCodeMembers(
-  stage: ((request: GrantRequest) => ReturnType<NonNullable<TargetAdapter["stageUnredeemed"]>>) | undefined
+  stage: ((request: GrantRequest) => ReturnType<NonNullable<TargetAdapter["stageUnredeemed"]>>) | undefined,
+  run?: KitRun
 ): Pick<ProductLifecycleMembers, "stageAuthorizationCode" | "stageSingleUseCode"> {
   if (stage === undefined) return {};
   const wanted = (accessMode: "continuous" | "single_use"): GrantRequest => {
@@ -576,7 +595,10 @@ export function stagedCodeMembers(
     return { streams: [{ name: stream.name, fields: [...stream.fields] }], accessMode };
   };
   return {
-    stageSingleUseCode: async () => (await stage(wanted("single_use")))?.attempt ?? null,
+    stageSingleUseCode: async () => {
+      const attempt = (await stage(wanted("single_use")))?.attempt;
+      return attempt === undefined ? null : run === undefined ? attempt : recoveringAfterRedemption(attempt, run);
+    },
     stageAuthorizationCode: async () => {
       const staged = await stage(wanted("continuous"));
       if (staged === null) return null;

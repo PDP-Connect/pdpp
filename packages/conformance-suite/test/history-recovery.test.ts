@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
+import { stagedCodeMembers } from "../src/harness/families/flip-life-members.ts";
 import { historyNotCurrent, reestablishHistory } from "../src/harness/kit/history-recovery.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
@@ -69,6 +70,37 @@ it("a kit that declares no history routes has no state to recover", async () => 
     const bare: KitRun = { ...p.run, parameters: { ...p.run.parameters, routes: {} } };
     assert.equal(await historyNotCurrent(bare), false);
     assert.equal(await reestablishHistory(bare), false);
+  } finally {
+    await p.close();
+  }
+});
+
+it("a staged single-use code's second redemption is sent again after the owner has re-established a not-current history", async () => {
+  const state = { value: true };
+  const p = await product(state);
+  try {
+    const answers = [{ status: 200, body: { access_token: "t" } }, { status: 503, body: { error: "temporarily_unavailable" } }, { status: 400, body: { error: "invalid_grant" } }];
+    const sent: number[] = [];
+    const members = stagedCodeMembers(async () => ({ attempt: async () => { sent.push(sent.length); return answers[Math.min(sent.length - 1, 2)] as never; } }) as never, p.run);
+    const redeem = (await members.stageSingleUseCode?.()) as () => Promise<{ status: number }>;
+    assert.equal((await redeem()).status, 200);
+    state.value = false;
+    assert.equal((await redeem()).status, 400);
+    assert.equal(sent.length, 3);
+    assert.equal(state.value, true);
+  } finally {
+    await p.close();
+  }
+});
+
+it("a first redemption refused with 503 is not recovered or sent again", async () => {
+  const p = await product({ value: false });
+  try {
+    let sent = 0;
+    const members = stagedCodeMembers(async () => ({ attempt: async () => { sent += 1; return { status: 503, body: { error: "temporarily_unavailable" } } as never; } }) as never, p.run);
+    const redeem = (await members.stageSingleUseCode?.()) as () => Promise<{ status: number }>;
+    assert.equal((await redeem()).status, 503);
+    assert.equal(sent, 1);
   } finally {
     await p.close();
   }
