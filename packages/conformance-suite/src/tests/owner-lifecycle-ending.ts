@@ -19,6 +19,7 @@ import {
   body,
   decodedAnswer,
   decodedOwner,
+  decodeProblemsOf,
   hasChoices,
   immediateClocks,
   instruction,
@@ -697,7 +698,7 @@ const unrequestedEnding = ownerCase(
     const review = await fixture.ownerHistory.view("offer", grant.grantId);
     const shown = ownerRow(display, grant.grantId);
     const offered = ownerRow(review, grant.grantId);
-    process.stderr.write(`[unrequested-ending] ended ${ended.status} shown ${JSON.stringify(shown)} offered ${JSON.stringify(offered)} display decoded ${decodedOwner(display)} review decoded ${decodedOwner(review)} available ${available(ended)}\n`);
+    process.stderr.write(`[unrequested-ending] ended ${ended.status} shown ${JSON.stringify(shown)} offered ${JSON.stringify(offered)} display decoded ${decodedOwner(display)} review decoded ${decodedOwner(review)} available ${available(ended)} problems ${JSON.stringify([decodeProblemsOf(display), decodeProblemsOf(review)])} statuses ${display.status} ${review.status}\n`);
     return {
       "7.15-4b": observed(
         ended.status === 200 &&

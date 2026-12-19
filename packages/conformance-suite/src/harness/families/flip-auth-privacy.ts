@@ -23,20 +23,21 @@ import type { OwnerOutcome } from "../browser/owner-pages.ts";
 import { caseChannelFromEnv, type SecondInstance } from "../case-channel-client.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
-import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import { sentRequestOf } from "../journey/api-approval.ts";
 import { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { declarationDocumentMember } from "../seed/declaration-submit.ts";
-import { selectionDescriptors, selectionDocumentFor } from "../seed/selection-seed.ts";
+import { SELECTION_CONNECTION, selectionDescriptors, selectionDocumentFor } from "../seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import { openRecovering } from "../kit/history-recovery.ts";
 import { ownerSignerEntry } from "../browser/flip-pages-owner-browser.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { decideOnRoute, pageCannotCarryChoice } from "./flip-auth-review-capture.ts";
-import { successfulOf } from "./privacy-successful.ts";
+import { clientHandleOf, successfulOf } from "./privacy-successful.ts";
+import { kitIntrospect } from "../seed/token-introspect.ts";
 
 /** The region of the kit's `show` task that holds the page's explanation of an ineligible request. */
 export const ELIGIBILITY_REGION = "eligibility";
@@ -223,9 +224,23 @@ async function approvedFlow(run: KitRun, owner: PushedOwner, state: string, deta
   if (code === undefined || code === null) return undefined;
   const redeemed = await callRoute(route, { ...baseValues(run), code, clientId: client.id, redirectUri: client.redirectUri, codeVerifier: verifier }, routeContext(run));
   const stream = selectionDescriptors().streams[0]?.name ?? SELECTION_FIXTURE.stream;
+  // The client holds a pairwise handle for the approved instance, which differs from the identifier the owner's review named:
+  // the product's own introspection of the token it issued maps one to the other. Without the route, or without exactly one
+  // matching binding, the review's identifier stays and the case says it cannot tie the handle to the instance.
+  const token = text(plainObject(redeemed.reply.json).access_token);
+  const first = connectionOf(run, SELECTION_SOURCE.id, SELECTION_CONNECTION);
+  const introspect = token === undefined ? undefined : kitIntrospect(run, () =>
+    Promise.resolve({
+      source: SELECTION_SOURCE.id,
+      sourceAlias: run.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id,
+      ...(first !== undefined && { instance: first, instanceId: first }),
+    })
+  );
+  const answer = token === undefined || introspect === undefined ? undefined : await introspect(token).catch(() => undefined);
+  const handle = answer === undefined ? undefined : clientHandleOf(answer.body, stream, instanceId);
   return successfulOf(
     { status: redeemed.reply.status, body: redeemed.reply.json },
-    { sourceId: SELECTION_SOURCE.id, stream, instanceId },
+    { sourceId: SELECTION_SOURCE.id, stream, instanceId: handle ?? instanceId },
     // Streams of the same source the owner was never asked about and the grant omits (the signed adapter's canaries).
     [SELECTION_FIXTURE.optional, SELECTION_FIXTURE.dateTime]
   );

@@ -93,6 +93,8 @@ export const successfulRead = (reply: PdppResponse) =>
 export const refusedRead = (reply: PdppResponse) => reply.status === 401 && !!reply.headers.get("www-authenticate");
 export const decodedOwner = (reply: PdppResponse) =>
   reply.status === 200 && Array.isArray(body(reply).grants) && !decodeProblems.get(reply)?.missing.length;
+/** What an owner answer's declared decoder could not find, for a diagnostic. */
+export const decodeProblemsOf = (reply: PdppResponse) => decodeProblems.get(reply);
 export const decodedAnswer = (reply: PdppResponse) =>
   available(reply) && (Array.isArray(body(reply).grants) || typeof body(reply).error === "string");
 
