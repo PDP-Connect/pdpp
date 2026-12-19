@@ -105,7 +105,7 @@ const CASE_VALUES = new Set([
 const ROUND5_VALUES = new Set([
   "clientId", "redirectUri", "state", "codeChallenge", "codeChallengeMethod", "responseType", "authorizationDetails",
   "authorizationDetailsJson", "sessionId", "decision", "reviewDigest?", "code", "codeVerifier", "instanceId", "instanceId?", "requestUri",
-  "view", "fields", "version",
+  "view", "fields", "version", "uiLocales", "uiLocales?",
   // The api-approval owner's choices and the grant version a case asks for (journey/api-approval-members.ts, -review.ts).
   // Both forms: the value check reads a name with its "?", the position check without it (so "reviewDigest" too).
   "ownerChoices?", "ownerChoicesJson?", "ownerNarrowing?", "ownerReviewQuery", "ownerExpiresAt?", "ownerLanguage?", "ownerCondition?", "grantVersion", "grantVersion?",

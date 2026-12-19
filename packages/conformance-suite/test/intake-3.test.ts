@@ -149,6 +149,11 @@ describe("version 3 intake of an owner who approves by the product's own routes"
     assert.doesNotMatch(refusals, /ownerChoices|ownerExpiresAt|ownerLanguage|grantVersion|request\.client_display|reviewEntry/u);
   });
 
+  it("accepts the client's ui_locales preference in the pushed request", () => {
+    const pushed = { ...request, url: "{as}/api/par", body: { client_id: "{clientId}", ui_locales: "{uiLocales?}" } };
+    assert.doesNotMatch(reviewOf({ pushedRequest: pushed }), /uiLocales/u);
+  });
+
   it("accepts a mint that leaves the connection out when the suite asks for the whole source", () => {
     const mint = { method: "POST", url: "{as}/owner/token", as: "owner", body: { source_id: "{sourceAlias}", instance_id: "{instanceId?}" }, returns: { token: "$.access_token" } };
     assert.doesNotMatch(reviewOf({ ownerTokenMint: mint }), /instanceId/u);
