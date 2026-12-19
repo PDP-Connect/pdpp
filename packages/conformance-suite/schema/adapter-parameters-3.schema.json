@@ -705,6 +705,11 @@
         "statementPatterns": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
       }
     },
+    "clientView": {
+      "description": "The id of the published current view the companion Resource Server serves for the fixture stream, for a product whose stream metadata names no view. The suite reads the view from the stream metadata first and uses this only when the metadata names none.",
+      "type": "string",
+      "minLength": 1
+    },
     "sourceAliases": {
       "description": "The product's own name for each suite source id. Intake checks each alias appears in the product's discovery documents.",
       "type": "object",
@@ -3673,6 +3678,17 @@
         },
         "facts": {
           "$ref": "#/$defs/viewFacts"
+        },
+        "pendingIn": {
+          "description": "Requests the product lists beside the grants: the answer's list at `path` holds entries, each with an array `members` of objects whose `id` is a grant id. A grant named there has the stage `pending`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "members", "id"],
+          "properties": {
+            "path": { "$ref": "#/$defs/viewPath" },
+            "members": { "$ref": "#/$defs/viewPath" },
+            "id": { "$ref": "#/$defs/viewPath" }
+          }
         }
       }
     }

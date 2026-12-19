@@ -313,6 +313,7 @@ package generates this table from the selection expressions.
 | `authorizationEntry.parameters` | no name Core or OAuth defines; each value a literal with no case value | refusal (schema) |
 | `ownerReadScope` | values exactly `{source}` or `{sourceAlias}`; no name Core's query interface defines | refusal |
 | `ingestConflict` | status 400, 409, 412 or 422, a non-empty code, a key path; at run time the conjunction and the distinctness probe in section 4.5 | refusal (schema); at run time `fail` or `error` |
+| `clientView` | a non-empty string | refusal |
 | `sourceAliases` | each target is a source in the product's discovery; no two suite sources share a target | refusal |
 | `connectionAliases` | keyed by a suite source (an unknown key is refused at intake); each `${NAME}` a launcher value that is not an identity credential, password or client secret | refusal for an unknown key; otherwise the seed for that source stops before anything is sent |
 | `collect.runs` | one run for each `source-declaration` subject; `inputs` inside the kit; every declared stream collected at least once | refusal; empty coverage at run time leaves the claim `incomplete` |
@@ -853,7 +854,7 @@ shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked 
 member paths of its facts (`top`, or a `grants` or `reports` collection). A decoder is data the suite applies to an
 answer it captured itself; it never supplies a fact. A fact with a `map` may also set `mappedOnly` and `otherwise`: a
 value the map does not name is then read from the `otherwise` path instead (for a stage the product marks in one member
-when pending and in another once reported).
+when pending and in another once reported). A `grants` collection may also set `pendingIn` (`path`, `members`, `id`): grants the answer lists as pending requests beside the grants, not on them, read as stage `pending`.
 Seeding as `operator` is allowed because it only arranges state, which the suite reads back as the owner (R4).
 
 ### 6.3 Case values and templates

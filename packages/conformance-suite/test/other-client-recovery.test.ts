@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { otherClientOf } from "../src/harness/families/tokens-from-kit.ts";
+import { clientViewIdOf } from "../src/harness/families/authorization-from-kit.ts";
 import { recoveryFromFamily } from "../src/harness/families/flip-life-recovery.ts";
 
 const hostedId = "https://documents.example/client2.json";
@@ -33,4 +34,10 @@ test("recovery holds the grants of the kit's expiry client under that client, no
   const recovery = recoveryFromFamily(family);
   // It goes on to ask the product (unreachable here) instead of stopping for an unknown holder.
   await assert.rejects(() => recovery.recover("lifecycle_expiry", ["grant-1"]), (error: Error) => !/second separately provisioned/.test(error.message));
+});
+
+test("the client view is the metadata's first view with fields, and the kit's declared id only when the metadata names none", () => {
+  assert.equal(clientViewIdOf([{ id: "empty", fields: [] }, { id: "full", fields: ["a"] }], "summary"), "full");
+  assert.equal(clientViewIdOf([], "summary"), "summary");
+  assert.equal(clientViewIdOf([{ id: "empty", fields: [] }], undefined), undefined);
 });

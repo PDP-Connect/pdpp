@@ -265,3 +265,21 @@ test("a stage the product marks pending is read from the evidence member, any ot
   ]);
   assert.deepEqual(decoded.missing, []);
 });
+
+test("a grant the answer lists among its pending requests reads as pending, any other from its own stage", () => {
+  const declaration = {
+    url: "http://as/grants",
+    grants: {
+      path: "grants",
+      facts: { grantId: "grant_id", stage: { path: "lifecycle.erasure.latest_stage", optional: true as const } },
+      pendingIn: { path: "history.pending_actions", members: "grants", id: "grant_id" },
+    },
+  };
+  const raw = {
+    history: { pending_actions: [{ grants: [{ grant_id: "g1" }] }] },
+    grants: [{ grant_id: "g1" }, { grant_id: "g2", lifecycle: { erasure: { latest_stage: "sent" } } }, { grant_id: "g3" }],
+  };
+  const { json, missing } = decodeOwnerView(declaration, raw);
+  assert.deepEqual(missing, []);
+  assert.deepEqual((json.grants as { stage?: string }[]).map((row) => row.stage), ["pending", "sent", undefined]);
+});

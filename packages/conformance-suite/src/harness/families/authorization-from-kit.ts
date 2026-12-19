@@ -412,9 +412,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       ? async () => {
           const meta = await seeded.streamMetadata(SELECTION_FIXTURE.stream);
           const views = Array.isArray(meta?.views) ? meta.views : [];
-          const view = views
-            .map((entry) => plainObjectOf(entry))
-            .find((entry) => typeof entry.id === "string" && Array.isArray(entry.fields) && entry.fields.length > 0)?.id;
+          const view = clientViewIdOf(views, clientViewRun.parameters.clientView);
           const context = routeContext(clientViewRun);
           const sourceAlias = clientViewRun.parameters.sourceAliases?.[seeded.sourceId];
           const ownerToken = context.mintOwnerToken
@@ -517,4 +515,12 @@ export function pageToReturnTo(location: string): string {
   const back = url === null ? null : (["next", "returnTo", "return_to", "redirect_to"] as const).map((name) => url.searchParams.get(name)).find((value) => value !== null && value !== "");
   const target = url === null || back === null || back === undefined ? null : URL.parse(back, url);
   return url !== null && target !== null && target.origin === url.origin ? target.href : location;
+}
+
+/** The view AS-13c reads: the first current view with fields in the stream metadata, else the id the kit declares. */
+export function clientViewIdOf(views: readonly unknown[], declared?: string): string | undefined {
+  const named = views
+    .map((entry) => plainObjectOf(entry))
+    .find((entry) => typeof entry.id === "string" && Array.isArray(entry.fields) && entry.fields.length > 0)?.id;
+  return typeof named === "string" ? named : declared;
 }
