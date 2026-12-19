@@ -79,6 +79,7 @@ import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource, selectionDescriptors } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
+import { capturedLocalLifetime, SHORT_ACCESS_TOKEN_SECONDS } from "../harness/kit/local-lifetime.ts";
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
@@ -88,7 +89,7 @@ import type { SentDeclaration } from "../harness/families/resources-from-routes.
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
-import type { ResourceControls, ResourceIntrospectionFacet } from "../harness/families/resources.ts";
+import type { ResourceControls, ResourceIntrospectionFacet, ResourcesFamily } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import { readTopologyEvidence } from "../harness/kit/topology-evidence.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
@@ -435,7 +436,18 @@ export class HttpTargetAdapter implements TargetAdapter {
             return answers;
           }
         : undefined;
+    const shortLived =
+      channel && abilities?.startAgain && abilities.lifetimes && kit.parameters.configurations?.builds.includes("lifetimes")
+        ? async () => {
+            await channel.startAgain({ durable: true, lifetimes: { accessToken: SHORT_ACCESS_TOKEN_SECONDS } });
+            await this.takeTheNewBoot();
+          }
+        : undefined;
     return {
+      ...(shortLived && {
+        capturedLocalTokenValidation: (family: () => ResourcesFamily) =>
+          capturedLocalLifetime(family, { introspect, queryBase, startShortLived: shortLived }),
+      }),
       ...(storedFault && { installLegacyAuthorization: async (grantId: string) => void (await storedFault("floor-absent", grantId)) }),
       introspection: kitLocalIntrospection({
         introspect,
