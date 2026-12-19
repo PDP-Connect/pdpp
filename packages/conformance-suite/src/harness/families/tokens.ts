@@ -363,6 +363,11 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   /** Read finished, correlated observations only; this hook must not generate a request or use a credential. */
   readonly capturedIntrospectionLifecycle?: () => Promise<CapturedTokenIntrospectionLifecycle | null>;
   /** Read completed, redacted evidence only. This must not use a credential or generate a request. */
+  /**
+   * Whether the credentials the suite itself issued are kept as digests, read from the product's stored state by the run
+   * (token-storage.ts). Undefined when nothing can be concluded.
+   */
+  readonly inspectCredentialStorage?: (credentials: readonly string[]) => Promise<NonNullable<CapturedLifecycleDuties["storage"]> | undefined>;
   readonly capturedLifecycleDuties?: () => Promise<CapturedLifecycleDuties | null>;
   /** Return a previously observed ordinary delete review, never navigate or fetch a new page. */
   readonly capturedOwnerDeleteNotices?: () => Promise<readonly CapturedOwnerDeleteNotice[] | null>;

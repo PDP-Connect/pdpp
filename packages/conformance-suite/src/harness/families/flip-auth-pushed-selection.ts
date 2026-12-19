@@ -28,12 +28,12 @@ import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
-import { narrowingByKind } from "../journey/api-approval-review.ts";
+import { narrowingByKind, ownerReviewQuery } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
 import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
-import { arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { answerOfRoute, arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
   readonly run: KitRun;
@@ -115,17 +115,18 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const narrowOnRoute = async (
     review: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
     streams: NonNullable<ReturnType<typeof choiceOf>["streams"]>
-  ): Promise<Awaited<ReturnType<PushedOwner["decideOpenReview"]>>> => {
+  ): Promise<Awaited<ReturnType<PushedOwner["decideOpenReview"]>> & { readonly routeReply: RouteReply["reply"] }> => {
     const route = run.parameters.routes?.reviewDecision;
     if (route === undefined) throw stop.control("owner-review.narrow", "A decision route that carries the owner's narrowing");
+    const revision = await revisionWithChoice(run, await parts.owner(), review, ownerReviewQuery(streams));
     const reply = await callRoute(
       route,
-      { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: review.revision, ownerNarrowing: narrowingByKind(streams), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },
+      { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: revision, ownerNarrowing: narrowingByKind(streams), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },
       routeContext(run, await (await parts.owner()).ownerSession())
     );
     const redirect = text(reply.returned.redirectUri);
     const ok = redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300;
-    return { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: `The decision route answered HTTP ${reply.reply.status}` }, ...(ok && { arrival: new URL(redirect).searchParams }) } as unknown as Awaited<ReturnType<PushedOwner["decideOpenReview"]>>;
+    return { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: `The decision route answered HTTP ${reply.reply.status}` }, ...(ok && { arrival: new URL(redirect).searchParams }), routeReply: reply.reply } as unknown as Awaited<ReturnType<PushedOwner["decideOpenReview"]>> & { readonly routeReply: RouteReply["reply"] };
   };
 
   /** The client's callback as the browser arrived at it: its registered address with the query the product sent. */
@@ -143,7 +144,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     return reply.status === 200 && url !== undefined ? { url, body: reply.text } : undefined;
   };
 
-  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string): Promise<SelectionSubmission> => {
+  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string, redeemWithoutProof = false): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const issuedBefore = await listing();
     const client = owner.client();
@@ -214,6 +215,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;
+              if (narrowed !== undefined && narrowed.arrival === undefined) {
+                // The product refused the owner's narrowing on its decision route (declining every stream is a refusal): that answer is the case's to judge.
+                return { outcome: answerOfRoute(narrowed.routeReply) };
+              }
               const decided = narrowed ?? (await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice));
               let callback = narrowed === undefined ? decided.arrival : arrivalFromRoute(decided.arrival, state);
               let routedNote = "";
@@ -223,9 +228,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 // the product's decision route, whose answer is the product's.
                 const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry ? routeChoice : undefined);
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
-                  const body = plainObject(viaRoute.reply.reply.json);
-                  const errorCode = text(body.error);
-                  return { outcome: { status: viaRoute.reply.reply.status, body, ...(errorCode !== undefined && { errorCode }) } };
+                  return { outcome: answerOfRoute(viaRoute.reply.reply) };
                 }
                 callback = arrivalFromRoute(viaRoute?.arrival, state);
                 routedNote = viaRoute === undefined ? "; the product's decision route was not available" : `; the product's decision route answered ${viaRoute.reply.reply.status}${callback === undefined ? " with no redirect" : ` with a redirect carrying ${[...callback.keys()].join(", ") || "no parameters"}`}`;
@@ -242,7 +245,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                   ...(issuedBefore && refusedAfter && { issuanceReads: { before: issuedBefore, after: refusedAfter } }),
                 };
               }
-              const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
+              // AS-32: the same kind of code redeemed with the client's proof left out.
+              const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: redeemWithoutProof ? "" : verifier }, routeContext(run));
               const outcome = outcomeOf(exchanged);
               const grant = grantOfToken(outcome.status, outcome.body);
               const refreshToken = text(plainObject(outcome.body).refresh_token);
@@ -259,6 +263,35 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
           },
         };
       },
+    };
+  };
+
+  /**
+   * AS-32: the ordinary authorization's callback and its exchange with the client's proof, and a second fresh code redeemed
+   * without that proof. The client is public (parameters.clients `client`), so its proof is the PKCE code verifier.
+   */
+  const resultDelivery: NonNullable<SelectionFixture["resultDelivery"]> = async () => {
+    const seeded = await parts.selectionSource();
+    if (seeded === undefined || tokenExchange === undefined) return null;
+    const owner = await parts.owner();
+    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, await parts.sourceId()));
+    const decided = async (without: boolean) => {
+      const submission = await send([detail], undefined, undefined, without);
+      const chosen = await submission.choose?.();
+      if (!(chosen && "review" in chosen)) return undefined;
+      const approved = await chosen.review.approve();
+      return approved === null ? undefined : { outcome: approved.outcome, callback: Object.fromEntries(owner.lastArrival() ?? []) as Record<string, string> };
+    };
+    const withProof = await decided(false);
+    const withoutProof = await decided(true);
+    if (withProof === undefined || withoutProof === undefined) return null;
+    return {
+      callback: withProof.callback,
+      kind: "public",
+      // The suite itself sent the verifier on the proof exchange and none on the other (send's redeemWithoutProof).
+      proofsPresent: ["code_verifier"],
+      withoutProof: withoutProof.outcome,
+      withProof: withProof.outcome,
     };
   };
 
@@ -339,7 +372,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const entryOfOwner = await publicEntry();
       const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
       const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, await parts.sourceId()));
-      return { redirectValidation, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      return { redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
     },
   };
 }

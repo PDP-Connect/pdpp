@@ -115,6 +115,35 @@ describe("the owner's narrowing, from the routes the kit declares for ending a g
     }
   });
 
+  it("ends the wider grant by the kit's erasure route when the owner's narrowing deletes, naming no deferred erasure", async () => {
+    const bodies: string[] = [];
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        bodies.push(body);
+        response.writeHead(200, { "content-type": "application/json" }).end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const kit = runFor(base);
+      const erase = { method: "POST" as const, url: "{as}/owner/grants/erasure", as: "owner" as const, body: { grant_id: "{grantId}", advance: "{advance}" } };
+      const run: KitRun = { ...kit, parameters: { ...kit.parameters, clients, routes: { ...kit.parameters.routes, grantErase: erase } } };
+      const built = lifecycleMembersFromRoutes({
+        run,
+        issueGrant: async (): Promise<IssuedGrant> => ({ accessToken: "at", grantId: "n", streams: [], tokenResponseBody: { access_token: "at", expires_in: 3600, authorization_details: [{ grant: { grant_id: "n", client: { client_id: "music_recommendations" }, expires_at: new Date(Date.now() + 86_400_000).toISOString() } }] } }),
+        protocol: { metadataUrl: `${base}/.well-known/oauth-authorization-server`, queryBase: base },
+      });
+      const grant = await built.ownerNarrow?.("old", ["id"], "delete");
+      assert.equal(grant?.grantId, "n");
+      assert.deepEqual(JSON.parse(bodies[0] ?? "{}"), { grant_id: "old", advance: false });
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
   it("broken twin: a kit that declares no route to end a grant gives no narrowing", () => {
     const kit = runFor("http://127.0.0.1:1");
     const run: KitRun = { ...kit, parameters: { ...kit.parameters, clients, routes: {} } };

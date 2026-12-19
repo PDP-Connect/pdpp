@@ -29,7 +29,8 @@ import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationControls, AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
-import { decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
+import { arrivalFromRoute, decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -178,7 +179,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // owner is signed in (the product's sign-in page set it). A back-channel request (a push, a token request) carries none.
     // The session goes back only to the origin it was opened on, as a browser sends it. That origin and the endpoint are
     // both ones the kit declared, and need not be the issuer's: a product may serve its authorization page elsewhere.
-    if (outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname) {
+    // A pushed request's address is the client's own arrival, made before any owner signs in: what the product answers it
+    // (a redirect to its sign-in page, say) is what a client's browser sees, and it must not depend on who the owner is.
+    // The owner's own browser, which the journey drives, carries the session when the case follows to the review.
+    const clientArrival = parts.run?.parameters.authorizationEntry?.flow === "pushed-authorization-request";
+    if (!clientArrival && outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname) {
       const session = await journey.signedInOwner();
       if (session !== undefined && session.origin === url.origin) {
         const headers = new Headers(outbound.headers);
@@ -190,7 +195,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   };
   const kit0: KitRun | undefined = parts.run;
   const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
-  const review = async (location: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+  const review = async (entered: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+    const location = pageToReturnTo(entered);
     const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {
       const sessionId = sessionOfLocation(parts.run, location);
@@ -418,13 +424,16 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     review,
     // The owner's follow-up to a review the product refused: declining it, on the same session, so the client's callback is seen.
     ...(kit0?.parameters.routes?.reviewDecision !== undefined && {
-      observeReviewEntry: async (location: string) => {
+      observeReviewEntry: async (entered: string) => {
+        const location = pageToReturnTo(entered);
         const refused = refusedReviews.get(location);
         if (refused === undefined || kit0 === undefined) return review(location);
         refusedReviews.delete(location);
         const routed = await decideOnRoute(kit0, journey, { sessionId: refused.sessionId, revision: undefined, sourceAlias: refused.sourceAlias }, "deny");
-        if (routed?.arrival === undefined) return null;
-        return new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } });
+        // The route's address may leave the client's state off; it is the one the client's request carried (arrivalFromRoute).
+        const arrival = arrivalFromRoute(routed?.arrival, CLIENT_REQUEST_STATE);
+        if (arrival === undefined) return null;
+        return new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${arrival}`).href } });
       },
     }),
     ...(parts.run?.parameters.routes?.grantConsent !== undefined && {
@@ -456,4 +465,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
 /** The authorization family comes from the suite, not the kit, when the run says so (the per-family switch). */
 export function suiteBuildsAuthorizationFamily(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PDPP_CONFORMANCE_SUITE_AUTHORIZATION === "suite";
+}
+
+/**
+ * A sign-in redirect names the page it returns to (`/login?next=<path>`). The owner's browser is already signed in, so the
+ * review is the page it names, not the sign-in page: the same address on the same origin, or the address given unchanged.
+ */
+export function pageToReturnTo(location: string): string {
+  const url = URL.parse(location);
+  const back = url === null ? null : (["next", "returnTo", "return_to", "redirect_to"] as const).map((name) => url.searchParams.get(name)).find((value) => value !== null && value !== "");
+  const target = url === null || back === null || back === undefined ? null : URL.parse(back, url);
+  return url !== null && target !== null && target.origin === url.origin ? target.href : location;
 }

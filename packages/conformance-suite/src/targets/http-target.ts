@@ -295,6 +295,8 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** The run's whole-store copy and restore, when its case channel offers a state copy (set by setup()). */
   private wholeStore: WholeStoreBackup | undefined;
+  /** The run's read-only search of the product's state folder, when a run offers one. */
+  private searchState: ((values: readonly string[]) => Promise<{ readonly files: number; readonly found: readonly boolean[] }>) | undefined;
 
   /** The run's one record of the fixture source's declaration revisions (set by setup(); the family and the selection fixture share it). */
   private revisions: DeclarationRevisionMembers | undefined;
@@ -352,7 +354,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           throw stop.suiteError("The run's lifecycle fixture carries no clock.");
         }
         const tokens = this.families?.tokens;
-        return ownerLifecycleFromKit(
+        const opened = ownerLifecycleFromKit(
           { ...fixture, now: fixture.now },
           {
             run: kit,
@@ -369,6 +371,12 @@ export class HttpTargetAdapter implements TargetAdapter {
             }),
           }
         );
+        // The issuance endpoint a captured exchange is matched against is the AS's own `token_endpoint` (RFC 8414 discovery).
+        const issuance = await discoveredTokenEndpoint(metadataUrl);
+        if (issuance !== undefined && opened.ownerHistory?.captures) {
+          (opened.ownerHistory.captures.endpoints as Record<string, string>).issuance = issuance;
+        }
+        return opened;
     };
     const { movableClock } = deployment;
     return {
@@ -468,6 +476,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
+    this.searchState = abilities.state && channel.searchState ? (values) => (channel.searchState as NonNullable<typeof channel.searchState>)(values) : undefined;
     if (abilities.startAgain) {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
@@ -738,6 +747,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...introspectOf(kit, mintValues),
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
+              searchState: (values) => (this.searchState ? this.searchState(values) : Promise.resolve({ files: 0, found: [] })),
               ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
               fixture: {
                 sourceId: seeded.fixture.sourceId,
@@ -1248,8 +1258,60 @@ export class HttpTargetAdapter implements TargetAdapter {
   private otherOwnerToken: Promise<string | null> | undefined;
 
   async expiredGrantToken(stream: string): Promise<string | null> {
-    return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;
+    if (this.config.expiredGrantStream === stream) {
+      return this.config.expiredGrantToken ?? null;
+    }
+    return await this.expiredKitToken(stream);
   }
+
+  /**
+   * The kit's short-lived client (`expiry`) is granted the stream, the token is proven to read it, and the suite waits on
+   * the product's own clock until the grant's ending the product answered has passed. Null when the kit declares no such client.
+   */
+  private async expiredKitToken(stream: string): Promise<string | null> {
+    const kit = this.config.kit;
+    const seeded = this.seededStreams.find((candidate) => candidate.name === stream);
+    if (!(kit && this.members.issueGrant && seeded && kit.parameters.clients?.some((c) => c.name === "expiry"))) {
+      return null;
+    }
+    const grant = await this.members.issueGrant({
+      client: "expiry",
+      streams: [{ name: seeded.name, fields: [...seeded.fields] }],
+    });
+    if (!grant) {
+      return null;
+    }
+    const before = await fetch(`${this.baseUrl.replace(/\/$/u, "")}${this.queryBase}/streams/${encodeURIComponent(stream)}/records`, {
+      headers: { authorization: `Bearer ${grant.accessToken}` },
+    });
+    if (before.status !== 200) {
+      throw new ProductAnswer("expiredGrantToken.control", { status: before.status });
+    }
+    const wait = grantEndOf(grant) + 2_000 - Date.now();
+    if (wait > 0) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+    return grant.accessToken;
+  }
+}
+
+/** The `token_endpoint` of the AS's discovery document, without its query; undefined when discovery does not answer one. */
+export async function discoveredTokenEndpoint(metadataUrl: string): Promise<string | undefined> {
+  const answer = await fetch(metadataUrl).catch(() => undefined);
+  const metadata = (await answer?.json().catch(() => undefined)) as { token_endpoint?: unknown } | undefined;
+  const url = typeof metadata?.token_endpoint === "string" ? URL.parse(metadata.token_endpoint) : null;
+  return url ? `${url.origin}${url.pathname}` : undefined;
+}
+
+/** The ending the product answered for a grant: the token response's `authorization_details[].grant.expires_at`, else the raw grant's. */
+export function grantEndOf(grant: IssuedGrant): number {
+  const details = (grant.tokenResponseBody as { authorization_details?: { grant?: { expires_at?: unknown } }[] } | undefined)?.authorization_details;
+  const raw = details?.[0]?.grant?.expires_at ?? (grant.rawGrant as { expires_at?: unknown } | undefined)?.expires_at;
+  const at = typeof raw === "string" ? Date.parse(raw) : Number.NaN;
+  if (!Number.isFinite(at)) {
+    throw new ProductAnswer("expiredGrantToken.grantEnd", { status: 200 });
+  }
+  return at;
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
