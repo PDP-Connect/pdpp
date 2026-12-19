@@ -159,6 +159,8 @@ export function withForeignSource(
       return {
         ...base,
         ...(base.blobScope && { blobScope: { ...base.blobScope, restrictions: [...base.blobScope.restrictions, foreign.restriction] } }),
+        // The other source is a scope the owner's reads must not cross, beside the other connection the seed added.
+        ...(base.scope && { scope: { ...base.scope, outside: [...base.scope.outside, { boundary: "source" as const, id: foreign.reference.id, token: foreign.reference.ownerToken, stream: foreign.reference.stream, identity: foreign.restriction.identity }] } }),
         crossSourceReference: foreign.reference,
       };
     },

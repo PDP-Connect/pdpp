@@ -57,4 +57,47 @@ describe("a source credential minted after the product started again", () => {
       server.close();
     }
   });
+
+  it("names the credentials the run, its context file and the launcher's env file hold (as digests) when the current one is refused too", async () => {
+    const server = createServer((_req, res) => res.writeHead(401).end("{}"));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const dir = mkdtempSync(join(tmpdir(), "mint-refused-"));
+    writeFileSync(join(dir, "context.json"), JSON.stringify({ env: { OWNER_TOKEN: "held-by-context-file" } }));
+    writeFileSync(join(dir, "env.json"), JSON.stringify({ OWNER_TOKEN: "held-by-env-file" }));
+    const previous = [process.env.PDPP_RUN_CONTEXT, process.env.PDPP_ENV_FILE];
+    process.env.PDPP_RUN_CONTEXT = join(dir, "context.json");
+    process.env.PDPP_ENV_FILE = join(dir, "env.json");
+    try {
+      const secrets: Record<string, string> = { OWNER_TOKEN: "held-by-the-run" };
+      const run = {
+        bases: { as: origin },
+        multiInstance: false,
+        secrets,
+        parameters: {
+          routes: {
+            instanceRegister: { method: "PUT", url: "{as}/instances/{instanceId}", as: "owner" },
+            ownerTokenMint: { method: "POST", url: "{as}/owner-token", as: "owner", body: {}, returns: { token: "$.access_token" } },
+          },
+        },
+      } as unknown as KitRun;
+      const credentials = Object.defineProperty({}, "owner", { enumerable: true, get: () => secrets.OWNER_TOKEN });
+      const minted = mintedOwner(run, { credentials, origins: new Set([origin]), secrets } as never, { as: origin, source: "s", sourceAlias: "a" } as never);
+      assert.ok(minted);
+      await assert.rejects(minted.reader(), (error: Error) => {
+        assert.match(error.message, /HTTP 401 to POST .*\/owner-token/u);
+        assert.match(error.message, /OWNER_TOKEN=[0-9a-f]{8}/u);
+        assert.match(error.message, /context file: OWNER_TOKEN=[0-9a-f]{8}/u);
+        assert.match(error.message, /launcher env file: OWNER_TOKEN=[0-9a-f]{8}/u);
+        assert.doesNotMatch(error.message, /held-by/u);
+        return true;
+      });
+    } finally {
+      for (const [name, value] of [["PDPP_RUN_CONTEXT", previous[0]], ["PDPP_ENV_FILE", previous[1]]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      server.close();
+    }
+  });
 });

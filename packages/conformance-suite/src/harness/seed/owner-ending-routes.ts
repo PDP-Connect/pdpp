@@ -40,13 +40,30 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
     const all = { ...baseValues(run), ...defaultOwnerSourceValues(run), ...values };
     const context = routeContext(run);
     const first = (await callRoute(route, all, context)).reply;
-    if (first.status !== 401) return first;
     // A product whose own owner credential proves the owner only answers an owner route with 401: ask again under the
     // credential it mints for the source (`ownerTokenMint`).
-    const minted = mintedOwner(run, context, all);
-    if (!minted) return first;
-    const token = await minted.reader();
-    return (await callRoute(route, all, { ...context, credentials: { ...context.credentials, owner: token } })).reply;
+    const underCredential = async (credential: string) => (await callRoute(route, all, { ...context, credentials: { ...context.credentials, owner: credential } })).reply;
+    let answer = first;
+    if (first.status === 401) {
+      const minted = mintedOwner(run, context, all);
+      if (!minted) return first;
+      answer = await underCredential(await minted.reader());
+    }
+    if (answer.status !== 403 && answer.status !== 404) return answer;
+    // A product that scopes the owner's credential per source answers 403 or 404 for a grant of another source: ask
+    // under the credential minted for each source the kit names, until one is not refused that way.
+    for (const sourceAlias of new Set(Object.values(run.parameters.sourceAliases ?? {}))) {
+      const minted = mintedOwner(run, context, { ...all, sourceAlias });
+      if (!minted) return answer;
+      let reply: PdppResponse;
+      try {
+        reply = await underCredential(await minted.reader());
+      } catch {
+        continue;
+      }
+      if (reply.status !== 403 && reply.status !== 404) return reply;
+    }
+    return answer;
   };
   const views = ownerLifecycleViewsOf(run);
   return {
