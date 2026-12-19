@@ -1,0 +1,10 @@
+diff a/packages/conformance-suite/src/targets/http-target.ts b/packages/conformance-suite/src/targets/http-target.ts	(rejected hunks)
+@@ -1104,7 +1104,7 @@ export class HttpTargetAdapter implements TargetAdapter {
+       });
+       // BEGIN owner scopes: credentials limited to one instance each, minted again before every case (they expire).
+       // flip:res: the credential limited to another source and the cross-source reference, from the kit's `seed.foreign`.
+-      const scopes = withForeignSource(ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId }), { cast: cast.fixture.cast, queryBase, run: kit, session });
++      const scopes = withForeignSource(ownerScopes({ cast: cast.fixture.cast, expansionRelated: cast.fixture.ownerQuery?.expansion ? { stream: streams.related, id: cast.fixture.ownerQuery.expansion.otherInstance } : undefined, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId }), { cast: cast.fixture.cast, queryBase, run: kit, session });
+       // flip:res: the owner ending a connection through the kit's routes, and putting it back before the next case.
+       const ownerInstance = ownerInstanceControl({ wholeStore: () => this.wholeStore, originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
+       await scopes?.refresh();

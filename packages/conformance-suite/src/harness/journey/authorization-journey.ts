@@ -738,6 +738,14 @@ export class AuthorizationJourney {
     return named ? undefined : `the page names neither the source ${alias} nor its id`;
   }
 
+  /** The product's refusal as its own page shows it: the kit's refusal notice is on the page, which carries no error code (refusalNotice). Answered with no body members. */
+  private async noticeShown(page: Awaited<ReturnType<AuthorizationJourney["page"]>>): Promise<Record<string, unknown> | undefined> {
+    const selector = this.run.parameters.refusalNotice;
+    if (selector === undefined) return undefined;
+    const present = await page.evaluate<boolean>(`document.querySelector(${JSON.stringify(selector)}) !== null`).catch(() => false);
+    return present ? {} : undefined;
+  }
+
   /** The OAuth error the product's authorization endpoint is showing in the browser, when it shows one. */
   private async refusalShown(): Promise<Record<string, unknown> | undefined> {
     const page = await this.page();
@@ -746,7 +754,7 @@ export class AuthorizationJourney {
       const shown = object(JSON.parse(text));
       return typeof shown.error === "string" ? shown : undefined;
     } catch {
-      return undefined;
+      return await this.noticeShown(page);
     }
   }
 

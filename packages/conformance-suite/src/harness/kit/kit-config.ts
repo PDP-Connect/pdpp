@@ -215,6 +215,8 @@ export interface KitParameters {
   readonly clientView?: string;
   /** The product publishes owner views from a source-level list: the submitted selection document lists the stream views there too. */
   readonly sourceLevelViews?: boolean;
+  /** A selector for the notice the product's page shows when its server refused to open the request; a page with no review and this notice is the product's refusal (no error code). */
+  readonly refusalNotice?: string;
   readonly sourceAliases?: Readonly<Record<string, string>>;
   /**
    * The product's handle for the connection the suite writes for a suite source; `${NAME}` names a launcher value. A
