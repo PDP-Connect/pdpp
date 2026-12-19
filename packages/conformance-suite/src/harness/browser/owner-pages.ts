@@ -515,7 +515,7 @@ export async function runCommands(
     const url = await page.url().catch(() => "");
     if (!onDeclared(url, origins)) {
       throw new Error(
-        `The browser is on ${originOf(url)}, which is not one of the origins the product declared. The ${command[0]} command did not run and no secret was typed there.`
+        `The browser is on ${originOf(url) === "null" ? `a page with no origin (${url === "" ? "its address could not be read" : url.slice(0, 40)})` : originOf(url)}, which is not one of the origins the product declared. The ${command[0]} command did not run and no secret was typed there.`
       );
     }
     // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
