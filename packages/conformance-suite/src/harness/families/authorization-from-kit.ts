@@ -166,6 +166,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const route = kit?.parameters.routes?.grantConsent;
     if (kit === undefined || route === undefined) return null;
     const { reply } = await callRoute(route, { ...baseValues(kit), grantId, ...(source !== undefined && { sourceAlias: source }) }, routeContext(kit, await journey.signedInOwner()));
+    if (reply.status !== 200) process.stderr.write(`[retained-grant] the consent route answered HTTP ${reply.status} for ${grantId.slice(0, 12)} (source ${source ?? "default"}): ${reply.text.slice(0, 160)}\n`);
     return reply.status === 200 ? plainObject(reply.json) : null;
   };
   /** The grant an approval issued when the client never exchanged its code: the owner's grant listing holds the one whose retained record names this review's digest. */
