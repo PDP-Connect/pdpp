@@ -1147,7 +1147,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      const facts = resolvedFacts(seeded, resolvedGrant, issuedGrant !== undefined);
+      const facts = resolvedFacts(seeded, resolvedGrant, issuedGrant !== undefined || approved?.rawGrantExchange !== undefined);
 
       // Section 7.2 names these facts individually, so they are checked
       // individually so an artifact carrying only a subset does not earn Pass.

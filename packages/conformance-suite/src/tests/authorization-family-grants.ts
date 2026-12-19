@@ -2672,7 +2672,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       fields: isDeepStrictEqual(new Set(fieldsList(row)), new Set([FIXTURE.floor, FIXTURE.minimum])),
       "required fields": isDeepStrictEqual(row.required_fields, [FIXTURE.floor]),
       "resource constraint": isDeepStrictEqual(row.resources, [key]),
-      "time constraint": isDeepStrictEqual(row.time_constraint, {
+      "time constraint": isDeepStrictEqual(((): unknown => { const { meaning: _meaning, ...rest } = record(row.time_constraint); return row.time_constraint === undefined ? undefined : rest; })(), {
         field: FIXTURE.timeField,
         type: "date",
         ...DATE_RANGE,
@@ -4562,7 +4562,11 @@ export const AUTHORIZATION_GRANT_CASES = [
           );
         };
         const declinedOptional = await declinedOptionalCheck();
-        const timeOf = (row: Detail | undefined) => record(row?.time_constraint);
+        // `meaning` is the label the owner reads beside the time field: presentation, not part of the window the grant states.
+        const timeOf = (row: Detail | undefined) => {
+          const { meaning: _meaning, ...window } = record(row?.time_constraint);
+          return window;
+        };
         const withinCeiling = (row: Detail) => {
           const time = timeOf(row);
           return (

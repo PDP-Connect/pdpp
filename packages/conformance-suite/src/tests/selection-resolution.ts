@@ -388,12 +388,18 @@ function exactRow(
     exactStrings(row.required_fields, [FIXTURE.floor]) &&
     matchesInstanceIds(row.instance_ids) &&
     row.resources === undefined &&
-    isDeepStrictEqual(row.time_constraint, {
+    isDeepStrictEqual(withoutMeaning(row.time_constraint), {
       field: FIXTURE.timeField,
       type: "date",
       ...time,
     })
   );
+}
+
+/** The consent time field's `meaning` is the label the owner reads beside it, not part of the window the terms state. */
+function withoutMeaning(window: unknown): unknown {
+  const { meaning: _meaning, ...rest } = object(window) ?? {};
+  return object(window) === undefined ? window : rest;
 }
 
 function narrowedGrant(
