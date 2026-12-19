@@ -200,6 +200,8 @@ export async function readOpenReview(
     ...(retention !== undefined ? { retention } : statements?.some(({ facet }) => facet === "no-retention-limit") ? { retention: null } : {}),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
+    // A requester with no display name is drawn by its client identifier: the page then shows the identifier itself.
+    ...(requesterLabel && artifact?.clientId === requesterLabel && { clientId: requesterLabel }),
     ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
     ...(timeExplanation && { timeExplanation }),
     ...(timeExplanation && timeExplanationLanguage && { timeExplanationLanguage }),
