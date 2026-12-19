@@ -10,6 +10,7 @@
 import { kitFault, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import { refreshRunSecrets } from "../kit/run-secrets-refresh.ts";
 import { mintSourceCredential, type SourceCredential, sourceCredential } from "./source-connection.ts";
 
 /** Minted again after this long: well inside the shortest owner credential lifetime seen (15 minutes). */
@@ -68,8 +69,13 @@ export function mintedOwner(run: KitRun, context: RouteContext, values: Template
   const template = JSON.stringify(ownerTokenMint);
   const perConnectionOnly = /\{instance(Id)?\}/u.test(template);
   const instanceValues = (instance: string) => ({ ...values, instance, instanceId: instance });
-  const tokenOf = async (answer: Promise<SourceCredential>) => {
-    const credential = await answer;
+  const tokenOf = async (ask: () => Promise<SourceCredential>) => {
+    let credential = await ask();
+    // A product that started again holds a new owner credential, which the run wrote to its context file: a refusal
+    // is asked once more with the current value, as the owner-token route of the kit does.
+    if ("refused" in credential && credential.refused.status === 401 && refreshRunSecrets(run, process.env.PDPP_RUN_CONTEXT).length > 0) {
+      credential = await ask();
+    }
     if ("refused" in credential) {
       const { step, status, body, method, url } = credential.refused;
       throw refusal(step, status, body, method, url);
@@ -77,15 +83,15 @@ export function mintedOwner(run: KitRun, context: RouteContext, values: Template
     return credential.token;
   };
   const register = (instance: string) =>
-    tokenOf(sourceCredential({ instanceRegister, ownerTokenMint }, instanceValues(instance), context, run.parameters.connectionSetup));
+    tokenOf(() => sourceCredential({ instanceRegister, ownerTokenMint }, instanceValues(instance), context, run.parameters.connectionSetup));
   const instanceToken = (instance: string) => fresh(instance, () => register(instance));
   const writerWith = (owner: string): RouteContext => ({ ...unrenewed, credentials: { ...context.credentials, owner } });
   return {
     reader: () =>
-      perConnectionOnly ? Promise.resolve(context.credentials.owner ?? "") : fresh("\u0000source", () => tokenOf(mintSourceCredential(ownerTokenMint, values, context))),
+      perConnectionOnly ? Promise.resolve(context.credentials.owner ?? "") : fresh("\u0000source", () => tokenOf(() => mintSourceCredential(ownerTokenMint, values, context))),
     instanceReader: instanceToken,
     writer: async (instance) => writerWith(await instanceToken(instance)),
-    mintOnlyWriter: async (instance) => writerWith(await tokenOf(mintSourceCredential(ownerTokenMint, instanceValues(instance), context))),
+    mintOnlyWriter: async (instance) => writerWith(await tokenOf(() => mintSourceCredential(ownerTokenMint, instanceValues(instance), context))),
     registerWriter: async (instance) => writerWith(await register(instance)),
   };
 }
