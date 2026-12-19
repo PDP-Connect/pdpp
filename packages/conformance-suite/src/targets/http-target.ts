@@ -68,7 +68,7 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
-import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import { caseChannelFromEnv, onProductBoot } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
@@ -541,6 +541,7 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
+    onProductBoot(() => this.takeTheNewBoot());
     const kit = config.kit;
     this.members = kit
       ? kitTargetMembers({
@@ -649,7 +650,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const selection = await this.selectionSeed(journey);
         const kitMembers = await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection);
         this.revisions = kitMembers.revisions;
-        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, persistedState: async (state) => { try { return await persistedStateLoader()(state); } finally { await this.takeTheNewBoot(); } }, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
+        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, persistedState: persistedStateLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;

@@ -24,7 +24,10 @@ describe("the owner token mint after the product booted again", () => {
     const server = createServer((request, response) => {
       request.resume();
       request.on("end", () => {
-        if (request.url !== "/owner/token") return response.writeHead(200, { "content-type": "application/json" }).end("{}");
+        if (request.url !== "/owner/token") {
+          response.writeHead(200, { "content-type": "application/json" }).end("{}");
+          return;
+        }
         mintAuth.push(request.headers.authorization);
         const current = request.headers.authorization === "Bearer second-boot-token";
         response.writeHead(current ? 200 : 401, { "content-type": "application/json" }).end(JSON.stringify(current ? { access_token: "minted" } : { error: "refused" }));

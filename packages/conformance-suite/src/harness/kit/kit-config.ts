@@ -5,6 +5,7 @@
 // authorization journey read, with the run's private values resolved. The suite sends every request, reads every
 // answer and judges. Nothing here answers a question for the product.
 
+import { productBoots } from "../case-channel-client.ts";
 import { refreshRunSecrets } from "./run-secrets-refresh.ts";
 import { stop } from "../case-stop.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
@@ -356,7 +357,13 @@ function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string
   if (!mint) return undefined;
   const sourceWide = sourceWideMint(mint);
   const kept = new Map<string, Promise<string>>();
+  let bootsSeen = productBoots();
   return (values) => {
+    // A token minted before the product booted again is dead with that boot.
+    if (bootsSeen !== productBoots()) {
+      bootsSeen = productBoots();
+      kept.clear();
+    }
     const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : (run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE);
     const held = kept.get(sourceAlias);
     if (held) return held;
