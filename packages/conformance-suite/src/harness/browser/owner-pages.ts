@@ -271,7 +271,7 @@ const OPTIONAL_MS = 1_500;
  * own `wait` found the page). A grant with a short lifetime ends 20 seconds after the request: a review with sixteen regions
  * it does not draw must not spend those seconds looking for them.
  */
-export const SETTLED_WAIT_MS = 250;
+export const SETTLED_WAIT_MS = 0;
 const MAX_TASKS = 12;
 
 // Address patterns such as "<star>/consent?<star>": a star matches any run of characters.
@@ -382,7 +382,7 @@ export async function captureRegion(page: BrowserPage, selector: string, mode: s
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: polling the page until the region appears.
     const region = await page.evaluate<CapturedRegion>(REGION_READER(selector, mode));
-    if (region.found || Date.now() > deadline) return region;
+    if (region.found || Date.now() >= deadline) return region;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
@@ -502,6 +502,9 @@ async function runCommand(
  * Run a task's commands in order, checking before each one that the browser is still on an origin the product
  * declared. A click may take the owner to another origin; the next command, a typed secret above all, is not run there.
  */
+/** True for a page command that cannot start a page load: it waits for, reads or ticks a control. */
+export const startsNoNavigation = (command: PageCommand): boolean => ["wait", "capture", "offered", "check", "uncheck"].includes(command[0]);
+
 export async function runCommands(
   page: BrowserPage,
   commands: readonly PageCommand[],
@@ -651,10 +654,13 @@ export async function playOwner(options: {
       return stuck(url, `${error instanceof Error ? error.message : String(error)}${await said(page)}`);
     }
     if (Object.keys(captured).length > 0) tasksRun[tasksRun.length - 1] = { ...ranTask, captured };
-    await page.waitForLoad();
-    const deadline = Date.now() + 2000;
-    while (!returned() && (await page.url().catch(() => url)) === url && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+    // A task that only waits for, reads or ticks controls starts no navigation, so there is no load to wait for.
+    if (!commands.every(startsNoNavigation)) {
+      await page.waitForLoad();
+      const deadline = Date.now() + 2000;
+      while (!returned() && (await page.url().catch(() => url)) === url && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
     }
     if (DISPLAY_TASKS.has(task.task)) {
       // A display task waits for the page to show what it shows; the page as shown then is what the owner reviews.
