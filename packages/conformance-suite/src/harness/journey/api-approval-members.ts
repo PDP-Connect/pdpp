@@ -100,6 +100,7 @@ function issuedOf(decided: Extract<ApiDecision, { kind: "granted" }>, wanted: Gr
     tokenResponseBody: exchanged.reply.json,
     tokenResponseHeaders: lowerHeaders(exchanged.reply.headers),
     tokenResponseStatus: exchanged.reply.status,
+    issuanceCapture: exchanged.reply,
   };
 }
 

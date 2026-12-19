@@ -28,6 +28,8 @@ export interface OwnerLifecycleParts {
   /** A client's recovery with its token endpoint reply captured, when the token family can run one (flip-life-recovery.ts). */
   readonly recoverWithCapture?: OwnerLifecycleFixture["recoverWithCapture"];
   readonly run: KitRun;
+  /** The ids of the run's two client apps, as the journey presents them (a client registered by metadata document has no id in the kit). */
+  readonly clients?: readonly [string, string];
 }
 
 const control = (member: string, text: string) => stop.control(`tokens.openOwnerLifecycle.ownerHistory.${member}`, text);
@@ -66,12 +68,16 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     unrequested: listing,
     decommission: endpointOf(run, routes.ownerDecommission) ?? endpointOf(run, routes.decommission),
     offer: endpointOf(run, routes.ownerOffer),
+    // The client redeems its code here: the capture that shows what the product issued.
+    issuance: endpointOf(run, routes.tokenExchange),
     securityEnd: endpointOf(run, routes.securityEnd),
   };
   const views = endings.ownerLifecycleView;
+  const clients = registeredClients(run) ?? (parts.clients && parts.clients[0] !== parts.clients[1] ? parts.clients : undefined);
   const history = routes.lifecycleHistory;
   const restore = history && databaseOnlyRestoreFromKit(run, history, fixture);
   return {
+    ...(clients && { clients }),
     // The owner's own read of whether the history is current (the kit's `lifecycleHistory` route): the product's answer, as it came.
     ...(history && { historyCurrency: async () => (await callRoute(history, baseValues(run), routeContext(run))).reply }),
     ...(parts.introspect && { introspect: parts.introspect }),
@@ -101,6 +107,13 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     unrequestedEnd: (grant) => clientRevocation(run, parts.metadataUrl, grant.refreshToken ?? grant.accessToken, grant.refreshToken ? "refresh_token" : "access_token", grant.clientId),
     ...(fixture.disableToken && { disableLifecycle: fixture.disableToken }),
   };
+}
+
+/** The ids of the kit's two preregistered public clients (`client`, `client2`): the two separate clients one issuer holds. */
+function registeredClients(run: KitRun): readonly [string, string] | undefined {
+  const idOf = (name: string) => run.parameters.clients?.find((client) => client.name === name && client.registration === "preregistered")?.clientId;
+  const [first, second] = [idOf("client"), idOf("client2")];
+  return first !== undefined && second !== undefined && first !== second ? [first, second] : undefined;
 }
 
 type ReviewRow = LifecycleOwnerView["grants"][number];

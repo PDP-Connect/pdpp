@@ -7,6 +7,7 @@
 // a grant, or change one stored grant; and a facet that reports a change it did not observe.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import { caseChannelClient } from "../src/harness/case-channel-client.ts";
@@ -178,6 +179,22 @@ describe("the co-located facet", () => {
     } finally {
       await p.close();
     }
+  });
+
+  it("names an owner's bearer, which has no grant, by the digest of the token for a change of the token's own kind", async () => {
+    const calls: unknown[][] = [];
+    const facet = kitLocalIntrospection({
+      introspect: async () => ({ status: 200, body: { active: true, pdpp_token_kind: "owner" } }),
+      queryBase: "http://127.0.0.1:1/v1",
+      storedFault: async (...args) => {
+        calls.push(args);
+        return {};
+      },
+    });
+    await facet.answer("owner-tok", "kind-unknown");
+    assert.deepEqual(calls, [["kind-unknown", `token:${createHash("sha256").update("owner-tok").digest("hex")}`, undefined]]);
+    // A change that needs a grant still stops for an owner's bearer.
+    await assert.rejects(Promise.resolve(facet.answer("owner-tok", "floor-absent")), (error) => isStop(error));
   });
 
   it("broken twin: with no launcher fault verb a stored change stops the case naming the control, and nothing is claimed", async () => {

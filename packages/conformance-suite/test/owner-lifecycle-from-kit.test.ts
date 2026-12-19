@@ -81,6 +81,24 @@ const codeOf = async (action: () => unknown): Promise<string> => {
 };
 
 describe("the owner lifecycle fixture from a kit", () => {
+  it("names the kit's two preregistered clients as the two the issuer holds, and none when the kit declares one", async () => {
+    const p = await product({ listing: true, securityEnd: false });
+    try {
+      assert.equal(ownerHistoryFromKit(p.parts, {}).clients, undefined);
+      const run = {
+        ...p.parts.run,
+        parameters: { ...p.parts.run.parameters, clients: [{ name: "client", registration: "preregistered", clientId: "a" }, { name: "client2", registration: "preregistered", clientId: "b" }] },
+      } as typeof p.parts.run;
+      assert.deepEqual(ownerHistoryFromKit({ ...p.parts, run }, {}).clients, ["a", "b"]);
+      // The issuance capture is bound to the route on which the client redeems its code.
+      const exchanging = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, tokenExchange: { method: "POST", url: "{as}/token" } } } } as typeof run;
+      assert.equal(ownerHistoryFromKit({ ...p.parts, run: exchanging }, {}).captures?.endpoints.issuance, `${run.bases.as}/token`);
+      assert.equal(ownerHistoryFromKit(p.parts, {}).captures?.endpoints.issuance, undefined);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("serves the owner's views and ending from the kit's routes, bound to the exact URL of each", async () => {
     const p = await product({ listing: true, securityEnd: true, decoder: true });
     try {

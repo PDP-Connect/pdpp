@@ -378,6 +378,12 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
     readonly headers?: Readonly<Record<string, string>>;
   };
   /**
+   * The target's registered confidential client with token-endpoint authentication, when the kit declares one. The target
+   * makes it available on demand (the product registers it only when started with that configuration) and answers the
+   * client the case then runs as. The cases that judge a confidential client use it; absent, they stop naming the member.
+   */
+  readonly confidentialClient?: () => Promise<TokenLifecycleFamily["client"]>;
+  /**
    * A second public client the target registers with a short real grant lifetime (about 20 s). A case that needs a grant
    * to end on its own issues on it and waits on the product's real clock; no clock is moved. Absent when the target
    * registers none.
