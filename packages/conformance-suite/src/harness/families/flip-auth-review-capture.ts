@@ -164,7 +164,8 @@ export async function readOpenReview(
         }
       : undefined;
   const logo = shownRegion("requesterLogo");
-  const clientDisplay = requesterLabel ? { name: requesterLabel, ...(logo?.src && { logo_uri: logo.src }) } : undefined;
+  // The client identifier the page falls back to when the client has no display name is not a display name the page rendered.
+  const clientDisplay = requesterLabel && requesterLabel !== artifact?.clientId ? { name: requesterLabel, ...(logo?.src && { logo_uri: logo.src }) } : undefined;
   const statements = run.parameters.disclosure === undefined ? undefined : disclosureStatementsOf(run.parameters.disclosure, regions);
   const terms: SelectionReviewTerms & { clientClaims?: readonly string[] } = {
     ...(requesterMonogram !== undefined && { requesterMonogram }),
