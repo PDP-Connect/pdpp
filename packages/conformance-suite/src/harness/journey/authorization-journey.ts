@@ -667,6 +667,7 @@ export class AuthorizationJourney {
       // That is the product's answer to the request, which the suite judges; it is not a failure of the owner's pages.
       const refusal = await this.refusalShown();
       if (refusal !== undefined) {
+        process.stderr.write(`[issue-refusal] ${JSON.stringify(refusal).slice(0, 400)}\n`);
         throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
       }
       // A request the product refused by name that its page could only show generically is read back through the kit's review route.

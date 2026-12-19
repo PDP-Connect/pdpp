@@ -279,8 +279,9 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     // One owner action that ends the grants together, each with its own choice, when the kit declares a route that carries them: the
     // product then records one ending for all of them (the signed adapter sent the action the same way).
     const { grantsEnd } = run.parameters.routes ?? {};
-    if (grantsEnd && carries(grantsEnd, "dispositions") && grants.every((grantId) => dispositions[grantId] === "keep" || dispositions[grantId] === "delete")) {
-      const together = await send(grantsEnd, { grantIds: [...grants], dispositions: Object.fromEntries(grants.map((grantId) => [grantId, dispositions[grantId]])) });
+    if (grantsEnd && carries(grantsEnd, "dispositions")) {
+      // A missing or invalid choice goes as it is (left out, or sent): that is the probe, and the product's refusal is its answer.
+      const together = await send(grantsEnd, { grantIds: [...grants], dispositions: Object.fromEntries(grants.filter((grantId) => dispositions[grantId] !== undefined).map((grantId) => [grantId, dispositions[grantId]])) });
       return { acknowledged: together.reply.status >= 200 && together.reply.status < 300, status: together.reply.status };
     }
     let status = 200;
