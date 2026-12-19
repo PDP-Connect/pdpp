@@ -349,7 +349,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       if (!(chosen && "review" in chosen)) {
         // The product's page opened no review for this request; what it shows is the only evidence of why.
         const words = (await owner.pageWords?.().catch(() => "")) ?? "";
-        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (push answered HTTP ${submission.outcome.status}; the page says: ${JSON.stringify(words)})`);
+        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (push answered HTTP ${submission.outcome.status} ${JSON.stringify(submission.outcome.body ?? null).slice(0, 300)}; the page says: ${JSON.stringify(words)})`);
       }
       const approved = await chosen.review.approve();
       return approved === null ? undefined : { outcome: approved.outcome, callback: Object.fromEntries(owner.lastArrival() ?? []) as Record<string, string> };
