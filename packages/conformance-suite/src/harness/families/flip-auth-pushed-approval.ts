@@ -342,3 +342,12 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
       }),
   });
 }
+
+/** The kit's review route read for the session a refused page names: its status and body, short, for a stop's text. */
+export async function refusedReviewNote(run: KitRun, owner: PushedOwner, location: string): Promise<string> {
+  const route = run.parameters.routes?.reviewRead;
+  const sessionId = await sessionOfPage(run, owner, location).catch(() => undefined);
+  if (route === undefined || sessionId === undefined) return "";
+  const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
+  return read === undefined ? "" : `HTTP ${read.reply.status} ${JSON.stringify(read.reply.json ?? null).slice(0, 400)}`;
+}

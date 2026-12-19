@@ -34,6 +34,7 @@ import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
 import { arrivalFromRoute, decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
+import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
 
@@ -248,6 +249,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     if (opened.outcome.kind === "stuck") {
       const refusal = await journey.shownRefusal();
       if (refusal !== undefined) {
+        // The page shows only that the request was not approved; the review route says why. Kept for a reader of the run's log.
+        if (kit !== undefined) process.stderr.write(`[owner-review] the page refused the request; the review route says ${(await refusedReviewNote(kit, journey, opened.outcome.url).catch(() => "")) || "nothing"}\n`);
         throw new ProductAnswer("authorization.review", {
           status: 400,
           body: refusal,

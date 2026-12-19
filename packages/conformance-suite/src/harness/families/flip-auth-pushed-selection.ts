@@ -38,7 +38,7 @@ import { routeCarries } from "../journey/api-approval-members.ts";
 import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
-import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
+import { refusedReviewNote, sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { answerOfRoute, arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
@@ -635,13 +635,4 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       return { logoRender, renderInert, redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
     },
   };
-}
-
-/** The kit's review route read for the session a refused page names: its status and body, short, for a stop's text. */
-async function refusedReviewNote(run: KitRun, owner: PushedOwner, location: string): Promise<string> {
-  const route = run.parameters.routes?.reviewRead;
-  const sessionId = await sessionOfPage(run, owner, location).catch(() => undefined);
-  if (route === undefined || sessionId === undefined) return "";
-  const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
-  return read === undefined ? "" : `HTTP ${read.reply.status} ${JSON.stringify(read.reply.json ?? null).slice(0, 400)}`;
 }
