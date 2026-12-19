@@ -417,7 +417,9 @@ export class AuthorizationJourney {
    */
   async pageAddresses(): Promise<readonly string[]> {
     const page = await this.page();
-    return await page.evaluate<string[]>("performance.getEntriesByType('resource').map((entry) => entry.name)").catch(() => []);
+    // The browser's network events, then its resource timing: the timing keeps only its first 250 entries, which a development page's script chunks can fill.
+    const timed = await page.evaluate<string[]>("performance.getEntriesByType('resource').map((entry) => entry.name)").catch(() => []);
+    return [...new Set([...timed, ...page.requests.addresses()])];
   }
 
   /**

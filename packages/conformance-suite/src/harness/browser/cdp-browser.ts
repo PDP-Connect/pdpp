@@ -55,6 +55,7 @@ interface Pending {
 
 /** A DevTools connection to one page. */
 import { clockShimScript, productClockOffsetMs } from "./product-clock.ts";
+import { RequestLog } from "./request-log.ts";
 
 export class BrowserPage {
   private readonly connection: WebSocket;
@@ -93,6 +94,8 @@ export class BrowserPage {
     page.session = sessionId;
     await page.send("Page.enable");
     await page.send("Runtime.enable");
+    await page.send("Network.enable");
+    page.onEvent((method, params) => page.requests.handle(method, params));
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: NO_LANGUAGE_SCRIPT });
     return page;
   }
@@ -194,6 +197,9 @@ export class BrowserPage {
   waitForLoad(ms = 4000): Promise<void> {
     return this.settled(ms);
   }
+
+  /** The addresses this page requested, from the browser's network events (not bounded as resource timing is). */
+  readonly requests = new RequestLog();
 
   /** Evaluate an expression in the page and return its JSON value. */
   async evaluate<T = unknown>(expression: string): Promise<T> {
