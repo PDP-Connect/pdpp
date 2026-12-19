@@ -6,7 +6,7 @@
 // followed (a redirect would carry the request, and its cookie, to a place the suite never checked).
 
 /** The only values a route's `returns` may set (contract section 6.2). Everything else the suite owns. */
-export const RETURN_NAMES: readonly string[] = ["grantId", "grantIds", "clientId", "connectionId", "authorizeUrl", "appKey", "session"];
+export const RETURN_NAMES: readonly string[] = ["grantId", "grantIds", "clientId", "connectionId", "authorizeUrl", "appKey", "session", "instructionId", "instructionAcceptedAt"];
 
 /** The origin of an http(s) URL with no credentials in it; throws a sentence otherwise. */
 export function originOf(text: string): string {

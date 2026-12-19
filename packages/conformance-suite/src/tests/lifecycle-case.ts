@@ -187,6 +187,11 @@ export async function restoreFromBackup(
     : notRun(reason.control("restart", "The deployment did not return to service after the restore from backup."));
 }
 
+/** The owner's declared recovery, asked once more after a restoring case so the instance can issue grants again. */
+export async function leaveHistoryCurrent(fixture: Pick<LifecycleFixture, "reestablishHistory">): Promise<void> {
+  await fixture.reestablishHistory?.().catch(() => undefined);
+}
+
 /**
  * The leg after history is current again, in order: the owner's recovery request, then the history read that must say
  * `current: true`. `undefined` when the fixture has no recovery member. `recovered` is true only when the recovery
@@ -363,7 +368,16 @@ export function lifecycleCase(
       last = { evidence: response.evidence, logged: fixture.exchanges?.().length ?? 0 };
       return response;
     };
-    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter);
+    let verdict: CaseVerdict;
+    try {
+      verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter);
+    } finally {
+      // A restore the product detects leaves its history behind the anchor, and it issues no token until the owner
+      // re-establishes it. The next case on this instance asks for grants, so the case that restored hands it back current.
+      if (options?.restores) {
+        await leaveHistoryCurrent(fixture);
+      }
+    }
     const decided = last?.logged === (fixture.exchanges?.().length ?? 0) ? last.evidence : undefined;
     return verdict.outcome === "pass" && !verdict.evidence?.length && decided
       ? { ...verdict, evidence: [decided] }
