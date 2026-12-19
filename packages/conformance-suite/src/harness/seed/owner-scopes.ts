@@ -16,6 +16,7 @@ import type { OwnerBlobScopeFixture, OwnerQueryFixture, ResourceCast } from "../
 import { request } from "../http.ts";
 import { baseValues, ownerReadScopeOf, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
+import { connectionWitness } from "./owner-scope-witnesses.ts";
 
 const OPERATIONS = ["record", "blob"] as const;
 
@@ -58,8 +59,8 @@ export function ownerScopes(options: {
     return sent.reply.status >= 200 && sent.reply.status < 300 && typeof token === "string" && token !== "" ? token : undefined;
   };
   // Whether the credential is served the record, as the product's own reply names it: not on status alone.
-  const holds = async (token: string, id: string, instanceId: string): Promise<boolean> => {
-    const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(primary)}/records/${encodeURIComponent(id)}`, {
+  const holds = async (token: string, id: string, instanceId: string, stream = primary): Promise<boolean> => {
+    const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
       token,
       query: { ...scope, instance_id: instanceId },
     });

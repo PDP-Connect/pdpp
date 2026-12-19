@@ -18,6 +18,7 @@ import { request } from "../http.ts";
 import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import type { OwnerScopes } from "./owner-scopes.ts";
+import { sourceWitness, type OutsideWitness } from "./owner-scope-witnesses.ts";
 import { sourceCredential } from "./source-connection.ts";
 
 /** The suite's name for the second source; `sourceAliases` maps it to the product's own. */
@@ -62,7 +63,7 @@ export function withForeignSource(
   const scope = ownerReadScopeOf(run, FOREIGN_SOURCE, alias);
   const handle = connectionOf(run, FOREIGN_SOURCE, FOREIGN_INSTANCE);
   const values = { ...baseValues(run), source: FOREIGN_SOURCE, sourceAlias: alias, instance: handle, instanceId: handle };
-  let foreign: { readonly restriction: NonNullable<NonNullable<Current["blobScope"]>["restrictions"]>[number]; readonly reference: NonNullable<Current["crossSourceReference"]> } | undefined;
+  let foreign: { readonly witness: OutsideWitness; readonly restriction: NonNullable<NonNullable<Current["blobScope"]>["restrictions"]>[number]; readonly reference: NonNullable<Current["crossSourceReference"]> } | undefined;
   let why: string | undefined;
 
   const attempt = async (): Promise<void> => {
@@ -119,6 +120,7 @@ export function withForeignSource(
     }
     const identity = { subject: "owner", source: FOREIGN_SOURCE, connection: handle };
     foreign = {
+      witness: sourceWitness({ id: record.id, stream: record.stream, relatedStream: cast.streams.related, token, identity }),
       restriction: {
         dimension: "source",
         token,
@@ -160,7 +162,7 @@ export function withForeignSource(
         ...base,
         ...(base.blobScope && { blobScope: { ...base.blobScope, restrictions: [...base.blobScope.restrictions, foreign.restriction] } }),
         // The other source is a scope the owner's reads must not cross, beside the other connection the seed added.
-        ...(base.scope && { scope: { ...base.scope, outside: [...base.scope.outside, { boundary: "source" as const, id: foreign.reference.id, token: foreign.reference.ownerToken, stream: foreign.reference.stream, identity: foreign.restriction.identity }] } }),
+        ...(base.scope && { scope: { ...base.scope, outside: [...base.scope.outside, foreign.witness] } }),
         crossSourceReference: foreign.reference,
       };
     },

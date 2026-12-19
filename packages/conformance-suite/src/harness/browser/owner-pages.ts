@@ -77,7 +77,7 @@ export interface CapturedRegion {
 }
 
 /** The tasks that only show the owner something; only they may carry a `capture`. */
-export const DISPLAY_TASKS: ReadonlySet<string> = new Set(["show", "history", "pending-actions", "show-ending", "app-show"]);
+export const DISPLAY_TASKS: ReadonlySet<string> = new Set(["show", "capture-render", "history", "pending-actions", "show-ending", "app-show"]);
 
 /** One page task of the contract's `pages`: a task name, the address it applies to, and its commands. */
 export interface PageTask {

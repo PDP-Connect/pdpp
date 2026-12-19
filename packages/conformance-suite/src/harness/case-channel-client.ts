@@ -58,6 +58,11 @@ export const STORED_CHANGES: ReadonlySet<string> = new Set([
   // What the stored record of a grant holds for its version, its client binding and its streams' required-fields lists (no change):
   // `{before, after}` are both `{version, bound, floor}`. The persisted-reader cases (AS-21) read the grants they damaged with it.
   "grant-shape",
+  // The upgrade premise (AS-21): a grant's client token rows lose the stored link to their refresh family
+  // (`family-unlinked`, the state an older writer that stored no link would leave), and the read of that link as
+  // stored (`family-link`, no change). Each prints `{before, after}`: the family ids of the client token rows.
+  "family-unlinked",
+  "family-link",
 ]);
 
 /** A second instance the run started. Its addresses and credentials are in its private context file. */

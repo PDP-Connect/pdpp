@@ -29,6 +29,7 @@
 // reports Not verified naming the missing hook when a target has neither.
 
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { localizedLabelMatches } from "../harness/seed/localized-label.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -298,14 +299,7 @@ const LOCALIZED_LABEL: LocalizedConsentInput = {
 };
 
 function matchesDisplayLabel(values: readonly ConsentDisplayValue[], language: string): boolean {
-  const selected = values.filter(({ member }) => member === LOCALIZED_LABEL.label.member);
-  return (
-    selected.length > 0 &&
-    selected.every(
-      ({ language: actual, text }) =>
-        actual?.toLowerCase() === language.toLowerCase() && text === LOCALIZED_LABEL.label.values[language]
-    )
-  );
+  return localizedLabelMatches(values, LOCALIZED_LABEL.label.member, LOCALIZED_LABEL.label.values, language);
 }
 
 /**

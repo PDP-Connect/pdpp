@@ -6,9 +6,14 @@
 // exceptions, stage, deletionDate, statements); the kit says where the product keeps each. A fact the decoder does not
 // name is not read, so the member answers null (no record) and the case stays not run or inconclusive, never passed.
 
+import { randomUUID } from "node:crypto";
 import type { LifecycleErasureEvidence } from "../lifecycle-deployment.ts";
-import { requestUrlOnWire } from "../http.ts";
-import { type KitRun, ownerLifecycleViewsOf } from "../kit/kit-config.ts";
+import { requestCore, requestUrlOnWire } from "../http.ts";
+import { DEFAULT_SOURCE } from "../client-selection.ts";
+import { baseValues, connectionOf, defaultOwnerSourceValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
+import { callRoute } from "../kit/route-template.ts";
+import { mintedOwner } from "../seed/minted-owner.ts";
+import { DEFAULT_NAMES } from "../standins/resources-data.ts";
 import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { ownerEndingsFromKit } from "../seed/owner-ending-routes.ts";
@@ -26,10 +31,77 @@ const rowOf = async (run: KitRun, grantId: string): Promise<Row | undefined | nu
 };
 
 /** The persisted instruction of one grant, as the owner's grant list reports it. Undefined when the kit has no grant list. */
-export function erasureEvidenceFromKit(run: KitRun): LifecycleErasureEvidence | undefined {
+export function erasureEvidenceFromKit(run: KitRun, queryBase?: string): LifecycleErasureEvidence | undefined {
   if (!ownerRowsFromKit(run)) return undefined;
   const offer = ownerEndingsFromKit(run).view;
+  const routes = run.parameters.routes;
+  const obj = (value: unknown): Row => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Row) : {});
+  // AS-44: a source value only the suite knows, seeded through the kit's `ingest` route into the cast's primary
+  // stream on the first connection, so the terminal record can be judged for omitting it after erasure. Seeded
+  // lazily once; a kit with no ingest route, no query base or no first connection offers no sentinel member.
+  const sentinel = `Lifecycle sentinel ${randomUUID()}`;
+  let seeded: Promise<boolean> | undefined;
   return {
+    ...(routes?.lifecycleHistory && routes?.ownerGrants && offer && {
+      // The terminal record whole: the grant's row of the owner's grant list and the owner's lifecycle history,
+      // exactly as served (nothing projected away); grantId/endedAt/completedAt copy values those replies carry.
+      readTerminalRecord: async (grantId: string) => {
+        const historyRoute = routes.lifecycleHistory;
+        if (!historyRoute) return null;
+        const [listing, sent] = await Promise.all([
+          offer("erasure"),
+          callRoute(historyRoute, { ...baseValues(run), ...defaultOwnerSourceValues(run) }, routeContext(run)),
+        ]);
+        const history = sent.reply;
+        if (listing.status !== 200 || history.status !== 200) return null;
+        const rows = Array.isArray(obj(listing.json).grants) ? (obj(listing.json).grants as readonly unknown[]) : [];
+        const row = rows.map(obj).find((entry) => (entry.grantId ?? entry.grant_id) === grantId);
+        if (!row) return null;
+        const lifecycle = obj(row.lifecycle);
+        const stages = obj(obj(lifecycle.erasure).stages);
+        const endedAt = instantOf(lifecycle.ended_at);
+        const completedAt = instantOf(obj(stages.completion_reported).reported_at);
+        return {
+          grantId,
+          ...(endedAt !== undefined && { endedAt }),
+          instruction: { ...(completedAt !== undefined && { completedAt }) },
+          grant: row,
+          ownerHistory: history.json,
+        };
+      },
+    }),
+    ...(queryBase && routes?.ingest && {
+      readSourceSentinel: async (accessToken: string) => {
+        const ingest = routes.ingest;
+        const instance = connectionOf(run, DEFAULT_SOURCE, DEFAULT_NAMES.instances.first);
+        if (!ingest || instance === undefined) return null;
+        const stream = DEFAULT_NAMES.streams.primary;
+        seeded ??= (async () => {
+          const values = { ...baseValues(run), ...defaultOwnerSourceValues(run) };
+          const context = routeContext(run);
+          const minted = mintedOwner(run, context, values);
+          const writer = minted ? await minted.writer(instance) : context;
+          const sent = await callRoute(
+            ingest,
+            {
+              ...values,
+              stream,
+              instance,
+              instanceId: instance,
+              records: [{ id: "art_sentinel", key: "art_sentinel", emittedAt: new Date().toISOString(), data: { id: "art_sentinel", title: sentinel } }],
+            },
+            writer
+          );
+          return sent.reply.status >= 200 && sent.reply.status < 300;
+        })().catch(() => false);
+        if (!(await seeded)) return null;
+        const reply = await requestCore(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
+          token: accessToken,
+          query: { limit: "100" },
+        });
+        return reply.status === 200 && reply.text.includes(sentinel) ? sentinel : null;
+      },
+    }),
     // The owner's delete review for one grant (the kit's `ownerOffer` route and its decoder): the statements of its `delete` option, as served.
     ...(run.parameters.routes?.ownerOffer && offer && {
       ownerDeleteProse: async (grantId: string) => {

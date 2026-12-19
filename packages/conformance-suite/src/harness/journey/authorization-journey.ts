@@ -343,10 +343,14 @@ export class AuthorizationJourney {
    * Take the owner to a request the suite already sent (the product's own reply named where the owner goes next):
    * sign in and open the product's review page, then stop before any decision. One owner at a time.
    */
-  openReview(location: string): Promise<OpenedReview> {
+  openReview(location: string, instancePicks?: readonly InstancePick[]): Promise<OpenedReview> {
     const next = this.queue.then(async () => {
       const arrivedBefore = this.arrivalLog.length;
-      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", arrivedBefore);
+      // A product holding several instances may ask the owner to pick accounts before it shows the review, even
+      // when the request names an instance; without picks the choose-accounts task expands empty and is skipped,
+      // leaving the owner stuck on the picker. The kit task is if-offered, so picks are safe when no picker shows.
+      const choice = instancePicks && instancePicks.length > 0 ? { lists: instancePickLists(instancePicks), values: {} } : undefined;
+      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", arrivedBefore, choice);
       return { outcome, arrivedBefore };
     });
     this.queue = next.catch(() => undefined);
