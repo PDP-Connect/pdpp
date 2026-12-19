@@ -2141,11 +2141,13 @@ const distinctWithdrawal = lifecycleCase(
       return single;
     }
     const ids = [continuous.grantId, single.grantId];
-    const sentAt = Date.now();
+    // The consumed grant's window was waited out by moving the product's clock: the ending is stamped on that clock.
+    const productNow = () => fixture.now?.() ?? Date.now();
+    const sentAt = productNow();
     const ending = await decidingRun(() =>
       fixture.ownerEnd(ids, { [continuous.grantId]: "keep", [single.grantId]: "delete" })
     );
-    const receivedAt = Date.now();
+    const receivedAt = productNow();
     const failure = "Owner withdrawal failed to preserve the separate choices for the continuous and consumed grants.";
     if (!ending.acknowledged) {
       return fail(failure);

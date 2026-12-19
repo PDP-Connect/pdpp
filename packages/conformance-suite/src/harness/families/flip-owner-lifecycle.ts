@@ -189,7 +189,8 @@ function reviewRowOf(raw: Readonly<Record<string, unknown>>): ReviewRow | undefi
   if (grantId === undefined) {
     return undefined;
   }
-  const stage = stageOf(raw.stage);
+  // A grant list that says the disposition is on offer (`disposition: "offered"`) states the stage the review shows it in.
+  const stage = stageOf(raw.stage) ?? (raw.disposition === "offered" ? "offered" : undefined);
   const effect = raw.effect === "end-grant" ? "end" : raw.effect === "record-disposition" ? "record" : undefined;
   const receipt = instantOf(raw.receipt);
   const deletionDate = instantOf(raw.deletionDate);
@@ -200,7 +201,10 @@ function reviewRowOf(raw: Readonly<Record<string, unknown>>): ReviewRow | undefi
   const deliveryWarning = textOf(raw.deliveryWarning);
   return {
     grantId,
-    choices: Array.isArray(raw.choices) ? raw.choices.filter((choice): choice is string => typeof choice === "string") : [],
+    // The choices on offer: a list of names, or an object keyed by them.
+    choices: Array.isArray(raw.choices)
+      ? raw.choices.filter((choice): choice is string => typeof choice === "string")
+      : typeof raw.choices === "object" && raw.choices !== null ? Object.keys(raw.choices) : [],
     ...(selected !== undefined && { selected }),
     ...(reason !== undefined && { reason }),
     ...(effect && { effect }),
@@ -228,10 +232,19 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
   return async (action, grantIds) => {
     // The owner's disconnect or narrowing review shows the same grants as the erasure view does: the grant list's row and the
     // choices the affected set offers for it (the signed adapter read both for these two actions the same way).
-    const rows = (await read(action === "security" ? "security" : action === "decommission" ? "decommission" : "erasure"))
+    const listed = (await read(action === "security" ? "security" : action === "decommission" ? "decommission" : "erasure"))
       .map((row) => reviewRowOf(row))
       .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));
-    return { grants: rows };
+    // An ending the owner did not ask for is shown with the choice on offer: the grant list's row, and the offer the product
+    // makes for that grant (its choices and any choice already made), as the signed adapter read the two together.
+    if (action !== "ending" || !run.parameters.routes?.ownerOffer) return { grants: listed };
+    const grants: ReviewRow[] = [];
+    for (const row of listed) {
+      // biome-ignore lint/performance/noAwaitInLoops: one grant's offer after another.
+      const offered = (await read("offer", row.grantId)).map((raw) => reviewRowOf(raw)).find((offer) => offer?.grantId === row.grantId);
+      grants.push(offered ? { ...row, choices: offered.choices.length > 0 ? offered.choices : row.choices, ...(offered.selected !== undefined && { selected: offered.selected }), ...(offered.effect && { effect: offered.effect }) } : row);
+    }
+    return { grants };
   };
 }
 
@@ -239,13 +252,13 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
  * The owner's grant rows as the kit's own decoder reads them, every declared fact kept under its own name. The decoder is
  * data the kit declares; a fact it does not name is not read. Undefined when the kit has no route for the owner's grant list.
  */
-export function ownerRowsFromKit(run: KitRun): ((view: "erasure" | "security" | "decommission") => Promise<readonly Readonly<Record<string, unknown>>[]>) | undefined {
+export function ownerRowsFromKit(run: KitRun): ((view: "erasure" | "security" | "decommission" | "offer", grantId?: string) => Promise<readonly Readonly<Record<string, unknown>>[]>) | undefined {
   const view = ownerEndingsFromKit(run).view;
   if (!view) {
     return undefined;
   }
-  return async (which) => {
-    const reply = await view(which);
+  return async (which, grantId) => {
+    const reply = await view(which, grantId);
     if (reply.status !== 200) {
       throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's grant list answered ${reply.status}, so there is nothing to read the review from`);
     }
