@@ -77,6 +77,8 @@ export interface KitAuthorizationParts {
    * judge the request-language and default vectors and leave out the one that needs an owner preference (Core, Display language).
    */
   readonly ownerLanguageUnsupported?: boolean;
+  /** The co-located resource server's query base, when discovery named one: the client-view control reads there. */
+  readonly clientViewQueryBase?: string;
 }
 
 /** The source a pushed or direct client request names in its `authorization_details`, read from a copy of the request. */
@@ -401,9 +403,33 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           }),
         };
   const narrowing = parts.run ? narrowingFromKit(parts.run) : undefined;
+  // AS-13c: the companion resource server is the co-located query base; the view is the first current view the
+  // owner's own stream metadata names, and the owner credential is minted for the seeded source (the signed
+  // adapter's openClientView, ported generically: no product names, view read from the product, not declared).
+  const clientViewRun = parts.run;
+  const openClientView =
+    seeded && clientViewRun && parts.clientViewQueryBase
+      ? async () => {
+          const meta = await seeded.streamMetadata(SELECTION_FIXTURE.stream);
+          const views = Array.isArray(meta?.views) ? meta.views : [];
+          const view = views
+            .map((entry) => plainObjectOf(entry))
+            .find((entry) => typeof entry.id === "string" && Array.isArray(entry.fields) && entry.fields.length > 0)?.id;
+          const context = routeContext(clientViewRun);
+          const sourceAlias = clientViewRun.parameters.sourceAliases?.[seeded.sourceId];
+          const ownerToken = context.mintOwnerToken
+            ? await context.mintOwnerToken(sourceAlias ? { sourceAlias } : {})
+            : context.credentials.owner;
+          if (typeof view !== "string" || !ownerToken) {
+            throw stop.control("openClientView", "A companion Resource Server that trusts the assessed issuer and serves a published current view");
+          }
+          return { queryBase: parts.clientViewQueryBase as string, ownerToken, view, close: async () => {} };
+        }
+      : undefined;
   return {
     kind: "authorization",
     ...(narrowing && { narrowing }),
+    ...(openClientView && { openClientView }),
     limits: [
       "The suite sent each request itself and played the owner in its own browser on the product's pages. The redirect to the client is the one the suite's listener received.",
     ],
