@@ -41,7 +41,7 @@ export interface MintedOwner {
 function refusal(step: "mint" | "register", status: number, body: unknown, method: string, url: string): Error {
   const what = step === "mint" ? "owner credential mint route" : "instance registration route";
   if (status === 401 || status === 403) {
-    return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${status}), so the product was not asked the question.`);
+    return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${status} to ${method} ${url}${typeof body === "string" ? `: ${body.slice(0, 120)}` : ""}), so the product was not asked the question.`);
   }
   return new ProductAnswer("seed", { status, body, request: { method, url } });
 }
