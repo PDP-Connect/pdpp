@@ -40,7 +40,8 @@ function endpointOf(run: KitRun, route: RouteTemplate | undefined): string | und
     return undefined;
   }
   try {
-    const url = new URL(expandAddress(route.url, { ...baseValues(run), ...defaultOwnerSourceValues(run) }, run.secrets));
+    // Its query names the grant or client a read is about, which the address does not: the bound address is the path.
+    const url = new URL(expandAddress(route.url.split("?")[0] as string, { ...baseValues(run), ...defaultOwnerSourceValues(run) }, run.secrets));
     return `${url.origin}${url.pathname}`;
   } catch {
     return undefined;

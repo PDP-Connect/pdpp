@@ -207,6 +207,17 @@ describe("the owner lifecycle fixture from a kit", () => {
     }
   });
 
+  it("binds an offer display to the route's path although its query names the grant", async () => {
+    const p = await product({ listing: true, securityEnd: false, decoder: true });
+    try {
+      const run = { ...p.parts.run, parameters: { ...p.parts.run.parameters, routes: { ...p.parts.run.parameters.routes, ownerOffer: { method: "GET", url: "{as}/affected?action=revoke&grant_id={grantId}", as: "owner" } } } } as typeof p.parts.run;
+      const history = ownerHistoryFromKit({ ...p.parts, run }, {});
+      assert.ok(history.captures?.endpoints.offer?.endsWith("/affected"), JSON.stringify(history.captures?.endpoints));
+    } finally {
+      await p.close();
+    }
+  });
+
   it("stops naming the decoder when the grant list is not the built-in shape and the kit declared none (broken twin)", async () => {
     const p = await product({ listing: true, securityEnd: false, flat: true });
     try {

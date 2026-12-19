@@ -355,9 +355,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             return null;
           }
           try {
-            await channel.fault("restart-server");
+            await channel.stopProduct();
+            await channel.startAgain();
           } catch (error) {
-            process.stderr.write(`[restart-readback] fault refused: ${String(error instanceof Error ? error.message : error).slice(0, 300)}\n`);
+            process.stderr.write(`[restart-readback] restart refused: ${String(error instanceof Error ? error.message : error).slice(0, 300)}\n`);
             return null;
           }
           const again = await retainedBinding();
