@@ -228,7 +228,10 @@ export async function readOpenReview(
     artifact,
     ...(streamChoices && { streamChoices }),
     // Declaration text the steps before this final review showed, from their own captures.
-    earlierSteps: earlierStepsOf(outcome.ran),
+    earlierSteps: [
+      ...earlierStepsOf(outcome.ran),
+      ...earlierStreamWording(artifact?.streams?.map(({ name }) => name) ?? [], regions, returned.displayValues, ownerReviewQuery !== undefined && ownerReviewQuery !== "", before?.html),
+    ],
     terms,
     // A kit that names the region holding the link to an explanation: a read page that does not draw it offers none.
     offersNoExplanation: run.parameters.disclosure?.explanation !== undefined && onePage !== undefined && statements !== undefined && absent(run.parameters.disclosure.explanation),
@@ -320,4 +323,31 @@ export async function decideOnRoute(
   );
   const redirect = text(reply.returned.redirectUri);
   return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };
+}
+
+/**
+ * The wording the page drew beside each stream before any choice (kit regions `stream.{stream}.label|detail|description`) counts
+ * as declaration text only when it is exactly the display value the review bound for it (`streams[stream].display.label`, `.detail`,
+ * `.description`): a label the page derives from the stream's name is not the declaration's. The step affected the choice when the
+ * owner then narrowed the request. The page it was read from is the page as the owner saw it before that choice.
+ */
+export function earlierStreamWording(
+  streams: readonly string[],
+  regions: Readonly<Record<string, CapturedRegion>> | undefined,
+  displayValues: unknown,
+  narrowed: boolean,
+  page: string | undefined
+): { readonly affectedChoice: boolean; readonly label: { readonly member: string; readonly language: string | null; readonly text: string }; readonly page?: string }[] {
+  if (regions === undefined || !Array.isArray(displayValues)) return [];
+  const same = (left: string, right: string) => left.replace(/\s+/gu, " ").trim() === right.replace(/\s+/gu, " ").trim();
+  return streams.flatMap((stream) =>
+    (["label", "detail", "description"] as const).flatMap((part) => {
+      const shown = regions[`stream.${stream}.${part}`];
+      const id = part === "description" ? `streams[${stream}].description` : `streams[${stream}].display.${part}`;
+      const bound = (displayValues as Array<Record<string, unknown>>).find((row) => row?.id === id && typeof row.value === "string" && shown?.found === true && typeof shown.text === "string" && same(row.value, shown.text));
+      return bound === undefined
+        ? []
+        : [{ affectedChoice: narrowed, label: { member: id, language: typeof bound.language === "string" ? bound.language : null, text: bound.value as string }, ...(page && { page }) }];
+    })
+  );
 }

@@ -349,6 +349,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             routeContext(kit, await journey.signedInOwner())
           );
           const redirect = text(routed.returned.redirectUri);
+          // An approval the route took binds its code to this review's digest, like one taken on the page.
+          const routedCode = redirect === undefined ? null : URL.parse(redirect)?.searchParams.get("code") ?? null;
+          if (routedCode && !URL.parse(redirect as string)?.searchParams.has("error") && routed.reply.status >= 200 && routed.reply.status < 300) approvedCode = routedCode;
           return redirect !== undefined && routed.reply.status >= 200 && routed.reply.status < 300
             ? new Response(null, { status: 302, headers: { location: withClientState(redirect) } })
             : new Response(routed.reply.text === "" ? null : routed.reply.text, { status: routed.reply.status, headers: routed.reply.headers });
@@ -362,6 +365,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           const sessionId = read?.sessionId ?? (opened.outcome.kind === "awaiting-decision" ? await sessionOfPage(kit, journey, opened.outcome.url).catch(() => undefined) : undefined);
           const routed = sessionId === undefined ? undefined : await decideOnRoute(kit, journey, { sessionId, revision: digest, sourceAlias: read?.sourceAlias }, decision === "approve" ? "approve" : "deny");
           if (routed !== undefined) {
+            const routedCode = routed.arrival?.get("code");
+            if (decision === "approve" && routedCode && !routed.arrival?.has("error") && digest !== undefined && digest !== "" && revision === digest) approvedCode = routedCode;
             return routed.arrival
               ? new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${arrivalFromRoute(routed.arrival, CLIENT_REQUEST_STATE)}`).href } })
               : new Response(routed.reply.reply.text === "" ? null : routed.reply.reply.text, { status: routed.reply.reply.status, headers: routed.reply.reply.headers });
