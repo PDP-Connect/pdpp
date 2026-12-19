@@ -20,7 +20,7 @@ import { stop } from "./stop.ts";
  */
 export const CASE_TIME_LIMIT_MS = 400_000;
 
-const caseSignals = new AsyncLocalStorage<AbortSignal>();
+const caseSignals = new AsyncLocalStorage<{ readonly signal: AbortSignal; readonly deadlineAt: number }>();
 let timedOutCount = 0;
 
 /**
@@ -33,7 +33,29 @@ export function casesTimedOut(): number {
 
 /** The abort signal of the case running in this async context, if any. */
 export function caseAbortSignal(): AbortSignal | undefined {
-  return caseSignals.getStore();
+  return caseSignals.getStore()?.signal;
+}
+
+/**
+ * Milliseconds left before this case's limit stops it, in this async context; undefined outside a case. A step whose
+ * cost the suite can measure (a crash and restart, say) reads this before starting another one it cannot finish:
+ * the samples already taken are judged, instead of the case ending as a suite-error timeout with none of them read.
+ */
+export function caseTimeLeftMs(now: number = Date.now()): number | undefined {
+  const held = caseSignals.getStore();
+  return held === undefined ? undefined : Math.max(0, held.deadlineAt - now);
+}
+
+/**
+ * Whether another measured step fits in the time left, at the last step's cost plus a quarter and ten seconds to
+ * judge what was taken. A crash-and-restart is a whole product boot on some kits, so a sweep that keeps taking kill
+ * points until the case limit stops it loses every sample to a suite-error timeout; stopping here judges the
+ * samples taken (a pass that needed every point reads as the missing input). No deadline or no measured step yet:
+ * the step is taken, as before.
+ */
+export function nextSweepPointFits(leftMs: number | undefined, lastPointMs: number | undefined): boolean {
+  if (leftMs === undefined || lastPointMs === undefined) return true;
+  return leftMs > lastPointMs * 1.25 + 10_000;
 }
 
 /** `init` with the running case's abort signal joined to the request's own signal. */
@@ -131,7 +153,7 @@ export function startCaseTimeLimit(
       const timedOut = new Promise<never>((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
-      return Promise.race([caseSignals.run(signal, run), timedOut]);
+      return Promise.race([caseSignals.run({ signal, deadlineAt: startedAt + limitMs }, run), timedOut]);
     },
     end() {
       clearTimeout(timer);

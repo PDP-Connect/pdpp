@@ -16,6 +16,13 @@
 // Whether an action took effect is the product's answer to the page's own request (the writes the page sent while the task
 // ran), never the kit's word. A page that does not let the task run to its end stops the case as not run, naming the page:
 // the kit's commands, not the product, are then what failed.
+//
+// The page is pressed only for an ending the owner's own review lists. That review is the same read the page's choice
+// is built from: when it does not answer, or does not list the grant, the page has no choice to offer for it (a history
+// that is not current is the standing example: the owner action is still accepted, as pending, on its route), so the
+// action stays on the route the kit declared. A choice no page can send (a missing or invalid disposition) and an
+// erasure the page has no control for in the grant's state (erasing an active grant now; asking at the end for one
+// already ended) likewise stay on the route. With no review member or no route, the page task runs as before.
 
 import type { DurabilityNotice, LifecycleErasureEvidence } from "../lifecycle-deployment.ts";
 import type { ProductLifecycleMembers } from "../run-lifecycle-deployment.ts";
@@ -36,6 +43,26 @@ const named = (commands: readonly unknown[], value: string) => JSON.stringify(co
 export function pageAnswer(writes: readonly PageWrite[]): { readonly acknowledged: boolean; readonly status: number } {
   const last = writes.at(-1);
   return { acknowledged: writes.length > 0 && writes.every(({ status }) => status >= 200 && status < 300), status: last?.status ?? 0 };
+}
+
+/** What the owner's review lists for one grant's ending, or undefined when it does not list it (or does not answer). */
+export async function listedEnding(
+  product: Pick<ProductLifecycleMembers, "ownerReview">,
+  grantId: string
+): Promise<{ readonly effect?: string } | undefined> {
+  if (!product.ownerReview) return {};
+  try {
+    const review = await product.ownerReview("ending", [grantId]);
+    return review.grants.find((row) => row.grantId === grantId);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the page has a control for this erasure in the state the review lists: now for an ended grant, at-end for an active one. */
+export function erasureOnPage(effect: string | undefined, timing: "now" | "at-end"): boolean {
+  if (effect === undefined) return true;
+  return effect === "record" ? timing === "now" : effect === "end" ? timing === "at-end" : false;
 }
 
 function ranOrStop(where: string, outcome: OwnerTaskOutcome): Extract<OwnerTaskOutcome, { kind: "ran" }> | undefined {
@@ -73,6 +100,9 @@ export function withOwnerPages(product: ProductLifecycleMembers, options: OwnerP
         return route(grants, dispositions);
       }
       const disposition = dispositions[grantId];
+      if (route !== undefined && (disposition !== "keep" && disposition !== "delete" || (await listedEnding(product, grantId)) === undefined)) {
+        return route(grants, dispositions);
+      }
       const outcome = await pages.run("end", { "decision.grantId": grantId, ...(disposition !== undefined && { "decision.disposition": disposition }), ...(await source()) });
       const ran = ranOrStop("end", outcome);
       if (ran === undefined) {
@@ -88,6 +118,10 @@ export function withOwnerPages(product: ProductLifecycleMembers, options: OwnerP
     members.ownerErase = async (grantId, timing) => {
       const onPage = timing === "now" || named(erase.commands, "timing");
       if (!onPage && route !== undefined) return route(grantId, timing);
+      if (route !== undefined) {
+        const listed = await listedEnding(product, grantId);
+        if (listed === undefined || !erasureOnPage(listed.effect, timing)) return route(grantId, timing);
+      }
       const ran = ranOrStop("erase", await pages.run("erase", { "decision.grantId": grantId, "decision.timing": timing, ...(await source()) }));
       if (ran === undefined) {
         if (route === undefined) throw stop.control("owner-page.erase", "The owner's erase page task needs a value the case did not give.");

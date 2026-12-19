@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import { stop } from "../case-stop.ts";
-import { baseValues, connectionOf, type KitIdentityClient, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, connectionOf, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../kit/route-template.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { kitIntrospect } from "../seed/token-introspect.ts";
@@ -15,31 +15,11 @@ import { routeRefusal } from "../seed/record-writes.ts";
 import { declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { connectSelectionInstance, SELECTION_CONNECTION, selectionDescriptors } from "../seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
-import type { IdentityClient, IdentityState, SelectionFixture } from "../selection-fixture.ts";
+import type { SelectionFixture } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import type { AuthorizationControls, AuthorizationFamily, OwnerEligibility } from "./authorization.ts";
 
-const sameSources = (declared: readonly string[], asked: readonly string[]) =>
-  declared.length === asked.length && declared.every((source) => asked.includes(source));
-
-/**
- * `controls.identityClient`: the client the kit declares in the asked state. The state with no name source and no trust
- * is the kit's declared client for it, else the suite's own client, which carries no identity. A state the kit declares no client for answers null.
- */
-export function identityClientMember(
-  declared: readonly KitIdentityClient[] | undefined,
-  main: { readonly id: string; readonly redirectUri: string }
-): NonNullable<AuthorizationControls["identityClient"]> {
-  return (state: IdentityState): Promise<IdentityClient | null> => {
-    const entry = declared?.find((client) => client.trusted === state.trusted && sameSources(client.sources, state.sources));
-    if (entry === undefined && state.sources.length === 0 && !state.trusted) {
-      return Promise.resolve({ id: main.id, names: {}, redirectUri: main.redirectUri });
-    }
-    return Promise.resolve(
-      entry === undefined ? null : { id: entry.clientId, names: entry.names ?? {}, redirectUri: entry.redirectUri ?? main.redirectUri }
-    );
-  };
-}
+export { identityClientMember } from "./identity-client.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
 

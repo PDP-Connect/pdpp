@@ -31,6 +31,8 @@ import { type DeclarationRevisionMembers, type EligibilityMembers, identityClien
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
 import { arrivalFromRoute, decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
+import { serialized } from "../serialized.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -124,6 +126,8 @@ export const reviewsByRoutes = (run: KitRun | undefined): run is KitRun =>
 /**
  * What the suite builds from parameters alone. A redirect to the client's address is the product's answer to the
  * owner's decision: the suite's listener received it, and the response handed to a case is that redirect as received.
+ * Reviews open and read one at a time (serialized), so a parallel review cannot make the read name
+ * another request's session; the decision navigates back to its own review.
  */
 export function authorizationFamilyFromKit(parts: KitAuthorizationParts): AuthorizationFamily {
   const { journey } = parts;
@@ -197,7 +201,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   };
   const kit0: KitRun | undefined = parts.run;
   const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
-  const review = async (entered: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+  const reviewChain: { current: Promise<unknown> } = { current: Promise.resolve() };
+  const review = (entered: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> =>
+    serialized(reviewChain, () => reviewOnce(entered, choice));
+  const reviewOnce = async (entered: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
     const location = pageToReturnTo(entered);
     const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {
@@ -322,9 +329,11 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         // The owner's choice goes with an approval only: a decline needs no narrowing.
         const taking = decision === "approve" && plan !== undefined && !isUnplayable(plan) ? plan : undefined;
         const played = await journey.decideOpenReview(taking?.decision ?? (decision === "approve" ? "approve" : "deny"), opened, taking?.choice);
-        if (played.arrival === undefined && taking === undefined && kit && read && pageOfferedNoDecision(played.outcome)) {
+        if (played.arrival === undefined && taking === undefined && kit && pageOfferedNoDecision(played.outcome)) {
           // The page offered no way to take this decision: the owner's call goes to the product's decision route, which answers it.
-          const routed = await decideOnRoute(kit, journey, { sessionId: read.sessionId, revision: digest, sourceAlias: read.sourceAlias }, decision === "approve" ? "approve" : "deny");
+          // The session is the one the review read named, or the one the page's own addresses name now.
+          const sessionId = read?.sessionId ?? (opened.outcome.kind === "awaiting-decision" ? await sessionOfPage(kit, journey, opened.outcome.url).catch(() => undefined) : undefined);
+          const routed = sessionId === undefined ? undefined : await decideOnRoute(kit, journey, { sessionId, revision: digest, sourceAlias: read?.sourceAlias }, decision === "approve" ? "approve" : "deny");
           if (routed !== undefined) {
             return routed.arrival
               ? new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } })

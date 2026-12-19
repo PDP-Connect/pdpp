@@ -125,7 +125,9 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
         if (error) return { status: 302, body: { error }, request: pushed };
         throw stop.control("owner-review", `The product's own pages did not open the recovery review: ${opened.outcome.kind === "stuck" ? opened.outcome.reason : "the owner was sent back to the client with no error"}`);
       }
-      const sessionId = await sessionOfPage(sessionRun, owner, opened.outcome.url);
+      // The page may name the session at the kit's ordinary review address before it fetches the recovery
+      // review (the signed adapter read both addresses); either names the same session.
+      const sessionId = (await sessionOfPage(sessionRun, owner, opened.outcome.url)) ?? (await sessionOfPage(run, owner, opened.outcome.url));
       if (sessionId === undefined) {
         const fetched = ((await owner.pageAddresses?.()) ?? []).map((address) => (URL.canParse(address) ? new URL(address).pathname : address)).slice(-12);
         throw stop.control("owner-review", `the session the product's page opened for the recovery request, named by the page's location or by the recoveryReview address it fetched (the page is at ${new URL(opened.outcome.url).pathname}; it fetched ${fetched.join(", ") || "nothing"})`);
@@ -172,7 +174,7 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
   async function foreignRedemption(owner: PushedOwner, details: readonly unknown[], other: { readonly id: string }) {
     const second = await open(owner, details);
     if (second.opened.outcome.kind !== "awaiting-decision") return undefined;
-    const sessionId = await sessionOfPage(sessionRun, owner, second.opened.outcome.url);
+    const sessionId = (await sessionOfPage(sessionRun, owner, second.opened.outcome.url)) ?? (await sessionOfPage(run, owner, second.opened.outcome.url));
     if (sessionId === undefined) return undefined;
     const read = await callRoute(reviewRoute, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession()));
     const approved = await approveCode(owner, sessionId, text(read.returned.reviewDigest), second.state);

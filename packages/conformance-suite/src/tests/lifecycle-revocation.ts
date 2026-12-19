@@ -4,6 +4,7 @@
 import type { MeasuredBuild } from "../harness/answering-build.ts";
 import { comparisonNote, measureAnsweringBuild } from "../harness/answering-build.ts";
 import { withExchangeLog } from "../harness/case-exchanges.ts";
+import { caseTimeLeftMs, nextSweepPointFits } from "../harness/case-time-limit.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -528,6 +529,9 @@ export const IN_REQUEST_KILL_MS = [0, 2, 5, 10, 20, 40, 80, 160] as const;
 /** Most extra kill points the crash case adds between the last untouched kill and the first answered one. */
 const REFINED_POINTS_ROOM = 6;
 
+/** Whether another kill point fits in the case's remaining time (case-time-limit.ts). */
+const sweepPointFits = (lastPointMs: number | undefined): boolean => nextSweepPointFits(caseTimeLeftMs(), lastPointMs);
+
 /** What one interrupted request left behind, read on the lifecycle route before any retry. */
 export interface InRequestSample {
   readonly afterMs: number;
@@ -662,7 +666,13 @@ async function inRequestSweep(
   let short = false;
   const points: number[] = [...IN_REQUEST_KILL_MS];
   let round = 0;
+  let lastPointMs: number | undefined;
   for (let index = 0; ; index += 1) {
+    if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+      short = true;
+      break;
+    }
+    const pointStartedAt = Date.now();
     if (index === points.length) {
       // The coarse points are spent: add the milliseconds between the last untouched kill and the first answered one,
       // then the boundary again, until an unanswered kill found the delete.
@@ -712,6 +722,7 @@ async function inRequestSweep(
         detail,
       });
     }
+    lastPointMs = Date.now() - pointStartedAt;
   }
   const allPoints = (verdict: CaseVerdict): CaseVerdict =>
     short && verdict.outcome === "pass"
@@ -854,7 +865,23 @@ async function inRequestEndedSweep(
   const sent: Evidence[] = [];
   const points: number[] = [...IN_REQUEST_KILL_MS];
   let round = 0;
+  let lastPointMs: number | undefined;
   for (let index = 0; ; index += 1) {
+    if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+      return shortSweep(
+        samples,
+        deciding,
+        sent,
+        judgeInRequestEndedScope,
+        notRun(
+          reason.fixture(
+            "kill-points-within-case-time",
+            `Every kill point of the sweep within the case's time limit; ${samples.length} were taken before another restart could not finish in time`
+          )
+        )
+      );
+    }
+    const pointStartedAt = Date.now();
     if (index === points.length) {
       // As in the crash case: the milliseconds where the commit lies, then the boundary again, until an unanswered kill
       // found the delete.
@@ -917,6 +944,7 @@ async function inRequestEndedSweep(
         : "ended-with-other-values";
     }
     samples.push({ afterMs, answered: status !== null, state, detail });
+    lastPointMs = Date.now() - pointStartedAt;
   }
   return onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent);
 }
@@ -1027,7 +1055,25 @@ const consumedScopeInRequest = lifecycleCase(
         const sent: Evidence[] = [];
         const points: number[] = [...IN_REQUEST_KILL_MS];
         let round = 0;
+        let lastPointMs: number | undefined;
         for (let index = 0; index < grants.length; index += 1) {
+          if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+            return isolatedControl(
+              shortSweep(
+                samples,
+                deciding,
+                sent,
+                judgeInRequestEndedScope,
+                notRun(
+                  reason.fixture(
+                    "kill-points-within-case-time",
+                    `Every kill point of the sweep within the case's time limit; ${samples.length} were taken before another restart could not finish in time`
+                  )
+                )
+              )
+            );
+          }
+          const pointStartedAt = Date.now();
           if (index === points.length) {
             // The coarse points are spent: add points where the commit lies, then the boundary again, until an
             // unanswered kill found the delete or the grants are used.
@@ -1078,6 +1124,7 @@ const consumedScopeInRequest = lifecycleCase(
               : "ended-with-other-values";
           }
           samples.push({ afterMs, answered: status !== null, state, detail });
+          lastPointMs = Date.now() - pointStartedAt;
         }
         const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
         return isolatedControl(

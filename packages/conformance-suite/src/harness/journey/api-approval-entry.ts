@@ -12,6 +12,7 @@
 // goes. The same address maps a location, played or the product's own redirect, back to the session the routes read.
 
 import { stop } from "../case-stop.ts";
+import { sessionFromParts } from "./session-of-location.ts";
 import type { PdppResponse } from "../http.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
@@ -30,17 +31,14 @@ const REQUEST_VALUE: Readonly<Record<string, string>> = {
 /** Parameters a client sends as JSON text in a query; the route carries them as JSON values. */
 const JSON_PARAMETERS = new Set(["authorization_details", "client_display", "client_claims"]);
 
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
 /** The session a location names, read against the kit's `reviewEntry` address; undefined when it is not that address. */
 export function sessionOfLocation(run: KitRun, location: string, base?: string): string | undefined {
   const entry = run.parameters.addresses?.reviewEntry;
   if (entry === undefined) return undefined;
   const [before, after] = entry.split("{sessionId}") as [string, string | undefined];
   if (after === undefined) return undefined;
-  const fill = (part: string) => escapeRegExp(expandAddress(part, baseValues(run), run.secrets));
-  const match = new RegExp(`^${fill(before)}([^/?#&]+)${fill(after)}$`, "u").exec(new URL(location, base).href);
-  return match?.[1] === undefined ? undefined : decodeURIComponent(match[1]);
+  const fill = (part: string) => expandAddress(part, baseValues(run), run.secrets);
+  return sessionFromParts(fill(before), fill(after), location, base);
 }
 
 /** The owner's review address of one session. */

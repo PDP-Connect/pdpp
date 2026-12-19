@@ -625,6 +625,12 @@ must name what the case put there, or it ends `fail`: `history` names the client
 made; `pending-actions` names the client of the pending request; `show-ending` names the client, the grant's streams
 and the ending the case chose. A blank page that satisfies the wait passes nothing.
 
+Where a kit binds both a route and a page task for `end` or `erase`, the page is pressed only for an ending the owner's
+own review lists: when that review does not answer or does not list the grant, the page has no choice to offer for it
+and the action goes on its route, whose answer the case judges as before. The same holds for a disposition no page can
+send and for an erasure the page has no control for in the grant's state (erasing an active grant now, or asking at the
+end for one already ended).
+
 ### 4.8 `clock`
 
 `launcher clock --advance <seconds>` or `--set-back <seconds>` moves the product's clock (D1). After a move the suite

@@ -273,6 +273,12 @@ const OPTIONAL_MS = 1_500;
  */
 export const SETTLED_WAIT_MS = 0;
 const MAX_TASKS = 12;
+/**
+ * How long the owner's decision gets to send the owner on (a wallet signature and the product's answer can take
+ * seconds under load). The signed adapter waited 30 s for a decision to end; giving up after two seconds read a
+ * slow approval as a page that offered no decision.
+ */
+export const DECISION_WAIT_MS = 30_000;
 
 // Address patterns such as "<star>/consent?<star>": a star matches any run of characters.
 export function addressMatches(pattern: string, url: string): boolean {
@@ -657,7 +663,7 @@ export async function playOwner(options: {
     // A task that only waits for, reads or ticks controls starts no navigation, so there is no load to wait for.
     if (!commands.every(startsNoNavigation)) {
       await page.waitForLoad();
-      const deadline = Date.now() + 2000;
+      const deadline = Date.now() + (task.task === decision ? DECISION_WAIT_MS : 2000);
       while (!returned() && (await page.url().catch(() => url)) === url && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }

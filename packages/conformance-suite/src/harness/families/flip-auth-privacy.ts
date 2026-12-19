@@ -32,7 +32,9 @@ import { declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { selectionDescriptors } from "../seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
-import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
+import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
+import { decideOnRoute, pageCannotCarryChoice } from "./flip-auth-review-capture.ts";
+import { successfulOf } from "./privacy-successful.ts";
 
 /** The region of the kit's `show` task that holds the page's explanation of an ineligible request. */
 export const ELIGIBILITY_REGION = "eligibility";
@@ -119,7 +121,7 @@ async function push(run: KitRun, client: { readonly id: string; readonly redirec
     authorizationDetailsJson: JSON.stringify(details),
   };
   const sent = await callRoute(route, values, routeContext(run));
-  return { sent, values };
+  return { sent, values, verifier };
 }
 
 /** The consent entry for a pushed request, on an origin the kit declared. */
@@ -166,12 +168,78 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const ended = await owner.decideOpenReview("deny", opened);
   events.push({ kind: "owner-interaction-completed" });
   if (ended.arrival === undefined) {
-    left("the client's listener received no callback after the owner's decision");
-    return { events, receipt };
+    // A page that explains ineligibility may offer no control that returns the owner to the client (the signed
+    // adapter ended such a session on the product's own deny route). The owner's denial then goes to the kit's
+    // decision route for the same session, and the callback it answers is the client's answer.
+    if (!pageCannotCarryChoice(ended.outcome)) {
+      left("the client's listener received no callback after the owner's decision");
+      return { events, receipt };
+    }
+    const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
+    const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
+    if (routed?.arrival === undefined) {
+      left("the client's listener received no callback after the owner's decision");
+      return { events, receipt };
+    }
+    const callback = callbackOf(routed.arrival, client.redirectUri, state);
+    events.push({ kind: "client", transcript: callback });
+    return { events, receipt, callback };
   }
   const callback = callbackOf(ended.arrival, client.redirectUri, state);
   events.push({ kind: "client", transcript: callback });
   return { events, receipt, callback };
+}
+
+/**
+ * One ordinary authorization the owner approved on the run's instance, redeemed by the client: the successful
+ * result beside the paired refusals (the signed adapter's approvedFlow). The approved instance is the one the
+ * owner's review named, read on the kit's review route when it names one, else the seeded instance.
+ */
+async function approvedFlow(run: KitRun, owner: PushedOwner, state: string, details: readonly unknown[], seededInstance: string) {
+  const route = run.parameters.routes?.tokenExchange;
+  if (route === undefined) return undefined;
+  const client = owner.client();
+  const { sent, values, verifier } = await push(run, client, state, details);
+  const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
+  if (requestUri === undefined) return undefined;
+  const opened = await owner.openReview(entryOf(run, values, requestUri));
+  if (opened.outcome.kind !== "awaiting-decision") return undefined;
+  let instanceId = seededInstance;
+  const reviewRoute = run.parameters.routes?.reviewRead;
+  const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
+  if (reviewRoute !== undefined && sessionId !== undefined) {
+    const read = await callRoute(reviewRoute, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
+    const streams = read?.reply.status === 200 && Array.isArray(read.returned.streams) ? read.returned.streams : [];
+    const shown = streams.map(plainObject).find((stream) => text(stream.name) !== undefined);
+    const instances = Array.isArray(shown?.instance_ids) ? shown.instance_ids : [];
+    if (typeof instances[0] === "string" && instances[0] !== "") instanceId = instances[0];
+  }
+  const ended = await owner.decideOpenReview("approve", opened);
+  const code = ended.arrival?.get("code") ?? undefined;
+  if (code === undefined || code === null) return undefined;
+  const redeemed = await callRoute(route, { ...baseValues(run), code, clientId: client.id, redirectUri: client.redirectUri, codeVerifier: verifier }, routeContext(run));
+  const stream = selectionDescriptors().streams[0]?.name ?? SELECTION_FIXTURE.stream;
+  return successfulOf(
+    { status: redeemed.reply.status, body: redeemed.reply.json },
+    { sourceId: SELECTION_SOURCE.id, stream, instanceId },
+    // Streams of the same source the owner was never asked about and the grant omits (the signed adapter's canaries).
+    [SELECTION_FIXTURE.optional, SELECTION_FIXTURE.dateTime]
+  );
+}
+
+/**
+ * Two identical pushes of the same request, a second apart so a time header can differ: the members that vary
+ * between them are the product's per-transaction values (the signed adapter's controlPair). Without this pair
+ * the paired receipts differ in their request references and the comparison cannot be made.
+ */
+async function controlPair(run: KitRun, owner: PushedOwner, state: string, details: readonly unknown[]) {
+  const client = owner.client();
+  const first = await push(run, client, state, details);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const second = await push(run, client, state, details);
+  return first.sent.reply.status === 201 && second.sent.reply.status === 201
+    ? ([transcriptOf(first.sent, state), transcriptOf(second.sent, state)] as const)
+    : undefined;
 }
 
 /**
@@ -214,7 +282,8 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
     // runs no matched comparison at these entry points, so a row that claims one is left to fail.
     const record = run.parameters.privacyRecord;
     const archive = record && { supportedEntryPoints: record.supportedEntryPoints, published: record.published, observations: [] };
-    if ((await parts.selectionSource()) === undefined) return archive ? { archive } : null;
+    const seeded = await parts.selectionSource();
+    if (seeded === undefined) return archive ? { archive } : null;
     const owner = await parts.owner();
     const second = await channel.secondInstance();
     const ineligibleRun = secondRunOf(run, second);
@@ -233,12 +302,15 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       journey = await AuthorizationJourney.open(ineligibleRun);
       const eligible = await reviewFlow(run, owner, state, details);
       const ineligible = await reviewFlow(ineligibleRun, journey, state, details);
+      const control = eligible?.callback && ineligible?.callback ? await controlPair(run, owner, state, details).catch(() => undefined) : undefined;
+      const successful = await approvedFlow(run, owner, state, details, seeded.instanceId).catch(() => undefined);
       return {
         ...(archive && { archive }),
         ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt } }),
         ...(eligible?.callback && { declined: eligible.callback }),
         ...(ineligible?.callback && { ineligible: ineligible.callback }),
-        ...(eligible?.callback && ineligible?.callback && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events } }),
+        ...(eligible?.callback && ineligible?.callback && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events, ...(control && { control }) } }),
+        ...(successful && { successful }),
       };
     } finally {
       await journey?.close();
