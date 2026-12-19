@@ -1742,6 +1742,7 @@
               "erase",
               "recover",
               "show-ending",
+              "capture-render",
               "history",
               "pending-actions",
               "app-show",
@@ -1779,6 +1780,7 @@
                   "enum": [
                     "show",
                     "show-ending",
+                    "capture-render",
                     "history",
                     "pending-actions",
                     "app-show"
