@@ -238,7 +238,8 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
       .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));
     // An ending the owner did not ask for is shown with the choice on offer: the grant list's row, and the offer the product
     // makes for that grant (its choices and any choice already made), as the signed adapter read the two together.
-    if (action !== "ending" || !run.parameters.routes?.ownerOffer) return { grants: listed };
+    // A disconnect is offered the same way: the affected set for ending the grant carries its choices (the signed adapter read it so).
+    if (!(action === "ending" || action === "disconnect") || !run.parameters.routes?.ownerOffer) return { grants: listed };
     const grants: ReviewRow[] = [];
     for (const row of listed) {
       // biome-ignore lint/performance/noAwaitInLoops: one grant's offer after another.

@@ -33,6 +33,27 @@ export interface KitOwnerEndings {
   readonly securityEnd?: (grantId: string, reason: string) => Promise<PdppResponse>;
 }
 
+/**
+ * An ending of a whole client names every grant of that client whose held data may remain, including ones that already
+ * ended: the owner's review lists them with effect "record" and asks for a choice on each again. A case that ends its own
+ * grants on a client other cases' grants were already ended on sends "keep" for those earlier ones, the choice they already
+ * have; the case's own choices win, and a missing or invalid one still reaches the product.
+ */
+async function withEarlierEndingsKept(
+  offer: (() => Promise<PdppResponse>) | undefined,
+  choices: Readonly<Record<string, LifecycleDisposition>>
+): Promise<Readonly<Record<string, LifecycleDisposition>>> {
+  if (!offer) return choices;
+  const reply = await offer();
+  const rows = reply.status === 200 && typeof reply.json === "object" && reply.json !== null ? (reply.json as { grants?: unknown }).grants : undefined;
+  const recorded = (Array.isArray(rows) ? rows : []).flatMap((row) => {
+    const { grant_id, grantId, effect } = (typeof row === "object" && row !== null ? row : {}) as Record<string, unknown>;
+    const id = typeof grant_id === "string" ? grant_id : typeof grantId === "string" ? grantId : undefined;
+    return effect === "record" && id !== undefined ? [id] : [];
+  });
+  return { ...Object.fromEntries(recorded.map((id) => [id, "keep" as const])), ...choices };
+}
+
 /** Members that need the owner to be listed or reviewed on a page have no route form; they are not built here. */
 export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
   const { ownerGrants, ownerOffer, ownerClientOffer, ownerDecommission, grantEnd, grantsEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
@@ -101,7 +122,7 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
               throw stop.control("ownerClientEnd", "A route by which the owner ends every grant they gave one client (parameters.routes.ownerClientEnd)");
             }
             // The case's per-grant choices go to the route as `{dispositions}`; a route that does not name them sends none.
-            return await send(ownerClientEnd, { client: { id: scope.clientId }, dispositions: choices });
+            return await send(ownerClientEnd, { client: { id: scope.clientId }, dispositions: await withEarlierEndingsKept(ownerClientOffer && (() => send(ownerClientOffer, { client: { id: scope.clientId } })), choices) });
           }
           if (!grantEnd) {
             throw stop.control("grantEnd", "A route by which the owner ends one grant (parameters.routes.grantEnd)");
@@ -139,7 +160,7 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
             if (!ownerClientEnd) {
               throw stop.control("ownerClientEnd", "A route by which the owner ends every grant they gave one client (parameters.routes.ownerClientEnd)");
             }
-            return await send(ownerClientEnd, { client: { id: scope.clientId }, dispositions: choices });
+            return await send(ownerClientEnd, { client: { id: scope.clientId }, dispositions: await withEarlierEndingsKept(ownerClientOffer && (() => send(ownerClientOffer, { client: { id: scope.clientId } })), choices) });
           }
           if (!grantsEnd) {
             throw stop.control("grantsEnd", "A route that ends grants with one disposition (parameters.routes.grantsEnd)");

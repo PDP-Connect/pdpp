@@ -27,7 +27,7 @@ async function product(declare: { readonly listing: boolean; readonly securityEn
     });
     incoming.on("end", () => {
       seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, body });
-      const json = declare.flat ? { data: [{ id: "grt_1" }] } : incoming.url === "/.well-known/oauth-authorization-server" ? { revocation_endpoint: `${origin}/revoke` } : {
+      const json = (incoming.url ?? "").startsWith("/affected") ? { grants: [{ grantId: "grt_1", choices: { keep: {}, delete: {} } }] } : declare.flat ? { data: [{ id: "grt_1" }] } : incoming.url === "/.well-known/oauth-authorization-server" ? { revocation_endpoint: `${origin}/revoke` } : {
         grants: [
           { grant_id: "grt_1", erasure: { latest_stage: "receipt_reported", receipt: "2027-01-02T03:04:05.000Z" } },
           { grant_id: "grt_2", erasure: { latest_stage: "sent" } },
@@ -189,8 +189,19 @@ describe("the owner lifecycle fixture from a kit", () => {
       assert.ok(review);
       const shown = await review("erasure", ["grt_1"]);
       assert.deepEqual(shown.grants, [{ grantId: "grt_1", choices: [], stage: "receipt-reported", receipt: Date.parse("2027-01-02T03:04:05.000Z") }]);
-      // A review the owner reaches on a page has no route form, so the suite makes none up.
-      assert.equal(await codeOf(() => review("disconnect", ["grt_1"])), "control:lifecycleDeployment.open.ownerReview");
+      // Without an offer route a disconnect shows the grant list's row alone: the suite makes no choices up.
+      assert.deepEqual((await review("disconnect", ["grt_1"])).grants.map(({ grantId, choices }) => ({ grantId, choices })), [{ grantId: "grt_1", choices: [] }]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("shows a disconnect with the choices the affected set offers for each grant, as for an ending", async () => {
+    const p = await product({ listing: true, securityEnd: false, decoder: true });
+    try {
+      const run = { ...p.parts.run, parameters: { ...p.parts.run.parameters, routes: { ...p.parts.run.parameters.routes, ownerOffer: { method: "GET", url: "{as}/affected?grant_id={grantId}", as: "owner" } } } } as typeof p.parts.run;
+      const shown = await ownerReviewFromKit({ ...p.parts, run })?.("disconnect", ["grt_1"]);
+      assert.deepEqual(shown?.grants[0]?.choices, ["keep", "delete"]);
     } finally {
       await p.close();
     }

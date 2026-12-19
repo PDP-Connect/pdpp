@@ -26,7 +26,7 @@ async function product(status: number) {
     });
     incoming.on("end", () => {
       seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, body });
-      const listing = incoming.url === "/grants" ? { data: [{ id: "grt_1" }, { id: "grt_2" }] } : {};
+      const listing = (incoming.url ?? "").startsWith("/client-offer") ? { grants: [{ grant_id: "grt_old", effect: "record" }, { grant_id: "grt_1", effect: "end" }] } : incoming.url === "/grants" ? { data: [{ id: "grt_1" }, { id: "grt_2" }] } : {};
       outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(listing));
     });
   });
@@ -172,7 +172,7 @@ describe("what the routes cannot carry is not made up", () => {
       assert.ok(surface?.review);
       assert.equal((await surface.review({ clientId: "client one" })).status, 200);
       assert.equal((await surface.submit({ clientId: "client one" }, {})).status, 200);
-      assert.deepEqual(p.seen.map(({ method, url }) => [method, url]), [["GET", "/clients/client%20one/affected"], ["POST", "/clients/client%20one/end"]]);
+      assert.deepEqual(p.seen.map(({ method, url }) => [method, url]), [["GET", "/clients/client%20one/affected"], ["GET", "/clients/client%20one/affected"], ["POST", "/clients/client%20one/end"]], "the ending reads the client's review once more, to keep its earlier-ended grants");
     } finally {
       await p.close();
     }
@@ -240,6 +240,25 @@ describe("what the routes cannot carry is not made up", () => {
       await assert.rejects(view("decommission"), (error: unknown) => error instanceof CaseStop && /ownerDecommission/u.test(JSON.stringify(error.outcome)));
       await assert.rejects(view("erasure"), (error: unknown) => error instanceof CaseStop && /ownerGrants/u.test(JSON.stringify(error.outcome)));
       assert.equal(p.seen.length, 0);
+    } finally {
+      await p.close();
+    }
+  });
+});
+
+describe("an ending of a whole client", () => {
+  it("keeps the client's earlier-ended grants, whose choice the owner's review asks for again, and sends the case's own choices as given", async () => {
+    const p = await product(200);
+    try {
+      const routes = {
+        ...p.run.parameters.routes,
+        ownerClientEnd: { method: "POST" as const, url: "{as}/client-end", as: "owner" as const, body: { client_id: "{client.id}", dispositions: "{dispositions}" } },
+        ownerClientOffer: { method: "GET" as const, url: "{as}/client-offer?client_id={client.id}", as: "owner" as const },
+      };
+      const { programmatic } = ownerEndingsFromKit({ ...p.run, parameters: { ...p.run.parameters, routes } });
+      await programmatic?.submit({ clientId: "client-1" }, { grt_1: "delete" });
+      const sent = p.seen.find(({ url }) => url === "/client-end");
+      assert.deepEqual(JSON.parse(sent?.body ?? "{}").dispositions, { grt_old: "keep", grt_1: "delete" });
     } finally {
       await p.close();
     }
