@@ -424,7 +424,7 @@ export class AuthorizationJourney {
 
   async pageWords(): Promise<string> {
     const page = await this.page();
-    return await page.evaluate<string>("(document.body?.innerText ?? '').replace(/\\s+/g, ' ').trim().slice(0, 240)").catch(() => "");
+    return await page.evaluate<string>("(document.body?.innerText ?? '').replace(/\\s+/g, ' ').trim().slice(0, 700)").catch(() => "");
   }
 
   /**
