@@ -3010,7 +3010,21 @@
         },
         {
           "$ref": "#/$defs/openCommand"
+        },
+        {
+          "$ref": "#/$defs/offeredCommand"
         }
+      ]
+    },
+    "offeredCommand": {
+      "description": "[\"offered\", by, selector]: the task goes on only when the page offers this control; otherwise the task is not offered and the owner acts by the kit's route.",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        { "const": "offered" },
+        { "enum": ["id", "css", "xpath"] },
+        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
       ]
     },
     "openCommand": {

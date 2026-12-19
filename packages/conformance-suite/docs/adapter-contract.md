@@ -1001,7 +1001,7 @@ the item's value, `name` is a plain word other than `record`, and a repeat holds
 narrow take these lists, and `choose-accounts` (run before `show`, when the product asks which accounts to share) takes two more: `decision.pickInstances` (one item per connected account the owner
 picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
 any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait, capture or `open`: the kit
-cannot type, click or navigate before the capture, except that `["open", by, control, target]` presses a control again until a list the page keeps closed shows (the owner's apps page keeps each source's grants behind "Show apps"). `["capture", name, selector, "text" | "render"]` (a CSS selector)
+cannot type, click or navigate before the capture, except that `["open", by, control, target]` presses a control again until a list the page keeps closed shows (the owner's apps page keeps each source's grants behind "Show apps"). `["offered", by, selector]` lets a task go on only when the page offers that control: a page that does not offer it ends the task as not offered, and the owner's action goes by the kit's route for it (`grantEnd`, `grantErase`). `["capture", name, selector, "text" | "render"]` (a CSS selector)
 reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
 (markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the
 page lacks is recorded as not found, never as empty text. Any other task that carries a `capture` ends the owner's

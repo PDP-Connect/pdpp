@@ -32,6 +32,12 @@ export type PageCommand =
    * target appears or the wait runs out.
    */
   | readonly ["open", string, string, string]
+  /**
+   * `["offered", by, selector]`: the task goes on only when the page offers this control. A page that does not offer it
+   * (an action the product gives the owner elsewhere for this grant's state) ends the task as not offered, and the owner
+   * acts by the kit's route for the same action.
+   */
+  | readonly ["offered", string, string]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
   | readonly ["capture", string, string, "text" | "render" | "content"];
@@ -312,6 +318,12 @@ async function nearbyControls(page: BrowserPage, selector: string): Promise<stri
 }
 
 /** The element a command points at, as a script that evaluates to the element or null. */
+/** How long a page that has shown its list is given to draw a control before the control counts as not offered. */
+const OFFERED_MS = 2_000;
+
+/** A page task the page does not offer for this case: the owner acts some other way. */
+export class PageTaskNotOffered extends Error {}
+
 function finder(by: string, selector: string): string {
   if (by === "id") return `document.getElementById(${JSON.stringify(selector)})`;
   if (by === "xpath") {
@@ -384,6 +396,16 @@ async function runCommand(
   }
   if (command[0] === "each") {
     throw new Error("A repeat was not written out before the task ran.");
+  }
+  if (command[0] === "offered") {
+    const [, by, control] = command;
+    const found = finder(by, fillSelector(control, values));
+    const deadline = Date.now() + OFFERED_MS;
+    while (!(await page.evaluate<boolean>(`${found} !== null`))) {
+      if (Date.now() > deadline) throw new PageTaskNotOffered(`The page does not offer ${control}.`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return;
   }
   if (command[0] === "open") {
     const [, by, control, target] = command;
