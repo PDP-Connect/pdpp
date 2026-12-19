@@ -22,3 +22,15 @@ test("recovery accepts the family's other client and still stops for an unknown 
   // An unknown holder stops before any request is sent.
   await assert.rejects(() => recovery.recover("someone-else", ["grant-1"]), /second separately provisioned.*asked as someone-else, the family's client is client, its second client is /);
 });
+
+test("recovery holds the grants of the kit's expiry client under that client, not as an unknown holder", async () => {
+  const family = {
+    client: { id: "client", redirectUri: "http://127.0.0.1:1234/callback", authentication: "public" },
+    expiryClient: { id: "lifecycle_expiry", redirectUri: "http://127.0.0.1:1234/callback", authentication: "public" },
+    ordinaryDetail: {},
+    metadataUrl: "http://127.0.0.1:1/unreachable",
+  } as never;
+  const recovery = recoveryFromFamily(family);
+  // It goes on to ask the product (unreachable here) instead of stopping for an unknown holder.
+  await assert.rejects(() => recovery.recover("lifecycle_expiry", ["grant-1"]), (error: Error) => !/second separately provisioned/.test(error.message));
+});

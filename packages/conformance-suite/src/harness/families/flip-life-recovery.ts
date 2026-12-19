@@ -26,6 +26,7 @@ export function recoveryFromFamily(family: TokenLifecycleFamily): RecoveryMember
     if (clientId === family.client.id) return family.client;
     if (family.otherClient !== undefined && clientId === family.otherClient.id) return family.otherClient;
     const held = family.otherClient === undefined ? "none" : family.otherClient.id;
+    if (family.expiryClient !== undefined && clientId === family.expiryClient.id) return family.expiryClient;
     throw stop.control("lifecycleDeployment.open.recover.client", `A recovery by a second separately provisioned client (parameters.clients); asked as ${clientId}, the family's client is ${family.client.id}, its second client is ${held}`);
   };
   const exchange = async (details: readonly unknown[], client: TokenLifecycleFamily["client"]): Promise<PdppResponse> => {
