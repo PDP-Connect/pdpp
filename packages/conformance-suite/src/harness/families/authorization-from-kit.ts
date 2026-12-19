@@ -294,6 +294,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       revision: digest ?? "",
       shown: read?.shown ?? null,
       ...(statements !== undefined && { disclosureStatements: statements }),
+      // Declaration wording the owner's steps before this review showed, from their own captures.
+      ...(read !== undefined && read.earlierSteps.length > 0 && { earlierSteps: read.earlierSteps }),
       ...(shown !== undefined && { renderedHtml: shown }),
       retained: () => Promise.resolve(null),
       ...(kit?.parameters.routes?.grantConsent !== undefined && {
