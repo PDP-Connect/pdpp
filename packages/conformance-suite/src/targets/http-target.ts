@@ -68,7 +68,7 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
-import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import { caseChannelFromEnv, onProductBoot } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
@@ -79,6 +79,8 @@ import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource, selectionDescriptors } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
+import { documentHostAddresses, withoutDocumentHost, type Connect } from "../harness/kit/outbound-trace.ts";
+import { capturedLocalLifetime, SHORT_ACCESS_TOKEN_SECONDS } from "../harness/kit/local-lifetime.ts";
 import { persistedStateLoader } from "../harness/seed/persisted-state-load.ts";
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
@@ -89,7 +91,7 @@ import type { SentDeclaration } from "../harness/families/resources-from-routes.
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
-import type { ResourceControls, ResourceIntrospectionFacet } from "../harness/families/resources.ts";
+import type { ResourceControls, ResourceIntrospectionFacet, ResourcesFamily } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import { readTopologyEvidence } from "../harness/kit/topology-evidence.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
@@ -436,7 +438,20 @@ export class HttpTargetAdapter implements TargetAdapter {
             return answers;
           }
         : undefined;
+    const shortLived =
+      channel && abilities?.startAgain && abilities.lifetimes && kit.parameters.configurations?.builds.includes("lifetimes")
+        ? async () => {
+            // The running instance is stopped first: a launcher asked to start again while it runs reuses the running server.
+            await (abilities.stopProduct ? channel.stopProduct() : channel.crash());
+            await channel.startAgain({ durable: true, lifetimes: { accessToken: SHORT_ACCESS_TOKEN_SECONDS } });
+            await this.takeTheNewBoot();
+          }
+        : undefined;
     return {
+      ...(shortLived && {
+        capturedLocalTokenValidation: (family: () => ResourcesFamily) =>
+          capturedLocalLifetime(family, { introspect, queryBase, startShortLived: shortLived }),
+      }),
       ...(storedFault && { installLegacyAuthorization: async (grantId: string) => void (await storedFault("floor-absent", grantId)) }),
       introspection: kitLocalIntrospection({
         introspect,
@@ -488,17 +503,25 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (abilities.startAgain) {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
-      this.confidentialClient = () => (started ??= channel.startAgain({ confidentialClient: true }));
+      // The running instance is stopped first: a launcher asked to start again while it runs reuses the running server.
+      const stopped = () => (abilities.stopProduct ? channel.stopProduct() : channel.crash());
+      this.confidentialClient = () => (started ??= stopped().then(() => channel.startAgain({ confidentialClient: true })));
       if (abilities.fault && kit?.parameters.configurations?.builds.includes("traceConnects")) {
         // The server is started again, once, under the launcher's trace of its connect calls (the state folder is kept).
         let traced: Promise<void> | undefined;
-        const trace = async () => void (await (traced ??= channel.startAgain({ durable: true, traceConnects: true })));
+        const trace = async () => void (await (traced ??= stopped().then(() => channel.startAgain({ durable: true, traceConnects: true }))));
         this.outboundTrace = {
           mark: async () => {
             await trace();
             return Number(await channel.fault("outbound-mark"));
           },
-          since: async (mark) => JSON.parse(await channel.fault("outbound-since", String(mark))),
+          since: async (mark) => {
+            const seen = JSON.parse(await channel.fault("outbound-since", String(mark))) as readonly Connect[];
+            const counted = withoutDocumentHost(seen, await documentHostAddresses());
+            // The suite's own log (not a verdict): which connections the trace saw, so a refused measurement can be read.
+            if (seen.length > 0) process.stderr.write(`outbound trace since ${mark}: ${seen.length} seen, ${counted.length} not to the client document host: ${counted.map(({ address, port }) => `${address}:${port}`).join(", ")}\n`);
+            return counted;
+          },
         };
       }
     }
@@ -541,6 +564,7 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
+    onProductBoot(() => this.takeTheNewBoot());
     const kit = config.kit;
     this.members = kit
       ? kitTargetMembers({

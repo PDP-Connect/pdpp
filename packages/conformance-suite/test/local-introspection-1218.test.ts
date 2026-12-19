@@ -293,3 +293,15 @@ describe("the facet's outbound-connection trace", () => {
     assert.equal(kitLocalIntrospection(parts).outbound, undefined);
   });
 });
+
+describe("the outbound trace of a product that holds clients by document address", () => {
+  it("sets aside the connections to the document host and keeps every other", async () => {
+    const { withoutDocumentHost } = await import("../src/harness/kit/outbound-trace.ts");
+    const seen = [
+      { family: "inet", address: "104.16.231.132", port: 443 },
+      { family: "inet", address: "93.184.216.34", port: 443 },
+    ];
+    assert.deepEqual(withoutDocumentHost(seen, new Set(["104.16.231.132"])), [seen[1]]);
+    assert.deepEqual(withoutDocumentHost(seen, new Set()), seen);
+  });
+});

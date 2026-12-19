@@ -357,6 +357,40 @@ test("a revocation crash is the run's own kill: in the request a kill follows th
   assert.equal(without?.crashDuringRevocation, undefined);
 });
 
+test("a lifecycle request is paused by the suite's own proxy in front of the product's origin, and passes after release", async () => {
+  const seen: string[] = [];
+  const product = createServer((req, res) => {
+    seen.push(`${req.method} ${req.url} host=${req.headers.host}`);
+    req.resume();
+    req.on("end", () => res.end("{}"));
+  });
+  await new Promise<void>((resolve) => product.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(product.address() as { port: number }).port}`;
+  try {
+    const { channel } = recordingChannel();
+    const fixture = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: `${origin}/m` }).open(Date.now());
+    assert.ok(fixture?.holdLifecycleRequest && fixture.routeRequest);
+    const href = `${origin}/pdpp/v1/grant-lifecycle`;
+    assert.equal(fixture.routeRequest(href), href, "no proxy before a hold is armed");
+    const pause = await fixture.holdLifecycleRequest("write");
+    assert.notEqual(fixture.routeRequest(href), href);
+    const sent = fetch(fixture.routeRequest(href), {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "grant_id=g&token=t&pdpp_disposition=delete",
+    });
+    assert.equal(await pause.started, true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(seen, []);
+    await pause.release();
+    assert.equal((await sent).status, 200);
+    assert.deepEqual(seen, [`POST /pdpp/v1/grant-lifecycle host=${origin.slice(7)}`]);
+    await fixture.close?.();
+  } finally {
+    product.close();
+  }
+});
+
 test("the kit's stated RFC 7009 endpoint is the fixture's revocation address, and absent without one", async () => {
   const { channel } = recordingChannel();
   const stated = runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m", revocationUrl: "http://as/pdpp/v1/token/revoke" });

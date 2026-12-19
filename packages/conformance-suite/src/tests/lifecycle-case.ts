@@ -355,7 +355,7 @@ export function lifecycleCase(
     let last: { readonly evidence: Evidence; readonly logged: number } | undefined;
     const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
       const auth = await grant.lifecycleAuthentication?.(endpoint.href, token);
-      const response = await request(fixture.metadataUrl, endpoint.href, {
+      const response = await request(fixture.metadataUrl, fixture.routeRequest?.(endpoint.href) ?? endpoint.href, {
         method: "POST",
         headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),

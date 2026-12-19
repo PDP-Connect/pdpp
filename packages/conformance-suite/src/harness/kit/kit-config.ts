@@ -5,6 +5,8 @@
 // authorization journey read, with the run's private values resolved. The suite sends every request, reads every
 // answer and judges. Nothing here answers a question for the product.
 
+import { productBoots } from "../case-channel-client.ts";
+import { refreshRunSecrets } from "./run-secrets-refresh.ts";
 import { stop } from "../case-stop.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { DisclosureTemplate } from "../selection-fixture.ts";
@@ -357,12 +359,22 @@ function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string
   if (!mint) return undefined;
   const sourceWide = sourceWideMint(mint);
   const kept = new Map<string, Promise<string>>();
+  let bootsSeen = productBoots();
   return (values) => {
+    // A token minted before the product booted again is dead with that boot.
+    if (bootsSeen !== productBoots()) {
+      bootsSeen = productBoots();
+      kept.clear();
+    }
     const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : (run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE);
     const held = kept.get(sourceAlias);
     if (held) return held;
     const minted = (async () => {
-      const sent = await callRoute(sourceWide, { ...baseValues(run), source: DEFAULT_SOURCE, sourceAlias }, { credentials, origins, secrets: run.secrets });
+      const ask = () => callRoute(sourceWide, { ...baseValues(run), source: DEFAULT_SOURCE, sourceAlias }, { credentials, origins, secrets: run.secrets });
+      let sent = await ask();
+      // A product that booted again (a stored-state fault, a restore, a moved clock) holds a new owner credential; the run
+      // wrote it to the context file. A 401 with a credential that has since changed is asked once more with the current one.
+      if (sent.reply.status === 401 && refreshRunSecrets(run, process.env.PDPP_RUN_CONTEXT).length > 0) sent = await ask();
       if (sent.reply.status < 200 || sent.reply.status >= 300 || typeof sent.returned.token !== "string" || sent.returned.token === "") {
         throw stop.control("kit.ownerTokenMint", `an owner credential for the source ${sourceAlias} (the product answered HTTP ${sent.reply.status}${sent.reply.status >= 400 ? ` ${sent.reply.text.slice(0, 160)}` : ""} to the mint route), to send the review route it names as {ownerToken}`);
       }

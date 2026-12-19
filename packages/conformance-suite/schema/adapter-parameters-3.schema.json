@@ -1753,6 +1753,9 @@
                         "$ref": "#/$defs/waitCommand"
                       },
                       {
+                        "$ref": "#/$defs/openCommand"
+                      },
+                      {
                         "$ref": "#/$defs/captureCommand"
                       }
                     ]
@@ -3020,21 +3023,33 @@
           "$ref": "#/$defs/eachCommand"
         },
         {
-          "$ref": "#/$defs/ensureCommand"
+          "$ref": "#/$defs/openCommand"
+        },
+        {
+          "$ref": "#/$defs/offeredCommand"
         }
       ]
     },
-    "ensureCommand": {
-      "description": "[\"ensure\", by, rowSelector, fieldSelector, value, submitSelector]: make a row exist on the page. When nothing matches the row selector, the suite types the case value ({source} or {sourceAlias}) into the field and presses submit, until the row shows.",
+    "offeredCommand": {
+      "description": "[\"offered\", by, selector]: the task goes on only when the page offers this control; otherwise the task is not offered and the owner acts by the kit's route.",
       "type": "array",
-      "minItems": 6,
-      "maxItems": 6,
+      "minItems": 3,
+      "maxItems": 3,
       "prefixItems": [
-        { "const": "ensure" },
+        { "const": "offered" },
+        { "enum": ["id", "css", "xpath"] },
+        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
+      ]
+    },
+    "openCommand": {
+      "description": "[\"open\", by, controlSelector, targetSelector]: press a control until its target shows; nothing is pressed when the target already shows.",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "prefixItems": [
+        { "const": "open" },
         { "enum": ["id", "css", "xpath"] },
         { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } },
-        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } },
-        { "enum": ["{source}", "{sourceAlias}"] },
         { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
       ]
     },
