@@ -18,7 +18,7 @@ import type { ResourceGrant, ResourceStreamSelection } from "../families/resourc
 import { CORE_HTTP_VERSION } from "../http.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../operator-http.ts";
-import { RECORD_LIST_TIME_WINDOW } from "../operator-http.ts";
+import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../operator-http.ts";
 import type { FixtureSemantics, RecordOperatorFixture } from "../record-operator-fixture.ts";
 import { OPERATOR_SOURCE } from "./operator-fixture.ts";
 
@@ -46,6 +46,8 @@ export interface OperatorHttpParts {
   readonly publish?: (document: Readonly<Record<string, unknown>>) => Promise<DeclarationOutcome | null>;
   /** The product's introspection of one token (the resource server's channel, Core 1957). */
   readonly introspect?: (token: string, asOwner?: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /** A credential of the owner that reads every connection of the operator source, minted when asked (so it is current after a restart). */
+  readonly ownerReader?: () => Promise<string | undefined>;
   /** One grant the owner approves on the product's own pages. */
   readonly grant: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
 }
@@ -55,7 +57,7 @@ export function captureList(
   base: string,
   path: string,
   token: string,
-  scope: { readonly grantId: string; readonly stream: string },
+  scope: { readonly grantId: string; readonly stream: string } | undefined,
   query: Readonly<Record<string, string>>,
   version?: string
 ): Promise<OperatorRead | null> {
@@ -80,7 +82,7 @@ export function captureList(
           body = undefined;
         }
         resolve({
-          clientRecordScope: scope,
+          ...(scope && { clientRecordScope: scope }),
           query,
           ...(version && { requestedVersion: version }),
           request: { method: "GET", url: `${url.origin}${url.pathname}`, headerNames: Object.keys(headers) },
@@ -128,6 +130,34 @@ async function granted(
   };
   const given = await parts.grant([selection], { sourceId: OPERATOR_SOURCE.id });
   return { given, handle: given.handles?.[opened.fixture.instanceId] ?? opened.fixture.instanceId };
+}
+
+/** The stream the owner-sort case declares, with `cursor` as its cursor field. Both date fields are in the schema; `current_at` is nullable and optional. */
+export const OWNER_SORT_STREAM = "sort_witnesses";
+const OWNER_SORT_LIMIT = "6";
+function ownerSortStream(cursor: "prior_at" | "current_at"): Json {
+  return {
+    name: OWNER_SORT_STREAM,
+    description: "Six synthetic records whose cursor field a later declaration moves from prior_at to current_at.",
+    display: { label: OWNER_SORT_STREAM },
+    semantics: "mutable_state",
+    schema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: { id: { type: "string" }, prior_at: { type: "string", format: "date" }, current_at: { type: ["string", "null"], format: "date" } },
+      required: ["id", "prior_at"],
+      additionalProperties: false,
+    },
+    primary_key: ["id"],
+    cursor_field: cursor,
+    selection: { fields: true, resources: false },
+  };
+}
+
+/** The witness as a record: `current_at` is null for e and left out for f. */
+function sortRow(id: keyof typeof OWNER_LIST_SORT_WITNESSES): Json {
+  const seed: { readonly prior_at: string; readonly current_at?: string | null } = OWNER_LIST_SORT_WITNESSES[id];
+  return { id, prior_at: seed.prior_at, ...("current_at" in seed && { current_at: seed.current_at }) };
 }
 
 export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise<OperatorHttpFixture | null>) | undefined {
@@ -236,14 +266,80 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
     };
   };
 
-  let captures: Promise<Pick<OperatorHttpFixture, "oneContract" | "projection" | "recordListTimeWindow" | "retainedGrant">> | undefined;
+  // The sort stream is added to the kit's declared operator revision, so the kit declares nothing more. The cursor field moves
+  // from prior_at to current_at between two revisions; one grant per connection is approved under the first, so each keeps the
+  // prior sort field, and the owner's lists are read after the second. The product may restart after each admitted revision.
+  const ownerListSort = async (): Promise<OperatorHttpFixture["ownerListSort"] | undefined> => {
+    const revision = run.parameters.operatorHttp?.retainedRevision;
+    const streams = Array.isArray(revision?.streams) ? (revision.streams as unknown[]) : undefined;
+    if (!(revision && streams && parts.publish && parts.ownerReader)) return undefined;
+    const publish = async (cursor: "prior_at" | "current_at") => {
+      const version = `sort-${cursor}-${randomUUID()}`;
+      const published = await parts.publish?.({ ...revision, declaration_version: version, streams: [...streams, ownerSortStream(cursor)] });
+      const body = object(published?.body);
+      return published?.accepted && body.version === version && typeof body.digest === "string" ? version : undefined;
+    };
+    const priorVersion = await publish("prior_at");
+    if (!priorVersion) return undefined;
+    const opened = [await parts.open("mutable_state"), await parts.open("mutable_state")];
+    if (!(opened[0] && opened[1])) return undefined;
+    // Instances are ordered by their owner handle, as the case expects.
+    const pair: readonly [RecordOperatorFixture, RecordOperatorFixture] = opened[0].instanceId < opened[1].instanceId ? [opened[0], opened[1]] : [opened[1], opened[0]];
+    for (const id of Object.keys(OWNER_LIST_SORT_WITNESSES) as (keyof typeof OWNER_LIST_SORT_WITNESSES)[]) {
+      const row = sortRow(id);
+      const decision = await pair[OWNER_LIST_SORT_WITNESSES[id].instance]?.write({ stream: OWNER_SORT_STREAM, key: id, emitted_at: "2026-01-01T00:00:00Z", data: row });
+      if (decision !== "accepted") return undefined;
+    }
+    // One grant per connection: a deployment need not issue one over more than one instance of a stream (Core 1184, 1398).
+    const fields = ["id", "prior_at", "current_at"];
+    const clients: { readonly given: ResourceGrant; readonly handle: string; readonly opened: Opened }[] = [];
+    for (const fixture of pair) {
+      const held: Opened = { fixture, stream: OWNER_SORT_STREAM };
+      const { given, handle } = await granted(parts, held, fields);
+      if (given.issuedGrant === undefined) return undefined;
+      clients.push({ given, handle, opened: held });
+    }
+    const currentVersion = await publish("current_at");
+    const ownerToken = currentVersion ? await parts.ownerReader() : undefined;
+    if (!(currentVersion && ownerToken && clients[0] && clients[1])) return undefined;
+    const ownerOf = (order: "asc" | "desc") =>
+      captureList(base, listPath(OWNER_SORT_STREAM), ownerToken, undefined, { limit: OWNER_SORT_LIMIT, order }, CORE_HTTP_VERSION);
+    const clientAsc = async ({ given, opened: held }: (typeof clients)[number]) => read(held, given)({ limit: OWNER_SORT_LIMIT, order: "asc" }, CORE_HTTP_VERSION);
+    const reads = [await clientAsc(clients[0]), await clientAsc(clients[1])];
+    const [ascending, descending] = [await ownerOf("asc"), await ownerOf("desc")];
+    if (!(reads[0] && reads[1] && ascending && descending)) return undefined;
+    const stamp = (captured: OperatorRead) => ({ ...captured, stream: OWNER_SORT_STREAM });
+    return {
+      client: {
+        grants: [
+          { grant: clients[0].given.issuedGrant, asc: stamp(reads[0]) },
+          { grant: clients[1].given.issuedGrant, asc: stamp(reads[1]) },
+        ],
+      },
+      currentDeclaration: { sourceId: OPERATOR_SOURCE.id, version: currentVersion, stream: OWNER_SORT_STREAM, cursorField: "current_at", primaryKey: ["id"] },
+      instances: [
+        { owner: pair[0].instanceId, client: clients[0].handle },
+        { owner: pair[1].instanceId, client: clients[1].handle },
+      ],
+      owner: {
+        scope: { sourceId: OPERATOR_SOURCE.id, stream: OWNER_SORT_STREAM, instanceIds: pair.map(({ instanceId }) => instanceId) },
+        asc: stamp(ascending),
+        desc: stamp(descending),
+      },
+      priorDeclaration: { sourceId: OPERATOR_SOURCE.id, version: priorVersion, stream: OWNER_SORT_STREAM, cursorField: "prior_at" },
+      seededRecords: OWNER_LIST_SORT_WITNESSES,
+    };
+  };
+
+  let captures: Promise<Pick<OperatorHttpFixture, "oneContract" | "ownerListSort" | "projection" | "recordListTimeWindow" | "retainedGrant">> | undefined;
   const capture = async () => {
     // One owner browser, so the grants are approved one at a time.
     const first = await none(projection());
     const second = await none(oneContract());
     const third = await none(timeWindow());
     const fourth = await none(retainedGrant());
-    return { ...(first && { projection: first }), ...(second && { oneContract: second }), ...(third && { recordListTimeWindow: third }), ...(fourth && { retainedGrant: fourth }) };
+    const fifth = await none(ownerListSort());
+    return { ...(fifth && { ownerListSort: fifth }), ...(first && { projection: first }), ...(second && { oneContract: second }), ...(third && { recordListTimeWindow: third }), ...(fourth && { retainedGrant: fourth }) };
   };
   return async () => {
     captures ??= capture();

@@ -110,4 +110,41 @@ describe("operatorHttpFixture from a kit's routes", () => {
       await live.close();
     }
   });
+
+  it("captures the owner sort fixture across two revisions, one grant per connection, and the six witnesses", async () => {
+    const live = await product();
+    try {
+      const sent: Record<string, unknown>[] = [];
+      const publish = async (document: Readonly<Record<string, unknown>>) => (sent.push({ ...document }), { accepted: true, body: { version: document.declaration_version, digest: "d" } });
+      const rows: { readonly instance: string; readonly id: unknown }[] = [];
+      let opens = 0;
+      const pairOpen = async (): Promise<RecordOperatorFixture> => {
+        const instanceId = `conn_${(opens += 1)}`;
+        return { instanceId, ownerToken: "t", stream: "operator_mutable", write: async (record) => (rows.push({ instance: instanceId, id: record.key }), "accepted") };
+      };
+      const grants: unknown[] = [];
+      const grantOf = async (selection: readonly { readonly name: string }[]): Promise<ResourceGrant> => (grants.push(selection[0]?.name), { grantId: `g${grants.length}`, token: "tok", issuedGrant: { n: grants.length } });
+      const ownerReader = async () => "owner";
+      const made = await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open: pairOpen, grant: grantOf, publish, introspect, ownerReader })?.();
+      const sort = made?.ownerListSort;
+      const cursors = sent.map((document) => (document.streams as { name: string; cursor_field?: string }[]).find(({ name }) => name === "sort_witnesses")?.cursor_field);
+      // The first revision is the retained one; the sort revisions are the 2nd and 3rd.
+      assert.deepEqual(cursors.filter(Boolean), ["prior_at", "current_at"]);
+      assert.equal(sort?.priorDeclaration.cursorField, "prior_at");
+      assert.equal(sort?.currentDeclaration.cursorField, "current_at");
+      assert.notEqual(sort?.priorDeclaration.version, sort?.currentDeclaration.version);
+      assert.deepEqual(rows.map(({ id }) => String(id)).filter((id) => id.length === 1).sort(), ["a", "b", "c", "d", "e", "f"]);
+      assert.deepEqual(grants.filter((name) => name === "sort_witnesses").length, 2);
+      assert.equal(sort?.owner.asc.query?.order, "asc");
+      assert.equal(sort?.owner.desc.query?.order, "desc");
+      assert.equal(sort?.owner.asc.clientRecordScope, undefined);
+      assert.ok(sort && "grants" in sort.client && sort.client.grants.length === 2);
+      // Broken twin: no owner credential, no capture; a refused revision, no capture.
+      assert.equal((await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open: pairOpen, grant: grantOf, publish, introspect })?.())?.ownerListSort, undefined);
+      const refuse = async () => ({ accepted: false, body: {} });
+      assert.equal((await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open: pairOpen, grant: grantOf, publish: refuse, introspect, ownerReader })?.())?.ownerListSort, undefined);
+    } finally {
+      await live.close();
+    }
+  });
 });

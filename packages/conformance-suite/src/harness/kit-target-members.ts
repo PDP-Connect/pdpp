@@ -24,7 +24,7 @@ import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMember
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
-import { kitRecordOperatorFixture } from "./seed/operator-fixture.ts";
+import { kitRecordOperatorFixture, OPERATOR_SOURCE } from "./seed/operator-fixture.ts";
 import { type PushedOwner, pushedApprovalMembers } from "./families/flip-auth-pushed-approval.ts";
 import { pushedSelectionMembers, type RenderRevisionHooks } from "./families/flip-auth-pushed-selection.ts";
 import { pushedPrivacyFixture } from "./families/flip-auth-privacy.ts";
@@ -116,7 +116,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
   const operatorHttpFixture =
     recordOperatorFixture && parts.grant && parts.queryBase
-      ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1", ...(submitDeclarationDocument && { publish: submitDeclarationDocument }), ...(introspect && { introspect: (token: string, asOwner?: string) => introspect(token, asOwner) }) })
+      ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1", ...(submitDeclarationDocument && { publish: submitDeclarationDocument }), ...(introspect && { introspect: (token: string, asOwner?: string) => introspect(token, asOwner) }), ownerReader: async () => { const alias = run.parameters.sourceAliases?.[OPERATOR_SOURCE.id]; return alias === undefined ? undefined : mintedOwner(run, routeContext(run, await parts.session()), { ...baseValues(run), source: OPERATOR_SOURCE.id, sourceAlias: alias })?.reader(); } })
       : undefined;
   const projectionMeaningFixture =
     recordOperatorFixture && parts.grant ? kitProjectionMeaning({ open: recordOperatorFixture, grant: parts.grant }) : undefined;
