@@ -1035,6 +1035,20 @@ export function callback(response: Response, client: AuthorizationFamily["client
     : undefined;
 }
 
+/** What an approval's answer was, in words: its status, where it sent the owner, which query names it carried and whether its state is the client's. */
+export function callbackNote(response: Response, client: AuthorizationFamily["client"]): string {
+  const location = response.headers.get("location");
+  if (location === null) return `answered HTTP ${response.status} with no redirect`;
+  const url = URL.parse(location, client.redirectUri);
+  if (url === null) return `answered HTTP ${response.status} with an unreadable redirect`;
+  const expected = new URL(client.redirectUri);
+  const where = url.origin === expected.origin && url.pathname === expected.pathname ? "the registered callback" : `${url.origin}${url.pathname}`;
+  const names = [...url.searchParams.keys()].join(", ") || "no query";
+  const error = url.searchParams.get("error");
+  const state = url.searchParams.get("state") === CLIENT_REQUEST_STATE ? "the client's state" : url.searchParams.has("state") ? "another state" : "no state";
+  return `answered HTTP ${response.status}, redirecting to ${where} with ${names}${error ? ` (error ${error})` : ""} and ${state}`;
+}
+
 export async function accepted(response: Response): Promise<boolean> {
   if (response.status !== 201) {
     return false;

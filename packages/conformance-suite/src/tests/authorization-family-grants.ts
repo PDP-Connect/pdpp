@@ -39,6 +39,7 @@ import { joinWithReadings, maskedText, readingPending } from "./reading-statemen
 import {
   affirmsDisclosure,
   callback,
+  callbackNote,
   decideSentRefusals,
   discovery,
   defineAuthorizationCase,
@@ -5556,7 +5557,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const issued = await issue(family, selection(), {
       streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
     });
-    requireDecision(issued.issued, "A successful exchange for the earlier approval");
+    requireDecision(issued.issued, `A successful exchange for the earlier approval (the approval ${callbackNote(issued.approval, family.client)}${issued.response ? `; the exchange answered HTTP ${issued.response.status}` : ""})`);
     const earlier = requiredObservation(
       issued.review.earlierSteps,
       reason.fixture("earlier-review-and-retained-consent", "Earlier consent display observation")

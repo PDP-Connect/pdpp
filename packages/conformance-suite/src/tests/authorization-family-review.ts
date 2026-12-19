@@ -30,6 +30,7 @@ import { INPUT, reason } from "../report/verdict.ts";
 import {
   ACCEPTANCE_INPUT,
   callback,
+  callbackNote,
   decideSentRefusals,
   defineAuthorizationCase,
   discovery,
@@ -2597,6 +2598,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const expected = { member: "display.name", language: vector.tag, text: vector.label };
         const finished = await review.finish("approve", review.revision);
         const accepted = !!callback(finished, family.client)?.get("code");
+        const approvalNote = accepted ? undefined : callbackNote(finished, family.client);
         const surfaces = accepted
           ? {
               shown: review.shown?.declarationLabel,
@@ -2606,6 +2608,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : undefined;
         return {
           accepted,
+          approvalNote,
           ownerLanguage: vector.language,
           renderedHtml: review.renderedHtml,
           revision: review.revision,
@@ -2687,7 +2690,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : {
               outcome: "inconclusive" as const,
               reason: reason.rerun(
-                "An accepted approval with a shown and bound label is needed to compare the chosen version."
+                `An accepted approval with a shown and bound label is needed to compare the chosen version${results.filter(({ accepted }) => !accepted).map(({ locale, approvalNote }) => ` (the approval for ui_locales "${locale}" ${approvalNote})`).join("")}.`
               ),
             };
     };
