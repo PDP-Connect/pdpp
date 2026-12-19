@@ -760,7 +760,9 @@ export function recordedIssuance(decision: SelectionDecision, recorded: readonly
   const request = recorded.findIndex(
     (row, index) => index > before && row.wire?.request.body?.includes("authorization_details") === true
   );
-  const lastWrite = recorded.findLastIndex((row) => row.request.method !== "GET");
+  // Minting the owner's own read credential changes no grant: it is not a write to the grant history.
+  const mintsOwnerCredential = (row: Evidence) => /\/owner\/token$/u.test(row.wire?.request.target.split("?")[0] ?? "");
+  const lastWrite = recorded.findLastIndex((row) => row.request.method !== "GET" && !mintsOwnerCredential(row));
   const beforeIds = listedGrantIds(reads.before.body);
   const afterIds = listedGrantIds(reads.after.body);
   if (!(before >= 0 && request > before && after > request && after > lastWrite && beforeIds && afterIds)) {
