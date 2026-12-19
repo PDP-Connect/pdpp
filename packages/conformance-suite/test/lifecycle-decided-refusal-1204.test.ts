@@ -437,3 +437,17 @@ it("a restored-token write verdict records the lifecycle write exchange", async 
     assert.notEqual(write?.appended, true);
   });
 });
+
+// A first redemption the product refused says what it answered and how long after staging, so an aged-out code is told apart from a broken window.
+it("a first single-use redemption the product refused is reported with its answer and age", async () => {
+  const found = issuance(SINGLE_USE);
+  assert.ok(found);
+  const refused: Patch = (fixture) => ({
+    stageSingleUseCode: async () => {
+      const staged = await fixture.stageSingleUseCode?.();
+      return staged ? async () => ({ status: 400, body: { error: "invalid_grant" } }) : staged ?? null;
+    },
+  });
+  const result = await runCase(found, makeContext(targetWith(refused), []));
+  assert.match(JSON.stringify(result), /first redemption answered HTTP 400 invalid_grant, \d+ s after the code was staged/);
+});

@@ -396,6 +396,7 @@ const restoredSingleUse = lifecycleCase(
         "No normal staged single-use authorization, declared snapshot and read controls."
       );
     }
+    const stagedAt = Date.now();
     const redeem = await fixture.stageSingleUseCode();
     if (!redeem) {
       return notRun(reason.fixture("approved-unused-single-use-code", "No approved unused code for one read window."));
@@ -405,7 +406,10 @@ const restoredSingleUse = lifecycleCase(
     const token = object(first.body).access_token;
     if (first.status !== 200 || typeof token !== "string" || (await fixture.read(token)) !== 200) {
       return notRun(
-        reason.fixture("usable-first-single-use-window", "No first redemption and usable single-use window.")
+        reason.fixture(
+          "usable-first-single-use-window",
+          `No first redemption and usable single-use window (the first redemption answered HTTP ${first.status} ${String(object(first.body).error ?? "")}, ${Math.round((Date.now() - stagedAt) / 1000)} s after the code was staged).`
+        )
       );
     }
     const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "single-use-code-redemption", "database-only");
