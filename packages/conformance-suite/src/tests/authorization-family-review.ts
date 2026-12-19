@@ -2603,7 +2603,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ? {
               shown: review.shown?.declarationLabel,
               artifact: review.artifact?.declarationLabel,
-              retained: (await review.retained())?.declarationLabel,
+              retained: (await review.retained())?.declarationLabel ?? (await review.retainedDisplay?.())?.find(({ member }) => member === "display.name"),
             }
           : undefined;
         return {
