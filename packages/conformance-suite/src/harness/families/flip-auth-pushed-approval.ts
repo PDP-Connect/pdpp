@@ -18,7 +18,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import type { CapturedRegion, OwnerDecision, OwnerOutcome, PageDecision } from "../browser/owner-pages.ts";
-import { stop } from "../case-stop.ts";
+import { CaseStop, stop } from "../case-stop.ts";
+import { historyNotCurrent, reestablishHistory } from "../kit/history-recovery.ts";
 import type { ResourceStreamSelection } from "./resources.ts";
 import { baseValues, confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
@@ -137,6 +138,19 @@ async function notReviewed(owner: PushedOwner, outcome: OwnerOutcome): Promise<n
  * something else is the product's answer and no decision is taken on it.
  */
 export async function stageByPush(asked: readonly ResourceStreamSelection[], options: PushStageOptions): Promise<ApiStage> {
+  try {
+    return await stageByPushOnce(asked, options);
+  } catch (error) {
+    // A product restored from a backup refuses the owner's pages until the owner re-establishes its history: the owner's
+    // declared recovery, then the same request once more. A product whose history is current has nothing to recover.
+    if (error instanceof CaseStop && (await historyNotCurrent(options.run)) && (await reestablishHistory(options.run))) {
+      return await stageByPushOnce(asked, options);
+    }
+    throw error;
+  }
+}
+
+async function stageByPushOnce(asked: readonly ResourceStreamSelection[], options: PushStageOptions): Promise<ApiStage> {
   const { run, owner, sourceId } = options;
   const selection = namingInstance(asked, options.instanceId);
   const { reviewRead, reviewDecision, tokenExchange } = run.parameters.routes ?? {};

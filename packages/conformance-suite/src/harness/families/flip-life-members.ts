@@ -18,6 +18,7 @@ import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
 import { baseValues, confidentialClientAuthorization, defaultOwnerSourceValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
+import { historyNotCurrent } from "../kit/history-recovery.ts";
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
 import type { ProductLifecycleMembers } from "../run-lifecycle-deployment.ts";
@@ -134,18 +135,6 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
   /** The grant each credential the fixture issued belongs to: a route that disables a token names the grant, not the token. */
   const grantOfToken = new Map<string, string>();
 
-  /** Whether the owner's history read says the history is not current; false when the route is not declared or does not answer. */
-  const historyNotCurrent = async (): Promise<boolean> => {
-    const { lifecycleHistory } = run.parameters.routes ?? {};
-    if (lifecycleHistory === undefined) return false;
-    try {
-      const sent = await send(lifecycleHistory as RouteTemplate, {});
-      return sent.reply.status === 200 && plainObject(sent.reply.json).current === false;
-    } catch {
-      return false;
-    }
-  };
-
   const issue: NonNullable<ProductLifecycleMembers["issue"]> = async (options) => {
     const confidential = options.clientAuthentication === "confidential";
     if (confidential) {
@@ -178,7 +167,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }).catch(async (error: unknown) => {
       // A product that has not made its restored history current issues nothing: the owner's own pages are refused,
       // which is the product's answer, not a fault of the pages. Only the owner's history read says so.
-      if (error instanceof CaseStop && (await historyNotCurrent())) {
+      if (error instanceof CaseStop && (await historyNotCurrent(run))) {
         return null;
       }
       throw error;
