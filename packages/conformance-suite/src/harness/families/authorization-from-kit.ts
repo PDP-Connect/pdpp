@@ -38,6 +38,15 @@ import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
 
+/** The address a decision route answered, as the client receives it: the route may leave the client's state off, so the request's own is put on (arrivalFromRoute). */
+function withClientState(address: string): string {
+  const url = new URL(address);
+  const arrival = arrivalFromRoute(url.searchParams, CLIENT_REQUEST_STATE);
+  if (arrival !== undefined) url.search = arrival.toString();
+  return url.href;
+}
+
+
 const REQUEST_TIMEOUT_MS = 30_000;
 
 const plainObjectOf = (value: unknown): Record<string, unknown> =>
@@ -327,7 +336,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         if (decided !== undefined) {
           const redirect = text(decided.returned.redirectUri);
           return redirect !== undefined && decided.reply.status >= 200 && decided.reply.status < 300
-            ? new Response(null, { status: 302, headers: { location: redirect } })
+            ? new Response(null, { status: 302, headers: { location: withClientState(redirect) } })
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
         // A narrowing the decision route declares it carries is the owner's call on that route, with the digest the review showed
@@ -341,7 +350,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           );
           const redirect = text(routed.returned.redirectUri);
           return redirect !== undefined && routed.reply.status >= 200 && routed.reply.status < 300
-            ? new Response(null, { status: 302, headers: { location: redirect } })
+            ? new Response(null, { status: 302, headers: { location: withClientState(redirect) } })
             : new Response(routed.reply.text === "" ? null : routed.reply.text, { status: routed.reply.status, headers: routed.reply.headers });
         }
         // The owner's choice goes with an approval only: a decline needs no narrowing.
@@ -354,7 +363,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           const routed = sessionId === undefined ? undefined : await decideOnRoute(kit, journey, { sessionId, revision: digest, sourceAlias: read?.sourceAlias }, decision === "approve" ? "approve" : "deny");
           if (routed !== undefined) {
             return routed.arrival
-              ? new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${routed.arrival}`).href } })
+              ? new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${arrivalFromRoute(routed.arrival, CLIENT_REQUEST_STATE)}`).href } })
               : new Response(routed.reply.reply.text === "" ? null : routed.reply.reply.text, { status: routed.reply.reply.status, headers: routed.reply.reply.headers });
           }
         }

@@ -308,6 +308,7 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.equal(answer?.status, 302);
       assert.equal(live.decided[0]?.digest, "d-1");
       assert.equal(live.decided[0]?.decision, "approve");
+      assert.equal(new URL(answer?.headers.get("location") ?? "").searchParams.get("state"), "synthetic-authorization-state", "the route left the state off; the client's own is on the callback");
     } finally {
       await live.close();
     }
@@ -322,6 +323,7 @@ describe("the owner's review read for a product that plays the decision on its p
       const answer = await review?.finish("approve", "d-1");
       assert.equal(answer?.status, 302);
       assert.deepEqual(played, [], "the page was not asked to take the narrowing");
+      assert.equal(new URL(answer?.headers.get("location") ?? "").searchParams.get("state"), "synthetic-authorization-state");
       assert.equal(live.decided[0]?.digest, "d-1");
       assert.ok(live.decided[0]?.owner_choices !== undefined, "the route carries the narrowing");
       assert.deepEqual((live.decided[0]?.owner_choices as { fields?: unknown }).fields, { notes: ["id"] });
