@@ -163,7 +163,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       codeChallengeMethod: "S256",
       authorizationDetails: details,
       authorizationDetailsJson: JSON.stringify(details),
-      ...(options?.clientDisplay && { "request.client_display": options.clientDisplay }),
+      // Read by a route as {request.client_display?} (the template follows the dotted path into this member).
+      ...(options?.clientDisplay && { request: { client_display: options.clientDisplay } }),
     };
     const sent = await callRoute(pushedRequest, values, routeContext(run));
     const pushed = outcomeOf(sent);
@@ -214,6 +215,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         return {
           review: {
             shown: review.terms,
+            ...(review.offersNoExplanation && { openDisclosureExplanation: null }),
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;

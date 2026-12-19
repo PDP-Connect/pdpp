@@ -704,6 +704,12 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `stream-completeness` `--arg <json>` | running | read, read-only from outside the product, whether the product's store holds a completion receipt for `{"source","instance","stream"}`; exit 3 when the store has no such table | `{"state":"complete"\|"not-complete","read":"<raw value>"}` |
 | `stream-complete` `--arg <json>` | running | record the empty stream `{"source","instance","stream"}` complete through the product's own owner route and read the receipt's live count | `{"liveCount":<n>}` |
 
+A product that refuses a damaged store by not coming up is asked to start through `up` again after `store-version-unsupported`,
+`store-shape-malformed` or `store-emptied`; `up` then ends before it writes `$PDPP_ENV_FILE`. The suite credits that end as the product's
+refusal only when the launcher's stderr carries the product's own words about the persisted state on a line that starts
+`operator-diagnostic: `; a start that ends without such a line is a failure, never a refusal. This gives the authorization
+family's `loadAuthorizationState`.
+
 The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
 and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
@@ -1004,7 +1010,7 @@ the item's value, `name` is a plain word other than `record`, and a repeat holds
 narrow take these lists, and `choose-accounts` (run before `show`, when the product asks which accounts to share) takes two more: `decision.pickInstances` (one item per connected account the owner
 picks, with `{stream}` and `{instance}`, when the request names none) and `decision.afterPicks` (one item when there is
 any pick, for the Continue control). The display tasks `show`, `show-ending`, `history`, `pending-actions` and `app-show` may only wait or capture: the kit
-cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render"]` (a CSS selector)
+cannot type, click or navigate before the capture. `["capture", name, selector, "text" | "render" | "content" | "lines"]` (a CSS selector; `lines` is the text of every element the selector matches, one line each)
 reads one region of the page under `name`: `text` is its text; `render` adds its tag, the number of elements inside it
 (markup written as text has none), and, for an image, its source, whether it loaded and its natural size. A region the
 page lacks is recorded as not found, never as empty text. Any other task that carries a `capture` ends the owner's

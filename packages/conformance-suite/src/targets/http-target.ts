@@ -81,6 +81,7 @@ import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
 import { documentHostAddresses, withoutDocumentHost, type Connect } from "../harness/kit/outbound-trace.ts";
 import { capturedLocalLifetime, SHORT_ACCESS_TOKEN_SECONDS } from "../harness/kit/local-lifetime.ts";
+import { persistedStateLoader } from "../harness/seed/persisted-state-load.ts";
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
@@ -671,7 +672,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const selection = await this.selectionSeed(journey);
         const kitMembers = await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection);
         this.revisions = kitMembers.revisions;
-        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
+        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, persistedState: persistedStateLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;
@@ -1088,7 +1089,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       // flip:res: the credential limited to another source and the cross-source reference, from the kit's `seed.foreign`.
       const scopes = withForeignSource(ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId }), { cast: cast.fixture.cast, queryBase, run: kit, session });
       // flip:res: the owner ending a connection through the kit's routes, and putting it back before the next case.
-      const ownerInstance = ownerInstanceControl({ originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
+      const ownerInstance = ownerInstanceControl({ wholeStore: () => this.wholeStore, originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
       await scopes?.refresh();
       let loggedReason = scopes?.reason();
       if (loggedReason) process.stderr.write(`owner scopes not supplied: ${loggedReason}\n`);

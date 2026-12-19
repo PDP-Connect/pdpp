@@ -68,6 +68,11 @@ export interface ExecContext {
    */
   readonly startAgain: (configuration?: Readonly<Record<string, unknown>>) => Promise<InstanceView>;
   /**
+   * As `startAgain`, but a product that does not come up (the launcher's `up` ends before it is ready) is an answer, not a
+   * failure: `diagnostic` is the end of the launcher's own output, which carries the product's own words. The instance is down.
+   */
+  readonly startAgainMayRefuse?: (configuration?: Readonly<Record<string, unknown>>) => Promise<{ readonly started: true } | { readonly started: false; readonly diagnostic: string }>;
+  /**
    * Version 3: stop the instance (SIGTERM to its group, then SIGKILL). `clean` is true when it ended on SIGTERM alone. A
    * version 2 kit throws: its `down` reports nothing the suite can call clean.
    */

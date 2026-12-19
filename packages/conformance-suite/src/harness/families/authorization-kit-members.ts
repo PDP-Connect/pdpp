@@ -131,7 +131,7 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
 export type DeclarationVariant = Extract<OwnerEligibility, "declaration-acceptance" | "temporal-capability" | "view-availability">;
 
 export interface DeclarationRevisionMembers {
-  readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel">;
+  readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel" | "setLocalizedDeclarationName">;
   /**
    * The selection fixture's own revision hook (Core 1405: the floor an issued grant froze does not change): the fixture stream's
    * floor gains its removable field, published as the fixture's `nextRevision`. The same revision record serves the family's
@@ -249,6 +249,12 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
         // A language-tagged name: the owner's page marks the language of only a tagged declaration name.
         const display = { ...object(current.display), name: { en: label }, default_language: "en" };
         await publish("controls.setDeclarationLabel", { ...current, declaration_version: nextVersion("selection-label"), display });
+      },
+      // The source's name as a language map under a fresh version, with the language the publisher names as its default.
+      setLocalizedDeclarationName: async (names, defaultLanguage) => {
+        changed = true;
+        const display = { ...object(current.display), name: { ...names }, default_language: defaultLanguage };
+        await publish("controls.setLocalizedDeclarationName", { ...current, declaration_version: nextVersion("selection-names"), display });
       },
     },
     restore: async () => {
