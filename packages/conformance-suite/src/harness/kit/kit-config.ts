@@ -217,6 +217,8 @@ export interface KitParameters {
   readonly sourceLevelViews?: boolean;
   /** A selector for the notice the product's page shows when its server refused to open the request; a page with no review and this notice is the product's refusal (no error code). */
   readonly refusalNotice?: string;
+  /** The attribute of the notice element that carries the OAuth error code the product refused with; the refusal is then answered with that `error`. */
+  readonly refusalCodeAttribute?: string;
   readonly sourceAliases?: Readonly<Record<string, string>>;
   /**
    * The product's handle for the connection the suite writes for a suite source; `${NAME}` names a launcher value. A

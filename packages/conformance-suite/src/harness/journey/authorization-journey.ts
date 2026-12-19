@@ -750,7 +750,13 @@ export class AuthorizationJourney {
     const selector = this.run.parameters.refusalNotice;
     if (selector === undefined) return undefined;
     const present = await page.evaluate<boolean>(`document.querySelector(${JSON.stringify(selector)}) !== null`).catch(() => false);
-    return present ? {} : undefined;
+    if (!present) return undefined;
+    const attribute = this.run.parameters.refusalCodeAttribute;
+    if (attribute === undefined) return {};
+    const code = await page
+      .evaluate<string | null>(`(document.querySelector(${JSON.stringify(selector)}.split(",").map((part) => part.trim() + "[" + ${JSON.stringify(attribute)} + "]").join(",")) ?? document.createElement("i")).getAttribute(${JSON.stringify(attribute)})`)
+      .catch(() => null);
+    return typeof code === "string" && code.length > 0 ? { error: code } : {};
   }
 
   /** The OAuth error the product's authorization endpoint is showing in the browser, when it shows one. */
