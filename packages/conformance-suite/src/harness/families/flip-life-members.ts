@@ -134,6 +134,18 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
   /** The grant each credential the fixture issued belongs to: a route that disables a token names the grant, not the token. */
   const grantOfToken = new Map<string, string>();
 
+  /** Whether the owner's history read says the history is not current; false when the route is not declared or does not answer. */
+  const historyNotCurrent = async (): Promise<boolean> => {
+    const { lifecycleHistory } = run.parameters.routes ?? {};
+    if (lifecycleHistory === undefined) return false;
+    try {
+      const sent = await send(lifecycleHistory as RouteTemplate, {});
+      return sent.reply.status === 200 && plainObject(sent.reply.json).current === false;
+    } catch {
+      return false;
+    }
+  };
+
   const issue: NonNullable<ProductLifecycleMembers["issue"]> = async (options) => {
     const confidential = options.clientAuthentication === "confidential";
     if (confidential) {
@@ -163,6 +175,13 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       ...(asking !== "client" && { client: asking }),
       ...(options.accessMode && { accessMode: options.accessMode }),
       ...(options.retentionDays !== undefined && { retention: { maxDuration: `P${options.retentionDays}D`, onExpiry: "delete" as const } }),
+    }).catch(async (error: unknown) => {
+      // A product that has not made its restored history current issues nothing: the owner's own pages are refused,
+      // which is the product's answer, not a fault of the pages. Only the owner's history read says so.
+      if (error instanceof CaseStop && (await historyNotCurrent())) {
+        return null;
+      }
+      throw error;
     });
     if (issued === null) {
       return null;

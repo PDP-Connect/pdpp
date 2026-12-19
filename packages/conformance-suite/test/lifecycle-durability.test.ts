@@ -1067,6 +1067,15 @@ function recoverable(options: {
   });
 }
 
+it("identifier allocation is measured after the owner's recovery when the kit cannot observe the refused issuance", async () => {
+  const withoutAttempt = (fixture: LifecycleFixture): Partial<LifecycleFixture> => {
+    const { issueAttempt: _unused, ...rest } = { ...recoverable({ recovers: true })(fixture) };
+    return rest;
+  };
+  const result = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(withControl(undefined, withoutAttempt), []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
 it("after the owner's recovery makes history current, a new grant keeps the pair's handle and no earlier identifier", async () => {
   const pairwise = recorded("D1-pairwise-identifier-survives-restore");
   const same = await runCase(pairwise, makeContext(withControl(undefined, recoverable({ recovers: true })), []));

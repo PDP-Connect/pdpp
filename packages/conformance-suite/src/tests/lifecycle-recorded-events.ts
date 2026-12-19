@@ -239,6 +239,14 @@ const identifierAllocation = lifecycleCase(
         }
         issued = await decidingRun(() => fixture.issue({}));
       }
+    } else if (!next) {
+      // The owner's own pages issued nothing and the fixture has no way to observe the refusal itself: the identifiers
+      // are still measured on the grant issued after the owner's declared recovery of the restored history.
+      const recovery = await recoverRestoredHistory(fixture);
+      if (recovery?.recovered) {
+        closedEvidence = recovery.evidence;
+        issued = await decidingRun(() => fixture.issue({}));
+      }
     }
     if (!(issued && (await fixture.ownerErase(issued.grantId, "now")).acknowledged)) {
       return notRun(
