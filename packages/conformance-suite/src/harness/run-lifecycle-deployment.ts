@@ -257,6 +257,16 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             await channel.fault("history-loss");
             await restart();
           },
+          // AS-21: a refresh family as an older writer stored it. Both families are issued through the ordinary
+          // routes; the unlinked one's stored bearer-to-family link is then removed on the stopped instance
+          // through the launcher's stored-state fault, which starts the current reader again on those rows.
+          ...(product.issue && channel.storedFault && {
+            issueLegacyFamily: async (linkage: "linked" | "unlinked") => {
+              const grant = await product.issue?.({ accessMode: "continuous", refresh: true });
+              if (grant && linkage === "unlinked") await channel.storedFault?.("family-unlinked", grant.grantId);
+              return grant ?? null;
+            },
+          }),
           captureMain: async () => {
             await stopOrCrash();
             copies += 1;

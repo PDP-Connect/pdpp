@@ -618,7 +618,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             return { instanceId, countRecords, declaredFields: declaredFieldsOfDeclaration(declaration as { streams?: unknown }), declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
           },
           legacy: () => this.legacy(),
-          revisionHooks: () => this.revisions?.selectionHooks,
+          revisionHooks: () => (this.revisions === undefined ? undefined : { setDeclarationLabel: this.revisions.controls.setDeclarationLabel, setLocalizedDeclarationName: this.revisions.controls.setLocalizedDeclarationName, setLocalizedStreamLabel: this.revisions.controls.setLocalizedStreamLabel, setStreamDescription: this.revisions.controls.setStreamDescription, ...this.revisions.selectionHooks, restore: this.revisions.restore }),
           wholeStore: () => this.wholeStore,
           grant: async (selection, options) => (await this.openJourney(kit)).grant(selection, options),
           // flip:passive — the query base discovery found, so the passive capture skips its own metadata read.
@@ -1104,7 +1104,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       });
       // BEGIN owner scopes: credentials limited to one instance each, minted again before every case (they expire).
       // flip:res: the credential limited to another source and the cross-source reference, from the kit's `seed.foreign`.
-      const scopes = withForeignSource(ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId }), { cast: cast.fixture.cast, queryBase, run: kit, session });
+      const connectionExpansionId = cast.fixture.ownerQuery?.connectionExpansionId;
+      const scopes = withForeignSource(ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId, ...(connectionExpansionId && { connectionExpansionId }) }), { cast: cast.fixture.cast, queryBase, run: kit, session });
       // flip:res: the owner ending a connection through the kit's routes, and putting it back before the next case.
       const ownerInstance = ownerInstanceControl({ wholeStore: () => this.wholeStore, originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
       await scopes?.refresh();

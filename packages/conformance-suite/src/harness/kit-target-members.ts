@@ -25,7 +25,7 @@ import { declarationDocumentMember, declarationSubmitMember } from "./seed/decla
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import { kitRecordOperatorFixture } from "./seed/operator-fixture.ts";
 import { type PushedOwner, pushedApprovalMembers } from "./families/flip-auth-pushed-approval.ts";
-import { pushedSelectionMembers } from "./families/flip-auth-pushed-selection.ts";
+import { pushedSelectionMembers, type RenderRevisionHooks } from "./families/flip-auth-pushed-selection.ts";
 import { pushedPrivacyFixture } from "./families/flip-auth-privacy.ts";
 import { envelopeConsentFromKit } from "./families/flip-envelope-consent.ts";
 import type { AuthorizationJourney } from "./journey/authorization-journey.ts";
@@ -208,14 +208,14 @@ function withBeginningSyncInventory(members: KitTargetMembers, parts: KitTargetM
 // "not run" with the suite's own reason (tests/authorization-server.ts, `coLocatedIntrospect`).
 export interface FlipAuthParts {
   /** The selection fixture's declaration revision hook, from the run's one record of the fixture source's revisions. */
-  readonly revisionHooks?: () => Pick<NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["selectionFixture"]>>>>, "publishNextDeclaration"> | undefined;
+  readonly revisionHooks?: () => RenderRevisionHooks | undefined;
   /** The owner's browser for a pushed-request entry: the run's authorization journey. */
   readonly pushedOwner?: () => Promise<PushedOwner>;
   /** The instance a pushed grant asks for when the case names none and the product holds several (PushedApprovalParts). */
   readonly ownerInstance?: () => Promise<string>;
 }
 
-const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture"] as const;
+const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture", "renderLocalizedConsent"] as const;
 
 function flipAuthMembers(parts: KitTargetMemberParts, introspect: ReturnType<typeof kitIntrospect>): KitTargetMembers {
   const owner = parts.pushedOwner;

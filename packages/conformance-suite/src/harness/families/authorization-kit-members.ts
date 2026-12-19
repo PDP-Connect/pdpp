@@ -111,7 +111,12 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
 export type DeclarationVariant = Extract<OwnerEligibility, "declaration-acceptance" | "temporal-capability" | "view-availability">;
 
 export interface DeclarationRevisionMembers {
-  readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel" | "setLocalizedDeclarationName">;
+  readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel" | "setLocalizedDeclarationName"> & {
+    /** The fixture stream's display label as a language map, with the declaration's default language (AS-34). */
+    readonly setLocalizedStreamLabel: (values: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
+    /** The fixture stream's own description, as its declaration states it (the claims sink's page, AS-49/5.10-8). */
+    readonly setStreamDescription: (description: string) => Promise<void>;
+  };
   /**
    * The selection fixture's own revision hook (Core 1405: the floor an issued grant froze does not change): the fixture stream's
    * floor gains its removable field, published as the fixture's `nextRevision`. The same revision record serves the family's
@@ -235,6 +240,25 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
         changed = true;
         const display = { ...object(current.display), name: { ...names }, default_language: defaultLanguage };
         await publish("controls.setLocalizedDeclarationName", { ...current, declaration_version: nextVersion("selection-names"), display });
+      },
+      setLocalizedStreamLabel: async (values, defaultLanguage) => {
+        changed = true;
+        const display = { ...object(current.display), default_language: defaultLanguage };
+        const streams = (Array.isArray(current.streams) ? current.streams : []).map((row) => {
+          const stream = object(row);
+          return stream.name === SELECTION_FIXTURE.stream
+            ? { ...stream, display: { ...object(stream.display), label: { ...values } } }
+            : row;
+        });
+        await publish("controls.setLocalizedStreamLabel", { ...current, declaration_version: nextVersion("selection-stream-label"), display, streams });
+      },
+      setStreamDescription: async (description) => {
+        changed = true;
+        const streams = (Array.isArray(current.streams) ? current.streams : []).map((row) => {
+          const stream = object(row);
+          return stream.name === SELECTION_FIXTURE.stream ? { ...stream, description } : row;
+        });
+        await publish("controls.setStreamDescription", { ...current, declaration_version: nextVersion("selection-stream-description"), streams });
       },
     },
     restore: async () => {

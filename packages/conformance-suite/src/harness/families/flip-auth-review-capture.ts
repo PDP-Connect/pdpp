@@ -234,6 +234,8 @@ export async function readOpenReview(
     offersNoExplanation: run.parameters.disclosure?.explanation !== undefined && onePage !== undefined && statements !== undefined && absent(run.parameters.disclosure.explanation),
     shown: reviewTermsOf({ ...terms, accessMode }),
     revision: text(returned.reviewDigest),
+    // The display values the review route says it chose, with their languages: what the approval binds (AS-34).
+    ...(Array.isArray(returned.displayValues) && { displayValues: returned.displayValues as readonly Record<string, unknown>[] }),
     sessionId,
     context,
     ...(sourceAlias !== undefined && { sourceAlias }),

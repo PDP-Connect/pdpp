@@ -36,6 +36,7 @@ export function ownerScopes(options: {
   readonly session?: RouteContext["session"];
   readonly sourceAlias: string;
   readonly sourceId: string;
+  readonly connectionExpansionId?: string;
 }): OwnerScopes | undefined {
   const { cast, queryBase, run, session, sourceAlias, sourceId } = options;
   const mint = run.parameters.routes?.ownerTokenMint;
@@ -97,6 +98,7 @@ export function ownerScopes(options: {
       settled = true;
       return;
     }
+    const { connectionExpansionId } = options;
     const identity = { subject, source: sourceId, connection: first };
     const blobScope: OwnerBlobScopeFixture = {
       authorized: { identity, operations: [...OPERATIONS] },
@@ -119,7 +121,7 @@ export function ownerScopes(options: {
         inside: insideId,
         insideIdentity: identity,
         insideToken: onFirst,
-        outside: [{ boundary: "connection", id: secondId, token: onSecond, identity: { ...identity, connection: second } }],
+        outside: [{ boundary: "connection", id: secondId, token: onSecond, identity: { ...identity, connection: second }, ...(connectionExpansionId && { expansionId: connectionExpansionId }) }],
       },
     };
   };

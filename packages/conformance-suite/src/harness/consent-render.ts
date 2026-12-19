@@ -117,6 +117,12 @@ const FIELD_SINKS: Readonly<Record<SafeRenderField, readonly string[]>> = {
   "purpose-description": ["purpose"],
 };
 
+/** The markup with the submitted value replaced where the page wrote it, as it was typed or HTML-escaped. */
+const withoutValue = (markup: string, value: string): string => {
+  const escaped = value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  return markup.replaceAll(value, "{value}").replaceAll(escaped, "{value}");
+};
+
 /** The entries one submitted value produced: one per sink that shows it, one per attribute whose whole value it is. */
 export function renderedFieldsOf(field: SafeRenderField, value: string, render: PageRender): RenderedField[] {
   const sinkEntries = render.sinks
@@ -126,7 +132,7 @@ export function renderedFieldsOf(field: SafeRenderField, value: string, render: 
         context: `html-text:${sink.name}`,
         elements: sink.elements,
         raw: sink.raw,
-        structure: sink.structure.replaceAll(value, "{value}"),
+        structure: withoutValue(sink.structure, value),
         value,
         visibleText: sink.visibleText,
       })
@@ -138,7 +144,7 @@ export function renderedFieldsOf(field: SafeRenderField, value: string, render: 
         context: `html-attribute:${attribute.element}.${attribute.name}`,
         elements: [attribute.raw.slice(1).split(/[\s>]/u)[0] ?? ""],
         raw: attribute.raw,
-        structure: attribute.raw.replaceAll(value, "{value}"),
+        structure: withoutValue(attribute.raw, value),
         value,
         visibleText: attribute.value,
       })

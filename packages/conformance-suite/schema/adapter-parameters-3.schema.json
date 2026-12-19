@@ -1754,6 +1754,9 @@
                 },
                 {
                   "$ref": "#/$defs/captureCommand"
+                },
+                {
+                  "$ref": "#/$defs/captureRenderCommand"
                 }
               ]
             }
@@ -1787,6 +1790,9 @@
                       },
                       {
                         "$ref": "#/$defs/captureCommand"
+                      },
+                      {
+                        "$ref": "#/$defs/captureRenderCommand"
                       }
                     ]
                   }
@@ -3467,6 +3473,118 @@
         }
       ],
       "items": false
+    },
+    "captureRenderCommand": {
+          "description": "[\"capture-render\", name, config]: read the whole display page as authored values render in it. The kit declares where each sink, the images and the monogram are; the suite reads them from the page's own DOM and judges nothing from the declaration itself.",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [
+                {
+                      "const": "capture-render"
+                },
+                {
+                      "type": "string",
+                      "maxLength": 80,
+                      "pattern": "^[a-z][A-Za-z0-9-]*$"
+                },
+                {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                            "images",
+                            "monogram",
+                            "sinks"
+                      ],
+                      "properties": {
+                            "images": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "not": {
+                                        "pattern": "\\$\\{"
+                                  }
+                            },
+                            "monogram": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "not": {
+                                        "pattern": "\\$\\{"
+                                  }
+                            },
+                            "sinks": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "maxItems": 32,
+                                  "items": {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                              "name",
+                                              "selector"
+                                        ],
+                                        "properties": {
+                                              "name": {
+                                                    "type": "string",
+                                                    "maxLength": 80,
+                                                    "pattern": "^[a-z][a-z0-9-]*$"
+                                              },
+                                              "selector": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "not": {
+                                                          "pattern": "\\$\\{"
+                                                    }
+                                              },
+                                              "each": {
+                                                    "type": "boolean"
+                                              },
+                                              "suffixFrom": {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": [
+                                                          "attribute"
+                                                    ],
+                                                    "properties": {
+                                                          "attribute": {
+                                                                "type": "string",
+                                                                "maxLength": 80
+                                                          },
+                                                          "dropPrefix": {
+                                                                "type": "string",
+                                                                "maxLength": 120
+                                                          }
+                                                    }
+                                              },
+                                              "without": {
+                                                    "type": "array",
+                                                    "maxItems": 8,
+                                                    "items": {
+                                                          "type": "object",
+                                                          "additionalProperties": false,
+                                                          "required": [
+                                                                "selector"
+                                                          ],
+                                                          "properties": {
+                                                                "selector": {
+                                                                      "type": "string",
+                                                                      "minLength": 1,
+                                                                      "not": {
+                                                                            "pattern": "\\$\\{"
+                                                                      }
+                                                                },
+                                                                "wrapper": {
+                                                                      "type": "boolean"
+                                                                }
+                                                          }
+                                                    }
+                                              }
+                                        }
+                                  }
+                            }
+                      }
+                }
+          ],
+          "items": false
     },
     "seedValue": {
       "description": "A JSON value with no ${NAME} anywhere in it.",

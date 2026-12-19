@@ -490,6 +490,8 @@ export interface OwnerQueryFixture {
    * it; the case then cites that exchange for a second-subject leg that does not apply.
    */
   readonly ownerSubjectExchange?: () => Promise<unknown>;
+  /** The independently read-back related row in the second connection of this source. */
+  readonly connectionExpansionId?: string;
   readonly blobScope?: OwnerBlobScopeFixture;
   /**
    * An owner credential holding one instance of the stream only, and the instance it leaves out: the narrower owner session

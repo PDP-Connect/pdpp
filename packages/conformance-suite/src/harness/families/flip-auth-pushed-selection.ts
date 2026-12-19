@@ -12,7 +12,10 @@
 // review through an ordinary approval. A submission by itself never takes a decision.
 
 import { createHash, randomBytes } from "node:crypto";
-import type { SelectionOutcome, SelectionRequest } from "../adapter.ts";
+import type { SelectionOutcome, SelectionRequest, TargetAdapter } from "../adapter.ts";
+import type { OwnerOutcome } from "../browser/owner-pages.ts";
+import { type PageRender, renderedFieldsOf } from "../consent-render.ts";
+import { startLogoHostRecorder } from "../logo-host-recorder.ts";
 import { stop } from "../case-stop.ts";
 import { requestUrlOnWire } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
@@ -45,8 +48,17 @@ export interface PushedSelectionParts {
   readonly selectionSource: () => Promise<SelectionSourceRead | undefined>;
   /** The product's own introspection of a token (the kit's `introspect` route): the independent owner-to-client instance mapping of an issued grant. */
   readonly introspectToken?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
-  /** The selection fixture's declaration revision hook, from the run's one record of the fixture source's revisions. */
-  readonly revisionHooks?: () => Pick<SelectionFixture, "publishNextDeclaration"> | undefined;
+  /** The selection fixture's declaration revision hooks, from the run's one record of the fixture source's revisions. */
+  readonly revisionHooks?: () => RenderRevisionHooks | undefined;
+}
+
+/** Declaration revisions the render controls arrange through the kit's declaration route, and their restore. */
+export interface RenderRevisionHooks extends Pick<SelectionFixture, "publishNextDeclaration"> {
+  readonly restore?: (() => Promise<void>) | undefined;
+  readonly setDeclarationLabel?: ((label: string) => Promise<void>) | undefined;
+  readonly setLocalizedDeclarationName?: ((names: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>) | undefined;
+  readonly setLocalizedStreamLabel?: ((values: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>) | undefined;
+  readonly setStreamDescription?: ((description: string) => Promise<void>) | undefined;
 }
 
 const outcomeOf = (sent: RouteReply): SelectionOutcome => {
@@ -143,7 +155,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
    */
   const listing = () => ownerGrantsListing(run);
 
-  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string, redeemWithoutProof = false): Promise<SelectionSubmission> => {
+  const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1] & { readonly uiLocales?: string }, redirectUriOverride?: string, redeemWithoutProof = false, onOpened?: (outcome: OwnerOutcome) => void): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const issuedBefore = await listing();
     const client = owner.client();
@@ -162,6 +174,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       authorizationDetailsJson: JSON.stringify(details),
       // Read by a route as {request.client_display?} (the template follows the dotted path into this member).
       ...(options?.clientDisplay && { request: { client_display: options.clientDisplay } }),
+      ...(options?.uiLocales !== undefined && { uiLocales: options.uiLocales }),
     };
     const sent = await callRoute(pushedRequest, values, routeContext(run));
     const pushed = outcomeOf(sent);
@@ -170,6 +183,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     if (requestUri === undefined || entry === undefined) return submission;
     const start = declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address");
     const opened = await owner.openReview(start);
+    onOpened?.(opened.outcome);
     if (opened.outcome.kind === "returned") {
       const arrival = owner.lastArrival();
       const error = arrival?.get("error") ?? undefined;
@@ -236,6 +250,13 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             ...(review.earlierSteps.length > 0 && { earlierSteps: review.earlierSteps }),
             ...(review.offersNoExplanation && { openDisclosureExplanation: null }),
             ...(review.artifact && { artifact: review.artifact }),
+            ...(review.displayValues && {
+              displayValues: review.displayValues.flatMap((row) =>
+                typeof row.id === "string" && typeof row.value === "string"
+                  ? [{ member: row.id.replace(/^streams\[[^\]]*\]/u, "streams.items"), text: row.value, language: typeof row.language === "string" ? row.language : null }]
+                  : []
+              ),
+            }),
             // The terms the review revision binds are the ones the review route read under that digest.
             ...(review.artifact && review.revision !== undefined && review.revision !== "" && { revision: review.artifact }),
             approve: async () => {
@@ -405,7 +426,190 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     });
   };
 
+  // Render controls (5.10-8, AS-49, AS-7, AS-34): the earlier code adapter read the consent page's own DOM
+  // (renderInPage) after arranging each synthetic value. Here the kit's `show` task carries a `capture-render`
+  // command declaring the sinks, images and monogram selectors; the suite reads them generically
+  // (consent-render.ts) from the page the pushed request opened. No product selector lives in suite code.
+  const pageRenderOf = (outcome: OwnerOutcome): PageRender | undefined =>
+    outcome.ran.find(({ task }) => task === "show")?.captured?.consentRender?.pageRender;
+  const renderDetail = async (changes: Readonly<Record<string, unknown>> = {}) => ({
+    ...selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.minimum] }] }, productSourceId(run, await parts.sourceId())),
+    ...changes,
+  });
+  /** Push one synthetic request, open its review, and take the page render the `show` task captured. */
+  const rendered = async (
+    changes: Readonly<Record<string, unknown>> = {},
+    options?: Parameters<SelectionFixture["submit"]>[1] & { readonly uiLocales?: string }
+  ): Promise<{ readonly render: PageRender; readonly submission: SelectionSubmission } | undefined> => {
+    let render: PageRender | undefined;
+    const submission = await send([await renderDetail(changes)], options, undefined, false, (outcome) => {
+      render = pageRenderOf(outcome);
+    });
+    return render === undefined ? undefined : { render, submission };
+  };
+  const revisions = () => parts.revisionHooks?.();
+
+  const renderInert: NonNullable<SelectionFixture["renderInert"]> = async (field, values) => {
+    const entries: ReturnType<typeof renderedFieldsOf> = [];
+    for (const value of values) {
+      // biome-ignore lint/performance/noAwaitInLoops: each value is its own revision and its own page
+      const review = await (async () => {
+        if (field === "declaration-label") {
+          const hooks = revisions();
+          if (hooks?.setDeclarationLabel === undefined) return undefined;
+          await hooks.setDeclarationLabel(value);
+          try {
+            return await rendered();
+          } finally {
+            await hooks.restore?.();
+          }
+        }
+        if (field === "client-display-name") return rendered({}, { clientDisplay: { name: value } });
+        if (field === "purpose-description") return rendered({ purpose_description: value });
+        // The claims page is also the one a person reads for the data description, so the fixture stream carries a
+        // description its declaration wrote. If the revision cannot be published the page is still captured without it.
+        const hooks = revisions();
+        let described = false;
+        if (hooks?.setStreamDescription !== undefined) {
+          await hooks.setStreamDescription("Notebook entries: a title and a date for each.").then(
+            () => {
+              described = true;
+            },
+            () => undefined
+          );
+        }
+        try {
+          return await rendered({ client_claims: { commitments: [value] } });
+        } finally {
+          if (described) await hooks?.restore?.();
+        }
+      })();
+      if (review) entries.push(...renderedFieldsOf(field, value, review.render));
+    }
+    return entries.length > 0 ? entries : null;
+  };
+
+  const logoSnapshot = (render: PageRender, declaredLogoOrigin: string, proxiedOrigin?: string) => {
+    const name = render.sinks.find((sink) => sink.name === "requester-name")?.visibleText;
+    if (name === undefined) return undefined;
+    return {
+      declaredLogoOrigin,
+      displayName: name,
+      monogram: render.monogram,
+      ...(proxiedOrigin !== undefined && { proxiedApproval: { origin: proxiedOrigin } }),
+      renderedImages: render.images.map(({ src }) => {
+        const origin = new URL(src, "http://account.invalid").origin;
+        // An image whose address is the logo's origin is the client's own; one through the proxied origin is the
+        // approved local copy of the client's logo.
+        return { fromClientLogo: origin === declaredLogoOrigin || origin === proxiedOrigin || src.includes("client-logo"), origin };
+      }),
+    };
+  };
+
+  const logoRender: NonNullable<SelectionFixture["logoRender"]> = async (variant) => {
+    if (variant !== "unverified-unapproved") {
+      // A verified or approved-proxied client is one the kit registered with a logo (identityClients); the suite
+      // changes none of it and renders the ordinary request as that client. No such client: not captured.
+      const client = (run.parameters.identityClients ?? []).find((entry) =>
+        variant === "verified" ? entry.trusted && entry.logoUri !== undefined : entry.proxiedLogoOrigin !== undefined && entry.logoUri !== undefined
+      );
+      if (client?.logoUri === undefined) return null;
+      const review = await rendered({}, { clientId: client.clientId });
+      if (review === undefined) return null;
+      return logoSnapshot(review.render, new URL(client.logoUri).origin, client.proxiedLogoOrigin) ?? null;
+    }
+    // The client names a host the run listens on, so a request for the logo is counted rather than assumed away.
+    const recorder = startLogoHostRecorder();
+    try {
+      const logoOrigin = await recorder.origin();
+      const declaredLogo = `${logoOrigin}/client-logo.png`;
+      const hitsBefore = recorder.hits();
+      const windowStart = new Date().toISOString();
+      const pageStart = new Date().toISOString();
+      const review = await rendered({}, { clientDisplay: { name: "Synthetic logo client", logo_uri: declaredLogo } });
+      const pageStop = new Date().toISOString();
+      // The window closes when the page has been read; the control comes after it and is counted apart.
+      const windowStop = new Date().toISOString();
+      const hitsInWindow = recorder.hits() - hitsBefore;
+      const control = await recorder.control();
+      if (review === undefined) return null;
+      const snapshot = logoSnapshot(review.render, logoOrigin);
+      if (snapshot === undefined) return null;
+      return {
+        ...snapshot,
+        logoHostRequests: hitsInWindow,
+        logoHostLog: {
+          artifact: "not written (no artifact directory)",
+          controlAt: control.at,
+          controlHits: control.hits,
+          hitsInWindow,
+          listenerUrl: logoOrigin,
+          logoUri: declaredLogo,
+          pageStart,
+          pageStop,
+          windowStart,
+          windowStop,
+        },
+      };
+    } finally {
+      await recorder.close();
+    }
+  };
+
+  const renderLocalizedConsent: NonNullable<TargetAdapter["renderLocalizedConsent"]> = async (input) => {
+    // The product has no owner language preference the kit can set (Core makes one optional), so that scenario
+    // cannot be arranged. Say so in the answer: a bare null reads as a page that rendered nothing.
+    if (input.ownerLanguage !== undefined) {
+      return { ownerLanguagePreference: "unsupported" as const, rendered: [] };
+    }
+    const hooks = revisions();
+    const publish =
+      input.label.member === "display.name" ? hooks?.setLocalizedDeclarationName : hooks?.setLocalizedStreamLabel;
+    if (publish === undefined) return null;
+    await publish(input.label.values, input.defaultLanguage);
+    try {
+      const review = await rendered({}, input.uiLocales === undefined ? undefined : { uiLocales: input.uiLocales });
+      if (review === undefined) return null;
+      const chosen = await review.submission.choose?.();
+      const artifact = chosen && "review" in chosen ? chosen.review.artifact : undefined;
+      const bound = (chosen && "review" in chosen ? chosen.review.displayValues : undefined)?.filter(
+        ({ member }) => member === input.label.member
+      );
+      const boundDisplay =
+        bound !== undefined && bound.length > 0
+          ? bound.map(({ language, member, text }) => ({ member, text, ...(language ? { language } : {}) }))
+          : undefined;
+      // What the page itself showed for the label: the sink the kit declared for it, matched to a chosen value.
+      const sinkName = input.label.member === "display.name" ? "source-name" : `stream-label:${SELECTION_FIXTURE.stream}`;
+      const shownText = review.render.sinks.find((sink) => sink.name === sinkName)?.visibleText;
+      const chosenValue = Object.entries(input.label.values).find(([, value]) => value === shownText);
+      const shown =
+        shownText !== undefined && chosenValue !== undefined
+          ? [{ member: input.label.member, text: shownText, language: chosenValue[0] }]
+          : boundDisplay !== undefined && shownText === boundDisplay[0]?.text
+            ? boundDisplay
+            : [];
+      if (boundDisplay === undefined) return { rendered: shown };
+      return {
+        rendered: shown,
+        boundDisplay,
+        // The review the owner approves is the one whose display values were read: its revision is that review's.
+        ...(artifact !== undefined && { revisionDisplay: boundDisplay }),
+        approveAndReadRetainedDisplay: async () => {
+          const approved = chosen && "review" in chosen ? await chosen.review.approve() : null;
+          const retained = approved?.retainedDisplay?.filter(({ member }) => member === input.label.member);
+          return retained === undefined || retained.length === 0
+            ? null
+            : retained.map(({ language, member, text }) => ({ member, text, ...(language ? { language } : {}) }));
+        },
+      };
+    } finally {
+      await hooks?.restore?.();
+    }
+  };
+
   return {
+    renderLocalizedConsent,
     submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()))])).outcome,
     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
       (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()), { max_duration: maxDuration, on_expiry: "delete" })])).outcome,
@@ -421,7 +625,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const entryOfOwner = await publicEntry();
       const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
       const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, await parts.sourceId()));
-      return { redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
+      return { logoRender, renderInert, redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
     },
   };
 }

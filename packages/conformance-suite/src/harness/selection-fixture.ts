@@ -477,6 +477,8 @@ export type OwnerSelectionResult =
         readonly openDisclosureExplanation?: (() => Promise<readonly DisclosureStatement[] | null>) | null;
         readonly shown: SelectionReviewTerms;
         readonly artifact?: SelectionReviewTerms;
+        /** The display values the review route says it chose, with their languages (AS-34). */
+        readonly displayValues?: readonly DeclarationLabel[];
         readonly revision?: SelectionReviewTerms;
         readonly approve: () => Promise<SelectionDecision | null>;
       };

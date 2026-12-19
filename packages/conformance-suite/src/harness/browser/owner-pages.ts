@@ -9,6 +9,7 @@
 // captured, and when the owner has been sent back to the client.
 
 import type { BrowserPage } from "./cdp-browser.ts";
+import { type PageRender, type RenderReadConfig, renderReaderScript } from "../consent-render.ts";
 
 export type PageCommand =
   | readonly ["text", string, string, string]
@@ -40,7 +41,9 @@ export type PageCommand =
   | readonly ["offered", string, string]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
-  | readonly ["capture", string, string, "text" | "render" | "content" | "lines"];
+  | readonly ["capture", string, string, "text" | "render" | "content" | "lines"]
+  /** Read the whole consent page as authored values render in it: the kit declares where each sink, the images and the monogram are (`consent-render.ts`); the suite reads them from the page's own DOM. Display tasks only, like `capture`. */
+  | readonly ["capture-render", string, RenderReadConfig];
 
 /** What the suite read from one named region. `found: false` means the page had no such region. */
 export interface CapturedRegion {
@@ -69,6 +72,8 @@ export interface CapturedRegion {
   readonly category?: string;
   /** The text of each list item inside the region, in order. */
   readonly items?: readonly string[];
+  /** A `capture-render` read: every declared sink, image and attribute of the page as rendered. */
+  readonly pageRender?: PageRender;
 }
 
 /** The tasks that only show the owner something; only they may carry a `capture`. */
@@ -162,7 +167,7 @@ export function expandCommands(commands: readonly PageCommand[], lists: PageList
       for (const one of inner) {
         if (one[0] === "each") throw new Error("A repeat in a page task nests no repeat.");
         if (one[0] === "text") out.push(["text", one[1], put(one[2], true), put(one[3], false)]);
-        else if (one[0] === "capture") out.push(one);
+        else if (one[0] === "capture" || one[0] === "capture-render") out.push(one);
         else out.push([...one.slice(0, 2), put(one[2] as string, true), ...one.slice(3)] as unknown as PageCommand);
       }
     }
@@ -401,6 +406,10 @@ async function runCommand(
   captured: Record<string, CapturedRegion>,
   settled = false
 ): Promise<void> {
+  if (command[0] === "capture-render") {
+    captured[command[1]] = { found: true, pageRender: await page.evaluate<PageRender>(renderReaderScript(command[2])) };
+    return;
+  }
   if (command[0] === "capture") {
     const selector = fillSelector(command[2], values);
     // A region of one stream's row is read once the review names its streams, not on the task's first pass.
@@ -509,7 +518,7 @@ async function runCommand(
  * declared. A click may take the owner to another origin; the next command, a typed secret above all, is not run there.
  */
 /** True for a page command that cannot start a page load: it waits for, reads or ticks a control. */
-export const startsNoNavigation = (command: PageCommand): boolean => ["wait", "capture", "offered", "check", "uncheck"].includes(command[0]);
+export const startsNoNavigation = (command: PageCommand): boolean => ["wait", "capture", "capture-render", "offered", "check", "uncheck"].includes(command[0]);
 
 export async function runCommands(
   page: BrowserPage,
@@ -634,7 +643,7 @@ export async function playOwner(options: {
     if (task.task !== "sign-in" && task.commands.some(typesMore)) {
       return stuck(url, `The "${task.task}" task types into a page. Only the sign-in task may; a page the owner decides on is clicked, or given the owner's own choice, never edited.`);
     }
-    if (!DISPLAY_TASKS.has(task.task) && task.commands.some((command) => command[0] === "capture" || (command[0] === "each" && command[3].some((inner) => inner[0] === "capture")))) {
+    if (!DISPLAY_TASKS.has(task.task) && task.commands.some((command) => (command[0] === "capture" || command[0] === "capture-render") || (command[0] === "each" && command[3].some((inner) => inner[0] === "capture" || inner[0] === "capture-render")))) {
       return stuck(url, `The "${task.task}" task carries a capture. Only a display task (${[...DISPLAY_TASKS].join(", ")}) may read a region; a task that decides or signs in does not.`);
     }
     let commands: PageCommand[];
@@ -729,7 +738,7 @@ export async function signInOwner(options: {
     return result(false, `The sign-in ended on ${originOf(ended)}, which is not one of the origins the product declared.`);
   }
   const [, by, selector] = task.commands[0] as PageCommand;
-  const stillAsking = await page.evaluate<boolean>(`${finder(by, selector)} !== null`).catch(() => false);
+  const stillAsking = await page.evaluate<boolean>(`${finder(by, selector as string)} !== null`).catch(() => false);
   if (stillAsking) {
     return result(false, "The sign-in page still asks for the owner's sign-in.");
   }
