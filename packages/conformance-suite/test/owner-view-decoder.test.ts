@@ -236,3 +236,32 @@ test("decoder resolves paths, offered choices, value maps and optional facts", (
   ]);
   assert.deepEqual(decoded.missing, ['grants[0].keep.purpose (path "purpose_code")']);
 });
+
+test("a stage the product marks pending is read from the evidence member, any other grant from its latest stage", () => {
+  const raw = {
+    grants: [
+      { grant_id: "g1", lifecycle: { evidence: "pending", erasure: {} } },
+      { grant_id: "g2", lifecycle: { evidence: "confirmed", erasure: { latest_stage: "completion_reported" } } },
+      { grant_id: "g3", lifecycle: { erasure: {} } },
+    ],
+  };
+  const decoded = decodeOwnerView(
+    {
+      url: "https://example.test/view",
+      grants: {
+        path: "grants",
+        facts: {
+          grantId: "grant_id",
+          stage: { path: "lifecycle.evidence", map: { pending: "pending" }, mappedOnly: true, otherwise: "lifecycle.erasure.latest_stage", optional: true },
+        },
+      },
+    },
+    raw
+  );
+  assert.deepEqual(decoded.json.grants, [
+    { grantId: "g1", stage: "pending" },
+    { grantId: "g2", stage: "completion_reported" },
+    { grantId: "g3" },
+  ]);
+  assert.deepEqual(decoded.missing, []);
+});

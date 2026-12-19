@@ -3634,6 +3634,12 @@
             "optional": {
               "const": true
             },
+            "mappedOnly": {
+              "const": true
+            },
+            "otherwise": {
+              "$ref": "#/$defs/viewPath"
+            },
             "map": {
               "type": "object",
               "maxProperties": 32,

@@ -17,7 +17,14 @@
  */
 export type FactPath =
   | string
-  | { readonly path: string; readonly optional?: true; readonly map?: Readonly<Record<string, string>> };
+  | {
+      readonly path: string;
+      readonly optional?: true;
+      readonly map?: Readonly<Record<string, string>>;
+      /** With `map`: a value the map does not name counts as absent, so the fact is read from `otherwise` instead. */
+      readonly mappedOnly?: true;
+      readonly otherwise?: string;
+    };
 
 export interface OwnerViewCollection {
   /** Path to the array (or object whose values are the entries) holding one entry per grant or report. */
@@ -141,8 +148,15 @@ function decodeFact(
   missing: string[],
   where: string
 ) {
-  const { path, optional, map } = typeof spec === "string" ? { path: spec, optional: undefined, map: undefined } : spec;
+  const { path, optional, map, mappedOnly, otherwise } =
+    typeof spec === "string" ? { path: spec, optional: undefined, map: undefined, mappedOnly: undefined, otherwise: undefined } : spec;
   let value = resolvePath(source, path);
+  // A value the map does not name is no answer of this path: the fact is read from `otherwise`, as the product wrote it.
+  const named = typeof value === "string" && map !== undefined && Object.hasOwn(map, value);
+  const read = mappedOnly === true && !named;
+  if (read) {
+    value = otherwise === undefined ? MISSING : resolvePath(source, otherwise);
+  }
   if (value === MISSING) {
     if (!optional) {
       missing.push(`${where}${name} (path "${path}")`);
@@ -152,7 +166,7 @@ function decodeFact(
   if (name === "choices" && value !== null && typeof value === "object" && !Array.isArray(value)) {
     value = Object.keys(value);
   }
-  if (map && typeof value === "string") {
+  if (map && typeof value === "string" && !read) {
     value = Object.hasOwn(map, value) ? map[value] : value;
   }
   setNested(out, name, value);
