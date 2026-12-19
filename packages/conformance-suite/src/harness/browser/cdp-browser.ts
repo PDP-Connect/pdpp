@@ -182,6 +182,7 @@ export class BrowserPage {
 
   async navigate(url: string): Promise<void> {
     await this.followProductClock();
+    console.error(`[clock-diag] navigate ${url.slice(0, 60)} offset=${productClockOffsetMs()} shimmed=${this.shimmedFor}`);
     const loaded = this.settled(10_000);
     const reply = (await this.send("Page.navigate", { url })) as { errorText?: string };
     // A refused navigation (for example an unreachable declared origin) must not read as a page that merely
