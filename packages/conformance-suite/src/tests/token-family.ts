@@ -259,7 +259,20 @@ function entryFetch(entry: (request: Request) => Promise<Response>): typeof fetc
     entry(new Request(input, init))) as typeof fetch;
 }
 
-export async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily["client"] = family.client) {
+/** A pushed authorization request the product refused, carried out of `authorize` for a caller that measures the refusal. */
+export class PushedRequestRefused extends Error {
+  readonly reply: { readonly status: number; readonly json: unknown };
+  constructor(reply: { readonly status: number; readonly json: unknown }) {
+    super(`The pushed authorization request was refused (${reply.status}).`);
+    this.reply = reply;
+  }
+}
+
+export async function oauth(
+  family: CapturingTokenFamily,
+  client: TokenLifecycleFamily["client"] = family.client,
+  options: { readonly surfaceRefusedRequest?: boolean } = {}
+) {
   const { capture } = family;
   const metadata = capture.response(
     "GET AS metadata",
@@ -304,6 +317,9 @@ export async function oauth(family: CapturingTokenFamily, client: TokenLifecycle
     let query: Record<string, string> = parameters;
     if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
       const pushed = await post("pushed_authorization_request_endpoint", parameters);
+      if (options.surfaceRefusedRequest && pushed.status !== 201) {
+        throw new PushedRequestRefused(pushed);
+      }
       established(
         pushed.status === 201,
         reason.fixture("accepted-pushed-authorization-request", "Accepted pushed authorization request")
