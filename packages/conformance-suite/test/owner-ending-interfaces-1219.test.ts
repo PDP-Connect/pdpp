@@ -78,6 +78,12 @@ describe("the owner-ending interfaces a kit declares", () => {
         ["account-end-grants", "programmatic"],
       ]);
       assert.equal(history.captures?.endpoints.inventory, ENDING_INVENTORY_URL);
+      // Each surface's capture is bound to the route it sends to: the case's client scope goes to the client-ending route.
+      const addressOf = (id: string) => history.endingSurfaces.find((surface) => surface.id === id)?.endpoint;
+      assert.equal(addressOf("ps-owner-grants-end"), `${p.parts.run.bases.as}/owner/grants/end`);
+      assert.equal(addressOf("ps-revoke"), `${p.parts.run.bases.as}/revoke`);
+      assert.equal(addressOf("ps-decommission-confirm"), `${p.parts.run.bases.as}/owner/decommission/confirm`);
+      assert.equal(addressOf("account-end-grants"), `${p.parts.run.bases.as}/api/pdpp-grants/end`);
       const inventory = await history.captures?.endingInventory?.();
       assert.equal(inventory?.status, 200);
       const body = inventory?.json as { interfaces: { id: string }[]; separate: unknown[] };

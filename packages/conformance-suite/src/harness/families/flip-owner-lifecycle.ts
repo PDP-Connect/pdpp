@@ -91,7 +91,11 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
   const declared = run.parameters.ownerEndings;
   const surfaceFor = (entry: NonNullable<typeof declared>["interfaces"][number]): OwnerEndingSurface | undefined => {
     const endpoint = endpointOf(run, entry.use === "revoke" ? routes.ownerRevoke : entry.use === "decommission" ? routes.decommissionConfirm : entry.use === "account" ? routes.accountEnd : undefined);
-    if (entry.use === "builtin-programmatic") return endings.programmatic && { ...endings.programmatic, id: entry.id };
+    // The built-in programmatic surface ends a whole client on the client-ending route (the case's scope), one grant on `grantEnd`.
+    if (entry.use === "builtin-programmatic") {
+      const ending = endpointOf(run, routes.ownerClientEnd) ?? endpointOf(run, routes.grantEnd);
+      return endings.programmatic && { ...endings.programmatic, id: entry.id, ...(ending !== undefined && { endpoint: ending }) };
+    }
     if (entry.use === "builtin-interactive") return endings.interactive && { ...endings.interactive, ...submitBinding, id: entry.id };
     return endings.driven?.(entry.use, endpoint);
   };

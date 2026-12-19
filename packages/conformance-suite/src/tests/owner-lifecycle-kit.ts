@@ -186,6 +186,7 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
     if (reply.evidence) {
       used.add(reply.evidence);
     }
+    if (!bound) process.stderr.write(`[unbound-capture] ${label} ${JSON.stringify({ expected: endpoint, wire: requestUrlOnWire(reply.evidence), status: reply.status, matches: matchesCapturedResponse(reply, method), reused })}\n`);
     ownerSources.set(snapshot, { label, bound, expected: endpoint, reused });
     return snapshot;
   }
