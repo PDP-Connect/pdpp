@@ -155,6 +155,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
    */
   const listing = () => ownerGrantsListing(run);
 
+  /** What the product's review route answered for the request whose review the page refused (for a stop's text). */
+  let lastRefusedReview = "";
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1] & { readonly uiLocales?: string }, redirectUriOverride?: string, redeemWithoutProof = false, onOpened?: (outcome: OwnerOutcome) => void): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const issuedBefore = await listing();
@@ -196,6 +198,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const refusal = await owner.shownRefusal();
       const errorCode = text(refusal?.error);
       if (refusal !== undefined && errorCode !== undefined) {
+        lastRefusedReview = await refusedReviewNote(run, owner, opened.outcome.url);
         // The review the owner was refused offers the owner one action, declining it on the same session (the signed run did):
         // the client then sees the owner's decline, not the product's refusal of the review.
         const sessionId = opened.outcome.kind === "stuck" ? await sessionOfPage(run, owner, opened.outcome.url) : undefined;
@@ -349,7 +352,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       if (!(chosen && "review" in chosen)) {
         // The product's page opened no review for this request; what it shows is the only evidence of why.
         const words = (await owner.pageWords?.().catch(() => "")) ?? "";
-        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (push answered HTTP ${submission.outcome.status} ${JSON.stringify(submission.outcome.body ?? null).slice(0, 300)}; the page says: ${JSON.stringify(words)})`);
+        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (push answered HTTP ${submission.outcome.status} ${JSON.stringify(submission.outcome.body ?? null).slice(0, 300)}; the review route says ${lastRefusedReview || "nothing"}; the page says: ${JSON.stringify(words)})`);
       }
       const approved = await chosen.review.approve();
       return approved === null ? undefined : { outcome: approved.outcome, callback: Object.fromEntries(owner.lastArrival() ?? []) as Record<string, string> };
@@ -632,4 +635,13 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       return { logoRender, renderInert, redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
     },
   };
+}
+
+/** The kit's review route read for the session a refused page names: its status and body, short, for a stop's text. */
+async function refusedReviewNote(run: KitRun, owner: PushedOwner, location: string): Promise<string> {
+  const route = run.parameters.routes?.reviewRead;
+  const sessionId = await sessionOfPage(run, owner, location).catch(() => undefined);
+  if (route === undefined || sessionId === undefined) return "";
+  const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
+  return read === undefined ? "" : `HTTP ${read.reply.status} ${JSON.stringify(read.reply.json ?? null).slice(0, 400)}`;
 }
