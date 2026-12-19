@@ -90,6 +90,7 @@ const recordedStages = lifecycleCase(
       return inconclusive("The first lifecycle response did not contain a decoded answer.");
     }
     const first = entry(firstReply, grant);
+    process.stderr.write(`[first-return] first answer assessed_at ${JSON.stringify(first.assessed_at)} window ${beforeFirst}-${afterFirst}\n`);
     const instructionId = object(first.erasure).instruction_id;
     if (
       !matches(first, "revoked", "erase", time(first.ended_at)) ||

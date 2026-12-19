@@ -29,3 +29,16 @@ test("a present but empty lines region is not yet an owner observation", async (
   assert.equal(region.text, "Fixed start.\nMoves at the same pace.");
   assert.equal(region.pageLang, "en");
 });
+
+test("a text region carries the language the page marks itself with, and none when the page marks none", () => {
+  const read = (lang: string | null) =>
+    JSON.parse(
+      JSON.stringify(
+        runInNewContext(REGION_READER(selector, "text"), {
+          document: { querySelector: () => node("Required"), documentElement: { getAttribute: () => lang } },
+        }),
+      ),
+    );
+  assert.deepEqual(read("en"), { found: true, text: "Required", pageLang: "en" });
+  assert.deepEqual(read(null), { found: true, text: "Required" });
+});

@@ -374,7 +374,7 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
   const inner = el.innerText ?? el.textContent ?? "";
   const closed = inner === "" && typeof el.closest === "function" && el.closest("details:not([open])") !== null;
   const text = (${JSON.stringify(mode)} === "content" ? parts.join(" ") : closed ? el.textContent ?? "" : inner).replace(/\\s+/g, " ").trim();
-  if (${JSON.stringify(mode)} !== "render") return { found: true, text };
+  if (${JSON.stringify(mode)} !== "render") return { found: true, text, ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
   const data = {};
   for (const attribute of Array.from(el.attributes)) if (attribute.name.startsWith("data-") && attribute.name !== "data-testid") data[attribute.name.slice(5)] = attribute.value;
   const langOwner = el.closest("[lang]");

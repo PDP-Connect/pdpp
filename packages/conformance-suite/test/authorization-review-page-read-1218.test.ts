@@ -507,7 +507,7 @@ describe("a display task's regions", () => {
 
   it("reads the words of a closed disclosure, which a browser gives no innerText", () => {
     const read = (el: unknown) =>
-      new Function("document", "HTMLImageElement", `return ${REGION_READER("x", "text")}`)({ querySelector: () => el }, class {});
+      new Function("document", "HTMLImageElement", `return ${REGION_READER("x", "text")}`)({ querySelector: () => el, documentElement: { getAttribute: () => null } }, class {});
     const closed = { innerText: "", textContent: "Accounts: inst-a", closest: (selector: string) => (selector.startsWith("details") ? {} : null) };
     const open = { innerText: "Accounts: inst-b", textContent: "Accounts: inst-b", closest: () => null };
     const hiddenForOtherReasons = { innerText: "", textContent: "secret", closest: () => null };

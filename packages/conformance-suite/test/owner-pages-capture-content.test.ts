@@ -14,6 +14,7 @@ function pageWith(visible: string, texts: readonly string[]) {
   const element = { innerText: visible, textContent: texts.join(""), tagName: "DIV", querySelectorAll: () => [] };
   const document = {
     querySelector: () => element,
+    documentElement: { getAttribute: () => null },
     createTreeWalker: () => {
       let at = 0;
       return { nextNode: () => (at < texts.length ? { textContent: texts[at++] } : null) };

@@ -697,6 +697,7 @@ const unrequestedEnding = ownerCase(
     const review = await fixture.ownerHistory.view("offer", grant.grantId);
     const shown = ownerRow(display, grant.grantId);
     const offered = ownerRow(review, grant.grantId);
+    process.stderr.write(`[unrequested-ending] ended ${ended.status} shown ${JSON.stringify(shown)} offered ${JSON.stringify(offered)} display decoded ${decodedOwner(display)} review decoded ${decodedOwner(review)} available ${available(ended)}\n`);
     return {
       "7.15-4b": observed(
         ended.status === 200 &&
