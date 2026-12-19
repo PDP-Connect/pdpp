@@ -118,3 +118,16 @@ test("a time explanation's language is the one the page marks, or else the page'
   assert.equal((await read({ found: true, text: "Until March.", pageLang: "en" })).timeExplanationLanguage, "en");
   assert.equal((await read({ found: true, text: "Hasta marzo.", lang: "es", pageLang: "en" })).timeExplanationLanguage, "es");
 });
+
+test("a held-data list is read one statement per item, and a read page without the declared explanation link offers none", async () => {
+  const declared = { ...run, parameters: { ...run.parameters, disclosure: { regions: ["heldData"], language: "en", explanation: "disclosureExplanation", facets: { "attempt-not-answer": ["not an answer"] } } } } as KitRun;
+  const settled = { accessMode: { found: true, text: "Ongoing access" } };
+  const read = async (captured: Record<string, unknown>) => await readOpenReview(declared, owner, withRegions({ ...settled, ...captured } as unknown as Record<string, { found: boolean; text?: string }>));
+  const page = await read({ heldData: { found: true, text: "First. Second sentence. A try is not an answer.", items: ["First. Second sentence.", "A try is not an answer."] }, disclosureExplanation: { found: false } });
+  assert.deepEqual(page.terms.disclosureStatements, [
+    { language: "en", text: "First. Second sentence." },
+    { facet: "attempt-not-answer", language: "en", text: "A try is not an answer." },
+  ]);
+  assert.equal(page.offersNoExplanation, true);
+  assert.equal((await read({ heldData: { found: true, text: "x" }, disclosureExplanation: { found: true, text: "More" } })).offersNoExplanation, false);
+});
