@@ -8,6 +8,7 @@
 // never a passed step. The members only the product can supply (issue a grant, end it, erase it) come from the target;
 // one it does not supply ends the case `not-run` naming it, as the self-test adapter's fixture would.
 
+import { type HoldingProxy, lifecycleOperationOf, startHoldingProxy } from "./holding-proxy.ts";
 import { stop } from "./case-stop.ts";
 import type { CaseChannelAbilities, CaseChannelClient, SecondInstance } from "./case-channel-client.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
@@ -154,6 +155,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       // The armed child-write fault (`armed`) and what the ending that met it sent (`sent`), for the witness read afterwards.
       let childWrite: { armed?: string; sent?: ChildWriteSent } = {};
       let evidenceFaultArmed = false;
+      let holding: HoldingProxy | undefined;
       // The armed crash of the next revocation (`crashDuringRevocation`: a kill `afterMs` after the request was sent;
       // `crashAfterRetainingRevocation`: a kill once the product acknowledged it, the answer dropped) and whether it happened.
       let revocationCrash: { readonly afterMs?: number } | undefined;
@@ -321,7 +323,15 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           },
         }),
         ...(abilities.stopProduct && { operatorEvents: async () => await channel.operatorEvents() }),
+        // No launcher verb: the suite pauses a lifecycle request itself, at a proxy it runs in front of the product's origin.
+        holdLifecycleRequest: async (operation) => {
+          holding ??= await startHoldingProxy(options.metadataUrl);
+          const pause = holding.hold((request) => lifecycleOperationOf(request) === operation);
+          return { started: pause.started, release: pause.release };
+        },
+        routeRequest: (url) => (holding && new URL(url).origin === new URL(options.metadataUrl).origin ? holding.via(url) : url),
         close: async () => {
+          await holding?.close();
           for (const second of seconds.splice(0)) {
             await second.stop().catch(() => undefined);
           }
