@@ -881,6 +881,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{document}` | the whole body of `declarationDocumentSubmit`, and nothing else |
 | `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
 | `{grantIds}` | Body of `grantsEnd`: the grants of one owner action, as a JSON array (one id when one grant is ended) |
+| `{disposition}` | Body of `grantsEnd`: the owner's choice for those grants, `keep` or `delete` |
 | `{grantId}` | URL and body of `grantEnd`, `grantsEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd`, `grantConsent` |
 | `{reason}` | body of `securityEnd` |
 | `{token}` | body of `introspect` |
