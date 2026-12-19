@@ -15,7 +15,7 @@ import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { stageByApi } from "../journey/api-approval.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
-import { narrowingByKind, reviewBySession } from "../journey/api-approval-review.ts";
+import { narrowingByKind, ownerReviewQuery, reviewBySession } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
@@ -244,7 +244,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         : disclosureStatementsOf(disclosure, opened.outcome.ran.find(({ task }) => task === "show")?.captured);
     // What the page showed (its named regions) and what the product's review route says of the same session. Each is
     // read apart: the page's terms are `shown`, the route's are the `artifact`, and a term the page did not show stays unread.
-    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource) : undefined;
+    const read = readsOpenReview(kit) ? await readOpenReview(kit, journey, opened.outcome, sourceOfPushedRequest(location, { source: requestedSource, order: requestedOrder }) ?? requestedSource, choice?.streams !== undefined && Object.keys(choice.streams).length > 0 ? ownerReviewQuery(choice.streams) : undefined) : undefined;
     const digest = read?.revision;
     if (read?.refusal !== undefined) {
       // The review the owner was refused: the owner's only offered action is to decline it, on the session this page opened.
