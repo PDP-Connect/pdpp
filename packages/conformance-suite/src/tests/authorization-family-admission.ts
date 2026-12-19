@@ -1443,7 +1443,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           await reviewFrom(family, response);
         } catch (error) {
           if (error instanceof ProductAnswer) {
-            ownerStep.push(`the owner's page refused (HTTP ${error.status}, code ${error.errorCode ?? "none"})`);
+            ownerStep.push(`the owner's page refused (HTTP ${error.status}, code ${error.errorCode ?? "none"}, ${error.member})`);
             return error.errorCode;
           }
           throw error;

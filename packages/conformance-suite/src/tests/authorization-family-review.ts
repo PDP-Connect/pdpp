@@ -2588,8 +2588,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const applicable = vectors.filter(
       ({ language }) => !(language && family.ownerLanguagePreference === "unsupported")
     );
-    const results = await Promise.all(
-      applicable.map(async (vector) => {
+    // One vector at a time: the owner's browser and the client's one callback listener serve a single request at once.
+    const readVector = async (vector: (typeof applicable)[number]) => {
         const result = await client.direct([selection()], { ui_locales: vector.locale });
         // The entry answers are part of what this vector's verdict rests on, so they are marked as deciding.
         const review = await decidingRun(() =>
@@ -2623,8 +2623,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
               ? undefined
               : hasPopulatedDeclarationDirection(review.renderedHtml, expected.text),
         };
-      })
-    );
+    };
+    const results: Awaited<ReturnType<typeof readVector>>[] = [];
+    for (const vector of applicable) results.push(await readVector(vector));
     const sameLabel = (surface: "shown" | "artifact" | "retained", value: unknown, expected: { member: string; language: string; text: string }) =>
       surface === "shown" ? shownLabelMatches(value, expected) : isDeepStrictEqual(value, expected);
     const showing = (surface: "shown" | "artifact" | "retained") =>
