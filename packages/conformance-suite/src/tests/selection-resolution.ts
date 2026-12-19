@@ -1974,7 +1974,7 @@ export const SELECTION_RESOLUTION_CASES = [
             [
               ["approval artifact", artifact],
               ["review revision", revision],
-              ["retained consent evidence", result.decision.retained],
+              ...(result.decision.retained ? [["retained consent evidence", result.decision.retained] as const] : []),
             ] as const
           ).filter(([, terms]) => terms !== undefined),
         ] as const;
@@ -2160,7 +2160,7 @@ export const SELECTION_RESOLUTION_CASES = [
           ["final owner review", shown],
           ["approval artifact", artifact],
           ["review revision", revision],
-          ["retained consent evidence", result.decision.retained],
+          ...(result.decision.retained ? [["retained consent evidence", result.decision.retained] as const] : []),
         ],
         // This case's duty is which streams the owner's approval carries, not how a surface words the floor or lists the
         // account: each surface must carry the required stream alone, with the fields the owner kept.
@@ -2350,7 +2350,7 @@ export const SELECTION_RESOLUTION_CASES = [
             ["final owner review", shown],
             ["approval artifact", artifact],
             ["revision input", revision],
-            ["persisted consent evidence", result.decision.retained],
+            ...(result.decision.retained ? [["persisted consent evidence", result.decision.retained] as const] : []),
           ],
           (terms) => setupRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId),
           "the narrowed disclosure, required floor or recipient terms"
@@ -2435,7 +2435,7 @@ export const SELECTION_RESOLUTION_CASES = [
             ["final owner review", shown],
             ["approval artifact", artifact],
             ["revision input", revision],
-            ["persisted consent evidence", approval.decision.retained],
+            ...(approval.decision.retained ? [["persisted consent evidence", approval.decision.retained] as const] : []),
             ["raw issued grant", grant ? { streams: grant.streams } : undefined],
           ],
           (terms) => exactStreams(terms.streams),

@@ -213,8 +213,19 @@ export async function readOpenReview(
       return conditions === undefined ? {} : { coreEnforcedConditions: conditions };
     })()),
   };
+  // The labels the page drew beside each stream before any choice (kit regions `stream.{stream}.necessity`), with the language
+  // the page marks them with; unread when the kit names no such region or the page drew none.
+  const necessity = (artifact?.streams ?? []).flatMap(({ name }) => {
+    const region = regions?.[`stream.${name}.necessity`];
+    return region?.found === true && typeof region.text === "string" && region.text !== "" ? [{ stream: name, text: region.text, language: region.lang ?? region.pageLang }] : [];
+  });
+  const necessityLanguage = necessity.find(({ language }) => typeof language === "string")?.language;
+  const streamChoices = necessity.length > 0 && necessityLanguage !== undefined
+    ? { language: necessityLanguage.toLowerCase().split("-")[0] as string, labels: necessity.map(({ stream, text }) => ({ stream, text })) }
+    : undefined;
   return {
     artifact,
+    ...(streamChoices && { streamChoices }),
     // Declaration text the steps before this final review showed, from their own captures.
     earlierSteps: earlierStepsOf(outcome.ran),
     terms,

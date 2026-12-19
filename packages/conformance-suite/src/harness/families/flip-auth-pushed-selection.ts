@@ -183,8 +183,12 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     }
     const outcome = opened.outcome;
     if (outcome.kind !== "awaiting-decision" || !outcome.ran.some(({ task }) => task === "show") || tokenExchange === undefined) return submission;
+    // The labels the owner's page drew before any choice, when the kit names where they are (`stream.{stream}.necessity`).
+    const namesNecessity = JSON.stringify(run.parameters.pages ?? []).includes(".necessity");
+    const preChoice = namesNecessity ? (await readOpenReview(run, owner, outcome, text(plainObject(plainObject(details[0]).source).id))).streamChoices : undefined;
     return {
       ...submission,
+      ...(preChoice && { streamChoices: preChoice }),
       choose: async (selection) => {
         // A choice that names what the push named narrows nothing: the case asks to read the review its own request opened.
         // A narrowing the product's own page tasks can play is played on the page with the approval; any other cannot be taken.
