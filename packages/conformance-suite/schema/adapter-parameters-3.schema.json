@@ -2979,7 +2979,9 @@
               "streams",
               "retainedDigest",
               "instanceIds",
-              "sourceIds"
+              "sourceIds",
+              "instructionId",
+              "instructionAcceptedAt"
             ]
           },
           "additionalProperties": {
