@@ -5,6 +5,8 @@
 // authorization journey read, with the run's private values resolved. The suite sends every request, reads every
 // answer and judges. Nothing here answers a question for the product.
 
+import { productBoots } from "../case-channel-client.ts";
+import { refreshRunSecrets } from "./run-secrets-refresh.ts";
 import { stop } from "../case-stop.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
 import type { DisclosureTemplate } from "../selection-fixture.ts";
@@ -146,6 +148,8 @@ export interface KitParameters {
   readonly clients?: readonly KitClient[];
   /** Where the owner's final review states what happens to held data, and which wording states which facet (flip:auth). */
   readonly disclosure?: DisclosureDeclaration;
+  /** The format of the review the review route's `artifact` return holds. */
+  readonly approvalArtifactFormat?: "consent-review-model-v1" | "reference-approval-review-v1" | "synthetic-approval-review";
   /** The exact wording the product's final review uses for each held-data facet, in one language (`selectionFixture.disclosureTemplate`). */
   readonly disclosureTemplate?: DisclosureTemplate;
   /**
@@ -210,6 +214,9 @@ export interface KitParameters {
    * time sends them under these names; with none declared the case stops naming the field. See `adapter-parameters-3`
    * `revocationExtension`.
    */
+  readonly revocationEndpoint?: { readonly url: string; readonly source: string };
+  /** The configurations the launcher can build (section 4.1 `builds`). */
+  readonly configurations?: { readonly builds: readonly string[] };
   readonly revocationExtension?: { readonly disposition?: string; readonly reportedAt?: string };
   /**
    * What removing a connection through `instanceDisconnect` does to its handle. `restorable` (the default): registering
@@ -217,6 +224,8 @@ export interface KitParameters {
    * flow that must put the connection back registers a new one instead, and a flow that can only restore the same handle
    * (the owner ending a connection and the next case reading it) is not offered.
    */
+  /** The grant-document versions the product's authorization reader supports; see `adapter-parameters-3` `persistedGrantVersions`. */
+  readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
   /**
@@ -350,12 +359,22 @@ function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string
   if (!mint) return undefined;
   const sourceWide = sourceWideMint(mint);
   const kept = new Map<string, Promise<string>>();
+  let bootsSeen = productBoots();
   return (values) => {
+    // A token minted before the product booted again is dead with that boot.
+    if (bootsSeen !== productBoots()) {
+      bootsSeen = productBoots();
+      kept.clear();
+    }
     const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : (run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE);
     const held = kept.get(sourceAlias);
     if (held) return held;
     const minted = (async () => {
-      const sent = await callRoute(sourceWide, { ...baseValues(run), source: DEFAULT_SOURCE, sourceAlias }, { credentials, origins, secrets: run.secrets });
+      const ask = () => callRoute(sourceWide, { ...baseValues(run), source: DEFAULT_SOURCE, sourceAlias }, { credentials, origins, secrets: run.secrets });
+      let sent = await ask();
+      // A product that booted again (a stored-state fault, a restore, a moved clock) holds a new owner credential; the run
+      // wrote it to the context file. A 401 with a credential that has since changed is asked once more with the current one.
+      if (sent.reply.status === 401 && refreshRunSecrets(run, process.env.PDPP_RUN_CONTEXT).length > 0) sent = await ask();
       if (sent.reply.status < 200 || sent.reply.status >= 300 || typeof sent.returned.token !== "string" || sent.returned.token === "") {
         throw stop.control("kit.ownerTokenMint", `an owner credential for the source ${sourceAlias} (the product answered HTTP ${sent.reply.status}${sent.reply.status >= 400 ? ` ${sent.reply.text.slice(0, 160)}` : ""} to the mint route), to send the review route it names as {ownerToken}`);
       }

@@ -397,6 +397,9 @@
         "confidentialClient": {
           "const": true
         },
+        "traceConnects": {
+          "const": true
+        },
         "durable": {
           "const": true
         },

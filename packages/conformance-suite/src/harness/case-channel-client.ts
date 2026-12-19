@@ -53,6 +53,9 @@ export const STORED_CHANGES: ReadonlySet<string> = new Set([
   // integrity record as issued (`grant-widen`). Each prints `{before, after}`.
   "grant-read",
   "grant-widen",
+  // What the stored record of a grant holds for its version, its client binding and its streams' required-fields lists (no change):
+  // `{before, after}` are both `{version, bound, floor}`. The persisted-reader cases (AS-21) read the grants they damaged with it.
+  "grant-shape",
 ]);
 
 /** A second instance the run started. Its addresses and credentials are in its private context file. */
@@ -110,6 +113,23 @@ export class CaseChannelError extends Error {
 }
 
 /** The channel the run command opened for this process, or undefined outside a run. */
+/**
+ * Every action here that boots the product again (a start again, a stored-state fault, a moved clock) gives it new private
+ * values and sessions. Whoever holds values of the earlier boot registers here and takes the new ones after each such action.
+ */
+const bootListeners = new Set<() => Promise<void>>();
+let boots = 0;
+export const onProductBoot = (listener: () => Promise<void>): (() => void) => {
+  bootListeners.add(listener);
+  return () => bootListeners.delete(listener);
+};
+/** How many times this process saw the product boot again. */
+export const productBoots = (): number => boots;
+async function booted(): Promise<void> {
+  boots += 1;
+  for (const listener of bootListeners) await listener().catch(() => undefined);
+}
+
 export function caseChannelFromEnv(env: NodeJS.ProcessEnv = process.env): CaseChannelClient | undefined {
   const address = env[CASE_CHANNEL_VARIABLE];
   const token = env.PDPP_RUN_TOKEN;
@@ -153,10 +173,13 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     crash: async () => ({ killed: Number((await call("crash")).killed) }),
     startAgain: async (configuration) => {
       await call("start-again", configuration === undefined ? {} : { configuration });
+      await booted();
     },
     startAgainMayRefuse: async (configuration) => {
       const said = await call("start-again", { mayRefuse: true, ...(configuration === undefined ? {} : { configuration }) });
-      return said.started === false ? { started: false as const, diagnostic: String(said.diagnostic ?? "") } : { started: true as const };
+      if (said.started === false) return { started: false as const, diagnostic: String(said.diagnostic ?? "") };
+      await booted();
+      return { started: true as const };
     },
     stopProduct: async () => ({ clean: (await call("stop")).clean === true }),
     saveState: async () => String((await call("save-state")).handle),
@@ -170,6 +193,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     operatorEvents: async () => String((await call("operator-events")).text),
     storedFault: async (change, grantId, selector) => {
       const said = await call("fault", { change, grant: grantId, ...(selector === undefined ? {} : { selector }) });
+      await booted();
       try {
         const read = JSON.parse(String(said.stdout ?? "")) as { before?: unknown; after?: unknown };
         return read !== null && typeof read === "object" ? { before: read.before, after: read.after } : {};
@@ -179,6 +203,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     },
     moveClock: async (move) => {
       await call("clock", { ...move });
+      await booted();
     },
     fault: async (name, argument) => String((await call("fault", { name, ...(argument !== undefined && { argument }) })).stdout ?? ""),
     secondInstance: async (options = {}) => {

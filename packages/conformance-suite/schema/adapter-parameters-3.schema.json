@@ -485,6 +485,13 @@
       "uniqueItems": true,
       "items": { "enum": ["backup", "stale-replica", "history-loss", "database-only"] }
     },
+    "persistedGrantVersions": {
+      "description": "The grant-document versions the product's authorization reader supports, as the product publishes them. The persisted-reader cases (AS-21) damage the stored record of one of two grants (a version outside this list, no client binding, no required-fields list) and judge what the reader decides for each.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
     "privacyRecord": {
       "description": "The product's own published record of its authorization-privacy tests (Core 9, AS item 55): the authorization entry points the deployment supports (as a client reaches them) and, per entry point, the protected-state variants the record says were exercised, its timing method and its observation limits. The suite checks this record against the matched comparisons it observed itself: a row that claims a variant the suite did not observe fails, and a row that says `unverified` for an entry point the suite did not observe passes. Copy the rows from the product's record; do not improve them.",
       "type": "object",
@@ -517,6 +524,16 @@
       "properties": {
         "disposition": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" },
         "reportedAt": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" }
+      }
+    },
+    "revocationEndpoint": {
+      "description": "The product's RFC 7009 revocation endpoint, as the kit states it independently of the discovery document: `url` may use the run's `{as}` base. The cases that judge the authorization server's advertised revocation endpoint (AS-25) compare the discovery document with it. `source` is the product's own statement of where the address comes from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "source"],
+      "properties": {
+        "url": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1}
       }
     },
     "absentCapabilities": {
@@ -1736,6 +1753,9 @@
                         "$ref": "#/$defs/waitCommand"
                       },
                       {
+                        "$ref": "#/$defs/openCommand"
+                      },
+                      {
                         "$ref": "#/$defs/captureCommand"
                       }
                     ]
@@ -2274,6 +2294,7 @@
               "readBudget",
               "secondOwner",
               "confidentialClient",
+              "traceConnects",
               "durable",
               "historyLoss",
               "hostedIdentity",
@@ -2300,6 +2321,10 @@
         }
       }
     },
+    "approvalArtifactFormat": {
+      "description": "The format of the review the review route's `artifact` return holds, as the product states it: `consent-review-model-v1` (the product's consent review model: requester, data, policy, client claims, review digest), `reference-approval-review-v1` or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
+      "enum": ["consent-review-model-v1", "reference-approval-review-v1", "synthetic-approval-review"]
+    },
     "disclosure": {
       "description": "Where the owner's final review states what happens to held data and what the app may do with it onward (Core 6.16), and which wording states which facet. The `show` page task captures each named region as text; the suite splits it into sentences and tags a sentence with the first facet whose pattern it matches. A sentence no pattern matches is kept without a facet. The suite judges the wording; this only says where it is and what it is about.",
       "type": "object",
@@ -2317,6 +2342,11 @@
           "description": "The language the review is written in, as a BCP 47 tag.",
           "type": "string",
           "minLength": 2
+        },
+        "explanation": {
+          "description": "The name of a `capture` region of the `show` task that holds the review's link to a further explanation of these statements. A review that was read and does not draw it offers no explanation.",
+          "type": "string",
+          "minLength": 1
         },
         "facets": {
           "description": "For each facet, case-insensitive regular expressions (Unicode mode) that match the sentences stating it.",
@@ -2989,21 +3019,33 @@
           "$ref": "#/$defs/eachCommand"
         },
         {
-          "$ref": "#/$defs/ensureCommand"
+          "$ref": "#/$defs/openCommand"
+        },
+        {
+          "$ref": "#/$defs/offeredCommand"
         }
       ]
     },
-    "ensureCommand": {
-      "description": "[\"ensure\", by, rowSelector, fieldSelector, value, submitSelector]: make a row exist on the page. When nothing matches the row selector, the suite types the case value ({source} or {sourceAlias}) into the field and presses submit, until the row shows.",
+    "offeredCommand": {
+      "description": "[\"offered\", by, selector]: the task goes on only when the page offers this control; otherwise the task is not offered and the owner acts by the kit's route.",
       "type": "array",
-      "minItems": 6,
-      "maxItems": 6,
+      "minItems": 3,
+      "maxItems": 3,
       "prefixItems": [
-        { "const": "ensure" },
+        { "const": "offered" },
+        { "enum": ["id", "css", "xpath"] },
+        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
+      ]
+    },
+    "openCommand": {
+      "description": "[\"open\", by, controlSelector, targetSelector]: press a control until its target shows; nothing is pressed when the target already shows.",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "prefixItems": [
+        { "const": "open" },
         { "enum": ["id", "css", "xpath"] },
         { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } },
-        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } },
-        { "enum": ["{source}", "{sourceAlias}"] },
         { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
       ]
     },
@@ -3383,7 +3425,7 @@
           }
         },
         {
-          "enum": ["text", "render", "content"]
+          "enum": ["text", "render", "content", "lines"]
         }
       ],
       "items": false

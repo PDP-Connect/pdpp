@@ -18,6 +18,12 @@ import { callRoute, expandAddress, expandTemplate } from "../src/harness/kit/rou
 const SECRETS = { OWNER_TOKEN: "owner-secret", OPERATOR_TOKEN: "operator-secret" };
 
 describe("route template filling", () => {
+  it("fills a request parameter the case supplies under request, and drops one it does not", () => {
+    const body = { client_display: "{request.client_display?}", state: "{state}" };
+    assert.deepEqual(expandTemplate(body, { state: "s", request: { client_display: { name: "Inline client" } } }, {}), { client_display: { name: "Inline client" }, state: "s" });
+    assert.deepEqual(expandTemplate(body, { state: "s" }, {}), { state: "s" });
+  });
+
   it("keeps the type of a whole-value placeholder and fills secrets inside strings", () => {
     const filled = expandTemplate(
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.

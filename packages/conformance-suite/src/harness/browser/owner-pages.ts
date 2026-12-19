@@ -27,14 +27,20 @@ export type PageCommand =
    */
   | readonly ["each", string, string, readonly PageCommand[]]
   /**
-   * `["ensure", by, rowSelector, fieldSelector, value, submitSelector]`: make a row exist on the page. When nothing matches
-   * `rowSelector`, type `value` (one case value, `{source}` or `{sourceAlias}`) into the field and press submit, and repeat
-   * until the row shows or the wait runs out; a press made before the page's script took over only reloads it.
+   * `["open", by, controlSelector, targetSelector]`: press a control until its target shows. Nothing is pressed when the
+   * target already shows. A press made before the page's script took over does nothing, so the press is repeated until the
+   * target appears or the wait runs out.
    */
-  | readonly ["ensure", string, string, string, string, string]
+  | readonly ["open", string, string, string]
+  /**
+   * `["offered", by, selector]`: the task goes on only when the page offers this control. A page that does not offer it
+   * (an action the product gives the owner elsewhere for this grant's state) ends the task as not offered, and the owner
+   * acts by the kit's route for the same action.
+   */
+  | readonly ["offered", string, string]
   | readonly ["wait", string, string, ...(string | number)[]]
   /** Read a region of the page by CSS selector, under `name`. Allowed only in a display task; it never edits the page. */
-  | readonly ["capture", string, string, "text" | "render" | "content"];
+  | readonly ["capture", string, string, "text" | "render" | "content" | "lines"];
 
 /** What the suite read from one named region. `found: false` means the page had no such region. */
 export interface CapturedRegion {
@@ -46,6 +52,8 @@ export interface CapturedRegion {
   readonly naturalHeight?: number;
   readonly naturalWidth?: number;
   readonly src?: string;
+  /** A link's own target, as the page wrote it. */
+  readonly href?: string;
   readonly tag?: string;
   readonly text?: string;
   /** A `render` capture also reads the element's own `data-*` attributes (the page's own markers, such as an unverified flag) and the language the page marks it with. */
@@ -89,7 +97,7 @@ const SELECTOR_VALUE = /^[A-Za-z0-9_.:@/+-]{1,200}$/u;
  * cannot change the selector's shape are filled; any other placeholder is left as written.
  */
 export function fillSelector(selector: string, values: Readonly<Record<string, string>>): string {
-  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|stream|streams|instance|instanceId)\}/gu, (whole, name: string) => {
+  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|sourceName|stream|streams|instance|instanceId)\}/gu, (whole, name: string) => {
     const value = values[name];
     if (value === undefined) return whole;
     if (!SELECTOR_VALUE.test(value)) {
@@ -246,10 +254,20 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 }
 
 const WAIT_MS = 10_000;
+/** How long a control pressed until its target shows is given: the page may not have taken over yet. */
+const OPEN_MS = 90_000;
+/** How many times the page's own "Try again" is pressed in its failed state. */
+const OPEN_RETRIES = 3;
+/** How long a pressed control gets to do something before it is pressed once more. */
+const OPEN_QUIET_MS = 12_000;
 /** How long a control the kit marks `if-offered` is given to appear before it counts as not offered. */
 const OPTIONAL_MS = 1_500;
-/** How long a region is looked for once an earlier region of the same task has been read. */
-export const SETTLED_WAIT_MS = 1_000;
+/**
+ * How long a region is looked for once the page has been waited for (an earlier region of the same task was read, or the task's
+ * own `wait` found the page). A grant with a short lifetime ends 20 seconds after the request: a review with sixteen regions
+ * it does not draw must not spend those seconds looking for them.
+ */
+export const SETTLED_WAIT_MS = 250;
 const MAX_TASKS = 12;
 
 // Address patterns such as "<star>/consent?<star>": a star matches any run of characters.
@@ -292,10 +310,22 @@ async function nearbyControls(page: BrowserPage, selector: string): Promise<stri
   const shown = await page
     .evaluate<string[]>(`Array.from(document.querySelectorAll('[data-testid^="${named}"]')).slice(0, 12).map((el) => el.getAttribute("data-testid"))`)
     .catch(() => []);
-  return shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`;
+  const states = await page
+    .evaluate<string[]>(
+      `Array.from(document.querySelectorAll('[data-testid^="pdpp-grants-failed-"], [data-testid^="pdpp-grants-declined-"]')).map((el) => el.getAttribute("data-testid") + ": " + (el.textContent ?? "").trim().slice(0, 200))`
+    )
+    .catch(() => []);
+  const stateText = states.length === 0 ? "" : ` The page states: ${states.join(" | ")}.`;
+  return (shown.length === 0 ? ` The page shows no control whose test id begins ${named}.` : ` The page shows: ${shown.join(", ")}.`) + stateText;
 }
 
 /** The element a command points at, as a script that evaluates to the element or null. */
+/** How long a page that has shown its list is given to draw a control before the control counts as not offered. */
+const OFFERED_MS = 2_000;
+
+/** A page task the page does not offer for this case: the owner acts some other way. */
+export class PageTaskNotOffered extends Error {}
+
 function finder(by: string, selector: string): string {
   if (by === "id") return `document.getElementById(${JSON.stringify(selector)})`;
   if (by === "xpath") {
@@ -315,6 +345,7 @@ const literal = (value: string) => JSON.stringify(value);
 export const REGION_READER = (selector: string, mode: string) => `(() => {
   const el = document.querySelector(${JSON.stringify(selector)});
   if (el === null) return { found: false };
+  if (${JSON.stringify(mode)} === "lines") return { found: true, text: Array.from(document.querySelectorAll(${JSON.stringify(selector)})).map((match) => (match.innerText ?? match.textContent ?? "").replace(/\\s+/g, " ").trim()).filter(Boolean).join("\\n"), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
   const parts = [];
   if (${JSON.stringify(mode)} === "content") {
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -333,6 +364,7 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
   if (category !== null) region.category = category.getAttribute("data-category");
   const items = Array.from(el.querySelectorAll("li")).map((item) => (item.innerText ?? item.textContent ?? "").replace(/\\s+/g, " ").trim());
   if (items.length > 0) region.items = items;
+  if (el instanceof HTMLAnchorElement) region.href = el.getAttribute("href") ?? "";
   if (el instanceof HTMLImageElement) {
     return { ...region, src: el.currentSrc || el.src, loaded: el.complete && el.naturalWidth > 0, naturalWidth: el.naturalWidth, naturalHeight: el.naturalHeight };
   }
@@ -355,29 +387,54 @@ async function runCommand(
   command: PageCommand,
   secrets: Readonly<Record<string, string>>,
   values: Readonly<Record<string, string>>,
-  captured: Record<string, CapturedRegion>
+  captured: Record<string, CapturedRegion>,
+  settled = false
 ): Promise<void> {
   if (command[0] === "capture") {
     const selector = fillSelector(command[2], values);
     // A region of one stream's row is read once the review names its streams, not on the task's first pass.
     // Once a region of this task has been read the page has been waited for: the next ones are looked for briefly, so a
     // review with many optional regions does not cost the full wait for each one it does not draw.
-    if (!isStreamRegion(selector)) captured[command[1]] = await captureRegion(page, selector, command[3], Object.keys(captured).length > 0 ? SETTLED_WAIT_MS : WAIT_MS);
+    if (!isStreamRegion(selector)) captured[command[1]] = await captureRegion(page, selector, command[3], settled || Object.keys(captured).length > 0 ? SETTLED_WAIT_MS : WAIT_MS);
     return;
   }
   if (command[0] === "each") {
     throw new Error("A repeat was not written out before the task ran.");
   }
-  if (command[0] === "ensure") {
-    const [, by, row, field, value, submit] = command;
-    const rowFound = finder(by, fillSelector(row, values));
-    const deadline = Date.now() + 60_000;
-    while (!(await page.evaluate<boolean>(`${rowFound} !== null`))) {
-      if (Date.now() > deadline) throw new Error(`The page did not show ${row} after the owner added it.${await nearbyControls(page, row)}`);
-      // biome-ignore lint/performance/noAwaitInLoops: each press is made only after the row was looked for again.
-      await runCommand(page, ["text", by, field, value], secrets, values, captured);
-      await runCommand(page, ["click", by, submit], secrets, values, captured);
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
+  if (command[0] === "offered") {
+    const [, by, control] = command;
+    const found = finder(by, fillSelector(control, values));
+    const deadline = Date.now() + OFFERED_MS;
+    while (!(await page.evaluate<boolean>(`${found} !== null`))) {
+      if (Date.now() > deadline) throw new PageTaskNotOffered(`The page does not offer ${control}.`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return;
+  }
+  if (command[0] === "open") {
+    const [, by, control, target] = command;
+    const targetFound = finder(by, fillSelector(target, values));
+    const controlFound = finder(by, fillSelector(control, values));
+    const deadline = Date.now() + OPEN_MS;
+    const failedFound = `document.querySelector('[data-testid^="pdpp-grants-failed-"], [data-testid^="pdpp-grants-declined-"]')`;
+    let retries = 0;
+    let lastPress = 0;
+    while (!(await page.evaluate<boolean>(`${targetFound} !== null`))) {
+      if (Date.now() > deadline) throw new Error(`The page did not show ${target} after the owner pressed ${control}.${await nearbyControls(page, target)}`);
+      const failed = await page.evaluate<boolean>(`${failedFound} !== null`);
+      if (failed) {
+        // The page's own failed state: wait, then press the "Try again" button inside it, at most three times.
+        if (retries >= OPEN_RETRIES) throw new Error(`The page stayed in its failed state after ${OPEN_RETRIES} tries.${await nearbyControls(page, target)}`);
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        retries += 1;
+        await page.evaluate(`(() => { const box = ${failedFound}; const button = box?.querySelector("button") ?? box?.closest("[role=alert], div")?.querySelector("button"); button?.click(); })()`);
+        lastPress = Date.now();
+      } else if (Date.now() - lastPress > OPEN_QUIET_MS && (await page.evaluate<boolean>(`${controlFound} !== null`))) {
+        // Pressed before the page took over, nothing happens: press once more only after a quiet spell with no failed state.
+        await page.evaluate(`${controlFound}.click()`);
+        lastPress = Date.now();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
     return;
   }
@@ -448,6 +505,7 @@ export async function runCommands(
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion> = {}
 ): Promise<void> {
+  let settled = false;
   for (const command of commands) {
     const url = await page.url().catch(() => "");
     if (!onDeclared(url, origins)) {
@@ -456,7 +514,8 @@ export async function runCommands(
       );
     }
     // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
-    await runCommand(page, command, secrets, values, captured);
+    await runCommand(page, command, secrets, values, captured, settled);
+    if (command[0] === "wait") settled = true;
   }
 }
 

@@ -68,7 +68,7 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
-import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import { caseChannelFromEnv, onProductBoot } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
@@ -79,6 +79,8 @@ import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource, selectionDescriptors } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
+import { documentHostAddresses, withoutDocumentHost, type Connect } from "../harness/kit/outbound-trace.ts";
+import { capturedLocalLifetime, SHORT_ACCESS_TOKEN_SECONDS } from "../harness/kit/local-lifetime.ts";
 import { persistedStateLoader } from "../harness/seed/persisted-state-load.ts";
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
@@ -89,7 +91,7 @@ import type { SentDeclaration } from "../harness/families/resources-from-routes.
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
-import type { ResourceControls } from "../harness/families/resources.ts";
+import type { ResourceControls, ResourceIntrospectionFacet, ResourcesFamily } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import { readTopologyEvidence } from "../harness/kit/topology-evidence.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
@@ -303,6 +305,10 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** Starts the product again with its confidential client registered, once per run; absent when the run cannot start it again (set by buildRunLifecycle). */
   protected confidentialClient: (() => Promise<void>) | undefined;
+  /** The server's outbound internet connections, from the launcher's trace (configuration `traceConnects`); absent when the kit builds none. */
+  private outboundTrace: NonNullable<ResourceIntrospectionFacet["outbound"]> | undefined;
+  /** The launcher's stored change of a grant (`fault`), when the run offers it: the token-kind control uses it. */
+  private storedKindFault: ((change: string, grantId: string, selector?: string) => Promise<unknown>) | undefined;
 
   /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
   lifecycleDeployment?: LifecycleDeployment;
@@ -339,7 +345,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   private ownerLifecycleOpener(
     kit: KitRun,
     metadataUrl: string,
-    queryBase: string
+    queryBase: string,
+    clients?: readonly [string, string]
   ): { readonly openOwnerLifecycle?: NonNullable<TokenLifecycleFamily["openOwnerLifecycle"]> } {
     const deployment = this.lifecycleDeployment;
     if (!deployment) {
@@ -360,6 +367,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             run: kit,
             metadataUrl,
             queryBase,
+            ...(clients && { clients }),
             ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }),
             // The product's own answer to a token question, as the exchange the case cites (the kit's `introspect` route).
             ...(kit.parameters.routes?.introspect && {
@@ -411,6 +419,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       await this.takeTheNewBoot();
       return done;
     });
+    this.storedKindFault = storedFault;
     const ending = kitEndGrant(kit, mintValues);
     const mint = kit.parameters.routes?.ownerTokenMint;
     const aliases = kit.parameters.sourceAliases;
@@ -429,12 +438,26 @@ export class HttpTargetAdapter implements TargetAdapter {
             return answers;
           }
         : undefined;
+    const shortLived =
+      channel && abilities?.startAgain && abilities.lifetimes && kit.parameters.configurations?.builds.includes("lifetimes")
+        ? async () => {
+            // The running instance is stopped first: a launcher asked to start again while it runs reuses the running server.
+            await (abilities.stopProduct ? channel.stopProduct() : channel.crash());
+            await channel.startAgain({ durable: true, lifetimes: { accessToken: SHORT_ACCESS_TOKEN_SECONDS } });
+            await this.takeTheNewBoot();
+          }
+        : undefined;
     return {
+      ...(shortLived && {
+        capturedLocalTokenValidation: (family: () => ResourcesFamily) =>
+          capturedLocalLifetime(family, { introspect, queryBase, startShortLived: shortLived }),
+      }),
       ...(storedFault && { installLegacyAuthorization: async (grantId: string) => void (await storedFault("floor-absent", grantId)) }),
       introspection: kitLocalIntrospection({
         introspect,
         ...(ownerContexts && { ownerContexts }),
         queryBase,
+        ...(this.outboundTrace && { outbound: this.outboundTrace }),
         ...(ending && { endGrant: ending }),
         revokeAccessToken: async (token, clientId) => {
           const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
@@ -480,7 +503,27 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (abilities.startAgain) {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
-      this.confidentialClient = () => (started ??= channel.startAgain({ confidentialClient: true }));
+      // The running instance is stopped first: a launcher asked to start again while it runs reuses the running server.
+      const stopped = () => (abilities.stopProduct ? channel.stopProduct() : channel.crash());
+      this.confidentialClient = () => (started ??= stopped().then(() => channel.startAgain({ confidentialClient: true })));
+      if (abilities.fault && kit?.parameters.configurations?.builds.includes("traceConnects")) {
+        // The server is started again, once, under the launcher's trace of its connect calls (the state folder is kept).
+        let traced: Promise<void> | undefined;
+        const trace = async () => void (await (traced ??= stopped().then(() => channel.startAgain({ durable: true, traceConnects: true }))));
+        this.outboundTrace = {
+          mark: async () => {
+            await trace();
+            return Number(await channel.fault("outbound-mark"));
+          },
+          since: async (mark) => {
+            const seen = JSON.parse(await channel.fault("outbound-since", String(mark))) as readonly Connect[];
+            const counted = withoutDocumentHost(seen, await documentHostAddresses());
+            // The suite's own log (not a verdict): which connections the trace saw, so a refused measurement can be read.
+            if (seen.length > 0) process.stderr.write(`outbound trace since ${mark}: ${seen.length} seen, ${counted.length} not to the client document host: ${counted.map(({ address, port }) => `${address}:${port}`).join(", ")}\n`);
+            return counted;
+          },
+        };
+      }
     }
     if (!runOffersLifecycle(abilities)) {
       return;
@@ -491,7 +534,9 @@ export class HttpTargetAdapter implements TargetAdapter {
       adapterId: this.targetId,
       channel,
       metadataUrl: `${as}/.well-known/oauth-authorization-server`,
+      ...(kit.parameters.revocationEndpoint && { revocationUrl: kit.parameters.revocationEndpoint.url.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole).replace(/([^:])\/\/+/gu, "$1/") }),
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
+      ...(kit.parameters.persistedGrantVersions && { persistedGrantVersions: kit.parameters.persistedGrantVersions }),
       ...(kit.parameters.absentCapabilities && { absentCapabilities: kit.parameters.absentCapabilities }),
       product: (time) => this.lifecycleProductMembers(time),
     });
@@ -519,6 +564,7 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
+    onProductBoot(() => this.takeTheNewBoot());
     const kit = config.kit;
     this.members = kit
       ? kitTargetMembers({
@@ -747,8 +793,9 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...introspectOf(kit, mintValues),
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
+              ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
               searchState: (values) => (this.searchState ? this.searchState(values) : Promise.resolve({ files: 0, found: [] })),
-              ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
+              ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase, ((other) => (other ? ([journey.client().id, other.id] as const) : undefined))(journey.otherClient())),
               fixture: {
                 sourceId: seeded.fixture.sourceId,
                 stream: primary.name,
@@ -807,6 +854,24 @@ export class HttpTargetAdapter implements TargetAdapter {
       }),
     });
   }
+
+  /**
+   * Every stream the suite's own declaration names, whether or not the run seeded records into it: the suite wrote the
+   * declaration, so the names are known without asking the product (Core "Request resolution": a wildcard expands against
+   * the retained declaration). Null until setup() has seeded the source.
+   */
+  declaredStreams: NonNullable<TargetAdapter["declaredStreams"]> = async () => {
+    const streams = this.seededDeclared?.declaration.streams;
+    return streams ? streams.map(({ name }) => name) : null;
+  };
+
+  /** The fields a wildcard on each declared stream expands to: every field the suite's declaration gives the stream. */
+  declaredStreamFields: NonNullable<TargetAdapter["declaredStreamFields"]> = async () => {
+    const streams = this.seededDeclared?.declaration.streams;
+    return streams
+      ? streams.map((stream) => ({ name: stream.name, fields: Object.keys((stream as { properties?: Record<string, unknown> }).properties ?? {}) }))
+      : null;
+  };
 
   /** Evolve one declared view by one field, as a new revision of the suite's own declaration (Core 946). */
   widenView: NonNullable<TargetAdapter["widenView"]> = async (stream, view, addField) =>
@@ -1236,6 +1301,25 @@ export class HttpTargetAdapter implements TargetAdapter {
    * second server the run starts for it, which this server has never issued.
    */
   /** The issuers the resource server names: the one authorization server the kit's `addresses.authorizationServer` gives. */
+  /**
+   * A genuine token whose stored kind the product does not define: the grant is issued ordinarily, then the launcher's
+   * `fault` verb changes its access token's stored kind and brings the product back (contract 6.4). Offered only where the
+   * run offers that verb.
+   */
+  get tokenWithIntrospectedKind(): TargetAdapter["tokenWithIntrospectedKind"] {
+    const fault = this.storedKindFault;
+    if (!fault) return undefined;
+    return async (_kind, request) => {
+      const issued = await this.issueGrant(request);
+      if (!issued) return null;
+      await fault("kind-unknown", issued.grantId);
+      return {
+        accessToken: issued.accessToken,
+        isolatedControl: "the launcher changed the stored kind of this grant's access token to an unrecognized kind and started the product again",
+      };
+    };
+  }
+
   get expectedAuthorizationServers(): readonly string[] | null {
     const issuer = this.advertisedIssuer;
     return issuer === undefined ? null : [issuer];

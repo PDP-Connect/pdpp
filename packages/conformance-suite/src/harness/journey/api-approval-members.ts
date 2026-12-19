@@ -100,6 +100,7 @@ function issuedOf(decided: Extract<ApiDecision, { kind: "granted" }>, wanted: Gr
     tokenResponseBody: exchanged.reply.json,
     tokenResponseHeaders: lowerHeaders(exchanged.reply.headers),
     tokenResponseStatus: exchanged.reply.status,
+    issuanceCapture: exchanged.reply,
   };
 }
 
@@ -252,6 +253,7 @@ export function approvalMembersOver(parts: {
         issuanceBinding: "oauth-rar",
         ...(approval.reviewDigest !== undefined && { reviewRevision: approval.reviewDigest }),
         ...(artifact !== undefined && { approvalArtifact: () => Promise.resolve(artifact) }),
+        ...(artifact !== undefined && run.parameters.approvalArtifactFormat !== undefined && { approvalArtifactFormat: run.parameters.approvalArtifactFormat }),
         // The owner's own listing of the grant: a read, nothing is written. Its read state is the status the list shows.
         ...(parts.ownerGrantRow && {
           storedGrant: async (grantId: string) => {

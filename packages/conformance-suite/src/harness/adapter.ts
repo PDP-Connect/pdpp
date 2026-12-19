@@ -417,6 +417,11 @@ export interface IssuedGrant {
    */
   readonly tokenResponseHeaders?: Readonly<Record<string, string>>;
   readonly tokenResponseStatus?: number;
+  /**
+   * The token endpoint's reply as the suite captured it on the wire, for cases that must cite the exact exchange that
+   * issued this token (owner-lifecycle issuance). Absent when the adapter did not exchange the code itself.
+   */
+  readonly issuanceCapture?: PdppResponse;
 }
 
 /**
@@ -2048,7 +2053,7 @@ export interface TargetAdapter {
    * equivalent Core Section 8 allows. Returns null when the deployment has no
    * such seam, which reports the case Not verified naming this hook.
    */
-  tokenWithIntrospectedKind?: (
+  tokenWithIntrospectedKind?: ((
     kind: string,
     request: GrantRequest
   ) => Promise<{
@@ -2058,7 +2063,7 @@ export interface TargetAdapter {
      * throwaway server): what it did, for the result record, which labels the result "isolated control".
      */
     readonly isolatedControl?: string;
-  } | null>;
+  } | null>) | undefined;
   /**
    * The target's statement of why it supplies no given optional hook, keyed by hook name: the product
    * feature or deployment control it lacks (for example a controllable clock). See unavailableHook.

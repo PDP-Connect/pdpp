@@ -30,7 +30,7 @@ import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { narrowingByKind, ownerReviewQuery } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
-import { choiceOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
+import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
 import { answerOfRoute, arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice } from "./flip-auth-review-capture.ts";
@@ -40,6 +40,8 @@ export interface PushedSelectionParts {
   readonly owner: () => Promise<PushedOwner>;
   readonly sourceId: () => Promise<string>;
   readonly selectionSource: () => Promise<SelectionSourceRead | undefined>;
+  /** The product's own introspection of a token (the kit's `introspect` route): the independent owner-to-client instance mapping of an issued grant. */
+  readonly introspectToken?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** The selection fixture's declaration revision hook, from the run's one record of the fixture source's revisions. */
   readonly revisionHooks?: () => Pick<SelectionFixture, "publishNextDeclaration"> | undefined;
 }
@@ -161,7 +163,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       codeChallengeMethod: "S256",
       authorizationDetails: details,
       authorizationDetailsJson: JSON.stringify(details),
-      ...(options?.clientDisplay && { "request.client_display": options.clientDisplay }),
+      // Read by a route as {request.client_display?} (the template follows the dotted path into this member).
+      ...(options?.clientDisplay && { request: { client_display: options.clientDisplay } }),
     };
     const sent = await callRoute(pushedRequest, values, routeContext(run));
     const pushed = outcomeOf(sent);
@@ -212,6 +215,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         return {
           review: {
             shown: review.terms,
+            ...(review.offersNoExplanation && { openDisclosureExplanation: null }),
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;
@@ -252,8 +256,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const refreshToken = text(plainObject(outcome.body).refresh_token);
               const retainedTerms = await retainedRecipientTerms(text(plainObject(outcome.body).grant_id), review.sourceAlias);
               const issuedAfter = issuedBefore && (await listing());
+              const bindings = await instanceBindingsOf(parts.introspectToken, outcome.body, grant, values.clientId);
               return {
                 outcome,
+                ...(bindings.length > 0 && { instanceBindings: bindings }),
                 ...(issuedBefore && issuedAfter && { issuanceReads: { before: issuedBefore, after: issuedAfter } }),
                 ...(retainedTerms && { retainedRecipientTerms: retainedTerms }),
                 ...(grant && { issuance: [{ phase: "approved" as const, grant }] }),

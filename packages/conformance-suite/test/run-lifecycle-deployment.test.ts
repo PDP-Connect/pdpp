@@ -390,3 +390,11 @@ test("a lifecycle request is paused by the suite's own proxy in front of the pro
     product.close();
   }
 });
+
+test("the kit's stated RFC 7009 endpoint is the fixture's revocation address, and absent without one", async () => {
+  const { channel } = recordingChannel();
+  const stated = runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m", revocationUrl: "http://as/pdpp/v1/token/revoke" });
+  assert.equal((await stated.open(Date.now()))?.revocationUrl, "http://as/pdpp/v1/token/revoke");
+  const none = runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" });
+  assert.equal((await none.open(Date.now()))?.revocationUrl, undefined);
+});
