@@ -224,6 +224,12 @@ export async function readOpenReview(
   const streamChoices = necessity.length > 0
     ? { language: (necessityLanguage ?? "").toLowerCase().split("-")[0] as string, labels: necessity.map(({ stream, text }) => ({ stream, text })) }
     : undefined;
+  if (onePage !== undefined && ownerReviewQuery !== undefined) {
+    // What the earlier-step read had to work with, for a run where no earlier wording was found.
+    const wording = (artifact?.streams ?? []).map(({ name }) => `${name}: ${(["label", "detail", "description"] as const).map((part) => `${part}=${JSON.stringify(regions?.[`stream.${name}.${part}`]?.found === true ? regions[`stream.${name}.${part}`]?.text ?? null : null)}`).join(" ")}`);
+    const ids = Array.isArray(returned.displayValues) ? (returned.displayValues as Array<Record<string, unknown>>).map((row) => String(row?.id)) : [];
+    process.stderr.write(`[earlier-step] page wording ${wording.join("; ") || "none"}; review display values ${ids.join(", ") || "none"}\n`);
+  }
   return {
     artifact,
     ...(streamChoices && { streamChoices }),

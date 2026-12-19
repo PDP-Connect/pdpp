@@ -97,6 +97,9 @@ export async function ownerGrantsListing(
   if (route === undefined) return undefined;
   const { reply } = await callRoute(route, baseValues(run), routeContext(run, session));
   const url = requestUrlOnWire(reply.evidence);
+  if (!(reply.status === 200 && url !== undefined)) {
+    process.stderr.write(`[owner-grants] the owner's grant listing answered HTTP ${reply.status}${url === undefined ? " and was not found among the recorded exchanges" : ""}\n`);
+  }
   return reply.status === 200 && url !== undefined ? { url, body: reply.text } : undefined;
 }
 
