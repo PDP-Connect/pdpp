@@ -45,7 +45,7 @@ export interface OperatorHttpParts {
   /** A revision of the operator source's declaration, sent through the kit's declaration route (`submitDeclarationDocument`). */
   readonly publish?: (document: Readonly<Record<string, unknown>>) => Promise<DeclarationOutcome | null>;
   /** The product's introspection of one token (the resource server's channel, Core 1957). */
-  readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  readonly introspect?: (token: string, asOwner?: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** One grant the owner approves on the product's own pages. */
   readonly grant: (selection: readonly ResourceStreamSelection[], options: { readonly sourceId: string }) => Promise<ResourceGrant>;
 }
@@ -222,7 +222,8 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
     const body = object(published?.body);
     if (!(published?.accepted && body.version === version && typeof body.digest === "string")) return undefined;
     const got = await read(opened, given)({}, CORE_HTTP_VERSION);
-    const asked = await parts.introspect(given.token);
+    // Asked by the owner credential of the source the grant reads: another source's owner sees the token as inactive.
+    const asked = await parts.introspect(given.token, opened.fixture.ownerToken);
     const details = object(asked.body).authorization_details;
     const resolved = (Array.isArray(details) ? details : []).map(object).find(({ type }) => type === DATA_ACCESS);
     if (!(got && resolved?.grant && given.issuedGrant !== undefined)) return undefined;
