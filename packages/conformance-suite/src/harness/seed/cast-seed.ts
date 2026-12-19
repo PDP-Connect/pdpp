@@ -271,7 +271,7 @@ export async function seedResourceCast(options: {
     ...Object.fromEntries(planned.sources.flatMap(({ streams }) => streams.map(({ name, cursorField }) => [name, cursorField] as const))),
     ...Object.fromEntries((extra?.streams ?? []).map(({ cursorField, name }) => [name, cursorField] as const)),
   };
-  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, { ...planned.declared, [LEGACY_STREAMS.disposable]: { query: {}, relationships: [], views: [{ ...DISPOSABLE_VIEW, fields: [...DISPOSABLE_VIEW.fields] }] } }, planned.cast.streams.primary,
+  const streams = describeStreams([...planned.streamFixtures, ...extraFixtures], records, cursors, { ...planned.declared, [LEGACY_STREAMS.disposable]: { query: {}, relationships: [], views: [{ ...DISPOSABLE_VIEW, fields: [...DISPOSABLE_VIEW.fields] }] }, [LEGACY_STREAMS.disposableOther]: { query: {}, relationships: [], views: [] } }, planned.cast.streams.primary,
     Object.fromEntries((extra?.streams ?? []).map(({ name, primaryKey }) => [name, primaryKey] as const)));
   // The product's own name for the source in its routes (`parameters.sourceAliases`).
   const caseValues = {

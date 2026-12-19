@@ -15,6 +15,7 @@ import { baseValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "..
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
 import type { OwnerEndingScope, OwnerEndingSurface, OwnerHistoryView, OwnerLifecycleCapture } from "../owner-lifecycle.ts";
+import { mintedOwner } from "./minted-owner.ts";
 import { routeRefusal } from "./record-writes.ts";
 
 export interface KitOwnerEndings {
@@ -35,8 +36,18 @@ export interface KitOwnerEndings {
 /** Members that need the owner to be listed or reviewed on a page have no route form; they are not built here. */
 export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
   const { ownerGrants, ownerOffer, ownerDecommission, grantEnd, grantsEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
-  const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) =>
-    (await callRoute(route, { ...baseValues(run), ...values }, routeContext(run))).reply;
+  const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) => {
+    const all = { ...baseValues(run), ...values };
+    const context = routeContext(run);
+    const first = (await callRoute(route, all, context)).reply;
+    if (first.status !== 401) return first;
+    // A product whose own owner credential proves the owner only answers an owner route with 401: ask again under the
+    // credential it mints for the source (`ownerTokenMint`).
+    const minted = mintedOwner(run, context, all);
+    if (!minted) return first;
+    const token = await minted.reader();
+    return (await callRoute(route, all, { ...context, credentials: { ...context.credentials, owner: token } })).reply;
+  };
   const views = ownerLifecycleViewsOf(run);
   return {
     ...(views.length > 0 && { ownerLifecycleView: views }),
@@ -87,7 +98,7 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
           if (choice === "delete" && !grantErase) {
             throw stop.control("grantErase", "A route that ends the grant and erases what the client holds (parameters.routes.grantErase)");
           }
-          return await send(choice === "delete" ? (grantErase as RouteTemplate) : grantEnd, { grantId: scope.grantId });
+          return await send(choice === "delete" ? (grantErase as RouteTemplate) : grantEnd, { grantId: scope.grantId, advance: false });
         },
       } satisfies OwnerEndingSurface,
     }),

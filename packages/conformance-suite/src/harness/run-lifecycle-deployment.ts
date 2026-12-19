@@ -38,6 +38,8 @@ export interface RunLifecycleOptions {
   /** The RFC 7009 endpoint the kit states independently of the discovery document. */
   readonly revocationUrl?: string;
   readonly metadataUrl: string;
+  /** The grant-document versions the product's reader supports (`persistedGrantVersions`); left out, the persisted-reader cases are not run. */
+  readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
   readonly detectedRestorePaths?: readonly RestorePath[];
   /** Features the product declares it does not offer, each with its own statement. */
@@ -250,6 +252,22 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             await channel.fault("database-restore", handle);
             await restart();
           },
+          // Section 6.4 `binding-absent`, `grant-major`, `floor-absent` and `grant-shape`: one of two issued grants has its stored record
+          // damaged (sealed again) and the other stays as issued; what the file holds for each is read back from the file.
+          ...(options.persistedGrantVersions && {
+            openPersistedAuthorization: async (controlId: string, candidateId: string, example: "unknown-version" | "unsupported-shape" | "missing-binding") => {
+              const [change, selector] = { "unknown-version": ["grant-major", "0.9.0"], "unsupported-shape": ["floor-absent", undefined], "missing-binding": ["binding-absent", undefined] }[example];
+              await channel.storedFault?.(change as string, candidateId, selector);
+              const read = async (grantId: string) => {
+                const said = (await channel.storedFault?.("grant-shape", grantId))?.after as { version?: unknown; bound?: unknown; floor?: unknown } | undefined;
+                return said && typeof said.version === "string"
+                  ? { grantId, grantShape: said.floor === true ? ("object" as const) : ("other" as const), hasClientBinding: said.bound === true, version: said.version }
+                  : undefined;
+              };
+              const [control, candidate] = [await read(controlId), await read(candidateId)];
+              return control && candidate ? { inputs: [control, candidate], supportedVersions: options.persistedGrantVersions as readonly string[] } : null;
+            },
+          }),
           historyStorageDevices: async () => parseHistoryDevices(await channel.fault("history-devices")),
           // Section 4.12 `serving-instance`: the identity of the process answering now, as the launcher reads it from the machine.
           servingInstance: async () => (await channel.fault("serving-instance")).trim() || null,

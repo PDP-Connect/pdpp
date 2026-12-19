@@ -3,9 +3,9 @@
 //
 // What the product's own owner read of a stream's metadata says about the suite's fixture source, for the declaration
 // fixtures and controls the authorization cases ask for (`compoundResource`, `temporalSortDeclarations`, `untaggedLabel`,
-// and the controls `declareFieldsOnlySelection` and `declareNullableConsentTime`). There is no `declareEmptyRequiredFloor`:
-// a stream whose schema requires no field cannot be declared with a primary key (Core 4.6-4 makes each key field required),
-// so no kit can hold that stream and the empty-floor records stay not run for a product the suite declares streams to.
+// and the controls `declareEmptyRequiredFloor`, `declareFieldsOnlySelection` and `declareNullableConsentTime`). The empty-floor
+// stream is declared with a key field and no required field, as the signed pass at the same product declared it; a product
+// that refuses that declaration leaves the control reading metadata that is not as declared, and the case names it.
 //
 // The suite declared these streams itself when it seeded the source (seed/selection-seed.ts), so none of this changes the
 // product. Each member is given only when the product's metadata answer shows the shape the case needs; a stream the
@@ -27,7 +27,7 @@ const propertyOf = (metadata: Json | undefined, field: string) => object(object(
 export type StreamMetadataRead = (stream: string) => Promise<Json | undefined>;
 
 export type DeclarationControls = Required<
-  Pick<AuthorizationControls, "declareFieldsOnlySelection" | "declareNullableConsentTime">
+  Pick<AuthorizationControls, "declareEmptyRequiredFloor" | "declareFieldsOnlySelection" | "declareNullableConsentTime">
 >;
 
 export type DeclarationFacts = Pick<
@@ -38,6 +38,13 @@ export type DeclarationFacts = Pick<
 /** The controls for the declared streams that need no new declaration: each reads the stream back and refuses what is not as declared. */
 export function declarationControls(read: StreamMetadataRead): DeclarationControls {
   return {
+    declareEmptyRequiredFloor: async () => {
+      const { stream, field } = KIT_SELECTION_FIXTURE.emptyFloor;
+      const metadata = await read(stream);
+      const required = object(metadata?.schema)?.required;
+      if (Array.isArray(required) && required.length === 0 && propertyOf(metadata, field)?.type === "string") return { stream, field };
+      throw stop.control("controls.declareEmptyRequiredFloor", "Owner metadata with an explicit empty schema.required and a selectable fixture field");
+    },
     declareFieldsOnlySelection: async () => {
       const { stream, field } = KIT_SELECTION_FIXTURE.fieldsOnly;
       const metadata = await read(stream);

@@ -54,6 +54,8 @@ export interface LocalIntrospectionParts {
   readonly revokeAccessToken?: (token: string, clientId: string | undefined) => Promise<"revoked" | "not-offered">;
   /** The launcher's `fault` verb through the run's case channel; absent when the run offers none. */
   readonly storedFault?: (change: string, grantId: string, selector?: string) => Promise<{ readonly before?: unknown; readonly after?: unknown }>;
+  /** The server's outbound internet connections, from a host trace the launcher keeps (configuration `traceConnects`). */
+  readonly outbound?: NonNullable<ResourceIntrospectionFacet["outbound"]>;
   /** The resource server's query base: the protected reads under it are the ones watched. */
   readonly queryBase: string;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -260,6 +262,7 @@ export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceI
     },
     answer,
     introspect: (token) => parts.introspect(token),
+    ...(parts.outbound && { outbound: parts.outbound }),
     ...(parts.ownerContexts && { ownerContexts: parts.ownerContexts }),
     calls: () => [],
     requests: () => {

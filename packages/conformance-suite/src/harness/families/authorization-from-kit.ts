@@ -26,7 +26,7 @@ import { declarationControls } from "../seed/declaration-facts.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
-import type { AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
+import type { AuthorizationControls, AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
@@ -60,6 +60,8 @@ export interface KitAuthorizationParts {
   readonly otherClient?: { readonly id: string; readonly redirectUri: string } | undefined;
   /** The valid, malformed and policy-denied hosted client ids the run published. */
   readonly hostedClients?: AuthorizationFamily["hostedClients"] | undefined;
+  /** The persisted authorization state loaded through the launcher's stored-state faults (contract 4.12). */
+  readonly persistedState?: AuthorizationControls["loadAuthorizationState"] | undefined;
   /** The owner's eligibility made through the kit's owner routes. */
   readonly eligibility?: EligibilityMembers | undefined;
   /** The product's answer to a token question under the owner's credential, from the kit's `introspect` route. */
@@ -408,6 +410,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       ...(parts.run?.parameters.identityClients !== undefined && { identityClient: identityClientMember(parts.run.parameters.identityClients, target) }),
       ...parts.eligibility?.controls,
       ...parts.revisions?.controls,
+      ...(parts.persistedState && { loadAuthorizationState: parts.persistedState }),
     },
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),

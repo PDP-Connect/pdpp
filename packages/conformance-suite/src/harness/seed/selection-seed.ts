@@ -74,7 +74,7 @@ interface Stream {
 /** Stream descriptors shared by the kit bootstrap and the authorization seed. */
 function kitSelectionStreams(): Stream[] {
   const { cursorOnly, fieldFloor } = DECLARATION_SELECTION_FIXTURE;
-  const { fieldsOnly, nullableTime } = KIT_SELECTION_FIXTURE;
+  const { emptyFloor, fieldsOnly, nullableTime } = KIT_SELECTION_FIXTURE;
   const strings = (fields: readonly string[]) => Object.fromEntries(fields.map((field) => [field, { type: "string" }]));
   const extra = (
     name: string,
@@ -84,6 +84,7 @@ function kitSelectionStreams(): Stream[] {
   ): Stream => ({ name, primaryKey, required, properties, views: [], completeSchema: true });
   return [
     extra(fieldFloor.stream, fieldFloor.primaryKey, fieldFloor.required, strings([...fieldFloor.required, fieldFloor.removable])),
+    extra(emptyFloor.stream, ["id"], [], strings(["id", emptyFloor.field])),
     { ...extra(fieldsOnly.stream, ["id"], ["id"], strings(["id", fieldsOnly.field])), resourceSelection: false },
     {
       ...extra(nullableTime.stream, ["id"], ["id"], {

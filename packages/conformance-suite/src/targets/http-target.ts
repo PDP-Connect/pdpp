@@ -79,6 +79,7 @@ import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource, selectionDescriptors } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
+import { persistedStateLoader } from "../harness/seed/persisted-state-load.ts";
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
 import { mintSourceWideCredential } from "../harness/seed/source-connection.ts";
@@ -88,7 +89,7 @@ import type { SentDeclaration } from "../harness/families/resources-from-routes.
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
-import type { ResourceControls } from "../harness/families/resources.ts";
+import type { ResourceControls, ResourceIntrospectionFacet } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import { readTopologyEvidence } from "../harness/kit/topology-evidence.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
@@ -302,6 +303,8 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** Starts the product again with its confidential client registered, once per run; absent when the run cannot start it again (set by buildRunLifecycle). */
   protected confidentialClient: (() => Promise<void>) | undefined;
+  /** The server's outbound internet connections, from the launcher's trace (configuration `traceConnects`); absent when the kit builds none. */
+  private outboundTrace: NonNullable<ResourceIntrospectionFacet["outbound"]> | undefined;
   /** The launcher's stored change of a grant (`fault`), when the run offers it: the token-kind control uses it. */
   private storedKindFault: ((change: string, grantId: string, selector?: string) => Promise<unknown>) | undefined;
 
@@ -439,6 +442,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         introspect,
         ...(ownerContexts && { ownerContexts }),
         queryBase,
+        ...(this.outboundTrace && { outbound: this.outboundTrace }),
         ...(ending && { endGrant: ending }),
         revokeAccessToken: async (token, clientId) => {
           const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
@@ -485,6 +489,18 @@ export class HttpTargetAdapter implements TargetAdapter {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
       this.confidentialClient = () => (started ??= channel.startAgain({ confidentialClient: true }));
+      if (abilities.fault && kit?.parameters.configurations?.builds.includes("traceConnects")) {
+        // The server is started again, once, under the launcher's trace of its connect calls (the state folder is kept).
+        let traced: Promise<void> | undefined;
+        const trace = async () => void (await (traced ??= channel.startAgain({ durable: true, traceConnects: true })));
+        this.outboundTrace = {
+          mark: async () => {
+            await trace();
+            return Number(await channel.fault("outbound-mark"));
+          },
+          since: async (mark) => JSON.parse(await channel.fault("outbound-since", String(mark))),
+        };
+      }
     }
     if (!runOffersLifecycle(abilities)) {
       return;
@@ -497,6 +513,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       metadataUrl: `${as}/.well-known/oauth-authorization-server`,
       ...(kit.parameters.revocationEndpoint && { revocationUrl: kit.parameters.revocationEndpoint.url.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole).replace(/([^:])\/\/+/gu, "$1/") }),
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
+      ...(kit.parameters.persistedGrantVersions && { persistedGrantVersions: kit.parameters.persistedGrantVersions }),
       ...(kit.parameters.absentCapabilities && { absentCapabilities: kit.parameters.absentCapabilities }),
       product: (time) => this.lifecycleProductMembers(time),
     });
@@ -632,7 +649,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const selection = await this.selectionSeed(journey);
         const kitMembers = await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection);
         this.revisions = kitMembers.revisions;
-        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
+        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, persistedState: persistedStateLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
         this.journey = undefined;
@@ -813,6 +830,24 @@ export class HttpTargetAdapter implements TargetAdapter {
       }),
     });
   }
+
+  /**
+   * Every stream the suite's own declaration names, whether or not the run seeded records into it: the suite wrote the
+   * declaration, so the names are known without asking the product (Core "Request resolution": a wildcard expands against
+   * the retained declaration). Null until setup() has seeded the source.
+   */
+  declaredStreams: NonNullable<TargetAdapter["declaredStreams"]> = async () => {
+    const streams = this.seededDeclared?.declaration.streams;
+    return streams ? streams.map(({ name }) => name) : null;
+  };
+
+  /** The fields a wildcard on each declared stream expands to: every field the suite's declaration gives the stream. */
+  declaredStreamFields: NonNullable<TargetAdapter["declaredStreamFields"]> = async () => {
+    const streams = this.seededDeclared?.declaration.streams;
+    return streams
+      ? streams.map((stream) => ({ name: stream.name, fields: Object.keys((stream as { properties?: Record<string, unknown> }).properties ?? {}) }))
+      : null;
+  };
 
   /** Evolve one declared view by one field, as a new revision of the suite's own declaration (Core 946). */
   widenView: NonNullable<TargetAdapter["widenView"]> = async (stream, view, addField) =>
@@ -1031,7 +1066,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       // flip:res: the credential limited to another source and the cross-source reference, from the kit's `seed.foreign`.
       const scopes = withForeignSource(ownerScopes({ cast: cast.fixture.cast, queryBase, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId }), { cast: cast.fixture.cast, queryBase, run: kit, session });
       // flip:res: the owner ending a connection through the kit's routes, and putting it back before the next case.
-      const ownerInstance = ownerInstanceControl({ originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
+      const ownerInstance = ownerInstanceControl({ wholeStore: () => this.wholeStore, originals: cast.originals, run: kit, session, sourceAlias: kit.parameters.sourceAliases?.[cast.fixture.sourceId] ?? cast.fixture.sourceId, sourceId: cast.fixture.sourceId });
       await scopes?.refresh();
       let loggedReason = scopes?.reason();
       if (loggedReason) process.stderr.write(`owner scopes not supplied: ${loggedReason}\n`);
