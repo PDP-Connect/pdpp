@@ -61,3 +61,11 @@ test("the kit print command emits exactly the document used by the authorization
   );
   assert.equal(output, `${JSON.stringify(selectionDescriptors().document, null, 2)}\n`);
 });
+
+test("every selection fixture stream declares its display label", async () => {
+  const { selectionDescriptors } = await import("../src/harness/seed/selection-seed.ts");
+  const { document } = selectionDescriptors();
+  const streams = document.streams as { name: string; display?: { label?: string } }[];
+  assert.ok(streams.length > 0);
+  for (const stream of streams) assert.equal(stream.display?.label, stream.name);
+});

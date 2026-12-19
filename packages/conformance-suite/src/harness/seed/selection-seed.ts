@@ -130,9 +130,8 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
       name: stream.name,
       semantics: "mutable_state",
       ...(stream.completeSchema && { description: stream.name }),
-      ...((stream.completeSchema || time) && {
-        display: { ...(stream.completeSchema && { label: stream.name }), ...(time && { fields: { [time.field]: { meaning: time.meaning } } }) },
-      }),
+      // Every stream declares its label: the owner's review binds it, and the earlier step's page wording matches it.
+      display: { label: stream.name, ...(time && { fields: { [time.field]: { meaning: time.meaning } } }) },
       ...(time?.mayExceed && { consent_time_content_may_exceed: true }),
       selection: {
         fields: true,
