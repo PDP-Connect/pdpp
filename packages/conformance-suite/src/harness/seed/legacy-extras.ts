@@ -31,6 +31,8 @@ export const LEGACY_STREAMS = {
   blobsOutside: "legacy_blobs_outside",
   /** Records only the owner-delete cases touch: each is declared disposable, so a case may remove one. */
   disposable: "legacy_disposable",
+  /** A second stream of disposable records: the cursor cases change only the stream, so they need another stream the same grant or owner scope covers. */
+  disposableOther: "legacy_disposable_other",
   /** A stream whose primary key is two string fields: the owner schema rule on a compound key (RS-14) reads its declaration, and the compound-key encoding rule (RS-1) reads its one record. */
   compoundKey: "legacy_compound_key",
 } as const;
@@ -40,10 +42,11 @@ export const COMPOUND_KEY_RECORD = { owner_id: "owner-1", item_id: "item-1" } as
 export const COMPOUND_KEY_ID = JSON.stringify([COMPOUND_KEY_RECORD.owner_id, COMPOUND_KEY_RECORD.item_id]);
 
 /** The streams whose every record the suite declares disposable (`SeededStream.disposableOwnerRecords`). */
-export const DISPOSABLE_STREAMS: ReadonlySet<string> = new Set([LEGACY_STREAMS.disposable]);
+export const DISPOSABLE_STREAMS: ReadonlySet<string> = new Set([LEGACY_STREAMS.disposable, LEGACY_STREAMS.disposableOther]);
 /** The disposable stream's records: enough to delete one and still list, with distinct instants. */
 /** The one view the disposable stream's declaration publishes: the label, without the note. */
 export const DISPOSABLE_VIEW = { id: "label", label: "Disposable label", fields: ["id", "label"] } as const;
+export const DISPOSABLE_OTHER_IDS = ["other_1", "other_2", "other_3"] as const;
 export const DISPOSABLE_IDS = ["disp_1", "disp_2", "disp_3", "disp_4", "disp_5", "disp_6"] as const;
 
 export const FIELD_REFUSAL = {
@@ -140,6 +143,13 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
         consentTime: { field: "at", type: "date-time" },
         requiredFields: ["id"],
       },
+      {
+        name: LEGACY_STREAMS.disposableOther,
+        fields: ["id", "label", "note", "at"],
+        cursorField: "at",
+        consentTime: { field: "at", type: "date-time" },
+        requiredFields: ["id"],
+      },
     ],
     blobs: [
       { stream: LEGACY_STREAMS.blobs, instance: "first", id: BLOB_RECORDS.main, field: "blob_ref", contentType: "text/plain", text: "legacy blob: granted\n" },
@@ -154,6 +164,12 @@ export function legacySeedExtra(referenceSourceId = DEFAULT_SOURCE): SeedExtra {
         instance: "first" as const,
         id,
         data: { id, label: `Disposable ${at + 1}`, note: `Note ${at + 1}`, at: `2026-04-0${at + 1}T00:00:00Z` },
+      })),
+      ...DISPOSABLE_OTHER_IDS.map((id, at) => ({
+        stream: LEGACY_STREAMS.disposableOther,
+        instance: "first" as const,
+        id,
+        data: { id, label: `Other ${at + 1}`, note: `Other note ${at + 1}`, at: `2026-05-0${at + 1}T00:00:00Z` },
       })),
       ...ORDER_ROWS.map(([instance, id, data]) => ({ stream: LEGACY_STREAMS.ownerOrder, instance, id, data: { id, ...data } })),
       ...KEY_ROWS.map(([instance, id]) => ({ stream: LEGACY_STREAMS.ownerKeyOrder, instance, id, data: { id, label: id } })),
