@@ -13,11 +13,14 @@ import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-appro
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
-async function trace(refused: boolean) {
+async function trace(refused: boolean): Promise<string> {
   const server = createServer((incoming, outgoing) => {
     incoming.resume();
     incoming.on("end", () => {
-      if (incoming.url?.startsWith("/review/")) return outgoing.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "access_denied", error_description: "not eligible" }));
+      if (incoming.url?.startsWith("/review/")) {
+        outgoing.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "access_denied", error_description: "not eligible" }));
+        return;
+      }
       outgoing.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ request_uri: "urn:req:1", expires_in: 60 }));
     });
   });
@@ -51,7 +54,7 @@ async function trace(refused: boolean) {
     } as unknown as PushedOwner;
     const members = pushedSelectionMembers({ run, owner: async () => owner, sourceId: async () => "src", selectionSource: async () => ({ instanceId: "inst" }) as never });
     const fixture = await members?.selectionFixture();
-    return await fixture?.resultDelivery?.().then(() => "", (error: Error) => error.message);
+    return (await fixture?.resultDelivery?.().then(() => "", (error: Error) => error.message)) ?? "";
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
