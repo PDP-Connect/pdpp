@@ -213,6 +213,8 @@ export interface KitParameters {
   readonly seed?: { readonly extra?: SeedExtra; readonly foreign?: { readonly stream: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> } };
   /** The companion Resource Server's view id when the stream metadata names none (AS-13c). */
   readonly clientView?: string;
+  /** The product publishes owner views from a source-level list: the submitted selection document lists the stream views there too. */
+  readonly sourceLevelViews?: boolean;
   readonly sourceAliases?: Readonly<Record<string, string>>;
   /**
    * The product's handle for the connection the suite writes for a suite source; `${NAME}` names a launcher value. A

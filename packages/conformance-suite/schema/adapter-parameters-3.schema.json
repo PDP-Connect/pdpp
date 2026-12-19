@@ -710,6 +710,10 @@
       "type": "string",
       "minLength": 1
     },
+    "sourceLevelViews": {
+      "description": "True when the product publishes owner views from a source-level list. The suite then sends each declaration document it submits for the fixture source with the views its streams declare also listed at source level (one list, no view added).",
+      "type": "boolean"
+    },
     "sourceAliases": {
       "description": "The product's own name for each suite source id. Intake checks each alias appears in the product's discovery documents.",
       "type": "object",

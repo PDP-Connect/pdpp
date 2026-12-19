@@ -597,3 +597,34 @@ describe("selection requests and the selection fixture on the product's own rout
     assert.equal(typeof wired.selectionFixture, "function");
   });
 });
+
+it("lists the stream views at source level only when the kit declares sourceLevelViews", async () => {
+  const sourceId = (selectionDescriptors().document.source as { id: string }).id;
+  const sent: Array<{ document: { views?: Array<{ id: string }>; streams: Array<{ views?: Array<{ id: string }> }> } }> = [];
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    if (request.url === "/api/document") {
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => { sent.push(JSON.parse(body)); response.writeHead(201).end("{}"); });
+    } else response.writeHead(404).end("{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    for (const sourceLevelViews of [false, true]) {
+      const run = runFor(origin, { declarationDocumentSubmit: { method: "POST", url: "{as}/api/document", as: "none", body: { document: "{document}" } }, ingest: { method: "POST", url: "{rs}/api/ingest", as: "none", body: { records: "{records}" } } });
+      // The seed stops later (no ingest route answers); the declaration it submitted first is what this reads.
+      await seedSelectionSource({ queryBase: `${origin}/v1`, run: { ...run, parameters: { ...run.parameters, sourceAliases: { [sourceId]: "fixture" }, sourceLevelViews } } }).catch(() => undefined);
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  assert.equal(sent.length, 2);
+  const streamViews = [...new Set(sent[1]?.document.streams.flatMap((s) => (s.views ?? []).map((v) => v.id)))];
+  assert.ok(streamViews.length > 0);
+  assert.equal(sent[0]?.document.views, undefined);
+  assert.deepEqual((sent[1]?.document.views ?? []).map((v) => v.id), streamViews);
+});

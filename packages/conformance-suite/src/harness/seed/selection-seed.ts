@@ -20,6 +20,7 @@ import { request } from "../http.ts";
 import { baseValues, connectionOf, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import { withSourceViews } from "../kit/source-views.ts";
 import { declarationDocumentMember } from "./declaration-submit.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { sourceCredential } from "./source-connection.ts";
@@ -208,7 +209,7 @@ export async function seedSelectionSource(options: {
     declaration: { source: { id: sourceId, name: "Conformance selection fixture", version: SELECTION_FIXTURE.revision }, streams },
   };
   if (declareDocument !== undefined) {
-    const declared = await declareDocument(document);
+    const declared = await declareDocument(run.parameters.sourceLevelViews === true ? withSourceViews({ ...document, streams: document.streams as readonly unknown[] }) : document);
     if (declared === null) {
       throw stop.control("seed", "The declaration document route did not produce an admission answer");
     }
