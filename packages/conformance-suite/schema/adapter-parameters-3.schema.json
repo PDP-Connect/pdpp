@@ -2438,6 +2438,10 @@
             "credentialed": { "type": "boolean" },
             "policyAllowsAnyOrigin": { "type": "boolean" }
           }
+        },
+        "retainedRevision": {
+          "description": "A complete Core declaration document of the operator source that differs from the one the product serves by one added optional field. The suite sends it through `declarationDocumentSubmit` under a fresh `declaration_version` after a grant is issued, then reads with that grant and asks the product's introspection what it holds, to see a retained grant outlive a revision of the declaration.",
+          "type": "object"
         }
       }
     },
