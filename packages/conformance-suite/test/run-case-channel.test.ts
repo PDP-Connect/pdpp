@@ -226,7 +226,10 @@ test("the fault action: a stored-state fault needs the instance stopped, a live 
   assert.match(await asked(upUrl, true, "store-emptied"), /still answers/u);
   assert.equal(await asked(downUrl, true, "store-version-unsupported"), "out:store-version-unsupported");
   assert.equal(await asked(downUrl, true, "store-shape-malformed"), "out:store-shape-malformed");
-  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x", "store-version-unsupported", "store-shape-malformed"]);
+  // The product's clock for its next start is set on a stopped instance.
+  assert.equal(await asked(downUrl, true, "wall-clock-offset", "-150"), "out:wall-clock-offset");
+  assert.match(await asked(upUrl, true, "wall-clock-offset", "0"), /still answers/u);
+  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x", "store-version-unsupported", "store-shape-malformed", "wall-clock-offset -150"]);
   await new Promise<void>((resolve) => up.close(() => resolve()));
 });
 
