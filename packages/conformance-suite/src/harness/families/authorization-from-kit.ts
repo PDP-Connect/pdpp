@@ -272,7 +272,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     if (plan !== undefined && isUnplayable(plan) && !narrowsOnRoute) {
       throw stop.control(plan.control, plan.needs);
     }
-    const opened = kit === undefined ? await journey.openReview(location) : await openRecovering(kit, () => journey.openReview(location));
+    // Accounts the owner picks are picked on the page's own account step, which comes before the review is shown.
+    const picked = plan !== undefined && !isUnplayable(plan) ? (plan.choice.lists["decision.pickInstances"] ?? []).map(({ stream, instance }) => ({ stream: stream ?? "", instance: instance ?? "" })) : [];
+    const picks = picked.length > 0 ? picked : undefined;
+    const opened = kit === undefined ? await journey.openReview(location, picks) : await openRecovering(kit, () => journey.openReview(location, picks));
     if (opened.outcome.kind === "returned") {
       // The product sent the owner straight back to the client: that redirect is the product's answer to the request.
       const arrival = journey.lastArrival();

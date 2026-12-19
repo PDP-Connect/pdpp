@@ -40,17 +40,19 @@ async function listener() {
 
 /** A journey that records what the family asked of it; no browser. */
 function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "decide", unknown>> = {}) {
-  const asked: { decision?: string } = {};
+  const asked: { decision?: string; picks?: unknown } = {};
   const journey = {
     authorizationEndpoint: () => `${origin}/authorize`,
     client: () => ({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
     signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin }),
     lastArrival: () => undefined,
     shownRefusal: () => Promise.resolve({ error: "invalid_request" }),
-    openReview: () =>
-      Promise.resolve(
+    openReview: (_location?: string, picks?: unknown) => {
+      asked.picks = picks;
+      return Promise.resolve(
         behaviour.openReview ?? { outcome: { kind: "awaiting-decision", captures: [{ html: "<p>review</p>", task: "show", url: "u" }], url: "u" }, arrivedBefore: 0 }
-      ),
+      );
+    },
     decideOpenReview: (decision: string) => {
       asked.decision = decision;
       return Promise.resolve(behaviour.decide ?? { outcome: { kind: "returned", captures: [] }, arrival: new URLSearchParams({ error: "access_denied", state: "s" }) });
@@ -98,6 +100,18 @@ describe("the authorization family built from a product's parameters", () => {
       () => family.review?.("http://127.0.0.1:1/consent", { streams: { s: null } }) ?? Promise.resolve(),
       (error: unknown) => error instanceof CaseStop
     );
+  });
+
+  it("opens the review with the accounts the owner picks, so the page's account step is played before the review", async () => {
+    const { journey, asked } = journeyAt("http://127.0.0.1:1");
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
+    await family.review?.("http://127.0.0.1:1/consent", { streams: { s: { instanceIds: ["a", "b"] } } });
+    assert.deepEqual(asked.picks, [
+      { stream: "s", instance: "a" },
+      { stream: "s", instance: "b" },
+    ]);
+    await family.review?.("http://127.0.0.1:1/consent");
+    assert.equal(asked.picks, undefined, "a review with no pick asks for none");
   });
 
   it("hands the product's refusal on its page to the case as the product's answer", async () => {
