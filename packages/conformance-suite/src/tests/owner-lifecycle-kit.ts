@@ -291,6 +291,9 @@ export function undeclaredView(replies: readonly PdppResponse[], description: st
     : undefined;
 }
 
+/** Where a reply's exchange went on the wire and whether it is bound to its declared address, for a diagnostic. */
+export const captureFacts = (reply: PdppResponse) => ({ wire: requestUrlOnWire(reply.evidence), unbound: unboundCapture(reply) ?? null, matches: matchesCapturedResponse(reply) });
+
 export function unboundCapture(reply: PdppResponse): string | undefined {
   const source = ownerSources.get(reply);
   return source && !source.bound ? source.label : undefined;

@@ -12,6 +12,7 @@
 import { openRecovering } from "../kit/history-recovery.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
+import { caseChannelFromEnv } from "../case-channel-client.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { productSourceId, stageByApi } from "../journey/api-approval.ts";
@@ -315,6 +316,19 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     if (read?.sourceKind !== undefined) lastReviewedDeclaration = { kind: read.sourceKind, ...(read.declarationVersion !== undefined && { version: read.declarationVersion }) };
     const decideByRoute = kit?.parameters.routes?.reviewDecision;
     let approvedCode: string | undefined;
+    const retainedBinding = async () => {
+      const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
+      if (!grantId || read?.sourceAlias === undefined || !digest) return null;
+      const scoped = bindRetainedOwnerFloor(await retainedRecord(grantId, read.sourceAlias), grantId, digest);
+      return scoped === null ? null : {
+        provenance: "independent-owner-readback" as const,
+        grantId,
+        subjectAlias: "owner",
+        revision: digest,
+        floor: scoped.floor,
+        terms: null,
+      };
+    };
     return {
       artifact: read?.artifact ?? null,
       revision: digest ?? "",
@@ -331,18 +345,18 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         return retainedTermsOf(plainObject(plainObject(await retainedRecord(grantId, read.sourceAlias)).evidence), digest, read.shown);
       },
       ...(kit?.parameters.routes?.grantConsent !== undefined && {
-        retainedBinding: async () => {
-          const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
-          if (!grantId || read?.sourceAlias === undefined || !digest) return null;
-          const scoped = bindRetainedOwnerFloor(await retainedRecord(grantId, read.sourceAlias), grantId, digest);
-          return scoped === null ? null : {
-            provenance: "independent-owner-readback" as const,
-            grantId,
-            subjectAlias: "owner",
-            revision: digest,
-            floor: scoped.floor,
-            terms: null,
-          };
+        retainedBinding,
+        // The same readback after the authorization server stopped and started again on its own stored state: the launcher's
+        // `restart-server` fault. A launcher that offers no such fault, or a run with no case channel, leaves the case Not run.
+        retainedBindingAfterRestart: async () => {
+          const channel = caseChannelFromEnv();
+          if (channel === undefined) return null;
+          try {
+            await channel.fault("restart-server");
+          } catch {
+            return null;
+          }
+          return await retainedBinding();
         },
         retainedDisplay: async () => {
           const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
