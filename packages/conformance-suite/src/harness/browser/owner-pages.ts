@@ -349,7 +349,7 @@ const literal = (value: string) => JSON.stringify(value);
 export const REGION_READER = (selector: string, mode: string) => `(() => {
   const el = document.querySelector(${JSON.stringify(selector)});
   if (el === null) return { found: false };
-  if (${JSON.stringify(mode)} === "lines") return { found: true, text: Array.from(document.querySelectorAll(${JSON.stringify(selector)})).map((match) => (match.innerText ?? match.textContent ?? "").replace(/\\s+/g, " ").trim()).filter(Boolean).join("\\n"), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
+  if (${JSON.stringify(mode)} === "lines") return { found: true, text: Array.from(document.querySelectorAll(${JSON.stringify(selector)})).map((match) => (match.innerText || match.textContent || "").replace(/\\s+/g, " ").trim()).filter(Boolean).join("\\n"), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
   const parts = [];
   if (${JSON.stringify(mode)} === "content") {
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
