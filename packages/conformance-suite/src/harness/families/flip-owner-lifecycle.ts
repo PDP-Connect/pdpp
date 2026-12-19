@@ -189,8 +189,9 @@ function reviewRowOf(raw: Readonly<Record<string, unknown>>): ReviewRow | undefi
   if (grantId === undefined) {
     return undefined;
   }
-  // A grant list that says the disposition is on offer (`disposition: "offered"`) states the stage the review shows it in.
-  const stage = stageOf(raw.stage) ?? (raw.disposition === "offered" ? "offered" : undefined);
+  // The stage as the owner's grant list states it: an action the product calls pending, else the latest erasure stage, else the
+  // disposition the owner chose (keep is recorded) or is offered. The signed adapter read the same members the same way.
+  const stage = raw.evidence === "pending" ? "pending" : stageOf(raw.stage) ?? (raw.disposition === "keep" ? "recorded" : raw.disposition === "offered" ? "offered" : undefined);
   const effect = raw.effect === "end-grant" ? "end" : raw.effect === "record-disposition" ? "record" : undefined;
   const receipt = instantOf(raw.receipt);
   const deletionDate = instantOf(raw.deletionDate);
