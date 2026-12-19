@@ -193,12 +193,14 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         // Otherwise the page plays it, and what the page has no control for goes to the decision route with the same choice.
         let routed: ReturnType<typeof choiceOf> | undefined;
         let routeChoice: Readonly<Record<string, unknown>> | undefined;
+        let narrowingQuery: string | undefined;
         if (selection?.proposedCondition !== undefined && routeCarries(run.parameters.routes?.reviewDecision, "ownerCondition")) {
           routeChoice = { ownerCondition: selection.proposedCondition };
         }
         if (selection !== undefined && !narrowsNothing(selection, details) && !(selection.proposedCondition !== undefined && routeChoice !== undefined && narrowsNothing({ streams: selection.streams }, details))) {
           const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
           const wanted = choiceOf(selection, requested);
+          if (wanted.streams) narrowingQuery = ownerReviewQuery(wanted.streams);
           if (routeCarries(run.parameters.routes?.reviewDecision, "ownerNarrowing")) {
             routed = wanted;
           } else {
@@ -209,7 +211,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
           }
         }
         const named = plainObject(details[0]).source;
-        const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id));
+        const review = await readOpenReview(run, owner, outcome, text(plainObject(named).id), narrowingQuery);
         return {
           review: {
             shown: review.terms,

@@ -40,7 +40,9 @@ export async function readOpenReview(
   owner: PushedOwner,
   outcome: Extract<OwnerOutcome, { kind: "awaiting-decision" }>,
   /** The source the request named, as the product knows it: the owner credential for the review route is for that source. */
-  sourceAlias?: string
+  sourceAlias?: string,
+  /** The owner's narrowing as the review route reads it (`{ownerReviewQuery}`), when the owner narrows before approving. */
+  ownerReviewQuery?: string
 ) {
   // The display may redirect while loading. Its named regions belong to the page the task began on, not
   // to another page that happened to be open when the owner runner stopped. The full captured address
@@ -71,7 +73,14 @@ export async function readOpenReview(
     boundName && typeof boundName.value === "string"
       ? { member: "display.name", language: typeof boundName.language === "string" ? boundName.language : null, text: boundName.value }
       : undefined;
-  const bound = reviewTermsOf(returned);
+  // The page is read before the owner narrows, so it draws the request's own terms; the review the owner approves is the one
+  // the product's review route states for the narrowing (the signed adapter read it there). Its streams are the narrowed ones.
+  const narrowedRead =
+    ownerReviewQuery !== undefined && ownerReviewQuery !== "" && sessionId !== undefined && route !== undefined && JSON.stringify(route).includes("{ownerReviewQuery}")
+      ? await callRoute(route, { ...baseValues(run), sessionId, ownerReviewQuery, ...(sourceAlias !== undefined && { sourceAlias }) }, context)
+      : undefined;
+  const narrowed = narrowedRead?.reply.status === 200 ? reviewTermsOf({ ...returned, ...narrowedRead.returned }) : null;
+  const bound = narrowed ?? reviewTermsOf(returned);
   const artifact = bound && boundLabel ? { ...bound, declarationLabel: boundLabel } : bound;
   // The product's review route refusing the session with an OAuth error is the owner's review refusing the request (the
   // signed adapter read the same answer): nothing of it is released to the client, whatever the page drew beside it.
@@ -194,7 +203,7 @@ export async function readOpenReview(
     ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
     ...(timeExplanation && { timeExplanation }),
     ...(timeExplanation && timeExplanationLanguage && { timeExplanationLanguage }),
-    ...(allStreams && { streams: allStreams }),
+    ...((narrowed?.streams ?? allStreams) && { streams: (narrowed?.streams ?? allStreams) as NonNullable<typeof allStreams> }),
     // The conditions the page represents as Core-enforced: the `coreConditions` region, absent on a settled page
     // being an observed absence. A kit that names no such region leaves them unread.
     ...((() => {
