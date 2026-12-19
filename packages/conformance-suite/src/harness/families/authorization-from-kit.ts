@@ -9,6 +9,7 @@
 // A member this file cannot build from those parameters is left out of the family, so a case that needs it stops with
 // the member's name (a missing input), never with a verdict.
 
+import { openRecovering } from "../kit/history-recovery.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
@@ -223,7 +224,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     if (plan !== undefined && isUnplayable(plan) && !narrowsOnRoute) {
       throw stop.control(plan.control, plan.needs);
     }
-    const opened = await journey.openReview(location);
+    const opened = kit === undefined ? await journey.openReview(location) : await openRecovering(kit, () => journey.openReview(location));
     if (opened.outcome.kind === "returned") {
       // The product sent the owner straight back to the client: that redirect is the product's answer to the request.
       const arrival = journey.lastArrival();

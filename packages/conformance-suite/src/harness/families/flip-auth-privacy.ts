@@ -32,6 +32,7 @@ import { declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { selectionDescriptors } from "../seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
+import { openRecovering } from "../kit/history-recovery.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { decideOnRoute, pageCannotCarryChoice } from "./flip-auth-review-capture.ts";
 import { successfulOf } from "./privacy-successful.ts";
@@ -155,7 +156,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
     left(`the push was answered ${sent.reply.status} with no request_uri`);
     return { events, receipt };
   }
-  const opened = await owner.openReview(entryOf(run, values, requestUri));
+  const opened = await openRecovering(run, () => owner.openReview(entryOf(run, values, requestUri)));
   // The pushed receipt is already the product's answer: an ineligible page that explains/returns instead of
   // awaiting a decision still leaves the paired receipts to judge (AS-52 capability:par must not mask them).
   if (opened.outcome.kind !== "awaiting-decision") {

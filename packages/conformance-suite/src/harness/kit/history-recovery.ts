@@ -35,3 +35,14 @@ export async function reestablishHistory(run: KitRun): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * The owner's page opened once, and once more after the owner's declared recovery when the page showed no review
+ * ("stuck") because the product's history is not current. A page that showed a review, or a product whose history is
+ * current, is the first opening as it came.
+ */
+export async function openRecovering<T extends { readonly outcome: { readonly kind: string } }>(run: KitRun, open: () => Promise<T>): Promise<T> {
+  const first = await open();
+  if (first.outcome.kind === "stuck" && (await historyNotCurrent(run)) && (await reestablishHistory(run))) return await open();
+  return first;
+}

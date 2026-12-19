@@ -7,6 +7,7 @@
 // registration and page tasks. A member the parameters cannot support is left out, so the cases that need it stop with
 // the member's name and never reach a verdict.
 
+import { openRecovering } from "../kit/history-recovery.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
@@ -73,7 +74,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       throw stop.control("owner-review.approve", "A page task that approves the separate processing detail");
     }
     if (reviewsByRoutes(parts.run)) return approveByRoutes(parts.run, authorizationUrl, choice?.expiresAt);
-    const opened = await journey.openReview(authorizationUrl);
+    const opened = (parts.run === undefined ? await journey.openReview(authorizationUrl) : await openRecovering(parts.run, () => journey.openReview(authorizationUrl)));
     if (opened.outcome.kind === "returned") {
       return callbackOf(journey.lastArrival(), client.redirectUri);
     }

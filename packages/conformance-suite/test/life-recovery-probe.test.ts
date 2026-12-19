@@ -18,6 +18,7 @@ const SESSION = "sess_1";
 
 async function product(options: { refusePush?: boolean } = {}) {
   const seen: string[] = [];
+  const history = { current: true };
   const redeemed: { client?: string | null; redirect?: string | null; verifier?: string | null }[] = [];
   const server = createServer((incoming, outgoing) => {
     let body = "";
@@ -27,6 +28,11 @@ async function product(options: { refusePush?: boolean } = {}) {
     incoming.on("end", () => {
       seen.push(`${incoming.method} ${incoming.url}`);
       const json = (status: number, value: unknown) => outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+      if (incoming.url === "/history") return json(200, { current: history.current });
+      if (incoming.url === "/reestablish") {
+        history.current = true;
+        return json(200, { current: true });
+      }
       if (incoming.url === "/par") return options.refusePush ? json(400, { error: "invalid_request" }) : json(201, { request_uri: "urn:req:1", expires_in: 60 });
       if (incoming.url === `/rec/${SESSION}/review`) {
         return json(200, {
@@ -59,6 +65,8 @@ async function product(options: { refusePush?: boolean } = {}) {
       addresses: { ...base.parameters.addresses, consentEntry: "{app}/consent?request_uri={requestUri}" },
       routes: {
         ...base.parameters.routes,
+        lifecycleHistory: { method: "GET", url: "{app}/history", as: "owner" },
+        lifecycleReestablish: { method: "POST", url: "{app}/reestablish", as: "owner" },
         recoveryRequest: {
           method: "POST", url: "{app}/par", as: "none",
           body: { client_id: "{clientId}", redirect_uri: "{redirectUri}", state: "{state}", response_type: "{responseType}", code_challenge: "{codeChallenge}", code_challenge_method: "{codeChallengeMethod}", authorization_details: "{authorizationDetails}" },
@@ -72,7 +80,7 @@ async function product(options: { refusePush?: boolean } = {}) {
       },
     },
   };
-  return { run, seen, redeemed, origin, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  return { run, seen, redeemed, history, origin, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 function owner(origin: string, opts: { second?: boolean } = {}): PushedOwner {
@@ -110,6 +118,38 @@ describe("the staged recovery a kit's routes give", () => {
       const [first, foreign] = p.redeemed;
       assert.equal(foreign?.client, "c2");
       assert.equal(foreign?.redirect, first?.redirect);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("recovers a history that is not current and stages the same request once more when the owner's page does not open", async () => {
+    const p = await product();
+    p.history.current = false;
+    try {
+      const open = owner(p.origin);
+      let opens = 0;
+      const stuck = { kind: "stuck" as const, reason: "the page showed nothing", finalOrigin: p.origin, ran: [], captures: [] };
+      const ready = (await open.openReview("")).outcome;
+      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => ({ ...open, openReview: async () => ({ outcome: ++opens === 1 ? stuck : ready, arrivedBefore: 0 }) }) as unknown as PushedOwner });
+      const staged = await probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] }]);
+      assert.equal(opens, 2);
+      assert.equal(p.history.current, true);
+      assert.equal(staged?.status, 201);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("does not retry when the history is current, and keeps the stop", async () => {
+    const p = await product();
+    try {
+      const open = owner(p.origin);
+      let opens = 0;
+      const stuck = { kind: "stuck" as const, reason: "the page showed nothing", finalOrigin: p.origin, ran: [], captures: [] };
+      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => ({ ...open, openReview: async () => ({ outcome: (opens++, stuck), arrivedBefore: 0 }) }) as unknown as PushedOwner });
+      await assert.rejects(Promise.resolve(probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] }])), /did not open the recovery review/u);
+      assert.equal(opens, 1);
     } finally {
       await p.close();
     }

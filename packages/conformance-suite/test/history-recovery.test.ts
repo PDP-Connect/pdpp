@@ -105,3 +105,29 @@ it("a first redemption refused with 503 is not recovered or sent again", async (
     await p.close();
   }
 });
+
+it("opens the owner's page once more after the recovery only when the page showed no review and the history was not current", async () => {
+  const { openRecovering } = await import("../src/harness/kit/history-recovery.ts");
+  const stuck = { outcome: { kind: "stuck" } };
+  const shown = { outcome: { kind: "awaiting-decision" } };
+  const state = { value: false };
+  const p = await product(state);
+  try {
+    let opens = 0;
+    assert.equal(await openRecovering(p.run, async () => (++opens === 1 ? stuck : shown)), shown);
+    assert.equal(opens, 2);
+    assert.equal(state.value, true);
+    // History now current: a stuck page is the first opening as it came.
+    opens = 0;
+    assert.equal(await openRecovering(p.run, async () => (opens++, stuck)), stuck);
+    assert.equal(opens, 1);
+    // A page that showed a review is never reopened.
+    state.value = false;
+    opens = 0;
+    assert.equal(await openRecovering(p.run, async () => (opens++, shown)), shown);
+    assert.equal(opens, 1);
+    assert.equal(state.value, false);
+  } finally {
+    await p.close();
+  }
+});
