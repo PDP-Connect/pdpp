@@ -47,6 +47,8 @@ export interface KitTokensParts {
   readonly searchState?: Parameters<typeof inspectStoredCredentials>[1];
   /** The owner lifecycle fixture, when the run offers a lifecycle deployment (flip-owner-lifecycle.ts). */
   readonly openOwnerLifecycle?: TokenLifecycleFamily["openOwnerLifecycle"];
+  /** The same fixture where the run moves the product's clock (http-target ownerLifecycleOpener); dropped here, the movable-clock case stops even on a kit with a clock verb. */
+  readonly openOwnerLifecycleMovableClock?: TokenLifecycleFamily["openOwnerLifecycleMovableClock"];
   /** The owner-side controls the kit's routes support (tokens-owner-controls.ts). */
   readonly ownerControls?: Pick<TokenLifecycleFamily, "observeOwnerErasureConfirmation" | "observeOwnerReceiptView" | "ownerIntrospectionScope"> & {
     readonly controls?: Pick<NonNullable<TokenLifecycleFamily["controls"]>, "disableLifecycleToken" | "endGrants"> | undefined;
@@ -133,6 +135,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     ...(parts.ownerControls?.observeOwnerReceiptView && { observeOwnerReceiptView: parts.ownerControls.observeOwnerReceiptView }),
     ...(parts.ownerControls?.ownerIntrospectionScope && { ownerIntrospectionScope: parts.ownerControls.ownerIntrospectionScope }),
     ...(parts.openOwnerLifecycle && { openOwnerLifecycle: parts.openOwnerLifecycle }),
+    ...(parts.openOwnerLifecycleMovableClock && { openOwnerLifecycleMovableClock: parts.openOwnerLifecycleMovableClock }),
     // The owner's receipt stage and erasure statements, read from the grant list the kit's decoder describes.
     ...(parts.run && { ...optional("observeOwnerReceiptView", ownerReceiptViewFromKit(parts.run)), ...optional("observeOwnerErasureConfirmation", ownerErasureConfirmationFromKit(parts.run)) }),
     approve,

@@ -567,6 +567,20 @@ text), `language`, and `facets` (for each facet, case-insensitive regular expres
 The suite splits each region into sentences and tags a sentence with the first facet whose pattern matches; a sentence no
 pattern matches stays untagged. A page that showed no region gives an empty list, an observed absence. The patterns say what
 a wording is about; whether it states the duty is the case's judgement.
+Client deletion offer. Whether the synthetic client offers deletion inside the client is a fact about the client, not
+something a review shows: a product declares `clientOffersDeletion` (`offers`, and `source`, how the operator
+established it). The held-data case then expects the offered-deletion instruction on the final review exactly when
+`offers` is true; without the member it stops naming `selectionFixture.clientOffersDeletion`.
+
+Consent readbacks. The selection fixture's issuance journal is the owner's grant listing (`ownerGrants`) read before
+the client's request and after its outcome, on both the pushed and the api-approval flows; retained display values
+come from the `grantConsent` record's `display_values`. Declaration text from steps before the final review is read
+from those steps' own `declarationLabel` captures. The conditions a final review represents as Core-enforced are the
+`show` task's `coreConditions` capture region (its items, or its lines; a named region a settled page does not draw
+is an observed absence), and a refusal states its own as `core_conditions`. A condition the owner proposes travels
+as `{ownerCondition}` on `reviewRead`/`reviewDecision` when a route declares it. An identity client's registered
+logo is named by `identityClients[].logoUri`, and the approved local copy's origin by
+`identityClients[].proxiedLogoOrigin`.
 
 Disclosure wording. The held-data and onward-disclosure rules (Core 6.16) compare the final review with the product team's
 tested wording. A product declares `disclosureTemplate`: its `language`, for each facet the exact sentences it uses
@@ -759,7 +773,8 @@ with the signed release inventory (section 8.2).
 Route names are a closed list. A route has `method`, `url` (starting with `{as}`, `{rs}` or `{app}`, with no `//` and
 no backslash), `as` (whose credential the suite sends), an optional JSON `body` template, `headers`, and `returns`:
 plain paths (`$`, `.name`, `[n]`, and `[*]` only as the last step) for at most these keys: `grantId`, `grantIds`,
-`clientId`, `clientSecret`, `connectionId`, `authorizeUrl`, `appKey`, `session` (R5), `grants` (`ownerGrants`, section
+`clientId`, `clientSecret`, `connectionId`, `authorizeUrl`, `appKey`, `session` (R5), `instructionId` and
+`instructionAcceptedAt` (`grantErase`: the acknowledged erasure instruction's identity), `grants` (`ownerGrants`, section
 6.8) and `declarationVersion` (`declarationSubmit`, section 4.4), `sourceIds` (`ownerSources`). The flow routes read the names of section 6.8. The suite sets authentication
 itself; a kit header may not be `Host`, `Authorization`, `Cookie`, `Content-Length` or `Transfer-Encoding`, and no
 value may hold CR or LF. A route sent as `owner` may put `{ownerToken}` in a header: the suite mints that token through the
@@ -1124,7 +1139,7 @@ Case values these routes may carry, each only as a whole optional value except `
 | `{ownerChoices?}`, `{ownerChoicesJson?}` | `reviewRead`, `reviewDecision` | the owner's narrowing: per stream `fields`, `instance_ids`, `resources`, `time_range`, or `null` to drop it (as JSON, or as JSON text) |
 | `{ownerNarrowing?}` | `reviewRead`, `reviewDecision` | the same narrowing by kind, for a product whose decision takes it so: `declined_streams` (names the owner dropped), `fields` (per kept stream, its fields), `time_ranges` (per kept stream, `since` and `until`); a member the choice does not use is absent |
 | `{ownerReviewQuery}` | `reviewRead` (in the address, after the `?`; the suite supplies it empty when the case narrows nothing) | the owner's narrowing as the review route reads it from its query: `field[stream]=name` for each kept field, `since[stream]=` and `until[stream]=` for a window, `decline[stream]=1` for a dropped stream, percent-encoded by the suite. For a product that digests the review it was read with: the suite reads the review again with the choice and decides with that digest, so a decision carrying `{ownerNarrowing?}` or `{ownerChoicesJson?}` is not refused as stale |
-| `{ownerExpiresAt?}`, `{ownerLanguage?}` | `reviewRead`, `reviewDecision` | the expiry and the language the owner chose |
+| `{ownerExpiresAt?}`, `{ownerLanguage?}`, `{ownerCondition?}` | `reviewRead`, `reviewDecision` | the expiry, the language and the condition the owner chose or proposed |
 | `{grantVersion}`, `{grantVersion?}` | `authorizeRequest` | the grant schema version a case asks for |
 | `{request.<name>?}` | `authorizeRequest` | another parameter of the client's own request |
 

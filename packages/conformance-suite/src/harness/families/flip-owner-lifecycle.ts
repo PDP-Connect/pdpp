@@ -9,7 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { stop } from "../case-stop.ts";
 import { type PdppResponse, requestCore } from "../http.ts";
-import { baseValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
+import { baseValues, defaultOwnerSourceValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandAddress, type RouteTemplate } from "../kit/route-template.ts";
 import { requestUrlOnWire } from "../http.ts";
 import type { LifecycleFixture, LifecycleOwnerView } from "../lifecycle-deployment.ts";
@@ -40,7 +40,7 @@ function endpointOf(run: KitRun, route: RouteTemplate | undefined): string | und
     return undefined;
   }
   try {
-    const url = new URL(expandAddress(route.url, baseValues(run), run.secrets));
+    const url = new URL(expandAddress(route.url, { ...baseValues(run), ...defaultOwnerSourceValues(run) }, run.secrets));
     return `${url.origin}${url.pathname}`;
   } catch {
     return undefined;
@@ -72,6 +72,8 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     issuance: endpointOf(run, routes.tokenExchange),
     securityEnd: endpointOf(run, routes.securityEnd),
     historyCurrency: endpointOf(run, routes.lifecycleHistory),
+    // The kit's introspect route: the capture of a token question is bound to the address it was asked at.
+    introspection: endpointOf(run, routes.introspect),
   };
   const submitUrl = endpointOf(run, routes.grantsEnd);
   const submitBinding = submitUrl === undefined ? {} : { submitEndpoint: submitUrl };
@@ -263,7 +265,9 @@ export function ownerRowsFromKit(run: KitRun): ((view: "erasure" | "security" | 
 /** The run's lifecycle fixture with the owner's history the kit's routes serve. */
 export function ownerLifecycleFromKit(fixture: LifecycleFixture & { readonly now: () => number }, parts: OwnerLifecycleParts): OwnerLifecycleFixture {
   const ownerReview = fixture.ownerReview ?? ownerReviewFromKit(parts);
-  return { ...fixture, ...(ownerReview && { ownerReview }), ...(parts.recoverWithCapture && { recoverWithCapture: parts.recoverWithCapture }), ownerHistory: ownerHistoryFromKit(parts, fixture) };
+  // The discovery address the journey observed (RFC 8414 inserted path), not the run fixture's appended guess:
+  // a case that holds the metadata against its issuer must fetch the document the rest of the kit read.
+  return { ...fixture, metadataUrl: parts.metadataUrl, ...(ownerReview && { ownerReview }), ...(parts.recoverWithCapture && { recoverWithCapture: parts.recoverWithCapture }), ownerHistory: ownerHistoryFromKit(parts, fixture) };
 }
 
 /**

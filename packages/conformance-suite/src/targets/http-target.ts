@@ -348,7 +348,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     metadataUrl: string,
     queryBase: string,
     clients?: readonly [string, string]
-  ): { readonly openOwnerLifecycle?: NonNullable<TokenLifecycleFamily["openOwnerLifecycle"]> } {
+  ): Pick<TokenLifecycleFamily, "openOwnerLifecycle" | "openOwnerLifecycleMovableClock"> {
     const deployment = this.lifecycleDeployment;
     if (!deployment) {
       return {};
@@ -380,10 +380,13 @@ export class HttpTargetAdapter implements TargetAdapter {
             }),
           }
         );
-        // The issuance endpoint a captured exchange is matched against is the AS's own `token_endpoint` (RFC 8414 discovery).
-        const issuance = await discoveredTokenEndpoint(metadataUrl);
-        if (issuance !== undefined && opened.ownerHistory?.captures) {
-          (opened.ownerHistory.captures.endpoints as Record<string, string>).issuance = issuance;
+        // The endpoints a captured exchange is matched against are the AS's own (RFC 8414 discovery): issuance
+        // at its `token_endpoint`, an unrequested ending at its `revocation_endpoint` (where clientRevocation posts).
+        const discovered = await discoveredEndpoints(metadataUrl);
+        if (opened.ownerHistory?.captures) {
+          const endpoints = opened.ownerHistory.captures.endpoints as Record<string, string>;
+          if (discovered.issuance !== undefined) endpoints.issuance = discovered.issuance;
+          if (discovered.unrequestedEnd !== undefined) endpoints.unrequestedEnd = discovered.unrequestedEnd;
         }
         return opened;
     };
@@ -1385,10 +1388,24 @@ export class HttpTargetAdapter implements TargetAdapter {
 
 /** The `token_endpoint` of the AS's discovery document, without its query; undefined when discovery does not answer one. */
 export async function discoveredTokenEndpoint(metadataUrl: string): Promise<string | undefined> {
+  return (await discoveredEndpoints(metadataUrl)).issuance;
+}
+
+/**
+ * The AS's own endpoints from its discovery document, without queries: `token_endpoint` (issuance) and
+ * `revocation_endpoint` (an unrequested ending). A member discovery does not name stays undefined, so a capture
+ * bound to it stays unbound and its case keeps its reason.
+ */
+export async function discoveredEndpoints(metadataUrl: string): Promise<{ readonly issuance?: string; readonly unrequestedEnd?: string }> {
   const answer = await fetch(metadataUrl).catch(() => undefined);
-  const metadata = (await answer?.json().catch(() => undefined)) as { token_endpoint?: unknown } | undefined;
-  const url = typeof metadata?.token_endpoint === "string" ? URL.parse(metadata.token_endpoint) : null;
-  return url ? `${url.origin}${url.pathname}` : undefined;
+  const metadata = (await answer?.json().catch(() => undefined)) as { token_endpoint?: unknown; revocation_endpoint?: unknown } | undefined;
+  const endpoint = (value: unknown): string | undefined => {
+    const url = typeof value === "string" ? URL.parse(value) : null;
+    return url ? `${url.origin}${url.pathname}` : undefined;
+  };
+  const issuance = endpoint(metadata?.token_endpoint);
+  const unrequestedEnd = endpoint(metadata?.revocation_endpoint);
+  return { ...(issuance !== undefined && { issuance }), ...(unrequestedEnd !== undefined && { unrequestedEnd }) };
 }
 
 /** The ending the product answered for a grant: the token response's `authorization_details[].grant.expires_at`, else the raw grant's. */

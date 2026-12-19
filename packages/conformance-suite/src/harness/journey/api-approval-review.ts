@@ -77,6 +77,8 @@ export function reviewTermsOf(returned: Readonly<Record<string, unknown>>): Auth
     ...((retention.max_duration !== undefined || retention.on_expiry !== undefined) && { retention: retention as AuthorizationReviewTerms["retention"] }),
     // An expiry the reply states as null is an observed absence; one it does not state is unread.
     ...((typeof returned.expiresAt === "string" || returned.expiresAt === null) && { expiresAt: returned.expiresAt as string | null }),
+    // The conditions the surface represents as Core-enforced, when it states them (a page region or a route member).
+    ...(strings(returned.coreEnforcedConditions) && { coreEnforcedConditions: strings(returned.coreEnforcedConditions) }),
   } as AuthorizationReviewTerms;
 }
 
@@ -131,6 +133,10 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
   if (choice.expiresAt !== undefined) {
     if (!carried("ownerExpiresAt")) throw stop.control("owner-review.set-expiry", "A review or decision route that carries the owner's expiry ({ownerExpiresAt})");
     values.ownerExpiresAt = choice.expiresAt;
+  }
+  if (choice.condition !== undefined) {
+    if (!carried("ownerCondition")) throw stop.control("owner-review.propose-condition", "A review or decision route that carries the owner's proposed condition ({ownerCondition})");
+    values.ownerCondition = choice.condition;
   }
   if (choice.language !== undefined) {
     if (!carried("ownerLanguage")) throw stop.control("owner-review.set-language", "A review or decision route that carries the owner's language ({ownerLanguage})");

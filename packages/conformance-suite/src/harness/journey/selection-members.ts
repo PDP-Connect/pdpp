@@ -20,6 +20,7 @@ import { type OwnerSelection, SELECTION_FIXTURE, type SelectionDecision, type Se
 import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
+import { coreConditionsOf, ownerGrantsListing, retainedDisplayFromKit } from "../seed/consent-readback.ts";
 import { productSourceId, sentRequestOf } from "./api-approval.ts";
 import { reviewBySession } from "./api-approval-review.ts";
 
@@ -104,6 +105,7 @@ export function selectionDetail(wanted: SelectionRequest, sourceId: string, rete
 export function choiceOf(selection: OwnerSelection, requested: readonly string[]): AuthorizationOwnerChoice {
   const kept = new Map(selection.streams.map((stream) => [stream.name, stream]));
   return {
+    ...(selection.proposedCondition !== undefined && { condition: selection.proposedCondition }),
     streams: Object.fromEntries(
       requested.map((name) => {
         const stream = kept.get(name);
@@ -141,14 +143,17 @@ export function selectionMembers(parts: SelectionMemberParts) {
     outcomeOf((await send([selectionDetail(wanted, await parts.sourceId(), retention)])).sent);
 
   const submit: SelectionFixture["submit"] = async (details, options): Promise<SelectionSubmission | null> => {
+    // The owner's grant listing before the request, for the transaction's issuance journal (AS-53).
+    const issuedBefore = await ownerGrantsListing(run, await parts.session());
     const { sent, verifier, values } = await send(details, options?.clientId);
     const outcome = outcomeOf(sent);
     const sessionId = sent.reply.status >= 200 && sent.reply.status < 300 ? text(sent.returned.sessionId) : undefined;
     if (sessionId === undefined || !(reviewRead && reviewDecision && tokenExchange)) return { outcome, ...(outcome.request && { sent: outcome.request }) };
     const requested = details.flatMap((detail) => (Array.isArray(plainObject(detail).streams) ? (plainObject(detail).streams as unknown[]) : [])).map((stream) => String(plainObject(stream).name));
     const choose = async (selection?: OwnerSelection) => {
-      // A proposed condition or retention has no route to travel on here: that choice was not exercised.
-      if (selection?.proposedCondition !== undefined || selection?.proposedRetention !== undefined) return null;
+      // A proposed retention has no route to travel on here: that choice was not exercised. A proposed condition
+      // travels on the review/decision routes when they carry `{ownerCondition}` (ownerChoiceValues stops naming it).
+      if (selection?.proposedRetention !== undefined) return null;
       const named = plainObject(plainObject(details[0]).source).id;
       const review = await reviewBySession({ run, sessionId, session: await parts.session(), ...(typeof named === "string" && { sourceAlias: named }), ...(selection && { choice: choiceOf(selection, requested) }) });
       if (review.shown === null) return null;
@@ -156,6 +161,8 @@ export function selectionMembers(parts: SelectionMemberParts) {
         review: {
           shown: review.shown,
           ...(review.artifact && { artifact: review.artifact }),
+          // The terms the review revision binds are the ones the review route read under that digest.
+          ...(review.artifact && review.revision !== "" && { revision: review.artifact }),
           approve: async () => {
             const finished = await review.finish("approve", review.revision);
             const location = finished.status >= 300 && finished.status < 400 ? finished.headers.get("location") : null;
@@ -163,13 +170,32 @@ export function selectionMembers(parts: SelectionMemberParts) {
             if (code === null) {
               const body = await finished.json().catch(() => undefined);
               const errorCode = text(plainObject(body).error);
-              return { outcome: { status: finished.status, body, ...(errorCode !== undefined && { errorCode }) } };
+              const refusedAfter = issuedBefore && (await ownerGrantsListing(run, await parts.session()));
+              const refusalConditions = coreConditionsOf(body);
+              return {
+                outcome: { status: finished.status, body, ...(errorCode !== undefined && { errorCode }) },
+                ...(issuedBefore && refusedAfter && { issuanceReads: { before: issuedBefore, after: refusedAfter } }),
+                ...(refusalConditions && { refusalCoreConditions: refusalConditions }),
+              };
             }
             const redeemed = await callRoute(tokenExchange, { ...values, code, codeVerifier: verifier }, routeContext(run));
             const details = plainObject(redeemed.reply.json).authorization_details;
             const grant = (Array.isArray(details) ? details : []).map((detail) => plainObject(detail).grant).find((value) => Object.keys(plainObject(value)).length > 0);
             const bindings = await instanceBindingsOf(parts.introspectToken, redeemed.reply.json, grant, options?.clientId ?? (await parts.client()).id);
-            return { outcome: outcomeOf(redeemed), ...(grant !== undefined && { issuance: [{ phase: "approved" as const, grant }] }), ...(bindings.length > 0 && { instanceBindings: bindings }) };
+            const issuedAfter = issuedBefore && (await ownerGrantsListing(run, await parts.session()));
+            const retainedDisplay = await retainedDisplayFromKit(
+              run,
+              text(plainObject(redeemed.reply.json).grant_id),
+              typeof named === "string" ? named : undefined,
+              await parts.session()
+            );
+            return {
+              outcome: outcomeOf(redeemed),
+              ...(grant !== undefined && { issuance: [{ phase: "approved" as const, grant }] }),
+              ...(bindings.length > 0 && { instanceBindings: bindings }),
+              ...(issuedBefore && issuedAfter && { issuanceReads: { before: issuedBefore, after: issuedAfter } }),
+              ...(retainedDisplay && { retainedDisplay }),
+            };
           },
         },
       };
@@ -185,7 +211,7 @@ export function selectionMembers(parts: SelectionMemberParts) {
       if (seeded === undefined) return null;
       const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
       const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, await parts.sourceId()));
-      return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit, ...completion, ...(approvalLink && { approvalLink }), ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      return { clientId: (await parts.client()).id, instanceId: seeded.instanceId, submit, ...completion, ...(approvalLink && { approvalLink }), ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
     },
   };
 }

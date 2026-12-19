@@ -15,7 +15,7 @@ import { CaseStop, stop } from "../case-stop.ts";
 import type { GrantRequest, IssuedGrant, TargetAdapter } from "../adapter.ts";
 import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
-import { baseValues, confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { baseValues, confidentialClientAuthorization, defaultOwnerSourceValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
@@ -127,7 +127,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (context.credentials[route.as] === undefined && route.as === "owner") {
       throw stop.control("identities.owner", "An owner credential, to end or erase the grant");
     }
-    return await callRoute(route, { ...baseValues(run), ...values }, context);
+    return await callRoute(route, { ...baseValues(run), ...defaultOwnerSourceValues(run), ...values }, context);
   };
 
   /** The grant each credential the fixture issued belongs to: a route that disables a token names the grant, not the token. */
@@ -287,8 +287,11 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }
     // `advance` is the same choice as a boolean, for a route whose body asks for one; `timing` is the case's word for it.
     const sent = await send(grantErase, { grantId, timing, advance: timing === "at-end" });
-    const acceptedAt = instantOf(sent.returned.instructionAcceptedAt);
-    const id = text(sent.returned.instructionId);
+    // The acknowledged identity is the product's own: the kit's mapped returns, else the Core-shaped
+    // erasure instruction in the acknowledgement reply itself. Never a later read (that would be circular).
+    const erasure = plainObject(plainObject(sent.reply.json).erasure);
+    const acceptedAt = instantOf(sent.returned.instructionAcceptedAt) ?? instantOf(erasure.accepted_at);
+    const id = text(sent.returned.instructionId) ?? text(erasure.instruction_id);
     return {
       acknowledged: sent.reply.status >= 200 && sent.reply.status < 300,
       ...(id !== undefined && acceptedAt !== undefined && { instruction: { id, acceptedAt } }),

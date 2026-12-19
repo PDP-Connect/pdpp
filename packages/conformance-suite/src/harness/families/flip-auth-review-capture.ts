@@ -5,6 +5,7 @@ import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, P
 import { DATA_ACCESS } from "../client-selection.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
+import { coreConditionsFromRegion, earlierStepsOf } from "../seed/consent-readback.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteReply } from "../kit/route-template.ts";
@@ -194,9 +195,17 @@ export async function readOpenReview(
     ...(timeExplanation && { timeExplanation }),
     ...(timeExplanation && timeExplanationLanguage && { timeExplanationLanguage }),
     ...(allStreams && { streams: allStreams }),
+    // The conditions the page represents as Core-enforced: the `coreConditions` region, absent on a settled page
+    // being an observed absence. A kit that names no such region leaves them unread.
+    ...((() => {
+      const conditions = coreConditionsFromRegion(regions?.coreConditions, settled);
+      return conditions === undefined ? {} : { coreEnforcedConditions: conditions };
+    })()),
   };
   return {
     artifact,
+    // Declaration text the steps before this final review showed, from their own captures.
+    earlierSteps: earlierStepsOf(outcome.ran),
     terms,
     // A kit that names the region holding the link to an explanation: a read page that does not draw it offers none.
     offersNoExplanation: run.parameters.disclosure?.explanation !== undefined && onePage !== undefined && statements !== undefined && absent(run.parameters.disclosure.explanation),
