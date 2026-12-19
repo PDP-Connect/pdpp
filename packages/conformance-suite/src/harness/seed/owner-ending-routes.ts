@@ -83,8 +83,8 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
             if (!ownerClientEnd) {
               throw stop.control("ownerClientEnd", "A route by which the owner ends every grant they gave one client (parameters.routes.ownerClientEnd)");
             }
-            // The route carries no dispositions (no case value names them); what the product does with no choice is its answer.
-            return await send(ownerClientEnd, { client: { id: scope.clientId } });
+            // The case's per-grant choices go to the route as `{dispositions}`; a route that does not name them sends none.
+            return await send(ownerClientEnd, { client: { id: scope.clientId }, dispositions: choices });
           }
           if (!grantEnd) {
             throw stop.control("grantEnd", "A route by which the owner ends one grant (parameters.routes.grantEnd)");

@@ -26,7 +26,7 @@ export function recoveryFromFamily(family: TokenLifecycleFamily): RecoveryMember
     }
   };
   const exchange = async (details: readonly unknown[]): Promise<PdppResponse> => {
-    const flow = await oauth({ ...family, capture: new TokenFamilyCapture() });
+    const flow = await oauth({ ...family, capture: new TokenFamilyCapture() }, family.client, { refusalAsReply: true });
     return (await flow.exchange(details)) as PdppResponse;
   };
   return {
@@ -50,7 +50,7 @@ export function ordinaryAuthorizationFromFamily(family: TokenLifecycleFamily): P
   return {
     ordinaryDetail: family.ordinaryDetail,
     authorizeDetails: async (details) => {
-      const flow = await oauth({ ...family, capture: new TokenFamilyCapture() });
+      const flow = await oauth({ ...family, capture: new TokenFamilyCapture() }, family.client, { refusalAsReply: true });
       const reply = (await flow.exchange(details)) as PdppResponse;
       return { status: reply.status, body: reply.json, ...(reply.evidence?.request && { request: reply.evidence.request }) };
     },

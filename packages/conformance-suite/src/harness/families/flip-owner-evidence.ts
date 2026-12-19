@@ -13,7 +13,7 @@ import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { ownerEndingsFromKit } from "../seed/owner-ending-routes.ts";
 import type { OwnerErasureConfirmation, OwnerReceiptView } from "./tokens.ts";
-import { instantOf, ownerRowsFromKit, stageOf, textOf } from "./flip-owner-lifecycle.ts";
+import { instantOf, ownerRowsFromKit, retainedHistoryOf, stageOf } from "./flip-owner-lifecycle.ts";
 
 type Row = Readonly<Record<string, unknown>>;
 type Exceptions = Awaited<ReturnType<LifecycleErasureEvidence["instruction"]>> extends infer R ? (R extends { exceptions: infer E } ? E : never) : never;
@@ -23,27 +23,6 @@ const rowOf = async (run: KitRun, grantId: string): Promise<Row | undefined | nu
   if (!read) return null;
   return (await read("erasure")).find((row) => row.grantId === grantId);
 };
-
-/** Core's own member names for one exception report: retained_until is a date, `{kind, value}` or "unknown". */
-function retainedUntilText(value: unknown): string | undefined {
-  if (typeof value === "string" && value !== "") return value;
-  const { kind, value: at } = (typeof value === "object" && value !== null ? value : {}) as { kind?: unknown; value?: unknown };
-  if (kind === "unknown") return "unknown";
-  if (kind === "event" && typeof at === "string") return `event:${at}`;
-  return kind === "date" && typeof at === "string" ? at : undefined;
-}
-
-function exceptionsOf(value: unknown): Exceptions {
-  if (!Array.isArray(value)) return [] as unknown as Exceptions;
-  return value.flatMap((entry) => {
-    const raw = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
-    const retainedUntil = retainedUntilText(raw.retained_until ?? raw.retainedUntil);
-    const reportedAt = instantOf(raw.reported_at ?? raw.reportedAt);
-    const basis = textOf(raw.retention_basis ?? raw.basis);
-    const scope = textOf(raw.retention_scope ?? raw.scope);
-    return retainedUntil === undefined || reportedAt === undefined ? [] : [{ retainedUntil, reportedAt, ...(basis && { basis }), ...(scope && { scope }) }];
-  }) as unknown as Exceptions;
-}
 
 /** The persisted instruction of one grant, as the owner's grant list reports it. Undefined when the kit has no grant list. */
 export function erasureEvidenceFromKit(run: KitRun): LifecycleErasureEvidence | undefined {
@@ -74,7 +53,7 @@ export function erasureEvidenceFromKit(run: KitRun): LifecycleErasureEvidence | 
       const firstReturnedAt = instantOf(row.firstReturnedAt);
       const receiptAt = instantOf(row.receipt);
       const completedAt = instantOf(row.completionReportedAt);
-      return { acceptedAt, exceptions: exceptionsOf(row.exceptions), ...(firstReturnedAt !== undefined && { firstReturnedAt }), ...(receiptAt !== undefined && { receiptAt }), ...(completedAt !== undefined && { completedAt }) };
+      return { acceptedAt, exceptions: retainedHistoryOf(row.exceptions) as Exceptions, ...(firstReturnedAt !== undefined && { firstReturnedAt }), ...(receiptAt !== undefined && { receiptAt }), ...(completedAt !== undefined && { completedAt }) };
     },
   };
 }

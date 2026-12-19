@@ -106,7 +106,21 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     }
     const review = await reviewBySession({ run, sessionId, session, ...(expiresAt !== undefined && { choice: { expiresAt } }) });
     const finished = await review.finish("approve", review.revision);
-    return finished.status >= 300 && finished.status < 400 ? finished.headers.get("location") : null;
+    if (finished.status >= 300 && finished.status < 400) return finished.headers.get("location");
+    if (finished.status >= 200 && finished.status < 300) {
+      throw stop.control(
+        "routes.reviewDecision.returns.redirectUri",
+        "The callback the owner's approval redirects to, in the product's decision answer (parameters.routes.reviewDecision.returns.redirectUri)"
+      );
+    }
+    // No callback came back: the decision route's own answer is the product's, not a missing fixture.
+    // Surface it (status and decoded body) so the case is judged on that answer, never on a null callback.
+    const body = await finished.clone().json().catch(() => undefined);
+    throw new ProductAnswer("authorization.review", {
+      status: finished.status,
+      body,
+      request: { method: "POST", url: authorizationUrl },
+    });
   };
   return {
     kind: "tokens",

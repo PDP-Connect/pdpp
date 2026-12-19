@@ -259,7 +259,11 @@ function entryFetch(entry: (request: Request) => Promise<Response>): typeof fetc
     entry(new Request(input, init))) as typeof fetch;
 }
 
-export async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily["client"] = family.client) {
+export async function oauth(
+  family: CapturingTokenFamily,
+  client: TokenLifecycleFamily["client"] = family.client,
+  options?: { readonly refusalAsReply?: boolean }
+) {
   const { capture } = family;
   const metadata = capture.response(
     "GET AS metadata",
@@ -287,7 +291,12 @@ export async function oauth(family: CapturingTokenFamily, client: TokenLifecycle
   };
   let lastRedemption: Record<string, string> | undefined;
   /** An owner-approved authorization code with the form that redeems it, nothing redeemed yet. */
-  async function authorize(details: readonly unknown[], choice?: TokenOwnerChoice): Promise<Record<string, string>> {
+  type Refusal = { readonly refusal: ReturnType<TokenFamilyCapture["response"]> };
+  const isRefusal = (value: Record<string, string> | Refusal): value is Refusal => "refusal" in value;
+  async function authorize(
+    details: readonly unknown[],
+    choice?: TokenOwnerChoice
+  ): Promise<Record<string, string> | Refusal> {
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const state = randomBytes(16).toString("base64url");
@@ -304,6 +313,11 @@ export async function oauth(family: CapturingTokenFamily, client: TokenLifecycle
     let query: Record<string, string> = parameters;
     if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
       const pushed = await post("pushed_authorization_request_endpoint", parameters);
+      // A caller judging the refusal itself (authorizeDetails, recovery) receives it as the reply;
+      // a caller arranging a grant still stops: no accepted request, no fixture to judge from.
+      if (pushed.status !== 201 && options?.refusalAsReply) {
+        return { refusal: pushed };
+      }
       established(
         pushed.status === 201,
         reason.fixture("accepted-pushed-authorization-request", "Accepted pushed authorization request")
@@ -327,6 +341,9 @@ export async function oauth(family: CapturingTokenFamily, client: TokenLifecycle
         "GET authorization endpoint",
         await request(family.metadataUrl, endpoint("authorization_endpoint"), { query, redirect: "manual" })
       );
+      if (approval.status !== 302 && options?.refusalAsReply) {
+        return { refusal: approval };
+      }
       established(
         approval.status === 302,
         reason.fixture("approved-synthetic-authorization", "Approved synthetic authorization")
@@ -342,6 +359,17 @@ export async function oauth(family: CapturingTokenFamily, client: TokenLifecycle
     const matchesRedirect = callback.origin === redirect.origin && callback.pathname === redirect.pathname;
     const hasExpectedState = callback.searchParams.get("state") === state;
     capture.approval(callback.searchParams.has("code"), matchesRedirect, hasExpectedState);
+    if (options?.refusalAsReply && !callback.searchParams.has("code") && callback.searchParams.has("error")) {
+      // The product refused on the callback: hand the redirect back as the reply (status 302, body the
+      // callback URL) so the caller classifies the error itself instead of stopping at a missing code.
+      return {
+        refusal: {
+          status: 302,
+          json: callback.href,
+          headers: new Headers({ location: callback.href }),
+        } as ReturnType<TokenFamilyCapture["response"]>,
+      };
+    }
     established(
       matchesRedirect && hasExpectedState,
       reason.fixture("authorization-response-bound-transaction", "Authorization response bound to this transaction")
@@ -402,9 +430,15 @@ export async function oauth(family: CapturingTokenFamily, client: TokenLifecycle
         ),
         true
       ),
-    authorize,
+    authorize: async (details: readonly unknown[], choice?: TokenOwnerChoice) => {
+      const authorized = await authorize(details, choice);
+      return isRefusal(authorized)
+        ? needed(undefined, reason.fixture("approved-authorization-code", "Approved authorization code"))
+        : authorized;
+    },
     async exchange(details: readonly unknown[], choice?: TokenOwnerChoice) {
-      return post("token_endpoint", await authorize(details, choice));
+      const authorized = await authorize(details, choice);
+      return isRefusal(authorized) ? authorized.refusal : post("token_endpoint", authorized);
     },
     /** One redemption of an authorization code, as one of several sent at the same moment. */
     redeem: (form: Record<string, string>) => post("token_endpoint", form),

@@ -41,6 +41,8 @@ export interface RouteContext {
   readonly credentials: Readonly<Partial<Record<Actor, string>>>;
   /** The owner's signed-in browser session, for a product whose owner routes need it with the bearer. Sent to its own origin only. */
   readonly session?: { readonly cookie: string; readonly origin: string };
+  /** Each actor's declared cookie credential (presentation cookie, or page session), by actor. Sent to its own origin only. */
+  readonly cookies?: Readonly<Partial<Record<Actor, { readonly cookie: string; readonly origin: string }>>>;
   /** The origins the product declared (`as`, `rs`, `app`, `peer.*`). A route to any other origin is never sent. */
   readonly origins: ReadonlySet<string>;
   readonly secrets: Readonly<Record<string, string>>;
@@ -346,8 +348,9 @@ export async function callRoute(
   const body = route.body === undefined ? undefined : expandTemplate(route.body, values, context.secrets, dropped);
   const headers = checkedHeaders(route.headers ?? {}, values, context.secrets, dropped);
   const text = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
-  if (route.as === "owner" && context.session && new URL(url).origin === context.session.origin) {
-    headers.cookie = context.session.cookie;
+  const actorCookie = context.cookies?.[route.as] ?? (route.as === "owner" ? context.session : undefined);
+  if (actorCookie && new URL(url).origin === actorCookie.origin) {
+    headers.cookie = actorCookie.cookie;
   }
   // A confidential client authenticates itself (RFC 6749 section 2.3.1). A kit may not set `Authorization`: the suite adds
   // the header it holds for the client the request is made as, on a client-side route that carries no actor credential.

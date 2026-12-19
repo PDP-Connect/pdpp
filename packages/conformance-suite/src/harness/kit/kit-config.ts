@@ -335,7 +335,17 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
     return true;
   };
   const mintOwnerToken = ownerTokenMinter(run, credentials, origins);
-  return { credentials, origins, secrets: run.secrets, renew, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
+  // A declared cookie credential (or page session) is presented as that cookie when a route is sent as its actor,
+  // so a second owner's decision is that owner's own session, not a bearer the product never issued.
+  const cookies: Partial<Record<Actor, { cookie: string; origin: string }>> = {};
+  for (const [actor, identity] of Object.entries(identities)) {
+    const page = (identity as { pageSession?: { name: string; credential: string; at?: string } } | undefined)?.pageSession;
+    const name = identity?.presentation?.kind === "cookie" ? identity.presentation.name : page?.name;
+    const value = secretOf(identity?.presentation?.kind === "cookie" ? identity.credential : page?.credential, run.secrets);
+    const at = (page?.at ?? "{app}").replace(/^\{(as|rs|app)\}/u, (whole, base: string) => (run.bases as Record<string, string | undefined>)[base] ?? whole);
+    if (name && value && URL.canParse(at)) cookies[actor as Actor] = { cookie: `${name}=${value}`, origin: new URL(at).origin };
+  }
+  return { credentials, origins, secrets: run.secrets, renew, cookies, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
 }
 
 /** The mint route asked for the source alone: the members that name one connection are left out, as the token is for the source. */
