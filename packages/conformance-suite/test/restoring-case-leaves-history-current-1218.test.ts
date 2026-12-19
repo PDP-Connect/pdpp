@@ -29,3 +29,11 @@ it("re-establishes history before the restore case asks for a grant of its own",
   assert.ok(reestablish > 0);
   assert.ok(reestablish < source.indexOf("processingArmVerdict(fixture)", reestablish));
 });
+
+it("recovers history before the pairwise case issues when the kit cannot observe a refused issuance", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/tests/lifecycle-recorded-events.ts", import.meta.url), "utf8");
+  const recover = source.indexOf("if (!fixture.issueAttempt) {");
+  assert.ok(recover > 0);
+  assert.ok(source.slice(recover, recover + 400).includes("await leaveHistoryCurrent(fixture)"));
+});
