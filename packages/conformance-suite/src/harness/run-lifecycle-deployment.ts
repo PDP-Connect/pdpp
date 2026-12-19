@@ -16,8 +16,8 @@ import type { RestorePath } from "../controls/v1.ts";
 import type { DeploymentLifetimes, HistoryStorageDevices, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
 
 /** Contract section 5: the suite's clock wait cap when the product runs on its real clock. */
-/** How far the product's clock is set back for the restart after a backup: longer than the slowest launcher restart seen. */
-const RESTART_CLOCK_ALLOWANCE_SECONDS = 150;
+/** How far the product's clock is set back for the restart after a backup: the launcher restart (75-95 s) less the code's 45 s usable life. */
+const RESTART_CLOCK_ALLOWANCE_SECONDS = 50;
 
 export const REAL_WAIT_CAP_MS = 120_000;
 
