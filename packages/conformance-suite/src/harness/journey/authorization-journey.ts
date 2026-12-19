@@ -8,6 +8,7 @@
 // There is no approval shortcut inside the product, and a product whose pages cannot be driven gets "not run", never
 // a verdict.
 
+import { recordProductExchange } from "../case-exchanges.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -662,6 +663,11 @@ export class AuthorizationJourney {
     });
     const arrival = this.arrivals.get(state);
     this.arrivals.delete(state);
+    // The suite's own listener is what the owner's browser landed on: that request is an exchange the suite observed itself, kept
+    // so a case that judges the callback's parameters has the recorded exchange (the browser, not the product, made it).
+    if (arrival !== undefined) {
+      recordProductExchange({ method: "GET", url: `${origin}/callback?${arrival.toString()}`, status: 200 });
+    }
     if (outcome.kind !== "returned" || arrival === undefined) {
       // A product that refuses the request itself answers with an OAuth error, not a page the owner can act on.
       // That is the product's answer to the request, which the suite judges; it is not a failure of the owner's pages.

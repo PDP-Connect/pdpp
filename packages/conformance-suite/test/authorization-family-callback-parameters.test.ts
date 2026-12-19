@@ -101,3 +101,14 @@ test("a callback the decision route's own reply names is the recorded callback",
   assert.equal(callbackBoundVerdict(PASS, leaked, REDIRECT, ISSUED, [reply(JSON.stringify({ redirect_uri: `${REDIRECT}?${leaked}` }))]).outcome, "fail");
   assert.equal(callbackBoundVerdict(PASS, query, REDIRECT, ISSUED, [reply("{}")]).outcome, "not-run");
 });
+
+test("a callback the suite's own listener recorded counts as the recorded exchange", async () => {
+  const { recordProductExchange, withExchangeLog } = await import("../src/harness/case-exchanges.ts");
+  const query = callbackWith({ handoff: "k3n2-opaque-session-ticket" });
+  const { exchanges } = await withExchangeLog(async () => {
+    recordProductExchange({ method: "GET", url: `http://127.0.0.1:41234/callback?${query}`, status: 200 });
+  });
+  assert.equal(callbackBoundVerdict(PASS, query, "http://127.0.0.1:41234/callback", ISSUED, exchanges).outcome, "pass");
+  // Broken twin: with no recorded row, the same callback is not judged.
+  assert.equal(callbackBoundVerdict(PASS, query, "http://127.0.0.1:41234/callback", ISSUED, []).outcome, "not-run");
+});
