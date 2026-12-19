@@ -242,7 +242,10 @@ function fixture(defect?: string): SelectionFixture {
       callback:
         defect === "front-channel-grant" ? { code: "fixture", authorization_details: "[]" } : { code: "fixture" },
       proofsPresent: ["code_verifier"],
-      withProof: { status: 200, body: { access_token: "disposable", authorization_details: [{ type: DATA_ACCESS }] } },
+      withProof:
+        defect === "exchange-refused"
+          ? { status: 400, errorCode: "invalid_grant", body: { error: "invalid_grant" } }
+          : { status: 200, body: { access_token: "disposable", authorization_details: [{ type: DATA_ACCESS }] } },
       withoutProof:
         defect === "deliver-without-proof"
           ? { status: 200, body: { authorization_details: [{ type: DATA_ACCESS }] } }
@@ -376,6 +379,11 @@ it("other mutations are rejected where the clause reads them", async () => {
     const result = await outcome(caseId, fixture(defect), defect);
     assert.equal(legacyOutcomeName(result.outcome), expected, `${defect}: ${legacyDetail(result)}`);
   }
+});
+
+it("a refused control exchange is inconclusive and names the answer the product gave", async () => {
+  const result = await outcome("AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange", fixture("exchange-refused"), "exchange-refused");
+  assert.match(legacyDetail(result), /answered HTTP 400, invalid_grant/);
 });
 
 it("the logo listener control must follow the window", async () => {

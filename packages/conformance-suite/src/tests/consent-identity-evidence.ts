@@ -697,7 +697,7 @@ function resultDeliveryCase(): ConformanceCase {
           result.authorization_details.length > 0
         )
       ) {
-        return inconclusive("The authenticated control exchange did not deliver a grant result.");
+        return inconclusive(`The authenticated control exchange did not deliver a grant result (answered HTTP ${trace.withProof.status}${trace.withProof.errorCode ? `, ${trace.withProof.errorCode}` : ""}).`);
       }
       const proof = trace.kind === "public" ? "code_verifier" : undefined;
       if (trace.proofsPresent.length === 0 || (proof && !trace.proofsPresent.includes(proof))) {
