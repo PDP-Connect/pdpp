@@ -145,7 +145,9 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     // The kit's registered client whose grants end a few real seconds after issuance (parameters.clients[expiry]); the
     // owner's browser returns to the same listener as for every client of the kit.
     ...optional("expiryClient", expiryClientOf(parts.run, client.redirectUri)),
-    ...optional("otherClient", otherClientOf(parts.run, client.redirectUri)),
+    // The kit's second client, held by the hosted client-document URL its grants name as its client id, with the
+    // redirect its document lists, so a recovery of its grants can be asked as that client.
+    ...optional("otherClient", otherClientOf(journey)),
     introspect:
       parts.introspect ??
       (() => {
@@ -172,15 +174,15 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
   };
 }
 
-/** The kit's declared second client (`parameters.clients[client2]`); the owner's browser returns to the same listener. */
-function otherClientOf(run: KitRun | undefined, redirectUri: string): TokenLifecycleFamily["client"] | undefined {
-  const registered = run?.parameters.clients?.find((entry) => entry.name === "client2" && entry.registration === "preregistered");
-  return registered?.clientId === undefined ? undefined : { id: registered.clientId, redirectUri, authentication: "public" };
-}
-
 function expiryClientOf(run: KitRun | undefined, redirectUri: string): TokenLifecycleFamily["client"] | undefined {
   const registered = run?.parameters.clients?.find((entry) => entry.name === "expiry" && entry.registration === "preregistered");
   return registered?.clientId === undefined ? undefined : { id: registered.clientId, redirectUri, authentication: "public" };
+}
+
+/** The second client the journey registered by metadata document (`client2`), as a public client of the family. */
+export function otherClientOf(journey: Pick<AuthorizationJourney, "otherClient">): TokenLifecycleFamily["client"] | undefined {
+  const other = journey.otherClient();
+  return other === undefined ? undefined : { id: other.id, redirectUri: other.redirectUri, authentication: "public" };
 }
 
 function callbackOf(arrival: URLSearchParams | undefined, redirectUri: string): string | null {
