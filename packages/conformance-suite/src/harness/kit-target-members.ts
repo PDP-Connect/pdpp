@@ -108,7 +108,7 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const recordOperatorFixture = kitRecordOperatorFixture({ run, session: parts.session, ...(parts.grant && { grant: parts.grant }), ...(parts.wholeStore && { wholeStore: parts.wholeStore }) });
   const operatorHttpFixture =
     recordOperatorFixture && parts.grant && parts.queryBase
-      ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1" })
+      ? kitOperatorHttpFixture({ run, open: recordOperatorFixture, grant: parts.grant, queryBase: () => parts.queryBase?.() ?? "/v1", ...(submitDeclarationDocument && { publish: submitDeclarationDocument }), ...(introspect && { introspect: (token: string, asOwner?: string) => introspect(token, asOwner) }) })
       : undefined;
   const projectionMeaningFixture =
     recordOperatorFixture && parts.grant ? kitProjectionMeaning({ open: recordOperatorFixture, grant: parts.grant }) : undefined;
