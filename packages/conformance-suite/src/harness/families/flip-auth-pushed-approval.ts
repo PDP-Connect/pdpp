@@ -108,13 +108,18 @@ export function clientByName(
 }
 
 /** The session the owner's page opened, by the kit's `reviewEntry` address: the newest address the page fetched, then its location. */
-export async function sessionOfPage(run: KitRun, owner: PushedOwner, location: string): Promise<string | undefined> {
-  const fetched = [...((await owner.pageAddresses?.()) ?? [])].reverse();
-  for (const address of [...fetched, location]) {
-    const found = sessionOfLocation(run, address, location);
-    if (found !== undefined) return found;
+export async function sessionOfPage(run: KitRun, owner: PushedOwner, location: string, patientMs = 0): Promise<string | undefined> {
+  // A page shows its first screen before it reads its review, so a caller that has just seen the screen may ask again for a while.
+  const until = Date.now() + patientMs;
+  for (;;) {
+    const fetched = [...((await owner.pageAddresses?.()) ?? [])].reverse();
+    for (const address of [...fetched, location]) {
+      const found = sessionOfLocation(run, address, location);
+      if (found !== undefined) return found;
+    }
+    if (Date.now() >= until) return undefined;
+    await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  return undefined;
 }
 
 /** What the product showed instead of a review: its refusal of the request, or the kit's page tasks not reaching the review. */
