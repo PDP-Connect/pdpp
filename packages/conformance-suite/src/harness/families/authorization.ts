@@ -30,6 +30,8 @@ export type OwnerEligibility = "eligible" | "no-instance" | "optional-ineligible
 export interface AuthorizationOwnerChoice {
   /** A condition the owner proposes on the review, in the owner's words; a route carries it as `{ownerCondition}`. */
   readonly condition?: string;
+  /** A retention the owner proposes on the review; a route carries it as `{ownerConditions}` and on the review read's query. */
+  readonly retention?: { readonly max_duration: string; readonly on_expiry: "delete" };
   readonly expiresAt?: string;
   readonly language?: string;
   readonly representativeSessions?: readonly string[];

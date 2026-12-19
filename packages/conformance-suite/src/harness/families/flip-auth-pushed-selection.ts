@@ -232,10 +232,16 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         if (selection?.proposedCondition !== undefined && routeCarries(run.parameters.routes?.reviewDecision, "ownerCondition")) {
           routeChoice = { ownerCondition: selection.proposedCondition };
         }
-        if (selection !== undefined && !narrowsNothing(selection, details) && !(selection.proposedCondition !== undefined && routeChoice !== undefined && narrowsNothing({ streams: selection.streams }, details))) {
+        // A proposed retention the decision route carries is the owner's call on that route, read with the review under the same query.
+        if (selection?.proposedRetention !== undefined && routeCarries(run.parameters.routes?.reviewDecision, "ownerConditions")) {
+          const query = ownerReviewQuery({}, selection.proposedRetention);
+          routeChoice = { ...routeChoice, ownerConditions: { retention: selection.proposedRetention }, ownerReviewQuery: query };
+          narrowingQuery = query;
+        }
+        if (selection !== undefined && !narrowsNothing(selection, details) && !((selection.proposedCondition !== undefined || selection.proposedRetention !== undefined) && routeChoice !== undefined && narrowsNothing({ streams: selection.streams }, details))) {
           const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
           const wanted = choiceOf(selection, requested);
-          if (wanted.streams) narrowingQuery = ownerReviewQuery(wanted.streams);
+          if (wanted.streams) narrowingQuery = ownerReviewQuery(wanted.streams, wanted.retention);
           if (routeCarries(run.parameters.routes?.reviewDecision, "ownerNarrowing")) {
             routed = wanted;
           } else {
@@ -270,7 +276,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               }
               // A proposed condition the decision route carries is the owner's call on that route, not the page's.
               const conditioned =
-                narrowed === undefined && routeChoice?.ownerCondition !== undefined
+                narrowed === undefined && (routeChoice?.ownerCondition !== undefined || routeChoice?.ownerConditions !== undefined)
                   ? await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve", routeChoice)
                   : undefined;
               if (conditioned !== undefined && conditioned.arrival === undefined) {
@@ -292,7 +298,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
-                const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined ? routeChoice : undefined);
+                const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined || routeChoice?.ownerConditions !== undefined ? routeChoice : undefined);
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
                   return { outcome: answerOfRoute(viaRoute.reply.reply), ...(await pairedIssuanceReads(issuedBefore, listing)) };
                 }

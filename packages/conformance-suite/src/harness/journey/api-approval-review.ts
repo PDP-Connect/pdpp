@@ -128,7 +128,7 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
             },
       ])
     );
-    Object.assign(values, { ownerChoices: narrowed, ownerChoicesJson: JSON.stringify(narrowed), ownerNarrowing: narrowingByKind(choice.streams), ownerReviewQuery: ownerReviewQuery(choice.streams) });
+    Object.assign(values, { ownerChoices: narrowed, ownerChoicesJson: JSON.stringify(narrowed), ownerNarrowing: narrowingByKind(choice.streams), ownerReviewQuery: ownerReviewQuery(choice.streams, choice.retention) });
   }
   if (choice.expiresAt !== undefined) {
     if (!carried("ownerExpiresAt")) throw stop.control("owner-review.set-expiry", "A review or decision route that carries the owner's expiry ({ownerExpiresAt})");
@@ -137,6 +137,11 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
   if (choice.condition !== undefined) {
     if (!carried("ownerCondition")) throw stop.control("owner-review.propose-condition", "A review or decision route that carries the owner's proposed condition ({ownerCondition})");
     values.ownerCondition = choice.condition;
+  }
+  if (choice.retention !== undefined) {
+    if (!carried("ownerConditions")) throw stop.control("owner-review.propose-retention", "A review or decision route that carries the owner's proposed retention ({ownerConditions})");
+    values.ownerConditions = { retention: choice.retention };
+    values.ownerReviewQuery = ownerReviewQuery(choice.streams ?? {}, choice.retention);
   }
   if (choice.language !== undefined) {
     if (!carried("ownerLanguage")) throw stop.control("owner-review.set-language", "A review or decision route that carries the owner's language ({ownerLanguage})");
@@ -175,7 +180,7 @@ export function narrowingByKind(streams: NonNullable<AuthorizationOwnerChoice["s
  * for a dropped stream. A product whose decision takes the choice in its body digests the review it was read with: the
  * digest the owner approves with is the one of this narrowed read. Empty when the choice narrows nothing.
  */
-export function ownerReviewQuery(streams: NonNullable<AuthorizationOwnerChoice["streams"]>): string {
+export function ownerReviewQuery(streams: NonNullable<AuthorizationOwnerChoice["streams"]>, retention?: AuthorizationOwnerChoice["retention"]): string {
   const params = new URLSearchParams();
   for (const [name, kept] of Object.entries(streams)) {
     if (kept === null) {
@@ -185,6 +190,11 @@ export function ownerReviewQuery(streams: NonNullable<AuthorizationOwnerChoice["
     for (const field of kept.fields ?? []) params.append(`field[${name}]`, field);
     if (kept.timeRange?.since !== undefined) params.append(`since[${name}]`, kept.timeRange.since);
     if (kept.timeRange?.until !== undefined) params.append(`until[${name}]`, kept.timeRange.until);
+  }
+  // The owner's proposed retention is a condition on the review the owner reads, so the digest they approve binds it.
+  if (retention !== undefined) {
+    params.append("retention_max_duration", retention.max_duration);
+    params.append("retention_on_expiry", retention.on_expiry);
   }
   return params.toString();
 }

@@ -108,8 +108,8 @@ const ROUND5_VALUES = new Set([
   "view", "fields", "version", "uiLocales", "uiLocales?",
   // The api-approval owner's choices and the grant version a case asks for (journey/api-approval-members.ts, -review.ts).
   // Both forms: the value check reads a name with its "?", the position check without it (so "reviewDigest" too).
-  "ownerChoices?", "ownerChoicesJson?", "ownerNarrowing?", "ownerReviewQuery", "ownerExpiresAt?", "ownerLanguage?", "ownerCondition?", "grantVersion", "grantVersion?",
-  "ownerChoices", "ownerChoicesJson", "ownerNarrowing", "ownerExpiresAt", "ownerLanguage", "ownerCondition", "reviewDigest",
+  "ownerChoices?", "ownerChoicesJson?", "ownerNarrowing?", "ownerReviewQuery", "ownerExpiresAt?", "ownerLanguage?", "ownerCondition?", "ownerConditions?", "grantVersion", "grantVersion?",
+  "ownerChoices", "ownerChoicesJson", "ownerNarrowing", "ownerExpiresAt", "ownerLanguage", "ownerCondition", "ownerConditions", "reviewDigest",
 ]);
 const FLOW_ROUTES = new Set([
   "authorizeRequest", "pushedRequest", "reviewRead", "reviewDecision", "recoveryRequest", "recoveryReview", "recoveryApprove", "tokenExchange", "instanceRegister", "ownerTokenMint",

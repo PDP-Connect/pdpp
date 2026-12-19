@@ -86,6 +86,21 @@ describe("the owner's choice as the review route's query", () => {
   });
 });
 
+describe("the owner's proposed retention", () => {
+  const retention = { max_duration: "P7D", on_expiry: "delete" } as const;
+  it("is on the review read's query and in the decision's owner conditions, when the decision route names {ownerConditions}", () => {
+    assert.equal(ownerReviewQuery({}, retention), "retention_max_duration=P7D&retention_on_expiry=delete");
+    const run = runFor("http://127.0.0.1:1", READ);
+    const withRoute: KitRun = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, reviewDecision: { ...DECIDE, body: { owner_conditions: "{ownerConditions?}" } } } } };
+    const values = ownerChoiceValues(withRoute, { retention });
+    assert.deepEqual(values.ownerConditions, { retention });
+    assert.equal(values.ownerReviewQuery, "retention_max_duration=P7D&retention_on_expiry=delete");
+  });
+  it("stops when the routes cannot carry it", () => {
+    assert.throws(() => ownerChoiceValues(runFor("http://127.0.0.1:1", READ), { retention }));
+  });
+});
+
 describe("a decision that carries the owner's choice", () => {
   it("is sent with the digest of the review read with that choice", async () => {
     const stand = await product();

@@ -23,6 +23,7 @@ import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { coreConditionsOf, ownerGrantsListing, retainedDisplayFromKit } from "../seed/consent-readback.ts";
 import { productSourceId, sentRequestOf } from "./api-approval.ts";
 import { reviewBySession } from "./api-approval-review.ts";
+import { routeCarries } from "./api-approval-members.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
 
@@ -106,6 +107,7 @@ export function choiceOf(selection: OwnerSelection, requested: readonly string[]
   const kept = new Map(selection.streams.map((stream) => [stream.name, stream]));
   return {
     ...(selection.proposedCondition !== undefined && { condition: selection.proposedCondition }),
+    ...(selection.proposedRetention !== undefined && { retention: selection.proposedRetention }),
     streams: Object.fromEntries(
       requested.map((name) => {
         const stream = kept.get(name);
@@ -153,7 +155,7 @@ export function selectionMembers(parts: SelectionMemberParts) {
     const choose = async (selection?: OwnerSelection) => {
       // A proposed retention has no route to travel on here: that choice was not exercised. A proposed condition
       // travels on the review/decision routes when they carry `{ownerCondition}` (ownerChoiceValues stops naming it).
-      if (selection?.proposedRetention !== undefined) return null;
+      if (selection?.proposedRetention !== undefined && !routeCarries(reviewDecision, "ownerConditions")) return null;
       const named = plainObject(plainObject(details[0]).source).id;
       const review = await reviewBySession({ run, sessionId, session: await parts.session(), ...(typeof named === "string" && { sourceAlias: named }), ...(selection && { choice: choiceOf(selection, requested) }) });
       if (review.shown === null) return null;
