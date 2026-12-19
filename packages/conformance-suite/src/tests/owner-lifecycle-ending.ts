@@ -556,6 +556,7 @@ const afterEnding = ownerCase(
       )
     );
     const [a, b] = await decidingRun(() => Promise.all([query(kept), query(deleted)]));
+    process.stderr.write(`[disconnect] ending answered ${action.status}; kept ${JSON.stringify(status(a, kept.grantId, "revoked", "permitted"))} ${JSON.stringify(answer(a, kept.grantId))}; deleted ${JSON.stringify(status(b, deleted.grantId, "revoked", "erase"))} ${JSON.stringify(answer(b, deleted.grantId))}\n`);
     const sentAt = fixture.now();
     await decidingRun(() => fixture.ownerErase(kept.grantId, "now"));
     const erasureWindow = { sentAt, receivedAt: fixture.now() };

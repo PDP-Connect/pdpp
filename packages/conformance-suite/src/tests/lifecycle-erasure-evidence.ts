@@ -148,6 +148,7 @@ const recordedStages = lifecycleCase(
       return inconclusive("Completion report returned no decoded lifecycle answer.");
     }
     const after = await decidingRun(() => evidence.instruction(grant.grantId));
+    process.stderr.write(`[erasure-instruction] expected accepted ${acceptedAt} receipt ${receiptAt} completed ${completedAt} exception ${exceptionAt}; first return between ${beforeFirst} and ${afterFirst}; read ${JSON.stringify(after)}; owner stage ${JSON.stringify((await ownerRow())?.stage)}\n`);
     return complete.status === 200 &&
       (await ownerRow())?.stage === "completed" &&
       after?.acceptedAt === acceptedAt &&

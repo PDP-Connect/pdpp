@@ -2909,6 +2909,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return fail("The revised final review has terms the recipient did not authorize.");
       }
       const completed = await finish(result);
+      process.stderr.write(`[unaccepted-terms] review retention ${JSON.stringify(result.review.shown?.retention)}; finish ${JSON.stringify("verdict" in completed ? completed.verdict : { status: (completed.decision as { status?: unknown }).status, keys: Object.keys(completed.decision as object) })}\n`);
       if ("verdict" in completed) {
         return completed.verdict;
       }
