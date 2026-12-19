@@ -71,7 +71,10 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     // The client redeems its code here: the capture that shows what the product issued.
     issuance: endpointOf(run, routes.tokenExchange),
     securityEnd: endpointOf(run, routes.securityEnd),
+    historyCurrency: endpointOf(run, routes.lifecycleHistory),
   };
+  const submitUrl = endpointOf(run, routes.grantsEnd);
+  const submitBinding = submitUrl === undefined ? {} : { submitEndpoint: submitUrl };
   const views = endings.ownerLifecycleView;
   const clients = registeredClients(run) ?? (parts.clients && parts.clients[0] !== parts.clients[1] ? parts.clients : undefined);
   const history = routes.lifecycleHistory;
@@ -86,7 +89,8 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
       endpoints: Object.fromEntries(Object.entries(endpoints).filter(([, url]) => url !== undefined)) as Record<string, string>,
       ...(views && { ownerLifecycleView: views }),
     },
-    endingSurfaces: [endings.programmatic, endings.interactive].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined),
+    // The expected POST derives from the declared route, never from the returned capture.
+    endingSurfaces: [endings.programmatic, endings.interactive && { ...endings.interactive, ...submitBinding }].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined),
     instruction: () => {
       throw control("instruction", "The stored instruction and report ledger as { grantId, instruction, firstReturnedAt, reports } from one configured route: the kit declares none");
     },

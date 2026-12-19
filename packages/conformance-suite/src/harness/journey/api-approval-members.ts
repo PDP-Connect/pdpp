@@ -253,6 +253,7 @@ export function approvalMembersOver(parts: {
         issuanceBinding: "oauth-rar",
         ...(approval.reviewDigest !== undefined && { reviewRevision: approval.reviewDigest }),
         ...(artifact !== undefined && { approvalArtifact: () => Promise.resolve(artifact) }),
+        ...(artifact !== undefined && run.parameters.approvalArtifactFormat !== undefined && { approvalArtifactFormat: run.parameters.approvalArtifactFormat }),
         // The owner's own listing of the grant: a read, nothing is written. Its read state is the status the list shows.
         ...(parts.ownerGrantRow && {
           storedGrant: async (grantId: string) => {

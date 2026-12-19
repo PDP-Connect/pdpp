@@ -215,6 +215,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         return {
           review: {
             shown: review.terms,
+            ...(review.offersNoExplanation && { openDisclosureExplanation: null }),
             ...(review.artifact && { artifact: review.artifact }),
             approve: async () => {
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;

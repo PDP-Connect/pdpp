@@ -1675,7 +1675,9 @@ export const SELECTION_RESOLUTION_CASES = [
           presentation.claimTreatment
         )
         ? pass(decisive(result.submitted))
-        : fail("The claim, client attribution or separation from the other rendered terms was lost.");
+        : fail(
+            `The claim, client attribution or separation from the other rendered terms was lost (read: ${JSON.stringify({ requester: shown.requesterLabel, presentation })}).`
+          );
     }
   ),
   selectionCase(

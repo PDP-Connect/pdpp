@@ -68,6 +68,8 @@ test("the label is a language-tagged display name, and the first content comes b
     assert.equal(server.documents.length, 0, "nothing was changed, so nothing is sent");
     await revisions.controls.setDeclarationLabel("Fiction & <history>");
     assert.deepEqual((server.documents[0]?.display as Json).name, { en: "Fiction & <history>" });
+    await revisions.controls.setLocalizedDeclarationName?.({ en: "Library", FR: "Bibliothèque" }, "FR");
+    assert.deepEqual((server.documents.at(-1)?.display as Json), { name: { en: "Library", FR: "Bibliothèque" }, default_language: "FR" });
     await revisions.controls.publishNextDeclaration();
     await revisions.restore();
     const restored = server.documents.at(-1) as Json;

@@ -2321,6 +2321,10 @@
         }
       }
     },
+    "approvalArtifactFormat": {
+      "description": "The format of the review the review route's `artifact` return holds, as the product states it: `consent-review-model-v1` (the product's consent review model: requester, data, policy, client claims, review digest), `reference-approval-review-v1` or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
+      "enum": ["consent-review-model-v1", "reference-approval-review-v1", "synthetic-approval-review"]
+    },
     "disclosure": {
       "description": "Where the owner's final review states what happens to held data and what the app may do with it onward (Core 6.16), and which wording states which facet. The `show` page task captures each named region as text; the suite splits it into sentences and tags a sentence with the first facet whose pattern it matches. A sentence no pattern matches is kept without a facet. The suite judges the wording; this only says where it is and what it is about.",
       "type": "object",
@@ -2338,6 +2342,11 @@
           "description": "The language the review is written in, as a BCP 47 tag.",
           "type": "string",
           "minLength": 2
+        },
+        "explanation": {
+          "description": "The name of a `capture` region of the `show` task that holds the review's link to a further explanation of these statements. A review that was read and does not draw it offers no explanation.",
+          "type": "string",
+          "minLength": 1
         },
         "facets": {
           "description": "For each facet, case-insensitive regular expressions (Unicode mode) that match the sentences stating it.",
@@ -3416,7 +3425,7 @@
           }
         },
         {
-          "enum": ["text", "render", "content"]
+          "enum": ["text", "render", "content", "lines"]
         }
       ],
       "items": false
