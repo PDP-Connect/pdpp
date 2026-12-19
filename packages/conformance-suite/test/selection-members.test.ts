@@ -628,3 +628,27 @@ it("lists the stream views at source level only when the kit declares sourceLeve
   assert.equal(sent[0]?.document.views, undefined);
   assert.deepEqual((sent[1]?.document.views ?? []).map((v) => v.id), streamViews);
 });
+
+it("gives the second instance's declaration the same source-level views as the run's own", async () => {
+  const { declareSelectionSource } = await import("../src/harness/families/flip-auth-privacy.ts");
+  const sent: Array<{ document: { views?: unknown[] } }> = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => { sent.push(JSON.parse(body)); response.writeHead(201, { "content-type": "application/json" }).end("{}"); });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    for (const sourceLevelViews of [false, true]) {
+      const run = runFor(origin, { declarationDocumentSubmit: { method: "POST", url: "{as}/api/document", as: "none", body: { document: "{document}" } } });
+      assert.equal((await declareSelectionSource({ ...run, parameters: { ...run.parameters, sourceLevelViews } })).accepted, true);
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  assert.equal(sent[0]?.document.views, undefined);
+  assert.ok((sent[1]?.document.views?.length ?? 0) > 0);
+});

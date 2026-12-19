@@ -43,6 +43,9 @@ export async function reestablishHistory(run: KitRun): Promise<boolean> {
  */
 export async function openRecovering<T extends { readonly outcome: { readonly kind: string } }>(run: KitRun, open: () => Promise<T>): Promise<T> {
   const first = await open();
-  if (first.outcome.kind === "stuck" && (await historyNotCurrent(run)) && (await reestablishHistory(run))) return await open();
+  if (first.outcome.kind !== "stuck") return first;
+  const notCurrent = await historyNotCurrent(run);
+  process.stderr.write(`owner page showed no review; history ${notCurrent ? "not current" : "current or unread"}\n`);
+  if (notCurrent && (await reestablishHistory(run))) return await open();
   return first;
 }

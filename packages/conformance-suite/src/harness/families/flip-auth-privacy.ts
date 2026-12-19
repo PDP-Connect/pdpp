@@ -29,7 +29,7 @@ import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../k
 import { sentRequestOf } from "../journey/api-approval.ts";
 import { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { declarationDocumentMember } from "../seed/declaration-submit.ts";
-import { selectionDescriptors } from "../seed/selection-seed.ts";
+import { selectionDescriptors, selectionDocumentFor } from "../seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import { openRecovering } from "../kit/history-recovery.ts";
@@ -250,7 +250,7 @@ async function controlPair(run: KitRun, owner: PushedOwner, state: string, detai
 export async function declareSelectionSource(run: KitRun): Promise<{ readonly accepted: boolean; readonly status?: number; readonly body?: unknown }> {
   const { document, presets, streams } = selectionDescriptors();
   const byDocument = declarationDocumentMember({ run, session: async () => undefined });
-  if (byDocument) return (await byDocument(document)) ?? { accepted: false };
+  if (byDocument) return (await byDocument(selectionDocumentFor(run, document))) ?? { accepted: false };
   const route = run.parameters.routes?.declarationSubmit;
   if (route === undefined) throw stop.control("declare.submit", "A route that submits the suite's selection source declaration");
   const { reply } = await callRoute(
