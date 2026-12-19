@@ -33,6 +33,7 @@ import { selectionDescriptors, selectionDocumentFor } from "../seed/selection-se
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import { source as SELECTION_SOURCE } from "../standins/authorization.ts";
 import { openRecovering } from "../kit/history-recovery.ts";
+import { ownerSignerEntry } from "../browser/flip-pages-owner-browser.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { decideOnRoute, pageCannotCarryChoice } from "./flip-auth-review-capture.ts";
 import { successfulOf } from "./privacy-successful.ts";
@@ -89,7 +90,7 @@ export function secondRunOf(run: KitRun, second: SecondInstance): KitRun {
   }
   // The second instance has its own owner wallet: the first instance's signer would sign for an account its page never asks for.
   const { signer: _first, ...rest } = run;
-  return { ...rest, bases, secrets };
+  return { ...rest, bases, secrets, ...ownerSignerEntry(run.parameters, secrets) };
 }
 
 /** The one ordinary request both instances are sent: the suite's selection source, its first stream, every field. */

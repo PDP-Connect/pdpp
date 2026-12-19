@@ -20,6 +20,7 @@ test("the second instance's run signs for that instance's owner, not the first i
   const second = secondRunOf(run, { values: { as: "http://127.0.0.1:2", rs: "http://127.0.0.1:2", OWNER_SIGNER_KEY: KEY_B } } as never);
   const first = ownerPageInputs(run);
   const other = ownerPageInputs(second);
+  assert.equal(second.signer?.account, keySigner(KEY_B).account, "the run carries the signer the journey installs");
   assert.equal(first.kind, "inputs");
   assert.equal(other.kind, "inputs");
   assert.equal(other.kind === "inputs" && other.signer?.account, keySigner(KEY_B).account);

@@ -422,6 +422,11 @@ export class AuthorizationJourney {
     return [...new Set([...timed, ...page.requests.addresses()])];
   }
 
+  async pageWords(): Promise<string> {
+    const page = await this.page();
+    return await page.evaluate<string>("(document.body?.innerText ?? '').replace(/\\s+/g, ' ').trim().slice(0, 240)").catch(() => "");
+  }
+
   /**
    * Read one region of the page the owner is on, as a `capture` of a display task does. The review `openReview` stopped at
    * is still open, so a region of one stream's row can be read once the review has named its streams.

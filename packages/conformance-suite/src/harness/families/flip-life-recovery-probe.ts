@@ -138,8 +138,9 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
         // A request the product refuses at its authorize route opens no session; the page then shows its refusal, which is the product's answer.
         const refusal = await owner.shownRefusal();
         if (refusal !== undefined) return { status: 400, body: refusal, request: pushed };
+        const words = (await owner.pageWords?.().catch(() => "")) ?? "";
         const fetched = ((await owner.pageAddresses?.()) ?? []).map((address) => (URL.canParse(address) ? new URL(address).pathname : address)).filter((path) => !/^\/(?:_next|__nextjs)\//u.test(path)).slice(-12);
-        throw stop.control("owner-review", `the session the product's page opened for the recovery request, named by the page's location or by the recoveryReview address it fetched (the page is at ${new URL(opened.outcome.url).pathname}; it fetched ${fetched.join(", ") || "nothing"})`);
+        throw stop.control("owner-review", `the session the product's page opened for the recovery request, named by the page's location or by the recoveryReview address it fetched (the page is at ${new URL(opened.outcome.url).pathname}; it fetched ${fetched.join(", ") || "nothing"}; the page says: ${JSON.stringify(words)})`);
       }
       const read = await callRoute(recoveryReview, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession()));
       if (read.reply.status !== 200) return { status: read.reply.status, body: read.reply.json, request: pushed };

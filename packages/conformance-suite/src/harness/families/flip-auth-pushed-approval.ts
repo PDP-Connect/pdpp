@@ -51,6 +51,8 @@ export interface PushedOwner {
    * a journey without it finds the session only by the page's own location.
    */
   pageAddresses?(): Promise<readonly string[]>;
+  /** What the page the owner is on says, shortened, for a stop that names the page. */
+  pageWords?(): Promise<string>;
   /** Read one region of the page the owner is on (the open review). Optional: without it a stream's row is not read. */
   readRegion?(selector: string): Promise<CapturedRegion>;
 }

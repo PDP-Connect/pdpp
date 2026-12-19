@@ -177,9 +177,9 @@ describe("the staged recovery a kit's routes give", () => {
       const staged = await probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: [] }]);
       assert.equal(staged?.status, 400);
       assert.equal(staged?.review, undefined);
-      const silent = { ...owner(p.origin), pageAddresses: async () => [] } as unknown as PushedOwner;
+      const silent = { ...owner(p.origin), pageAddresses: async () => [], pageWords: async () => "Try again" } as unknown as PushedOwner;
       const stuck = recoveryProbeFromKit({ run: p.run, owner: async () => silent, reviewWaitMs: 0 });
-      await assert.rejects(Promise.resolve(stuck?.stage("c1", "owner-1", [])), /named by the page's location/u);
+      await assert.rejects(Promise.resolve(stuck?.stage("c1", "owner-1", [])), /the page says: "Try again"/u);
     } finally {
       await p.close();
     }
