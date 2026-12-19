@@ -104,6 +104,15 @@ export interface RunOptions {
 /** A failure of the setup the user can read and act on. */
 class Refusal extends Error {}
 
+/** The launcher's `up` ended before it wrote the env file: the product did not come up. `said` is the tail of its stderr. */
+class UpEnded extends Refusal {
+  readonly said: string;
+  constructor(message: string, said: string) {
+    super(message);
+    this.said = said;
+  }
+}
+
 const freePort = () =>
   new Promise<number>((done, fail) => {
     const server = createServer();
@@ -491,7 +500,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       }
       if (ended) {
         const said = ended.stderr.trim().split("\n").slice(-6).join(" | ");
-        throw new Refusal(`The launcher's \`up\` ended (${ended.status}, exit ${ended.exit}) before it wrote $PDPP_ENV_FILE: ${said}`);
+        throw new UpEnded(`The launcher's \`up\` ended (${ended.status}, exit ${ended.exit}) before it wrote $PDPP_ENV_FILE: ${said}`, ended.stderr);
       }
       await new Promise((done) => setTimeout(done, 100));
     }
@@ -850,6 +859,16 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         return copy;
       },
       startAgain: async (configuration) => await bringUp(live().entry, configuration),
+      startAgainMayRefuse: async (configuration) => {
+        try {
+          await bringUp(live().entry, configuration);
+          return { started: true as const };
+        } catch (error) {
+          // Only a launcher that ended before the product was up is a refusal; any other failure is the run's own.
+          if (!(error instanceof UpEnded)) throw error;
+          return { started: false as const, diagnostic: error.said.trim().split("\n").slice(-12).join("\n") };
+        }
+      },
       clock: async (move, seconds) => {
         if (!(foreground && verbs.includes("clock"))) {
           return "not-offered";

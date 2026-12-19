@@ -704,6 +704,12 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `stream-completeness` `--arg <json>` | running | read, read-only from outside the product, whether the product's store holds a completion receipt for `{"source","instance","stream"}`; exit 3 when the store has no such table | `{"state":"complete"\|"not-complete","read":"<raw value>"}` |
 | `stream-complete` `--arg <json>` | running | record the empty stream `{"source","instance","stream"}` complete through the product's own owner route and read the receipt's live count | `{"liveCount":<n>}` |
 
+A product that refuses a damaged store by not coming up is asked to start through `up` again after `store-version-unsupported`,
+`store-shape-malformed` or `store-emptied`; `up` then ends before it writes `$PDPP_ENV_FILE`. The suite credits that end as the product's
+refusal only when the launcher's stderr carries the product's own words about the persisted state on a line that starts
+`operator-diagnostic: `; a start that ends without such a line is a failure, never a refusal. This gives the authorization
+family's `loadAuthorizationState`.
+
 The run stops the instance before a stored-state fault, checks that the health address no longer answers, calls the verb,
 and starts the instance again on the same state folder, checking that it answers (`src/run/case-channel.ts`). A kit that
 offers `history-loss` and `database-copy` with `database-restore` gives the lifecycle fixture `loseHistory`, and `captureMain` with
