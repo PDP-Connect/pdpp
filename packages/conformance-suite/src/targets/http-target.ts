@@ -79,6 +79,7 @@ import { declarationFacts } from "../harness/seed/declaration-facts.ts";
 import { seedSelectionSource, selectionDescriptors } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 // flip:res
+import { documentHostAddresses, withoutDocumentHost, type Connect } from "../harness/kit/outbound-trace.ts";
 import { capturedLocalLifetime, SHORT_ACCESS_TOKEN_SECONDS } from "../harness/kit/local-lifetime.ts";
 import { ownerInstanceControl } from "../harness/families/flip-res-owner-instance.ts";
 import { FOREIGN_SOURCE, withForeignSource } from "../harness/seed/flip-res-foreign-source.ts";
@@ -514,10 +515,11 @@ export class HttpTargetAdapter implements TargetAdapter {
             return Number(await channel.fault("outbound-mark"));
           },
           since: async (mark) => {
-            const connects = JSON.parse(await channel.fault("outbound-since", String(mark))) as readonly { family: string; address: string; port: number }[];
+            const seen = JSON.parse(await channel.fault("outbound-since", String(mark))) as readonly Connect[];
+            const counted = withoutDocumentHost(seen, await documentHostAddresses());
             // The suite's own log (not a verdict): which connections the trace saw, so a refused measurement can be read.
-            if (connects.length > 0) process.stderr.write(`outbound trace since ${mark}: ${connects.map(({ address, port }) => `${address}:${port}`).join(", ")}\n`);
-            return connects;
+            if (seen.length > 0) process.stderr.write(`outbound trace since ${mark}: ${seen.length} seen, ${counted.length} not to the client document host: ${counted.map(({ address, port }) => `${address}:${port}`).join(", ")}\n`);
+            return counted;
           },
         };
       }

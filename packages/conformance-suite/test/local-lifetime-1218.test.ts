@@ -14,6 +14,12 @@ async function product(afterExp: number) {
   let clock = 1_000_000;
   const exp = clock / 1000 + 100;
   const server = createServer((req, res) => {
+    // Only the query base answers as Core: a read sent beside it meets some other page.
+    if (!req.url?.startsWith("/v1/")) {
+      res.statusCode = 200;
+      res.end("<html>");
+      return;
+    }
     res.setHeader("content-type", "application/json");
     // Core answers the version only to a request that names it.
     if (req.headers["pdpp-version"] === "0.1") res.setHeader("PDPP-Version", "0.1");
@@ -21,7 +27,7 @@ async function product(afterExp: number) {
     res.end("{}");
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const queryBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const queryBase = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
   const family = {
     fixture: { cast: { instances: { first: "i1" }, streams: { primary: "s" } }, streams: [{ name: "s", requiredFields: ["id"] }] },
     grant: async () => ({ token: "tok" }),

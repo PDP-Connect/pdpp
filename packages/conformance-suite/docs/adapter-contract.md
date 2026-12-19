@@ -404,7 +404,7 @@ can build in `configurations.builds`; it never learns which case asks. The close
 | `readBudget` | `{ "requests": n }`, 1 to 1000 | refuse reads past n per grant | read n + 1 is refused |
 | `secondOwner` | `true` | provision a second owner account and write its credential to the env file | a distinct Core subject at setup |
 | `confidentialClient` | `true` | accept confidential clients | token endpoint authentication methods in discovery |
-| `traceConnects` | `true` | run the server so that every outbound internet connection it opens is recorded from outside its process (a host trace of its connect calls), and answer the faults `outbound-mark` and `outbound-since` of section 4.12 | the launcher's own record; the product's replies name the authorization server it uses |
+| `traceConnects` | `true` | run the server so that every outbound internet connection it opens is recorded from outside its process (a host trace of its connect calls), and answer the faults `outbound-mark` and `outbound-since` of section 4.12. A server that holds a client by the address of its metadata document fetches it: the suite sets aside connections to the addresses of the host it published client documents on | the launcher's own record; the product's replies name the authorization server it uses |
 | `durable` | `true` | keep all state in `$PDPP_STATE_DIR` across a restart | a read-back after the suite restarts the instance |
 | `historyLoss` | `true` | start from a state directory whose change history is discarded while grants and records remain | Core's change reads after setup |
 | `hostedIdentity` | `true` | sign owners in through the product's own hosted identity service instead of local accounts | the sign-in page origin |
