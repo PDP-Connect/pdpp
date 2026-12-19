@@ -2599,6 +2599,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const finished = await review.finish("approve", review.revision);
         const accepted = !!callback(finished, family.client)?.get("code");
         const approvalNote = accepted ? undefined : callbackNote(finished, family.client);
+        // The owner's record of an approval is kept for the grant its code issues: redeem the code so the record can be read.
+        const approvalCode = accepted ? callback(finished, family.client)?.get("code") : null;
+        if (approvalCode && review.retainedDisplay) await client.redeem(approvalCode).catch(() => undefined);
         const surfaces = accepted
           ? {
               shown: review.shown?.declarationLabel,
