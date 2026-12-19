@@ -11,7 +11,7 @@ import { reason } from "../report/verdict.ts";
 import { CLOCK_SLACK_MS } from "./held-data-pass-through.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
 import type { WireObject } from "./lifecycle-case.ts";
-import { entry, lifecycleCase, lifecycleControlGap, matches, object, REVOCATION_PROPAGATION, time } from "./lifecycle-case.ts";
+import { entry, leaveHistoryCurrent, lifecycleCase, lifecycleControlGap, matches, object, REVOCATION_PROPAGATION, time } from "./lifecycle-case.ts";
 import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
 import { DAY } from "./held-data.ts";
 import {
@@ -114,6 +114,8 @@ const survivesRestore = lifecycleCase(
     }
     // Core 1578: before the ending the election must not prohibit issuance of processing authority either. An AS that
     // supports no processing permission issues none (Core 1144), so that arm is not applicable to it.
+    // The restore left history behind the anchor, so the product issues nothing until the owner re-establishes it.
+    await leaveHistoryCurrent(fixture);
     return (await processingArmVerdict(fixture)) ?? pass();
   },
   { restores: "database-only" }

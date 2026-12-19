@@ -21,3 +21,11 @@ it("does not fail the case when the recovery is refused", async () => {
 it("does nothing for a fixture with no recovery member", async () => {
   await leaveHistoryCurrent({});
 });
+
+it("re-establishes history before the restore case asks for a grant of its own", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/tests/lifecycle-election.ts", import.meta.url), "utf8");
+  const reestablish = source.indexOf("await leaveHistoryCurrent(fixture)");
+  assert.ok(reestablish > 0);
+  assert.ok(reestablish < source.indexOf("processingArmVerdict(fixture)", reestablish));
+});
