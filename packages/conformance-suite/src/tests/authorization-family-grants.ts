@@ -536,6 +536,7 @@ export function callbackBoundVerdict(
   });
   const row = recordedCallbackQuery(recorded, registeredRedirect);
   if (!row) {
+    process.stderr.write(`[callback-record] extra ${JSON.stringify([...front.keys()].filter((name) => isExtra([name, ""])))}; rows ${JSON.stringify(recorded.map((entry) => [entry.wire?.request.target?.slice(0, 80), entry.wire?.response.body?.slice(0, 80)]).slice(-8))}\n`);
     return notRun("A recorded exchange for the callback the browser landed on, with its extra parameters");
   }
   const extra = [...row.entries()].filter(isExtra);
