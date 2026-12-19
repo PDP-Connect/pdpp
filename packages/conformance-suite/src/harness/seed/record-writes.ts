@@ -183,7 +183,7 @@ export function kitResourceControls(options: {
       }
       const after = check(await ownerRead(change.stream, change.id, change.instanceId));
       if (after.status !== 404) {
-        throw stop.fixture("write-not-applied", "The product still holds a test record it was asked to remove");
+        throw stop.fixture("write-not-applied", `The product still holds a test record it was asked to remove (${change.stream}, the removal route answered ${sent.reply.status}: ${JSON.stringify(sent.reply.body ?? "").slice(0, 200)}; the owner read answered ${after.status})`);
       }
       return;
     }
