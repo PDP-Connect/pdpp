@@ -398,6 +398,7 @@ const restoredSingleUse = lifecycleCase(
     }
     const stagedAt = Date.now();
     const redeem = await fixture.stageSingleUseCode();
+    const stagedFor = Math.round((Date.now() - stagedAt) / 1000);
     if (!redeem) {
       return notRun(reason.fixture("approved-unused-single-use-code", "No approved unused code for one read window."));
     }
@@ -408,7 +409,7 @@ const restoredSingleUse = lifecycleCase(
       return notRun(
         reason.fixture(
           "usable-first-single-use-window",
-          `No first redemption and usable single-use window (the first redemption answered HTTP ${first.status} ${String(object(first.body).error ?? "")}, ${Math.round((Date.now() - stagedAt) / 1000)} s after the code was staged).`
+          `No first redemption and usable single-use window (the first redemption answered HTTP ${first.status} ${String(object(first.body).error ?? "")}, ${Math.round((Date.now() - stagedAt) / 1000)} s after the staging began, of which the approval took ${stagedFor} s).`
         )
       );
     }

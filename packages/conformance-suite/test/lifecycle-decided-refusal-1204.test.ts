@@ -449,5 +449,5 @@ it("a first single-use redemption the product refused is reported with its answe
     },
   });
   const result = await runCase(found, makeContext(targetWith(refused), []));
-  assert.match(JSON.stringify(result), /first redemption answered HTTP 400 invalid_grant, \d+ s after the code was staged/);
+  assert.match(JSON.stringify(result), /first redemption answered HTTP 400 invalid_grant, \d+ s after the staging began, of which the approval took \d+ s/);
 });
