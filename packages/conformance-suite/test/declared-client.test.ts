@@ -29,3 +29,11 @@ test("recovery is asked as the holder: own client, declared second client, or no
   assert.equal(recoveryClientFor(client, other, "third"), undefined);
   assert.equal(recoveryClientFor(client, undefined, "second"), undefined);
 });
+
+test("a read as the client the suite issued the token to is accepted, whatever id the product names it by", async () => {
+  const { mayReadAs } = await import("../src/harness/families/declared-client.ts");
+  assert.equal(mayReadAs(clients, "https://client.example/doc.json", "https://client.example/doc.json"), true);
+  assert.equal(mayReadAs(clients, undefined, "https://client.example/doc.json"), false);
+  assert.equal(mayReadAs(clients, "first", "third"), false);
+  assert.equal(mayReadAs(clients, "first", "second"), true);
+});

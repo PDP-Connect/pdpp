@@ -12,7 +12,7 @@
 // self-test fixture would, never a grant of another kind.
 
 import { CaseStop, stop } from "../case-stop.ts";
-import { isDeclaredClient } from "./declared-client.ts";
+import { mayReadAs } from "./declared-client.ts";
 import type { GrantRequest, IssuedGrant, TargetAdapter } from "../adapter.ts";
 import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
@@ -395,7 +395,9 @@ function protocolMembers(
   const read: NonNullable<ProductLifecycleMembers["read"]> = async (accessToken, clientId) => {
     // The read carries no client claim (the token names its client), so a read as any client the kit
     // declares is this same ordinary read; only a client the kit does not declare stops the case.
-    if (clientId !== undefined && !isDeclaredClient(run.parameters.clients, clientId)) {
+    // The product's own grant record can name a declared client by another id (a hosted client document's address): the
+    // token the suite itself issued to that client is its own, so it is one the kit declared.
+    if (clientId !== undefined && !mayReadAs(run.parameters.clients, clientOfToken.get(accessToken), clientId)) {
       throw stop.control("lifecycleDeployment.open.read.client", "A read as a second client the kit does not declare (parameters.clients)");
     }
     const reply = await requestCore(where.queryBase, `${where.queryBase}/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });

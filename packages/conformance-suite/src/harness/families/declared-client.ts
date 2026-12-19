@@ -17,6 +17,15 @@ export function isDeclaredClient(clients: readonly DeclaredClient[] | undefined,
   return (clients ?? []).some((client) => client.clientId === clientId || client.name === clientId);
 }
 
+/**
+ * True when a read may be made as `clientId`: the kit declares it, or the suite issued the token to it. The product's own
+ * grant record can name a declared client by another id (the address of a hosted client document), and a token the suite
+ * itself issued to that client is its own.
+ */
+export function mayReadAs(clients: readonly DeclaredClient[] | undefined, issuedTo: string | undefined, clientId: string): boolean {
+  return issuedTo === clientId || isDeclaredClient(clients, clientId);
+}
+
 /** The client a recovery is asked as, or undefined when the suite holds no such client. */
 export function recoveryClientFor<T extends { readonly id: string }>(
   client: T,
