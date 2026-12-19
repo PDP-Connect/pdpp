@@ -310,6 +310,11 @@ export class AuthorizationJourney {
     return this.authorizeUrl;
   }
 
+  /** The exact token address observed from the product or its declared fixture. */
+  discoveredTokenAddress(): string {
+    return URL.parse(this.tokenUrl)?.href ?? "";
+  }
+
   /** The owner's signed-in session (opened once, kept for the run). */
   signedInOwner(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
     return this.ownerSession();

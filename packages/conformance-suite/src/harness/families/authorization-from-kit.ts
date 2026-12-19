@@ -31,10 +31,11 @@ import type { AuthorizationControls, AuthorizationFamily, AuthorizationOwnerChoi
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
-import { arrivalFromRoute, decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { arrivalFromRoute, decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
+import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -144,8 +145,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   let requestedOrder = 0;
   // The owner's retained record of what one approval kept, read through the kit's `grantConsent` route. The grant an approval
   // issued is the one the client's token answer names; the declaration version each review showed comes from the review route.
-  const reviewedVersions = new Map<string, string>();
-  let completedGrantId: string | undefined;
+  const reviewedVersions = new Map<string, string | null>();
+  const grantByApprovalCode = new Map<string, string | null>();
   let lastReviewedSource: string | undefined;
   /** The source kind and declaration revision the product's last owner review named (the review route's `sourceKind`, `declarationVersion`). */
   let lastReviewedDeclaration: { readonly kind: string; readonly version?: string } | undefined;
@@ -171,11 +172,21 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       if (entered.played !== undefined) played.set(entered.response, { played: entered.played, sent: entered.sent ?? {} });
       return entered.response;
     }
+    const isExchange = outbound.method === "POST" && url.href === journey.discoveredTokenAddress();
+    const form = isExchange ? await outbound.clone().formData().catch(() => undefined) : undefined;
+    const code = form?.get("grant_type") === "authorization_code" ? form.get("code") : null;
     const sent = await send(outbound);
-    // The grant a token answer names is the one the owner's approval just issued: the record read back after it is that grant's.
-    if (outbound.method === "POST" && sent.status === 200) {
+    if (isExchange && sent.status === 200) {
       const issued = plainObject(await sent.clone().json().catch(() => undefined));
-      if (text(issued.access_token) !== undefined) completedGrantId = text(issued.grant_id) ?? completedGrantId;
+      const nested = text(grantOfToken(sent.status, issued)?.grant_id);
+      if (typeof code === "string" && code !== "" && nested !== undefined && nested !== "") {
+        if (!grantByApprovalCode.has(code) && grantByApprovalCode.size >= 64) {
+          const oldest = grantByApprovalCode.keys().next().value;
+          if (oldest !== undefined) grantByApprovalCode.delete(oldest);
+        }
+        const previous = grantByApprovalCode.get(code);
+        grantByApprovalCode.set(code, previous === undefined || previous === nested ? nested : null);
+      }
     }
     return sent;
   };
@@ -265,6 +276,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     lastReviewedSource = read?.sourceAlias ?? lastReviewedSource;
     if (read?.sourceKind !== undefined) lastReviewedDeclaration = { kind: read.sourceKind, ...(read.declarationVersion !== undefined && { version: read.declarationVersion }) };
     const decideByRoute = kit?.parameters.routes?.reviewDecision;
+    let approvedCode: string | undefined;
     return {
       artifact: read?.artifact ?? null,
       revision: digest ?? "",
@@ -274,23 +286,23 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       retained: () => Promise.resolve(null),
       ...(kit?.parameters.routes?.grantConsent !== undefined && {
         retainedBinding: async () => {
-          const grantId = completedGrantId;
-          const record = grantId === undefined ? null : await retainedRecord(grantId, read?.sourceAlias);
-          const evidence = plainObject(record?.evidence);
-          const revision = text(evidence.review_digest);
-          if (grantId === undefined || revision === undefined) return null;
-          const kept = (Array.isArray(evidence.streams) ? evidence.streams.map(plainObject) : []).find((stream) => Array.isArray(stream.required_fields));
-          return {
+          const grantId = approvedCode === undefined ? undefined : grantByApprovalCode.get(approvedCode);
+          if (!grantId || read?.sourceAlias === undefined || !digest) return null;
+          const scoped = bindRetainedOwnerFloor(await retainedRecord(grantId, read.sourceAlias), grantId, digest);
+          return scoped === null ? null : {
             provenance: "independent-owner-readback" as const,
             grantId,
             subjectAlias: "owner",
-            revision,
-            floor: kept === undefined ? null : { stream: String(kept.name), requiredFields: (kept.required_fields as unknown[]).map(String) },
+            revision: digest,
+            floor: scoped.floor,
             terms: null,
           };
         },
         retainedDisplay: async () => {
-          const record = completedGrantId === undefined ? null : await retainedRecord(completedGrantId, read?.sourceAlias);
+          const grantId = approvedCode === undefined ? undefined : grantByApprovalCode.get(approvedCode);
+          if (!grantId || read?.sourceAlias === undefined || !digest) return null;
+          const record = await retainedRecord(grantId, read.sourceAlias);
+          if (bindRetainedOwnerFloor(record, grantId, digest) === null) return null;
           const values = record?.display_values;
           if (!Array.isArray(values)) return null;
           return values.flatMap((entry) => {
@@ -352,6 +364,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         }
         const callback = new URL(target.redirectUri);
         callback.search = played.arrival.toString();
+        // Only the ordinary owner interaction with a callback actually received by the client binds this approval.
+        const code = played.arrival.get("code");
+        if (decision === "approve" && digest !== undefined && digest !== "" && revision === digest &&
+            !played.arrival.has("error") && code !== null && code !== "") approvedCode = code;
         return new Response(null, { status: 302, headers: { location: callback.href } });
       },
     };
