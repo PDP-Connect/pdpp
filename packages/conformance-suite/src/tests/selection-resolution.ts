@@ -2177,7 +2177,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return notRun(
           reason.fixture(
             "english-pre-choice-labels",
-            "Requires the captured English labels of the pre-choice consent step."
+            `Requires the captured English labels of the pre-choice consent step (read: ${JSON.stringify(preview ?? null)}).`
           )
         );
       }

@@ -220,8 +220,9 @@ export async function readOpenReview(
     return region?.found === true && typeof region.text === "string" && region.text !== "" ? [{ stream: name, text: region.text, language: region.lang ?? region.pageLang }] : [];
   });
   const necessityLanguage = necessity.find(({ language }) => typeof language === "string")?.language;
-  const streamChoices = necessity.length > 0 && necessityLanguage !== undefined
-    ? { language: necessityLanguage.toLowerCase().split("-")[0] as string, labels: necessity.map(({ stream, text }) => ({ stream, text })) }
+  // A page that marks no language leaves the language empty: the case then says what it read instead of judging English labels.
+  const streamChoices = necessity.length > 0
+    ? { language: (necessityLanguage ?? "").toLowerCase().split("-")[0] as string, labels: necessity.map(({ stream, text }) => ({ stream, text })) }
     : undefined;
   return {
     artifact,
