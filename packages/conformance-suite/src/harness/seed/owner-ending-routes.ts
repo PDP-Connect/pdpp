@@ -45,6 +45,7 @@ async function withEarlierEndingsKept(
 ): Promise<Readonly<Record<string, LifecycleDisposition>>> {
   if (!offer) return choices;
   const reply = await offer();
+  process.stderr.write(`[earlier-endings] offer ${reply.status} ${JSON.stringify(reply.json ?? null).slice(0, 700)}\n`);
   const rows = reply.status === 200 && typeof reply.json === "object" && reply.json !== null ? (reply.json as { grants?: unknown }).grants : undefined;
   const recorded = (Array.isArray(rows) ? rows : []).flatMap((row) => {
     const { grant_id, grantId, effect } = (typeof row === "object" && row !== null ? row : {}) as Record<string, unknown>;
