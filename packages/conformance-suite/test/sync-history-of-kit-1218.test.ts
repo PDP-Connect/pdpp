@@ -16,7 +16,6 @@ const key = (instance: string, stream: string, id: string) => [instance, stream,
 const seeded = {
   instances: { first: "i1" },
   storedInstances: ["i1", "i2"],
-  streams: ["notes", "files"],
   originals: new Map<string, Record<string, unknown>>([
     [key("i1", "notes", "a"), { id: "a", title: "A" }],
     [key("i2", "notes", "b"), { id: "b", title: "B" }],
@@ -40,7 +39,9 @@ test("the inventory is each stream's stored rows, with a disposable row copied f
   assert.deepEqual(notes?.records, [{ id: "a", instanceId: "i1" }, { id: "b", instanceId: "i2" }]);
   assert.deepEqual(notes?.disposable, { id: "rs7a-notes", instanceId: "i1", data: { id: "rs7a-notes", title: "A" } });
   assert.deepEqual(history.inventory.find(({ stream }) => stream === "files")?.disposable.data, { id: "rs7a-files", name: "G" });
-  assert.deepEqual(history.inventory.map(({ stream }) => stream), ["notes", "files"]);
+  assert.deepEqual(history.inventory.map(({ stream }) => stream), ["notes", "files", "legacy_blobs"]);
+  // A stream whose every record refers to a blob still gets a disposable row, with the blob member left out.
+  assert.deepEqual(history.inventory.find(({ stream }) => stream === "legacy_blobs")?.disposable.data, { id: "rs7a-legacy_blobs" });
   assert.throws(() => history.advance(1));
 });
 

@@ -715,7 +715,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const wholeStoreBackup = runChannel && channelWholeStore(runChannel, await runChannel.abilities());
       const openSyncHistory =
         kit && seeded?.fixture
-          ? syncHistoryOfKit(kit, { instances: seeded.fixture.cast.instances, streams: seeded.fixture.streams.map(({ name }) => name), originals: seeded.originals, storedInstances: seeded.fixture.storedInstances ?? [seeded.fixture.cast.instances.first] }, wholeStoreBackup)
+          ? syncHistoryOfKit(kit, { instances: seeded.fixture.cast.instances, originals: seeded.originals, storedInstances: seeded.fixture.storedInstances ?? [seeded.fixture.cast.instances.first] }, wholeStoreBackup)
           : undefined;
       this.families = {
         ...this.families,

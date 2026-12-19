@@ -396,7 +396,7 @@ const horizonRetention = defineCase(
         kept?.checkpoint,
         reason.fixture(
           "complete-retained-beginning-checkpoint-context",
-          `A complete retained beginning checkpoint for each context (context ${index} of ${contexts.length}: ${JSON.stringify(Object.keys((contexts[index]?.query as object | undefined) ?? {}))}, last reply status ${kept?.replies.at(-1)?.status ?? "none"}).`
+          `A complete retained beginning checkpoint for each context (context ${index} of ${contexts.length}: ${JSON.stringify(Object.keys((contexts[index]?.query as object | undefined) ?? {}))}, last reply status ${kept?.replies.at(-1)?.status ?? "none"} ${JSON.stringify(object(kept?.replies.at(-1)?.json).error ?? "").slice(0, 300)}).`
         )
       );
       const lostToken = needed(
