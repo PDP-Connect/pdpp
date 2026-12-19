@@ -215,7 +215,9 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
       ),
     reason.fixture(
       "ordinary-owner-stream-listing-matching",
-      "An ordinary owner stream listing matching the independently established inventory."
+      `An ordinary owner stream listing matching the independently established inventory (listed: ${
+        decodedStreamListReply(listing) ? dataOf(listing).map(({ name }) => String(name)).sort(compareCodePoints).join(", ") : `status ${listing.status}, not a stream list`
+      }; inventory: ${[...names].sort(compareCodePoints).join(", ")}).`
     )
   );
 
@@ -394,7 +396,7 @@ const horizonRetention = defineCase(
         kept?.checkpoint,
         reason.fixture(
           "complete-retained-beginning-checkpoint-context",
-          "A complete retained beginning checkpoint for each context."
+          `A complete retained beginning checkpoint for each context (context ${index} of ${contexts.length}: ${JSON.stringify(Object.keys((contexts[index]?.query as object | undefined) ?? {}))}, last reply status ${kept?.replies.at(-1)?.status ?? "none"} ${JSON.stringify(object(kept?.replies.at(-1)?.json).error ?? "").slice(0, 300)}).`
         )
       );
       const lostToken = needed(

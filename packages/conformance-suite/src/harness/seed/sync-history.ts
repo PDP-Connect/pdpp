@@ -9,14 +9,13 @@
 import { stop } from "../case-stop.ts";
 import type { ResourceSyncHistory, ResourcesFamily } from "../families/resources.ts";
 import type { KitRun } from "../kit/kit-config.ts";
+import { COMPOUND_KEY_RECORD, LEGACY_STREAMS } from "./legacy-extras.ts";
 
-const BLOB_MEMBERS = ["blob_ref", "folder"] as const;
+const BLOB_MEMBERS = ["blob_ref", "hidden_ref", "folder"] as const;
 
 export interface SyncHistorySeed {
   readonly instances: { readonly first: string };
   readonly storedInstances: readonly string[];
-  /** The streams of the source the cast belongs to: the seed's other sources (a reference source's blobs) are not its owner's listing. */
-  readonly streams: readonly string[];
   /** The data the seed stored for each record, by `instance\0stream\0id`. */
   readonly originals: ReadonlyMap<string, Record<string, unknown>>;
 }
@@ -30,18 +29,27 @@ export function syncHistoryOfKit(run: KitRun, seeded: SyncHistorySeed, wholeStor
         const [instanceId, stream, id] = key.split("\u0000") as [string, string, string];
         return { instanceId, stream, id, data };
       })
-      .filter(({ instanceId, stream }) => seeded.storedInstances.includes(instanceId) && seeded.streams.includes(stream));
+      .filter(({ instanceId }) => seeded.storedInstances.includes(instanceId));
     const streams = [...new Set(rows.map(({ stream }) => stream))];
     const inventory = streams.map((stream) => {
       const own = rows.filter((row) => row.stream === stream);
-      const template = own.find(({ data }) => !BLOB_MEMBERS.some((member) => member in data));
-      if (!template) {
-        throw stop.fixture("sync-history-disposable-template", `Stream ${stream} holds no seeded record without blob members to copy a disposable row from.`);
+      // The disposable row is written as given, so it carries no blob members: a stream whose every record refers to a blob
+      // (the legacy blob fixtures) is copied with those members left out.
+      const copied = own.find(({ data }) => !BLOB_MEMBERS.some((member) => member in data)) ?? own[0];
+      if (!copied) {
+        throw stop.fixture("sync-history-disposable-template", `Stream ${stream} holds no seeded record to copy a disposable row from.`);
+      }
+      const template = { ...copied, data: Object.fromEntries(Object.entries(copied.data).filter(([name]) => !(BLOB_MEMBERS as readonly string[]).includes(name))) };
+      const records = own.map((row) => ({ id: row.id, instanceId: row.instanceId }));
+      if (stream === LEGACY_STREAMS.compoundKey) {
+        // A compound key's record is named by its components, as the seed's own record is: a disposable one has components of its own.
+        const components = Object.fromEntries(Object.keys(COMPOUND_KEY_RECORD).map((name) => [name, `rs7a-${name}`]));
+        return { stream, records, disposable: { id: JSON.stringify(Object.values(components)), instanceId: seeded.instances.first, data: components } };
       }
       const id = `rs7a-${stream}`;
       return {
         stream,
-        records: own.map((row) => ({ id: row.id, instanceId: row.instanceId })),
+        records,
         disposable: { id, instanceId: seeded.instances.first, data: { ...template.data, ...(Object.hasOwn(template.data, "id") ? { id } : {}) } },
       };
     });

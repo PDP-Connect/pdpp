@@ -151,7 +151,9 @@ export class BrowserPage {
         resolve();
       };
       const waiter = (method: string) => {
-        if (method === "Page.loadEventFired") {
+        // The document is parsed and its scripts have run: every task that follows polls for the control it needs, so a page that
+        // keeps a slow resource loading (a client's logo from another host) does not hold the owner for the full wait.
+        if (method === "Page.loadEventFired" || method === "Page.domContentEventFired") {
           done();
         }
       };
