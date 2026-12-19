@@ -299,7 +299,7 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
       ),
     };
   }
-  if (decision?.outcome.status === 409 && decision.outcome.errorCode === "stale_review") {
+  if (decision?.outcome.status === 409 && decision.outcome.errorCode === "stale_review" && !refusesOwnerTerm(decision.outcome.body)) {
     // The approval carries the revision of the review just opened for it, so this answer decides neither a grant nor a denial.
     return {
       verdict: inconclusive(
@@ -311,6 +311,15 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
   return decision
     ? { decision, review: observed.review }
     : { verdict: inconclusive("Approval returned no observed client result.") };
+}
+
+/**
+ * A 409 stale_review whose own words say the owner's proposed term is not covered by the recipient's authority refuses that
+ * term; it is not the digest of the review having moved on, so the refusal is the answer the case judges.
+ */
+export function refusesOwnerTerm(body: unknown): boolean {
+  const description = (typeof body === "object" && body !== null ? (body as { error_description?: unknown }).error_description : undefined);
+  return typeof description === "string" && /not covered by the recipient'?s (?:applicable )?authority/iu.test(description);
 }
 
 export function object(value: unknown): Record<string, unknown> | undefined {
