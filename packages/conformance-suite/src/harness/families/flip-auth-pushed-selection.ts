@@ -34,6 +34,7 @@ import { routeCarries } from "../journey/api-approval-members.ts";
 import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
+import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { answerOfRoute, arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
@@ -179,7 +180,19 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     if (opened.outcome.kind !== "returned") {
       const refusal = await owner.shownRefusal();
       const errorCode = text(refusal?.error);
-      if (refusal !== undefined && errorCode !== undefined) return { ...submission, outcome: { status: 400, body: refusal, errorCode } };
+      if (refusal !== undefined && errorCode !== undefined) {
+        // The review the owner was refused offers the owner one action, declining it on the same session (the signed run did):
+        // the client then sees the owner's decline, not the product's refusal of the review.
+        const sessionId = opened.outcome.kind === "stuck" ? await sessionOfPage(run, owner, opened.outcome.url) : undefined;
+        const declined = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined, sourceAlias: text(plainObject(plainObject(details[0]).source).id) }, "deny");
+        const arrival = arrivalFromRoute(declined?.arrival, state);
+        const declinedError = arrival?.get("error") ?? undefined;
+        if (arrival !== undefined && declinedError !== undefined) {
+          const description = arrival.get("error_description") ?? undefined;
+          return { ...submission, outcome: { status: 302, body: { error: declinedError, ...(description && { error_description: description }) }, errorCode: declinedError, redirect: redirectOf(values.redirectUri, arrival) } };
+        }
+        return { ...submission, outcome: { status: 400, body: refusal, errorCode } };
+      }
     }
     const outcome = opened.outcome;
     if (outcome.kind !== "awaiting-decision" || !outcome.ran.some(({ task }) => task === "show") || tokenExchange === undefined) return submission;
