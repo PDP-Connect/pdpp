@@ -157,3 +157,21 @@ describe("the owner-ending interfaces a kit declares", () => {
     }
   });
 });
+
+describe("decoders for the ending answers", () => {
+  it("reads completeness and each grant's stage from an ending answer, and the outcome from the Account route", async () => {
+    const { decodeOwnerView } = await import("../src/harness/owner-view-decoder.ts");
+    const ending = {
+      url: "https://as.test/revoke",
+      top: { complete: "result.complete" },
+      grants: { path: "result.grants", facts: { grantId: "grant_id", stage: "state" } },
+    };
+    const decoded = decodeOwnerView(ending, { result: { complete: true, grants: [{ grant_id: "g1", state: "ended" }] } });
+    assert.deepEqual(decoded.missing, []);
+    assert.deepEqual(decoded.json, { complete: true, grants: [{ grantId: "g1", stage: "ended" }] });
+    const account = decodeOwnerView({ url: "https://app.test/api/pdpp-grants/end", top: { outcome: "outcome" } }, { outcome: "ended" });
+    assert.deepEqual(account.json, { outcome: "ended" });
+    const broken = decodeOwnerView(ending, { result: {} });
+    assert.notDeepEqual(broken.missing, []);
+  });
+});
