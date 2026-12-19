@@ -362,7 +362,9 @@ function checkCapturedTerms(
 ): CaseVerdict | undefined {
   const changed = captures.find(([, terms]) => terms !== undefined && !matches(terms));
   if (changed) {
-    return fail(`The ${changed[0]} omitted or changed ${expectation}.`);
+    const [surface, terms] = changed;
+    const read = JSON.stringify({ clientId: terms?.clientId, purposeCode: terms?.purposeCode, purposeDescription: terms?.purposeDescription, retention: terms?.retention, streams: terms?.streams });
+    return fail(`The ${surface} omitted or changed ${expectation} (read: ${read}).`);
   }
   const unread = captures.find(([, terms]) => terms === undefined);
   return unread

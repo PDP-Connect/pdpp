@@ -883,6 +883,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         if (moved?.status === "not-offered") {
           return "not-offered";
         }
+        // The clock move boots the product again: the credentials it made at that boot replace the earlier ones (section 4.1).
+        takeCredentialsGivenAgain(view, entry.envFile);
         // Section 4.8: the move is read back from the product, not taken from the launcher; 2 s of tolerance.
         const after = await productClock(view);
         const expected = before.product + (after.local - before.local) + (move === "advance" ? 1 : -1) * seconds * 1000;

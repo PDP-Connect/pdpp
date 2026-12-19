@@ -362,7 +362,7 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
   const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length, ...(Object.keys(data).length > 0 && { data }), ...(ownLang && { lang: ownLang }), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
   const category = el.closest("[data-category]");
   if (category !== null) region.category = category.getAttribute("data-category");
-  const items = Array.from(el.querySelectorAll("li")).map((item) => (item.innerText ?? item.textContent ?? "").replace(/\\s+/g, " ").trim());
+  const items = Array.from(el.querySelectorAll("li")).map((item) => (item.innerText || item.textContent || "").replace(/\\s+/g, " ").trim());
   if (items.length > 0) region.items = items;
   if (el instanceof HTMLAnchorElement) region.href = el.getAttribute("href") ?? "";
   if (el instanceof HTMLImageElement) {
