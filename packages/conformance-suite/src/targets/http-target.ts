@@ -68,7 +68,7 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
-import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import { caseChannelFromEnv, onProductBoot } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
@@ -564,6 +564,7 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
+    onProductBoot(() => this.takeTheNewBoot());
     const kit = config.kit;
     this.members = kit
       ? kitTargetMembers({

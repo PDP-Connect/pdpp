@@ -448,6 +448,8 @@ export interface LifecycleFixture {
     readonly started: Promise<boolean>;
     readonly release: () => Promise<void>;
   }>;
+  /** Where to send a request for `url` so a held request is reachable: the address on the suite's holding proxy, once one is armed. */
+  routeRequest?: (url: string) => string;
   /** Pause the next real lifecycle request after arrival and before its authority decision. */
   holdLifecycleRequest?: (operation: "query" | "write") => Promise<{
     readonly started: Promise<boolean>;

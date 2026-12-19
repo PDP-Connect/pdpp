@@ -21,7 +21,7 @@ import { declaredOrigins, secretOf } from "../kit/kit-config.ts";
 import { kitFault } from "../kit/route-template.ts";
 import { bindExchangeRecorder } from "../case-exchanges.ts";
 import { type BrowserPage, HeadlessBrowser } from "./cdp-browser.ts";
-import { addressMatches, type CapturedRegion, DISPLAY_TASKS, fillSelector, type PageCommand, type PageTask, type RanTask, runCommands } from "./owner-pages.ts";
+import { addressMatches, type CapturedRegion, DISPLAY_TASKS, fillSelector, PageTaskNotOffered, type PageCommand, type PageTask, type RanTask, runCommands } from "./owner-pages.ts";
 import { signOwnerIn } from "./owner-sign-in.ts";
 import { keySigner } from "./flip-pages-key-signer.ts";
 import { installOwnerSigner, type OwnerSigner, type SignerRecord } from "./owner-signer.ts";
@@ -313,7 +313,13 @@ export class OwnerPages {
         await runCommands(page, task.commands, origins, {}, values, captured);
       } catch (error) {
         await watch.settle();
-        return { kind: "stuck", reason: error instanceof Error ? error.message : String(error), url: withoutQuery(await page.url().catch(() => "")), writes: watch.writes };
+        signerRecord = await signer?.stop();
+        if (error instanceof PageTaskNotOffered) return { kind: "not-offered", reason: error.message };
+        const asked = (signerRecord?.asked ?? []).map((entry) => `${entry.method} ${entry.outcome}${"reason" in entry && entry.reason ? ` (${entry.reason})` : ""}`);
+        const wallet = signer === undefined ? " No wallet was shown to the page." : asked.length === 0 ? " The wallet was never asked to sign." : ` The wallet was asked: ${asked.join("; ")}.`;
+        const sent = watch.writes.slice(0, 4).map((write) => `${write.method} ${write.url} -> ${write.status} ${JSON.stringify(write.body ?? "").slice(0, 160)}`);
+        const writesSaid = sent.length === 0 ? " The page sent no write." : ` The page sent: ${sent.join("; ")}.`;
+        return { kind: "stuck", reason: `${error instanceof Error ? error.message : String(error)}${wallet}${writesSaid}`, url: withoutQuery(await page.url().catch(() => "")), writes: watch.writes };
       }
       await page.waitForLoad(2000);
       await watch.settle();
