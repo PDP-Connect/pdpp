@@ -9,23 +9,28 @@ import { readFileSync } from "node:fs";
 import type { KitRun } from "./kit-config.ts";
 
 /** Replace the run's private values with the context file's `env`. Returns the names whose value changed. */
-export function refreshRunSecrets(run: KitRun, contextFile: string | undefined): readonly string[] {
-  if (!contextFile) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(contextFile, "utf8"));
-  } catch {
-    return [];
-  }
-  const env = (parsed as { env?: unknown } | null)?.env;
-  if (env === null || typeof env !== "object" || Array.isArray(env)) return [];
+export function refreshRunSecrets(run: KitRun, contextFile: string | undefined, envFile: string | undefined = process.env.PDPP_ENV_FILE): readonly string[] {
   const secrets = run.secrets as Record<string, string>;
   const changed: string[] = [];
-  for (const [name, value] of Object.entries(env)) {
-    if (typeof value === "string" && secrets[name] !== value) {
-      secrets[name] = value;
-      changed.push(name);
+  const take = (env: unknown) => {
+    if (env === null || typeof env !== "object" || Array.isArray(env)) return;
+    for (const [name, value] of Object.entries(env)) {
+      if (typeof value === "string" && secrets[name] !== value) {
+        secrets[name] = value;
+        if (!changed.includes(name)) changed.push(name);
+      }
     }
-  }
+  };
+  const read = (file: string | undefined): unknown => {
+    if (!file) return undefined;
+    try {
+      return JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return undefined;
+    }
+  };
+  take((read(contextFile) as { env?: unknown } | null | undefined)?.env);
+  // The launcher's own env file (the names it printed on its last start): a verb that starts the product again rewrites it.
+  take(read(envFile));
   return changed;
 }
