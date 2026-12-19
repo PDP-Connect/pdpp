@@ -35,6 +35,8 @@ export interface RunLifecycleOptions {
   readonly channel: CaseChannelClient;
   /** The health route that reports the product's build; left out when the target does not know it. */
   readonly healthUrl?: string;
+  /** The RFC 7009 endpoint the kit states independently of the discovery document. */
+  readonly revocationUrl?: string;
   readonly metadataUrl: string;
   /** The grant-document versions the product's reader supports (`persistedGrantVersions`); left out, the persisted-reader cases are not run. */
   readonly persistedGrantVersions?: readonly string[];
@@ -130,6 +132,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         Object.entries(options.absentCapabilities).map(([name, claim]) => [name, { supported: false, source: claim.source }])
       ),
     }),
+    ...(abilities.clock && { movableClock: { control: "the launcher's clock verb (the product's clock moved inside its own process)" } }),
     adapterId: options.adapterId,
     failureDomains: ["product process", "state folder"],
     operationSurfaces: ["run command: crash, stop, start again, state copy, clock"],
@@ -168,6 +171,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ...product,
         metadataUrl: options.metadataUrl,
         ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
+        ...(options.revocationUrl !== undefined && { revocationUrl: options.revocationUrl }),
         ...(lifetimes && { lifetimes }),
         now: () => Date.now() + offsetMs,
         // Section 4.8 `clock --set-back`: the product's wall clock moved from outside it, read back from the `Date` header of

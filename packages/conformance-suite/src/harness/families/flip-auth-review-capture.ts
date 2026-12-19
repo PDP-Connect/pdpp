@@ -4,6 +4,7 @@
 import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
+import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteReply } from "../kit/route-template.ts";
@@ -61,13 +62,22 @@ export async function readOpenReview(
   const context = routeContext(run, sessionId !== undefined && route !== undefined ? await owner.ownerSession() : undefined);
   const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId, ...(sourceAlias !== undefined && { sourceAlias }) }, context) : undefined;
   const returned = read?.reply.status === 200 ? read.returned : {};
+  // The declaration's name as the review bound it (identity, exact string, chosen language): the review's display values.
+  const boundName = Array.isArray(returned.displayValues)
+    ? (returned.displayValues as Array<Record<string, unknown>>).find((row) => row?.id === "display.name")
+    : undefined;
+  const boundLabel =
+    boundName && typeof boundName.value === "string"
+      ? { member: "display.name", language: typeof boundName.language === "string" ? boundName.language : null, text: boundName.value }
+      : undefined;
+  const bound = reviewTermsOf(returned);
+  const artifact = bound && boundLabel ? { ...bound, declarationLabel: boundLabel } : bound;
   // The product's review route refusing the session with an OAuth error is the owner's review refusing the request (the
   // signed adapter read the same answer): nothing of it is released to the client, whatever the page drew beside it.
   const refusal =
     read?.reply.status === 400 && typeof plainObject(read.reply.json).error === "string"
       ? { status: 400, body: plainObject(read.reply.json) }
       : undefined;
-  const artifact = reviewTermsOf(returned);
   // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
   if (regions && onePage && owner.readRegion) {
     for (const command of onePage.commands) {
@@ -89,6 +99,8 @@ export async function readOpenReview(
   const accessMode = access === "continuous" || /^ongoing access\b/u.test(access ?? "") ? "continuous"
     : access === "single_use" || /^one-time access\b/u.test(access ?? "") ? "single_use" : undefined;
   const timeExplanation = get("timeExplanation");
+  // The language the explanation is written in, as the page marks it (its own mark, else the document's).
+  const timeExplanationLanguage = regions?.timeExplanation?.found === true ? regions.timeExplanation.lang ?? regions.timeExplanation.pageLang : undefined;
   const expiry = get("expiresAt");
   const settled = regions?.accessMode?.found === true || regions?.purposeCode?.found === true;
   // The region the kit names for the expiry, absent from a page that otherwise showed its terms, is an observed absence.
@@ -127,14 +139,49 @@ export async function readOpenReview(
     };
   });
   const allStreams = streams?.every((row) => row !== undefined) ? streams : undefined;
-  const terms: SelectionReviewTerms = {
+  // What else the page drew, read from regions the kit names (the suite's names for them; the kit gives the selectors).
+  // A region the page did not draw, on a page that otherwise settled, is an observed absence; a page not read leaves it unread.
+  const shownRegion = (key: string): CapturedRegion | undefined => (regions?.[key]?.found === true ? regions[key] : undefined);
+  const absent = (key: string): boolean => regions?.[key]?.found === false && settled;
+  const monogramText = get("requesterMonogram");
+  const requesterMonogram = monogramText !== undefined ? monogramText : absent("requesterMonogram") ? null : undefined;
+  const nameRegion = shownRegion("declarationLabel");
+  const declarationLabel = nameRegion?.text ? { member: "display.name", language: nameRegion.lang ?? boundLabel?.language ?? null, text: nameRegion.text } : undefined;
+  const claimItems = shownRegion("claimsList")?.items;
+  const claimsSection = shownRegion("claimsSection");
+  const attributionWords = shownRegion("claimsAttribution")?.text;
+  const treatmentOf = (key: string) => shownRegion(key)?.category ?? "not shown";
+  const clientClaims = claimItems ?? (absent("claimsList") || absent("claimsSection") ? [] : undefined);
+  const claimPresentation =
+    claimItems && claimItems.length > 0
+      ? {
+          claim: claimItems.join("\n"),
+          attributedTo: attributionWords ? attributionWords.replace(/\s*says:?$/u, "") : null,
+          claimTreatment: `client-claims section; unverified=${claimsSection?.data?.unverified === "true"}; attribution heading=${attributionWords !== undefined}; disclaimer=${shownRegion("claimsDisclaimer") !== undefined}`,
+          declarationTreatment: treatmentOf("declarationLabel"),
+          fieldTreatment: treatmentOf("fieldsBlock"),
+          purposeTreatment: treatmentOf("purposeBlock"),
+        }
+      : undefined;
+  const logo = shownRegion("requesterLogo");
+  const clientDisplay = requesterLabel ? { name: requesterLabel, ...(logo?.src && { logo_uri: logo.src }) } : undefined;
+  const statements = run.parameters.disclosure === undefined ? undefined : disclosureStatementsOf(run.parameters.disclosure, regions);
+  const terms: SelectionReviewTerms & { clientClaims?: readonly string[] } = {
+    ...(requesterMonogram !== undefined && { requesterMonogram }),
+    ...(declarationLabel && { declarationLabel }),
+    ...(claimPresentation && { claimPresentation }),
+    ...(clientClaims && { clientClaims }),
+    ...(clientDisplay && { clientDisplay }),
+    ...(statements && onePage && { disclosureStatements: statements }),
     ...(purposeCode && { purposeCode }),
     ...(purposeDescription && purposeDescription !== purposeCode && { purposeDescription }),
-    ...(retention !== undefined && { retention }),
+    // A limit the page states shows the retention terms; a page that states no limit witnesses the absence.
+    ...(retention !== undefined ? { retention } : statements?.some(({ facet }) => facet === "no-retention-limit") ? { retention: null } : {}),
     ...(expiresAt !== undefined && { expiresAt }),
     ...(requesterLabel && { requesterLabel }),
     ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
     ...(timeExplanation && { timeExplanation }),
+    ...(timeExplanation && timeExplanationLanguage && { timeExplanationLanguage }),
     ...(allStreams && { streams: allStreams }),
   };
   return {
@@ -163,6 +210,13 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
 /** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
 export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
 
+/** The product's answer on its decision route when it sends the owner nowhere (a refusal): the status, its body and its error code. */
+export const answerOfRoute = (reply: { readonly status: number; readonly json?: unknown }) => {
+  const body = plainObject(reply.json);
+  const errorCode = text(body.error);
+  return { status: reply.status, body, ...(errorCode !== undefined && { errorCode }) };
+};
+
 /**
  * The client's arrival as read from the decision route's JSON `redirect_uri`. That address is the product's answer to the
  * owner's call, not the redirect the client receives, and a product may leave the client's state off it; the state is then
@@ -184,6 +238,23 @@ export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
  * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
  * revision the page showed, so the product answers what it would answer the page: a redirect to the client, or its refusal.
  */
+/**
+ * The digest of the review as the owner's choice shapes it. A product that digests the narrowed review answers 409
+ * `stale_review` to a decision carrying a choice against the digest of the unnarrowed one, so the review is read again with
+ * the choice (the kit's `reviewRead` names `{ownerReviewQuery}`). A kit whose review route does not carry it keeps the digest read.
+ */
+export async function revisionWithChoice(
+  run: KitRun,
+  owner: Pick<PushedOwner, "ownerSession">,
+  read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
+  ownerReviewQuery: string | undefined
+): Promise<string | undefined> {
+  const route = run.parameters.routes?.reviewRead;
+  if (route === undefined || read.sessionId === undefined || ownerReviewQuery === undefined || ownerReviewQuery === "" || !JSON.stringify(route).includes("{ownerReviewQuery}")) return read.revision;
+  const again = await callRoute(route, { ...baseValues(run), sessionId: read.sessionId, ownerReviewQuery, ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) }, routeContext(run, await owner.ownerSession()));
+  return again.reply.status === 200 ? (text(again.returned.reviewDigest) ?? read.revision) : read.revision;
+}
+
 export async function decideOnRoute(
   run: KitRun,
   owner: Pick<PushedOwner, "ownerSession">,
@@ -194,9 +265,10 @@ export async function decideOnRoute(
 ): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
   const route = run.parameters.routes?.reviewDecision;
   if (route === undefined || read.sessionId === undefined) return undefined;
+  const revision = await revisionWithChoice(run, owner, read, typeof choice.ownerReviewQuery === "string" ? choice.ownerReviewQuery : undefined);
   const reply = await callRoute(
     route,
-    { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(read.revision && { reviewDigest: read.revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+    { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(revision && { reviewDigest: revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
     routeContext(run, await owner.ownerSession())
   );
   const redirect = text(reply.returned.redirectUri);

@@ -8,24 +8,28 @@
 
 import { randomBytes } from "node:crypto";
 import { stop } from "../case-stop.ts";
-import { requestCore } from "../http.ts";
-import { baseValues, type KitRun, ownerLifecycleViewsOf } from "../kit/kit-config.ts";
-import { expandAddress, type RouteTemplate } from "../kit/route-template.ts";
+import { type PdppResponse, requestCore } from "../http.ts";
+import { baseValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
+import { callRoute, expandAddress, type RouteTemplate } from "../kit/route-template.ts";
 import { requestUrlOnWire } from "../http.ts";
 import type { LifecycleFixture, LifecycleOwnerView } from "../lifecycle-deployment.ts";
 import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
-import type { OwnerHistoryView, OwnerLifecycleFixture, OwnerLifecycleHistory } from "../owner-lifecycle.ts";
+import { DATABASE_ONLY_RESTORE, type DatabaseOnlyRestore, type DatabaseOnlyStep, type OwnerHistoryView, type OwnerLifecycleFixture, type OwnerLifecycleHistory } from "../owner-lifecycle.ts";
 import { ownerEndingsFromKit } from "../seed/owner-ending-routes.ts";
 import { DEFAULT_NAMES } from "../standins/resources-data.ts";
 import { clientRevocation } from "./flip-life-members.ts";
 
 export interface OwnerLifecycleParts {
   readonly metadataUrl: string;
+  /** The product's own answer to a token question, as the exchange (the kit's `introspect` route), when the run can ask it. */
+  readonly introspect?: (token: string) => Promise<PdppResponse>;
   /** The resource server's records base (`.../v1`), where an ordinary read goes. */
   readonly queryBase: string;
   /** A client's recovery with its token endpoint reply captured, when the token family can run one (flip-life-recovery.ts). */
   readonly recoverWithCapture?: OwnerLifecycleFixture["recoverWithCapture"];
   readonly run: KitRun;
+  /** The ids of the run's two client apps, as the journey presents them (a client registered by metadata document has no id in the kit). */
+  readonly clients?: readonly [string, string];
 }
 
 const control = (member: string, text: string) => stop.control(`tokens.openOwnerLifecycle.ownerHistory.${member}`, text);
@@ -48,7 +52,7 @@ function endpointOf(run: KitRun, route: RouteTemplate | undefined): string | und
  * instruction and report ledger, history currency, an introspection with the resource server's credential) is left to stop
  * the case that asks for it, naming the member.
  */
-export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<LifecycleFixture, "disableToken">): OwnerLifecycleHistory {
+export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<LifecycleFixture, "captureMain" | "detectedRestorePaths" | "disableToken" | "restoreMain">): OwnerLifecycleHistory {
   const { run } = parts;
   const endings = ownerEndingsFromKit(run);
   const routes = run.parameters.routes ?? {};
@@ -64,15 +68,25 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     unrequested: listing,
     decommission: endpointOf(run, routes.ownerDecommission) ?? endpointOf(run, routes.decommission),
     offer: endpointOf(run, routes.ownerOffer),
+    // The client redeems its code here: the capture that shows what the product issued.
+    issuance: endpointOf(run, routes.tokenExchange),
     securityEnd: endpointOf(run, routes.securityEnd),
   };
   const views = endings.ownerLifecycleView;
+  const clients = registeredClients(run) ?? (parts.clients && parts.clients[0] !== parts.clients[1] ? parts.clients : undefined);
+  const history = routes.lifecycleHistory;
+  const restore = history && databaseOnlyRestoreFromKit(run, history, fixture);
   return {
+    ...(clients && { clients }),
+    // The owner's own read of whether the history is current (the kit's `lifecycleHistory` route): the product's answer, as it came.
+    ...(history && { historyCurrency: async () => (await callRoute(history, baseValues(run), routeContext(run))).reply }),
+    ...(parts.introspect && { introspect: parts.introspect }),
+    ...(restore && { databaseOnlyRestore: restore }),
     captures: {
       endpoints: Object.fromEntries(Object.entries(endpoints).filter(([, url]) => url !== undefined)) as Record<string, string>,
       ...(views && { ownerLifecycleView: views }),
     },
-    endingSurfaces: endings.programmatic ? [endings.programmatic] : [],
+    endingSurfaces: [endings.programmatic, endings.interactive].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined),
     instruction: () => {
       throw control("instruction", "The stored instruction and report ledger as { grantId, instruction, firstReturnedAt, reports } from one configured route: the kit declares none");
     },
@@ -93,6 +107,13 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     unrequestedEnd: (grant) => clientRevocation(run, parts.metadataUrl, grant.refreshToken ?? grant.accessToken, grant.refreshToken ? "refresh_token" : "access_token", grant.clientId),
     ...(fixture.disableToken && { disableLifecycle: fixture.disableToken }),
   };
+}
+
+/** The ids of the kit's two preregistered public clients (`client`, `client2`): the two separate clients one issuer holds. */
+function registeredClients(run: KitRun): readonly [string, string] | undefined {
+  const idOf = (name: string) => run.parameters.clients?.find((client) => client.name === name && client.registration === "preregistered")?.clientId;
+  const [first, second] = [idOf("client"), idOf("client2")];
+  return first !== undefined && second !== undefined && first !== second ? [first, second] : undefined;
 }
 
 type ReviewRow = LifecycleOwnerView["grants"][number];
@@ -170,9 +191,8 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
     return undefined;
   }
   return async (action, grantIds) => {
-    if (action !== "erasure" && action !== "security" && action !== "ending" && action !== "decommission") {
-      throw stop.control("lifecycleDeployment.open.ownerReview", `The owner's ${action} review, which is a page the kit's routes do not serve`);
-    }
+    // The owner's disconnect or narrowing review shows the same grants as the erasure view does: the grant list's row and the
+    // choices the affected set offers for it (the signed adapter read both for these two actions the same way).
     const rows = (await read(action === "security" ? "security" : action === "decommission" ? "decommission" : "erasure"))
       .map((row) => reviewRowOf(row))
       .filter((row): row is ReviewRow => row !== undefined && grantIds.includes(row.grantId));
@@ -211,4 +231,42 @@ export function ownerRowsFromKit(run: KitRun): ((view: "erasure" | "security" | 
 export function ownerLifecycleFromKit(fixture: LifecycleFixture & { readonly now: () => number }, parts: OwnerLifecycleParts): OwnerLifecycleFixture {
   const ownerReview = fixture.ownerReview ?? ownerReviewFromKit(parts);
   return { ...fixture, ...(ownerReview && { ownerReview }), ...(parts.recoverWithCapture && { recoverWithCapture: parts.recoverWithCapture }), ownerHistory: ownerHistoryFromKit(parts, fixture) };
+}
+
+/**
+ * The plain database-only restore, from the run's own copy and restore of the authorization database (launcher faults
+ * `database-copy` and `database-restore`, which stop the instance and start it again) and the owner's history read. The
+ * step's boot answer is that read, asked as soon as the instance answers. The suite reads no file of the product, so no
+ * file digest is recorded. Undefined unless the kit declares `database-only` among the paths its mechanism detects.
+ */
+function databaseOnlyRestoreFromKit(
+  run: KitRun,
+  history: RouteTemplate,
+  fixture: Pick<LifecycleFixture, "captureMain" | "detectedRestorePaths" | "restoreMain">
+): DatabaseOnlyRestore | undefined {
+  const { captureMain, restoreMain } = fixture;
+  if (!(captureMain && restoreMain && fixture.detectedRestorePaths?.includes("database-only"))) return undefined;
+  const read = async () => (await callRoute(history, baseValues(run), routeContext(run))).reply;
+  let latest: string | undefined;
+  const step = async (action: DatabaseOnlyStep["action"], act: () => Promise<string>): Promise<DatabaseOnlyStep> => {
+    const stoppedAt = Date.now();
+    const backup = await act();
+    const startedAt = Date.now();
+    latest = backup;
+    return { action, backup, bootAnswer: await read(), digests: {}, startedAt, stoppedAt };
+  };
+  return {
+    name: DATABASE_ONLY_RESTORE,
+    declaredBy: "parameters.detectedRestorePaths",
+    history: read,
+    snapshot: () => step("snapshot", () => captureMain()),
+    restore: (backup) => {
+      const handle = backup ?? latest;
+      if (handle === undefined) throw stop.suiteError("A restore of the authorization database was asked before any copy of it was taken.");
+      return step("restore", async () => {
+        await restoreMain(handle);
+        return handle;
+      });
+    },
+  };
 }

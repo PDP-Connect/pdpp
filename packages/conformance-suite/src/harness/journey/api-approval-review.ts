@@ -62,12 +62,18 @@ export function reviewTermsOf(returned: Readonly<Record<string, unknown>>): Auth
     ...(Object.keys(display).length > 0 && { clientDisplay: display }),
     ...(claims && { clientClaims: claims }),
     ...(text(returned.requesterLabel) && { requesterLabel: text(returned.requesterLabel) }),
+    // Read from the page's regions (`readOpenReview`); a reply of the route states none of these.
+    ...(returned.requesterMonogram === null || typeof returned.requesterMonogram === "string" ? { requesterMonogram: returned.requesterMonogram as string | null } : {}),
+    ...(typeof returned.declarationLabel === "object" && returned.declarationLabel !== null ? { declarationLabel: returned.declarationLabel as AuthorizationReviewTerms["declarationLabel"] } : {}),
+    ...(typeof returned.claimPresentation === "object" && returned.claimPresentation !== null ? { claimPresentation: returned.claimPresentation as AuthorizationReviewTerms["claimPresentation"] } : {}),
+    ...(Array.isArray(returned.disclosureStatements) ? { disclosureStatements: returned.disclosureStatements as AuthorizationReviewTerms["disclosureStatements"] } : {}),
     // What the page's trust badge showed (null: no positive indicator); a reply of the route states none.
     ...((returned.positiveTrustIndicator === null || typeof returned.positiveTrustIndicator === "string") && { positiveTrustIndicator: returned.positiveTrustIndicator }),
     ...(text(returned.purposeCode) && { purposeCode: text(returned.purposeCode) }),
     ...(text(returned.purposeDescription) && { purposeDescription: text(returned.purposeDescription) }),
     // The time wording as the surface read states it; absent when that surface gave none.
     ...(text(returned.timeExplanation) && { timeExplanation: text(returned.timeExplanation) }),
+    ...(text(returned.timeExplanationLanguage) && { timeExplanationLanguage: text(returned.timeExplanationLanguage) }),
     ...((retention.max_duration !== undefined || retention.on_expiry !== undefined) && { retention: retention as AuthorizationReviewTerms["retention"] }),
     // An expiry the reply states as null is an observed absence; one it does not state is unread.
     ...((typeof returned.expiresAt === "string" || returned.expiresAt === null) && { expiresAt: returned.expiresAt as string | null }),
@@ -104,7 +110,7 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
     }
   }
   if (choice.streams !== undefined && Object.keys(choice.streams).length > 0) {
-    if (!carried("ownerChoices", "ownerChoicesJson", "ownerNarrowing")) {
+    if (!carried("ownerChoices", "ownerChoicesJson", "ownerNarrowing", "ownerReviewQuery")) {
       throw stop.control("owner-review.narrow", "A review or decision route that carries the owner's narrowing ({ownerChoices})");
     }
     const narrowed = Object.fromEntries(
@@ -120,7 +126,7 @@ export function ownerChoiceValues(run: KitRun, choice: AuthorizationOwnerChoice 
             },
       ])
     );
-    Object.assign(values, { ownerChoices: narrowed, ownerChoicesJson: JSON.stringify(narrowed), ownerNarrowing: narrowingByKind(choice.streams) });
+    Object.assign(values, { ownerChoices: narrowed, ownerChoicesJson: JSON.stringify(narrowed), ownerNarrowing: narrowingByKind(choice.streams), ownerReviewQuery: ownerReviewQuery(choice.streams) });
   }
   if (choice.expiresAt !== undefined) {
     if (!carried("ownerExpiresAt")) throw stop.control("owner-review.set-expiry", "A review or decision route that carries the owner's expiry ({ownerExpiresAt})");
@@ -155,6 +161,26 @@ export function narrowingByKind(streams: NonNullable<AuthorizationOwnerChoice["s
     ...(Object.keys(fields).length > 0 && { fields }),
     ...(Object.keys(windows).length > 0 && { time_ranges: windows }),
   };
+}
+
+/**
+ * The same narrowing as the query a review route reads it from (`{ownerReviewQuery}` in the kit's `reviewRead` url, after
+ * the `?`): `field[stream]=name` once per kept field, `since[stream]=` and `until[stream]=` for a window, `decline[stream]=1`
+ * for a dropped stream. A product whose decision takes the choice in its body digests the review it was read with: the
+ * digest the owner approves with is the one of this narrowed read. Empty when the choice narrows nothing.
+ */
+export function ownerReviewQuery(streams: NonNullable<AuthorizationOwnerChoice["streams"]>): string {
+  const params = new URLSearchParams();
+  for (const [name, kept] of Object.entries(streams)) {
+    if (kept === null) {
+      params.append(`decline[${name}]`, "1");
+      continue;
+    }
+    for (const field of kept.fields ?? []) params.append(`field[${name}]`, field);
+    if (kept.timeRange?.since !== undefined) params.append(`since[${name}]`, kept.timeRange.since);
+    if (kept.timeRange?.until !== undefined) params.append(`until[${name}]`, kept.timeRange.until);
+  }
+  return params.toString();
 }
 
 export interface ReviewBySessionInput {

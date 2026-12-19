@@ -72,7 +72,7 @@ import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
-import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
+import type { DeploymentLifetimes, LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
 import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
@@ -294,12 +294,16 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** The run's whole-store copy and restore, when its case channel offers a state copy (set by setup()). */
   private wholeStore: WholeStoreBackup | undefined;
+  /** The run's read-only search of the product's state folder, when a run offers one. */
+  private searchState: ((values: readonly string[]) => Promise<{ readonly files: number; readonly found: readonly boolean[] }>) | undefined;
 
   /** The run's one record of the fixture source's declaration revisions (set by setup(); the family and the selection fixture share it). */
   private revisions: DeclarationRevisionMembers | undefined;
 
   /** Starts the product again with its confidential client registered, once per run; absent when the run cannot start it again (set by buildRunLifecycle). */
   protected confidentialClient: (() => Promise<void>) | undefined;
+  /** The launcher's stored change of a grant (`fault`), when the run offers it: the token-kind control uses it. */
+  private storedKindFault: ((change: string, grantId: string, selector?: string) => Promise<unknown>) | undefined;
 
   /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
   lifecycleDeployment?: LifecycleDeployment;
@@ -336,14 +340,14 @@ export class HttpTargetAdapter implements TargetAdapter {
   private ownerLifecycleOpener(
     kit: KitRun,
     metadataUrl: string,
-    queryBase: string
+    queryBase: string,
+    clients?: readonly [string, string]
   ): { readonly openOwnerLifecycle?: NonNullable<TokenLifecycleFamily["openOwnerLifecycle"]> } {
     const deployment = this.lifecycleDeployment;
     if (!deployment) {
       return {};
     }
-    return {
-      openOwnerLifecycle: async (options) => {
+    const open = async (options?: { readonly lifetimes?: DeploymentLifetimes }) => {
         const fixture = await deployment.open(Date.now(), options?.lifetimes);
         if (fixture === null) {
           throw stop.control("tokens.openOwnerLifecycle", "A lifecycle fixture from the run: the deployment offered none");
@@ -352,11 +356,36 @@ export class HttpTargetAdapter implements TargetAdapter {
           throw stop.suiteError("The run's lifecycle fixture carries no clock.");
         }
         const tokens = this.families?.tokens;
-        return ownerLifecycleFromKit(
+        const opened = ownerLifecycleFromKit(
           { ...fixture, now: fixture.now },
-          { run: kit, metadataUrl, queryBase, ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }) }
+          {
+            run: kit,
+            metadataUrl,
+            queryBase,
+            ...(clients && { clients }),
+            ...(tokens && { recoverWithCapture: recoveryFromFamily(tokens).recoverWithCapture }),
+            // The product's own answer to a token question, as the exchange the case cites (the kit's `introspect` route).
+            ...(kit.parameters.routes?.introspect && {
+              introspect: async (token: string) => {
+                const answer = await this.coLocatedIntrospect(token);
+                if (answer === null) throw stop.control("tokens.openOwnerLifecycle.ownerHistory.introspect", "The product's introspection route, asked with a credential for the seeded source (parameters.routes.introspect)");
+                return answer as PdppResponse;
+              },
+            }),
+          }
         );
-      },
+        // The issuance endpoint a captured exchange is matched against is the AS's own `token_endpoint` (RFC 8414 discovery).
+        const issuance = await discoveredTokenEndpoint(metadataUrl);
+        if (issuance !== undefined && opened.ownerHistory?.captures) {
+          (opened.ownerHistory.captures.endpoints as Record<string, string>).issuance = issuance;
+        }
+        return opened;
+    };
+    const { movableClock } = deployment;
+    return {
+      openOwnerLifecycle: open,
+      // The same fixture where the run moves the product's own clock (the launcher's clock verb), so a lifetime is not waited out.
+      ...(movableClock && { openOwnerLifecycleMovableClock: async (options?: { readonly lifetimes?: DeploymentLifetimes }) => ({ ...(await open(options)), movableClock }) }),
     };
   }
 
@@ -385,6 +414,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       await this.takeTheNewBoot();
       return done;
     });
+    this.storedKindFault = storedFault;
     const ending = kitEndGrant(kit, mintValues);
     const mint = kit.parameters.routes?.ownerTokenMint;
     const aliases = kit.parameters.sourceAliases;
@@ -450,6 +480,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
+    this.searchState = abilities.state && channel.searchState ? (values) => (channel.searchState as NonNullable<typeof channel.searchState>)(values) : undefined;
     if (abilities.startAgain) {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
@@ -464,6 +495,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       adapterId: this.targetId,
       channel,
       metadataUrl: `${as}/.well-known/oauth-authorization-server`,
+      ...(kit.parameters.revocationEndpoint && { revocationUrl: kit.parameters.revocationEndpoint.url.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole).replace(/([^:])\/\/+/gu, "$1/") }),
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
       ...(kit.parameters.persistedGrantVersions && { persistedGrantVersions: kit.parameters.persistedGrantVersions }),
       ...(kit.parameters.absentCapabilities && { absentCapabilities: kit.parameters.absentCapabilities }),
@@ -721,7 +753,9 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...introspectOf(kit, mintValues),
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
-              ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase),
+              ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
+              searchState: (values) => (this.searchState ? this.searchState(values) : Promise.resolve({ files: 0, found: [] })),
+              ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase, ((other) => (other ? ([journey.client().id, other.id] as const) : undefined))(journey.otherClient())),
               fixture: {
                 sourceId: seeded.fixture.sourceId,
                 stream: primary.name,
@@ -1227,6 +1261,25 @@ export class HttpTargetAdapter implements TargetAdapter {
    * second server the run starts for it, which this server has never issued.
    */
   /** The issuers the resource server names: the one authorization server the kit's `addresses.authorizationServer` gives. */
+  /**
+   * A genuine token whose stored kind the product does not define: the grant is issued ordinarily, then the launcher's
+   * `fault` verb changes its access token's stored kind and brings the product back (contract 6.4). Offered only where the
+   * run offers that verb.
+   */
+  get tokenWithIntrospectedKind(): TargetAdapter["tokenWithIntrospectedKind"] {
+    const fault = this.storedKindFault;
+    if (!fault) return undefined;
+    return async (_kind, request) => {
+      const issued = await this.issueGrant(request);
+      if (!issued) return null;
+      await fault("kind-unknown", issued.grantId);
+      return {
+        accessToken: issued.accessToken,
+        isolatedControl: "the launcher changed the stored kind of this grant's access token to an unrecognized kind and started the product again",
+      };
+    };
+  }
+
   get expectedAuthorizationServers(): readonly string[] | null {
     const issuer = this.advertisedIssuer;
     return issuer === undefined ? null : [issuer];
@@ -1249,8 +1302,60 @@ export class HttpTargetAdapter implements TargetAdapter {
   private otherOwnerToken: Promise<string | null> | undefined;
 
   async expiredGrantToken(stream: string): Promise<string | null> {
-    return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;
+    if (this.config.expiredGrantStream === stream) {
+      return this.config.expiredGrantToken ?? null;
+    }
+    return await this.expiredKitToken(stream);
   }
+
+  /**
+   * The kit's short-lived client (`expiry`) is granted the stream, the token is proven to read it, and the suite waits on
+   * the product's own clock until the grant's ending the product answered has passed. Null when the kit declares no such client.
+   */
+  private async expiredKitToken(stream: string): Promise<string | null> {
+    const kit = this.config.kit;
+    const seeded = this.seededStreams.find((candidate) => candidate.name === stream);
+    if (!(kit && this.members.issueGrant && seeded && kit.parameters.clients?.some((c) => c.name === "expiry"))) {
+      return null;
+    }
+    const grant = await this.members.issueGrant({
+      client: "expiry",
+      streams: [{ name: seeded.name, fields: [...seeded.fields] }],
+    });
+    if (!grant) {
+      return null;
+    }
+    const before = await fetch(`${this.baseUrl.replace(/\/$/u, "")}${this.queryBase}/streams/${encodeURIComponent(stream)}/records`, {
+      headers: { authorization: `Bearer ${grant.accessToken}` },
+    });
+    if (before.status !== 200) {
+      throw new ProductAnswer("expiredGrantToken.control", { status: before.status });
+    }
+    const wait = grantEndOf(grant) + 2_000 - Date.now();
+    if (wait > 0) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+    return grant.accessToken;
+  }
+}
+
+/** The `token_endpoint` of the AS's discovery document, without its query; undefined when discovery does not answer one. */
+export async function discoveredTokenEndpoint(metadataUrl: string): Promise<string | undefined> {
+  const answer = await fetch(metadataUrl).catch(() => undefined);
+  const metadata = (await answer?.json().catch(() => undefined)) as { token_endpoint?: unknown } | undefined;
+  const url = typeof metadata?.token_endpoint === "string" ? URL.parse(metadata.token_endpoint) : null;
+  return url ? `${url.origin}${url.pathname}` : undefined;
+}
+
+/** The ending the product answered for a grant: the token response's `authorization_details[].grant.expires_at`, else the raw grant's. */
+export function grantEndOf(grant: IssuedGrant): number {
+  const details = (grant.tokenResponseBody as { authorization_details?: { grant?: { expires_at?: unknown } }[] } | undefined)?.authorization_details;
+  const raw = details?.[0]?.grant?.expires_at ?? (grant.rawGrant as { expires_at?: unknown } | undefined)?.expires_at;
+  const at = typeof raw === "string" ? Date.parse(raw) : Number.NaN;
+  if (!Number.isFinite(at)) {
+    throw new ProductAnswer("expiredGrantToken.grantEnd", { status: 200 });
+  }
+  return at;
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);

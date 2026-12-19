@@ -203,6 +203,7 @@ describe("the owner's review read for a product that plays the decision on its p
       const concluded = await family.observeReviewEntry?.(location);
       assert.ok(concluded instanceof Response, `got ${String(concluded)} decided ${JSON.stringify(live.decided)}`);
       assert.equal(concluded.status, 302);
+      assert.equal(new URL(concluded.headers.get("location") ?? "").searchParams.get("state"), "synthetic-authorization-state");
       assert.equal(live.decided[0]?.decision, "deny");
       assert.equal(live.decided[0]?.session, "s-1");
     } finally {
@@ -473,6 +474,25 @@ describe("a display task's regions", () => {
     assert.equal(captured.first?.found, true);
     assert.equal(captured.second?.found, false);
     assert.ok(Date.now() - started < 5_000, "the absent region did not cost the full wait");
+  });
+
+  it("looks only briefly for the first region after the task's own wait found the page (a 20 s grant must not spend its life looking)", async () => {
+    const page = {
+      url: () => Promise.resolve("http://127.0.0.1:1/review"),
+      evaluate: (script: string) => Promise.resolve(script.includes("review") ? true : { found: false }),
+    } as unknown as BrowserPage;
+    const captured: Record<string, CapturedRegion> = {};
+    const started = Date.now();
+    await runCommands(
+      page,
+      [["wait", "css", "review", 5], ["capture", "fatal", "absent", "text"], ["capture", "other", "absent", "text"]],
+      new Set(["http://127.0.0.1:1"]),
+      {},
+      {},
+      captured
+    );
+    assert.equal(captured.fatal?.found, false);
+    assert.ok(Date.now() - started < 2_000, "the absent regions did not cost the full wait");
   });
 
   it("reads the words of a closed disclosure, which a browser gives no innerText", () => {

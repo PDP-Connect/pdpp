@@ -22,6 +22,8 @@ export interface KitOwnerEndings {
   readonly grantIds?: () => Promise<readonly string[]>;
   /** An owner's ending of named grants, by route, as a programmatic surface. */
   readonly programmatic?: OwnerEndingSurface;
+  /** The owner's review of one grant's ending (the `ownerOffer` route) and its confirmation on `grantsEnd`, as the interactive surface. */
+  readonly interactive?: OwnerEndingSurface;
   /** The decoders the kit declared for the owner's own views (data the suite applies to answers it captured itself). */
   readonly ownerLifecycleView?: OwnerLifecycleCapture["ownerLifecycleView"];
   /** The owner's views that the grant list route serves (`erasure`, `security`, `unrequested`): the exact reply of that route. */
@@ -32,7 +34,7 @@ export interface KitOwnerEndings {
 
 /** Members that need the owner to be listed or reviewed on a page have no route form; they are not built here. */
 export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
-  const { ownerGrants, ownerOffer, ownerDecommission, grantEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
+  const { ownerGrants, ownerOffer, ownerDecommission, grantEnd, grantsEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) =>
     (await callRoute(route, { ...baseValues(run), ...values }, routeContext(run))).reply;
   const views = ownerLifecycleViewsOf(run);
@@ -86,6 +88,27 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
             throw stop.control("grantErase", "A route that ends the grant and erases what the client holds (parameters.routes.grantErase)");
           }
           return await send(choice === "delete" ? (grantErase as RouteTemplate) : grantEnd, { grantId: scope.grantId });
+        },
+      } satisfies OwnerEndingSurface,
+    }),
+    ...(grantsEnd && ownerOffer && {
+      interactive: {
+        kind: "interactive" as const,
+        review: async (scope: OwnerEndingScope) => {
+          if (!("grantId" in scope)) {
+            throw stop.control("ownerClientEnd", "A route by which the owner reviews ending every grant they gave one client (parameters.routes.ownerClientEnd)");
+          }
+          return await send(ownerOffer, { grantId: scope.grantId });
+        },
+        submit: async (scope: OwnerEndingScope, choices: Readonly<Record<string, LifecycleDisposition>>) => {
+          if (!("grantId" in scope)) {
+            throw stop.control("ownerClientEnd", "A route by which the owner ends every grant they gave one client (parameters.routes.ownerClientEnd)");
+          }
+          const choice = choices[scope.grantId];
+          if (choice !== "keep" && choice !== "delete") {
+            throw stop.control("grantsEnd.disposition", "A way to send an ending with no keep or delete choice, which the route's one disposition cannot carry");
+          }
+          return await send(grantsEnd, { grantId: scope.grantId, grantIds: [scope.grantId], disposition: choice });
         },
       } satisfies OwnerEndingSurface,
     }),

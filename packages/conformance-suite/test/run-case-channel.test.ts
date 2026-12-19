@@ -228,3 +228,22 @@ test("a fault that brings the product back with a credential made again leaves t
   assert.deepEqual(seen.said, { before: { version: "1.0.0" }, after: { version: "9000.1.0" } });
   assert.equal(seen.context, "s3cret-made-again-after-fault");
 });
+
+test("search-state: the run reports whether each value occurs in the state folder, as booleans, and refuses a malformed ask", async () => {
+  const seen: Record<string, unknown> = {};
+  const result = await runCaptured(
+    withClock(),
+    throughChannel(async (client, context) => {
+      const { writeFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      writeFileSync(join(context.instance().stateDir, "store.db"), "header token-in-the-store trailer");
+      seen.search = await client.searchState?.(["token-in-the-store", "absent-value"]);
+      seen.empty = await client.searchState?.([]).then(() => "accepted", (error: Error) => error.message);
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  const search = seen.search as { files: number; found: boolean[] };
+  assert.ok(search.files >= 1);
+  assert.deepEqual(search.found, [true, false]);
+  assert.match(String(seen.empty), /search-state takes 1 to 64 non-empty strings/u);
+});

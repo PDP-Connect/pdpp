@@ -80,6 +80,11 @@ export interface CaseChannelClient {
   /** A copy of the stopped product's state folder, named by an opaque handle. */
   readonly saveState: () => Promise<string>;
   readonly restoreState: (handle: string) => Promise<void>;
+  /**
+   * Read only: for each value, whether it occurs in any file of the product's state folder. The answer is counts and
+   * booleans, never file bytes.
+   */
+  readonly searchState?: (values: readonly string[]) => Promise<{ readonly files: number; readonly found: readonly boolean[] }>;
   /** The operator events file, after a clean stop. */
   readonly operatorEvents: () => Promise<string>;
   /** The launcher's `clock` verb; the run confirms the product's Date header moved by `seconds` (contract 4.8). */
@@ -154,6 +159,10 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     saveState: async () => String((await call("save-state")).handle),
     restoreState: async (handle) => {
       await call("restore-state", { handle });
+    },
+    searchState: async (values) => {
+      const said = await call("search-state", { values });
+      return { files: Number(said.files), found: Array.isArray(said.found) ? said.found.map((entry) => entry === true) : [] };
     },
     operatorEvents: async () => String((await call("operator-events")).text),
     storedFault: async (change, grantId, selector) => {

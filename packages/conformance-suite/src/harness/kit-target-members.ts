@@ -82,16 +82,21 @@ export function fixtureMembers(legacy: () => Promise<LegacyFixtures | undefined>
   };
 }
 
-/** The members the kit's routes support, for one target: each is the product's own answer to the request the case asked. */
-export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers {
+/** The owner's listing row for one grant, read with the credential the product accepts for the seeded source (asked for by name). */
+function ownerGrantRowOf(parts: Pick<KitTargetMemberParts, "run" | "sourceId">) {
   const { run } = parts;
-  // The owner's grant list needs the credential the product accepts for the seeded source, so it is asked for it by name.
-  const ownerGrantRow = run.parameters.routes?.ownerGrants
+  return run.parameters.routes?.ownerGrants
     ? kitOwnerReads(run, async () => {
         const source = await parts.sourceId();
         return { source, sourceAlias: productSourceId(run, source) };
       }).grantRow
     : undefined;
+}
+
+/** The members the kit's routes support, for one target: each is the product's own answer to the request the case asked. */
+export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers {
+  const { run } = parts;
+  const ownerGrantRow = ownerGrantRowOf(parts);
   const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(ownerGrantRow && { ownerGrantRow }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
   const introspect = kitIntrospect(run, async () => {
     const source = await parts.sourceId();
@@ -208,7 +213,8 @@ const FLIP_AUTH_MEMBERS = ["authorizationPrivacyFixture"] as const;
 function flipAuthMembers(parts: KitTargetMemberParts, introspect: ReturnType<typeof kitIntrospect>): KitTargetMembers {
   const owner = parts.pushedOwner;
   if (owner === undefined || parts.run.parameters.authorizationEntry?.flow !== "pushed-authorization-request") return {};
-  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
+  const ownerGrantRow = ownerGrantRowOf(parts);
+  const grants = pushedApprovalMembers({ run: parts.run, owner, sourceId: parts.sourceId, ...(ownerGrantRow && { ownerGrantRow }), ...(parts.ownerInstance && { ownerInstance: parts.ownerInstance }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
   const selection = pushedSelectionMembers({ run: parts.run, owner, sourceId: parts.sourceId, selectionSource: parts.selectionSource, ...(introspect && { introspectToken: introspect }), ...(parts.revisionHooks && { revisionHooks: parts.revisionHooks }) });
   const authorizationPrivacyFixture = pushedPrivacyFixture({ run: parts.run, owner, selectionSource: parts.selectionSource });
   return { ...grants, ...selection, ...(authorizationPrivacyFixture && { authorizationPrivacyFixture }) };

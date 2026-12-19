@@ -13,11 +13,12 @@ import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
-import { type KitRun, routeContext } from "../kit/kit-config.ts";
+import { confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
 import { ownerErasureConfirmationFromKit, ownerReceiptViewFromKit } from "./flip-owner-evidence.ts";
+import { inspectStoredCredentials } from "./token-storage.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
 
 const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
@@ -40,6 +41,10 @@ export interface KitTokensParts {
   readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** The run, when its owner approves by the product's own routes (see authorization-from-kit.ts `reviewsByRoutes`). */
   readonly run?: KitRun;
+  /** Makes the product hold the kit's `confidential` client (a start with the `confidentialClient` configuration), once per run. */
+  readonly confidentialClient?: () => Promise<void>;
+  /** The run's read-only search of the product's state folder (case channel `search-state`), when the run offers a channel. */
+  readonly searchState?: Parameters<typeof inspectStoredCredentials>[1];
   /** The owner lifecycle fixture, when the run offers a lifecycle deployment (flip-owner-lifecycle.ts). */
   readonly openOwnerLifecycle?: TokenLifecycleFamily["openOwnerLifecycle"];
   /** The owner-side controls the kit's routes support (tokens-owner-controls.ts). */
@@ -117,7 +122,12 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     // The owner's receipt stage and erasure statements, read from the grant list the kit's decoder describes.
     ...(parts.run && { ...optional("observeOwnerReceiptView", ownerReceiptViewFromKit(parts.run)), ...optional("observeOwnerErasureConfirmation", ownerErasureConfirmationFromKit(parts.run)) }),
     approve,
+    ...(parts.run && parts.confidentialClient && confidentialDeclared(parts.run) && { confidentialClient: confidentialClientOf(parts.run, client.redirectUri, parts.confidentialClient) }),
+    ...(parts.searchState && { inspectCredentialStorage: (credentials: readonly string[]) => inspectStoredCredentials(credentials, parts.searchState as NonNullable<KitTokensParts["searchState"]>) }),
     client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
+    // The kit's registered client whose grants end a few real seconds after issuance (parameters.clients[expiry]); the
+    // owner's browser returns to the same listener as for every client of the kit.
+    ...optional("expiryClient", expiryClientOf(parts.run, client.redirectUri)),
     introspect:
       parts.introspect ??
       (() => {
@@ -142,6 +152,11 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }),
   };
+}
+
+function expiryClientOf(run: KitRun | undefined, redirectUri: string): TokenLifecycleFamily["client"] | undefined {
+  const registered = run?.parameters.clients?.find((entry) => entry.name === "expiry" && entry.registration === "preregistered");
+  return registered?.clientId === undefined ? undefined : { id: registered.clientId, redirectUri, authentication: "public" };
 }
 
 function callbackOf(arrival: URLSearchParams | undefined, redirectUri: string): string | null {
@@ -175,4 +190,18 @@ async function introspectAsClient(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   return { status: reply.status, body: await reply.json().catch(() => undefined) };
+}
+
+const confidentialDeclared = (run: KitRun): boolean => run.parameters.clients?.some(({ name }) => name === "confidential") === true;
+
+/** The kit's confidential client, presented with its secret as HTTP Basic at the token endpoint, once the product holds it. */
+function confidentialClientOf(run: KitRun, redirectUri: string, hold: () => Promise<void>): () => Promise<TokenLifecycleFamily["client"]> {
+  return async () => {
+    await hold();
+    const held = confidentialClientAuthorization(run);
+    if (held === undefined) {
+      throw stop.control("clients.confidential", "The kit's confidential client and its secret (parameters.clients[confidential]), which the product registers when it starts with the confidentialClient configuration");
+    }
+    return { id: held.clientId, redirectUri, authentication: "confidential", headers: { Authorization: held.authorization } };
+  };
 }

@@ -48,6 +48,15 @@ export interface CapturedRegion {
   readonly src?: string;
   readonly tag?: string;
   readonly text?: string;
+  /** A `render` capture also reads the element's own `data-*` attributes (the page's own markers, such as an unverified flag) and the language the page marks it with. */
+  readonly data?: Readonly<Record<string, string>>;
+  readonly lang?: string;
+  /** The language the document as a whole is marked with (`<html lang>`), read with any render capture. */
+  readonly pageLang?: string;
+  /** The page's own labelled category of the region (the nearest enclosing `data-category`), which says what kind of content the page files it under. */
+  readonly category?: string;
+  /** The text of each list item inside the region, in order. */
+  readonly items?: readonly string[];
 }
 
 /** The tasks that only show the owner something; only they may carry a `capture`. */
@@ -239,8 +248,12 @@ function onDeclared(url: string, origins: ReadonlySet<string>): boolean {
 const WAIT_MS = 10_000;
 /** How long a control the kit marks `if-offered` is given to appear before it counts as not offered. */
 const OPTIONAL_MS = 1_500;
-/** How long a region is looked for once an earlier region of the same task has been read. */
-export const SETTLED_WAIT_MS = 1_000;
+/**
+ * How long a region is looked for once the page has been waited for (an earlier region of the same task was read, or the task's
+ * own `wait` found the page). A grant with a short lifetime ends 20 seconds after the request: a review with sixteen regions
+ * it does not draw must not spend those seconds looking for them.
+ */
+export const SETTLED_WAIT_MS = 250;
 const MAX_TASKS = 12;
 
 // Address patterns such as "<star>/consent?<star>": a star matches any run of characters.
@@ -315,7 +328,15 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
   const closed = inner === "" && typeof el.closest === "function" && el.closest("details:not([open])") !== null;
   const text = (${JSON.stringify(mode)} === "content" ? parts.join(" ") : closed ? el.textContent ?? "" : inner).replace(/\\s+/g, " ").trim();
   if (${JSON.stringify(mode)} !== "render") return { found: true, text };
-  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length };
+  const data = {};
+  for (const attribute of Array.from(el.attributes)) if (attribute.name.startsWith("data-") && attribute.name !== "data-testid") data[attribute.name.slice(5)] = attribute.value;
+  const langOwner = el.closest("[lang]");
+  const ownLang = langOwner !== null && langOwner !== document.documentElement ? langOwner.getAttribute("lang") : null;
+  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length, ...(Object.keys(data).length > 0 && { data }), ...(ownLang && { lang: ownLang }), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
+  const category = el.closest("[data-category]");
+  if (category !== null) region.category = category.getAttribute("data-category");
+  const items = Array.from(el.querySelectorAll("li")).map((item) => (item.innerText ?? item.textContent ?? "").replace(/\\s+/g, " ").trim());
+  if (items.length > 0) region.items = items;
   if (el instanceof HTMLImageElement) {
     return { ...region, src: el.currentSrc || el.src, loaded: el.complete && el.naturalWidth > 0, naturalWidth: el.naturalWidth, naturalHeight: el.naturalHeight };
   }
@@ -338,14 +359,15 @@ async function runCommand(
   command: PageCommand,
   secrets: Readonly<Record<string, string>>,
   values: Readonly<Record<string, string>>,
-  captured: Record<string, CapturedRegion>
+  captured: Record<string, CapturedRegion>,
+  settled = false
 ): Promise<void> {
   if (command[0] === "capture") {
     const selector = fillSelector(command[2], values);
     // A region of one stream's row is read once the review names its streams, not on the task's first pass.
     // Once a region of this task has been read the page has been waited for: the next ones are looked for briefly, so a
     // review with many optional regions does not cost the full wait for each one it does not draw.
-    if (!isStreamRegion(selector)) captured[command[1]] = await captureRegion(page, selector, command[3], Object.keys(captured).length > 0 ? SETTLED_WAIT_MS : WAIT_MS);
+    if (!isStreamRegion(selector)) captured[command[1]] = await captureRegion(page, selector, command[3], settled || Object.keys(captured).length > 0 ? SETTLED_WAIT_MS : WAIT_MS);
     return;
   }
   if (command[0] === "each") {
@@ -431,6 +453,7 @@ export async function runCommands(
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion> = {}
 ): Promise<void> {
+  let settled = false;
   for (const command of commands) {
     const url = await page.url().catch(() => "");
     if (!onDeclared(url, origins)) {
@@ -439,7 +462,8 @@ export async function runCommands(
       );
     }
     // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
-    await runCommand(page, command, secrets, values, captured);
+    await runCommand(page, command, secrets, values, captured, settled);
+    if (command[0] === "wait") settled = true;
   }
 }
 

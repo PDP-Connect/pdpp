@@ -1905,10 +1905,17 @@ function needsInput(lacks: string): never {
   throw stop.input(key, lacks);
 }
 
+/** The family running as the target's confidential client, when it offers one and the family is not already that client. */
+async function asConfidentialClient(family: CapturingTokenFamily): Promise<CapturingTokenFamily> {
+  if (family.client.authentication === "confidential" || family.confidentialClient === undefined) return family;
+  return { ...family, client: await family.confidentialClient() };
+}
+
 const confidentialDisposition = defineCase(
   "AS-25",
   "token-family-retired-refresh-disposition-after-interruption",
-  async (family) => {
+  async (offered) => {
+    const family = await asConfidentialClient(offered);
     established(
       family.client.authentication === "confidential",
       reason.fixture(
@@ -5441,7 +5448,7 @@ function retryAnswerClass(
 const changedRetry = defineCase(
   "S10-revocation-19",
   "token-family-retry-authorizes-no-new-disposition",
-  async (family) => {
+  async (offered) => {
     // Core 2781-2783: a disposition is recorded only under current client authentication (for a public client, its
     // current refresh token), and a retry with that now-revoked credential MUST NOT authorize a new disposition.
     // A public client's credential is the refresh token the retry presents. A confidential client authenticates with
@@ -5449,8 +5456,10 @@ const changedRetry = defineCase(
     // when the target token is superseded, so a retry that carries valid authentication is a new, authenticated
     // request and no violation. What such a client's retry may not do is authorize `delete` with a wrong secret or
     // with none, so the confidential arm sends exactly those.
-    const confidential = family.client.authentication === "confidential";
+    // A product that declares confidential client authentication is judged as its confidential client, when the target offers one.
+    const family = declaresConfidentialClients((await oauth(offered)).metadata) ? await asConfidentialClient(offered) : offered;
     const as = await oauth(family);
+    const confidential = family.client.authentication === "confidential";
     // The arm follows what the product declares, not what the kit presents: a product that declares confidential client
     // authentication is judged on a confidential client, and a public client alone never stands in for it.
     established(
@@ -5652,8 +5661,16 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   );
 });
 
+/** The suite issues two grants' credentials itself and has the run search the product's stored state for them (token-storage.ts). */
+async function inspectIssuedCredentials(family: CapturingTokenFamily) {
+  if (!family.inspectCredentialStorage) return undefined;
+  const as = await oauth(family);
+  const issued = [await issue(family, as), await issue(family, as)];
+  return family.inspectCredentialStorage(issued.flatMap(({ token, refresh }) => (refresh === undefined ? [token] : [token, refresh])));
+}
+
 const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (family) => {
-  const storage = (await family.capturedLifecycleDuties?.())?.storage;
+  const storage = (await family.capturedLifecycleDuties?.())?.storage ?? (await inspectIssuedCredentials(family));
   if (storage) family.capture.storageInspection(storage);
   return capturedTokenDigestStorage(storage);
 });
