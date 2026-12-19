@@ -8,6 +8,7 @@ import type { ResourceFailureKind, ResourceFailureProbe, ResourceGrant, Resource
 import { request } from "./http.ts";
 import { baseValues, type KitRun, routeContext } from "./kit/kit-config.ts";
 import { callRoute, expandAddress, jsonPath } from "./kit/route-template.ts";
+import type { OperatorDiagnosticControl } from "./case-channel-client.ts";
 
 export function suiteBuildsResourceFamily(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PDPP_CONFORMANCE_SUITE_RESOURCES === "suite";
@@ -46,6 +47,8 @@ export interface ResourceKitParts {
    * `legacy-authorization` kind.
    */
   readonly installLegacyAuthorization?: (grantId: string) => Promise<void>;
+  /** Declared fault injection + typed redacted operator receipts through the case channel (generic, no product names). */
+  readonly operatorDiagnostic?: OperatorDiagnosticControl;
   /** The sync history of a product whose history no clock prunes (`syncHistoryOfKit`). */
   readonly openSyncHistory?: ResourcesFamily["openSyncHistory"];
   /** The sources the deployment serves, from the kit's `ownerSources` route (see `servedSourcesOfKit`). */
@@ -198,18 +201,34 @@ export async function resourceFamilyFromReads(
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
     ...(kit?.authorizationServerInventory && { authorizationServerInventory: kit.authorizationServerInventory }),
     ...(kit?.ownerGrantList && { ownerGrantList: kit.ownerGrantList }),
-    ...(installLegacy && {
-      // The probe is the family itself: the stored change is the whole arrangement (the same bearer, the same request). The
-      // product writes no per-request trace of a refused read, so there is none; the case then judges the differential.
+    ...((installLegacy || kit?.operatorDiagnostic) && {
       openFailureProbe: async (kind: ResourceFailureKind): Promise<ResourceFailureProbe> => {
-        if (kind !== "legacy-authorization") {
-          throw stop.control("resources.openFailureProbe", `A ${kind} control: the kit offers the stored change of a grant only`);
+        const diagnostic = kit?.operatorDiagnostic;
+        if (kind === "legacy-authorization" && installLegacy) {
+          return Object.assign(Object.create(family) as ResourcesFamily, {
+            close: async () => {},
+            installLegacyAuthorization: (grant: ResourceGrant) => installLegacy(grant.grantId),
+            traceFor: async () => null,
+          });
         }
-        return Object.assign(Object.create(family) as ResourcesFamily, {
-          close: async () => {},
-          installLegacyAuthorization: (grant: ResourceGrant) => installLegacy(grant.grantId),
-          traceFor: async () => null,
-        });
+        if ((kind === "invalid-stored-time" || kind === "internal-fault") && diagnostic) {
+          const openedAt = Date.now();
+          let armed = false;
+          return Object.assign(Object.create(family) as ResourcesFamily, {
+            close: async () => { if (armed) await diagnostic.repairRecordStore().catch(() => undefined); },
+            ...(kind === "internal-fault" && { failNextRecordLookup: async () => { await diagnostic.failNextRecordLookup(); armed = true; } }),
+            traceFor: async (requestId: string) => {
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              const receipt = await diagnostic.receipt(kind, requestId, openedAt - 50, Date.now());
+              if (!receipt?.captured) return null;
+              if (kind === "internal-fault" && armed) { await diagnostic.repairRecordStore(); armed = false; }
+              return kind === "invalid-stored-time"
+                ? { kind, reports: receipt.reports ?? [] }
+                : { kind, storageFault: receipt.storageFault === true };
+            },
+          });
+        }
+        throw stop.control("resources.openFailureProbe", `A ${kind} control: the kit offers no declared fault/operator-receipt hook for it`);
       },
     }),
     ...(kit?.openSyncHistory && { openSyncHistory: kit.openSyncHistory }),

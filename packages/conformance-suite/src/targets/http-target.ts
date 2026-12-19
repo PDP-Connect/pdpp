@@ -68,7 +68,7 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
-import { caseChannelFromEnv, onProductBoot } from "../harness/case-channel-client.ts";
+import { caseChannelFromEnv, onProductBoot, operatorDiagnosticControl } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
@@ -411,7 +411,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     kit: KitRun,
     fixture: { readonly sourceId: string; readonly cast: { readonly instances: { readonly first: string } } } | undefined,
     queryBase: string
-  ): Promise<Pick<ResourceKitParts, "introspection" | "installLegacyAuthorization">> {
+  ): Promise<Pick<ResourceKitParts, "introspection" | "installLegacyAuthorization" | "operatorDiagnostic">> {
     const mintValues = async () => ({
       source: fixture?.sourceId,
       sourceAlias: fixture ? productSourceId(kit, fixture.sourceId) : undefined,
@@ -419,9 +419,11 @@ export class HttpTargetAdapter implements TargetAdapter {
       instanceId: fixture?.cast.instances.first,
     });
     const introspect = kitIntrospect(kit, mintValues);
-    if (!introspect) return {};
     const channel = caseChannelFromEnv();
     const abilities = await channel?.abilities().catch(() => undefined);
+    // Generic operator-diagnostic control through the case channel, independent of the introspection route.
+    const operatorDiagnostic = channel && abilities?.fault ? operatorDiagnosticControl(channel) : undefined;
+    if (!introspect) return { ...(operatorDiagnostic && { operatorDiagnostic }) };
     const rawFault = abilities?.fault === true ? channel?.storedFault : undefined;
     const storedFault: typeof rawFault = rawFault && (async (change, grantId, selector) => {
       const done = await rawFault(change, grantId, selector);
@@ -462,6 +464,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           capturedLocalLifetime(family, { introspect, queryBase, startShortLived: shortLived }),
       }),
       ...(storedFault && { installLegacyAuthorization: async (grantId: string) => void (await storedFault("floor-absent", grantId)) }),
+      ...(operatorDiagnostic && { operatorDiagnostic }),
       introspection: kitLocalIntrospection({
         introspect,
         ...(ownerContexts && { ownerContexts }),
