@@ -99,7 +99,7 @@ const CASE_VALUES = new Set([
   // flip:pages — the grant an owner ends or erases on a page, and the disposition and timing the case chose.
   "decision.grantId", "decision.disposition", "decision.timing",
   // flip:life — an erasure's timing in a grantErase body: the case's word (`now`, `at-end`) or the same choice as a boolean.
-  "timing", "advance",
+  "timing", "advance", "disposition",
 ]);
 // Round 5 (CONTRACT-ROUND5 sections 1.10, 2 and 3): the flow routes' and controls' values.
 const ROUND5_VALUES = new Set([
@@ -223,6 +223,8 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (name.startsWith("blob.")) return (position === "url" || position === "body" || (position === "header" && name === "blob.contentType")) && route === "blobUpload";
   // The grants of one owner action that ends several (the whole list, as a JSON array in the body of `grantsEnd`).
   if (name === "grantIds") return position === "body" && route === "grantsEnd";
+  // The owner's choice for those grants (`keep` or `delete`), sent with the same ending.
+  if (name === "disposition") return position === "body" && route === "grantsEnd";
   if (name === "grantId") return (position === "url" || position === "body") && LIFECYCLE_GRANT.has(route);
   if (name === "connectionId" || name === "cursor") return (position === "url" || position === "body") && app;
   if (name === "decision.streams" || name === "decision.dropStream") return position === "body" && (route === "grantNarrow" || route === "streamWithdraw");

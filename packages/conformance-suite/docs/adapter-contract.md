@@ -816,7 +816,7 @@ review of the grants a decommission would end; each is read through an `ownerLif
 `lifecycleHistory` is the owner's read of whether the authorization history is current (`current`, and a nonempty `reason` when
 it is not); a restore case reads it beside a fail-closed answer so the refusal is tied to the restore. `lifecycleReestablish`
 is the owner's declared recovery of a history found not current; the suite posts it only on the throwaway instance and
-reads the answer. `detectedRestorePaths` (top level) lists the restore paths the product's mechanism detects (Core 1814).
+reads the answer. `detectedRestorePaths` (top level) lists the restore paths the product's mechanism detects (Core 1814). `persistedGrantVersions` lists the grant-document versions the product's authorization reader supports (the persisted-reader cases, AS-21, damage one of two stored grants and judge the reader's decision for each).
 
 When the owner's lifecycle views (grant list, history currency, stored instruction) are not the suite's built-in
 shapes, `ownerLifecycleView` lists one decoder per view: its `url` on a checked base with no query string, and the
@@ -884,6 +884,7 @@ cannot be put where it leaks or tells the product which case runs:
 | `{document}` | the whole body of `declarationDocumentSubmit`, and nothing else |
 | `{blob.*}`, loops over `blobs` | URL and body of `blobUpload`; its `Content-Type` header (`{blob.contentType}`) |
 | `{grantIds}` | Body of `grantsEnd`: the grants of one owner action, as a JSON array (one id when one grant is ended) |
+| `{disposition}` | Body of `grantsEnd`: the owner's choice for those grants, `keep` or `delete` |
 | `{grantId}` | URL and body of `grantEnd`, `grantsEnd`, `grantErase`, `tokenDisable`, `grantNarrow`, `streamWithdraw`, `securityEnd`, `clientEnd`, `grantConsent` |
 | `{reason}` | body of `securityEnd` |
 | `{token}` | body of `introspect` |

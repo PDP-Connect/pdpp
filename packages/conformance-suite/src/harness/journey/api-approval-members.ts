@@ -257,7 +257,7 @@ export function approvalMembersOver(parts: {
         ...(parts.ownerGrantRow && {
           storedGrant: async (grantId: string) => {
             const row = await parts.ownerGrantRow?.(grantId);
-            return row === undefined ? null : { rawGrant: { ...row, status: row.readState } };
+            return row === undefined ? null : { rawGrant: { ...row, status: row.status ?? row.readState } };
           },
         }),
         approve: async (revision) => {

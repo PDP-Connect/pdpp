@@ -220,6 +220,8 @@ export interface KitParameters {
    * flow that must put the connection back registers a new one instead, and a flow that can only restore the same handle
    * (the owner ending a connection and the next case reading it) is not offered.
    */
+  /** The grant-document versions the product's authorization reader supports; see `adapter-parameters-3` `persistedGrantVersions`. */
+  readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the product's mechanism detects (Core 1814); see `adapter-parameters-3` `detectedRestorePaths`. */
   readonly detectedRestorePaths?: readonly ("backup" | "stale-replica" | "history-loss" | "database-only")[];
   /**
