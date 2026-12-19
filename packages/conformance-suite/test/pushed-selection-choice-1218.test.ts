@@ -30,4 +30,9 @@ describe("an owner choice against a pushed request", () => {
     );
     assert.equal(narrowsNothing({ streams: [{ name: "items" }, { name: "third" }] }, details), false);
   });
+
+  it("is a change when the owner proposes a retention, even with the pushed streams unchanged", () => {
+    const same = [{ name: "items", fields: ["id", "ghost"] }, { name: "other" }];
+    assert.equal(narrowsNothing({ streams: same, proposedRetention: { max_duration: "P7D", on_expiry: "delete" } }, details), false);
+  });
 });

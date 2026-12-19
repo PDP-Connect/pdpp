@@ -131,14 +131,15 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   /** The owner's approval with its narrowing, on the product's decision route (the route says it carries the narrowing). */
   const narrowOnRoute = async (
     review: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
-    streams: NonNullable<ReturnType<typeof choiceOf>["streams"]>
+    streams: NonNullable<ReturnType<typeof choiceOf>["streams"]>,
+    retention?: ReturnType<typeof choiceOf>["retention"]
   ): Promise<Awaited<ReturnType<PushedOwner["decideOpenReview"]>> & { readonly routeReply: RouteReply["reply"] }> => {
     const route = run.parameters.routes?.reviewDecision;
     if (route === undefined) throw stop.control("owner-review.narrow", "A decision route that carries the owner's narrowing");
-    const revision = await revisionWithChoice(run, await parts.owner(), review, ownerReviewQuery(streams));
+    const revision = await revisionWithChoice(run, await parts.owner(), review, ownerReviewQuery(streams, retention));
     const reply = await callRoute(
       route,
-      { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: revision, ownerNarrowing: narrowingByKind(streams), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },
+      { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: revision, ownerNarrowing: narrowingByKind(streams), ...(retention !== undefined && routeCarries(route, "ownerConditions") && { ownerConditions: { retention } }), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },
       routeContext(run, await (await parts.owner()).ownerSession())
     );
     const redirect = text(reply.returned.redirectUri);
@@ -269,7 +270,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
             // The terms the review revision binds are the ones the review route read under that digest.
             ...(review.artifact && review.revision !== undefined && review.revision !== "" && { revision: review.artifact }),
             approve: async () => {
-              const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;
+              const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams, routed.retention) : undefined;
               if (narrowed !== undefined && narrowed.arrival === undefined) {
                 // The product refused the owner's narrowing on its decision route (declining every stream is a refusal): that answer is the case's to judge.
                 return { outcome: answerOfRoute(narrowed.routeReply), ...(await pairedIssuanceReads(issuedBefore, listing)) };
