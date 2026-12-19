@@ -79,6 +79,31 @@ describe("kitTargetMembers", () => {
     assert.ok(given.includes("stageApproval") && given.includes("submitSelection") && given.includes("submitDeclaration") && given.includes("blobFixture"));
   });
 
+  it("offers the owner-credential exchange for the second-subject leg only where the kit mints and registers", async () => {
+    const asked: string[] = [];
+    const server = createServer((request, response) => {
+      asked.push(`${request.method} ${request.url}`);
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ access_token: "minted" }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const without = kitTargetMembers(parts(run(origin))) as Record<string, unknown>;
+      assert.equal(without.ownerSubjectExchange, undefined);
+      const kit = run(origin, {
+        ...ROUTES,
+        ownerTokenMint: { method: "POST", url: "{as}/owner/token", as: "owner", body: { source_id: "{sourceAlias}" }, returns: { token: "$.access_token" } },
+        instanceRegister: { method: "PUT", url: "{as}/connections/{instanceId}", as: "owner", body: {} },
+      });
+      const built = kitTargetMembers(parts(kit));
+      assert.equal(typeof built.ownerSubjectExchange, "function");
+      await built.ownerSubjectExchange?.();
+      assert.ok(asked.some((line) => line.startsWith("POST /owner/token")), asked.join("; "));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("leaves out the members whose routes the kit does not declare", () => {
     const { authorizeRequest: _gone, ...rest } = ROUTES;
     const built = kitTargetMembers(parts(run("http://127.0.0.1:9", rest))) as Record<string, unknown>;

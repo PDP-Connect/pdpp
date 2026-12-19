@@ -15,7 +15,8 @@ import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
 import { kitProjectionMeaning } from "./seed/projection-meaning.ts";
 import { kitOwnerReads } from "./families/tokens-owner-controls.ts";
 import { kitIntrospect } from "./seed/token-introspect.ts";
-import { connectionOf } from "./kit/kit-config.ts";
+import { baseValues, connectionOf, defaultOwnerSourceValues, routeContext } from "./kit/kit-config.ts";
+import { mintedOwner } from "./seed/minted-owner.ts";
 import { SELECTION_CONNECTION } from "./seed/selection-seed.ts";
 import { source as SELECTION_SOURCE } from "./standins/authorization.ts";
 import { productSourceId } from "./journey/api-approval.ts";
@@ -68,7 +69,7 @@ const FIXTURE_MEMBERS = [
   "sparseProjectionFixture",
 ] as const;
 
-export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "projectionMeaningFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "envelopeConsentFixture" | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | (typeof FLIP_AUTH_MEMBERS)[number];
+export type KitTargetMemberName = (typeof GRANT_MEMBERS)[number] | (typeof SELECTION_MEMBERS)[number] | "submitDeclaration" | "submitDeclarationDocument" | "recordOperatorFixture" | "operatorHttpFixture" | "projectionMeaningFixture" | "issueMultiInstanceGrant" | "fanInSelectionAttempt" | (typeof FIXTURE_MEMBERS)[number] | "envelopeConsentFixture" | "offerUrlHostedClientIdentity" | "openUrlHostedClientDocument" | "passiveOperatorEvidence" | "ownerSubjectExchange" | (typeof FLIP_AUTH_MEMBERS)[number];
 export type KitTargetMembers = { readonly [Name in KitTargetMemberName]?: NonNullable<TargetAdapter[Name]> };
 
 /** The record fixtures from the seed. A fixture the seed cannot support is null, as a target without the member answers. */
@@ -142,6 +143,11 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     ...(submitDeclaration && { submitDeclaration }),
     ...(submitDeclarationDocument && { submitDeclarationDocument }),
     ...(parts.legacy && fixtureMembers(parts.legacy)),
+    // A product that mints the owner's credential for one source names no second owner subject: one more request to its own mint
+    // route is the exchange a second-subject leg that does not apply cites.
+    ...(run.parameters.routes?.ownerTokenMint && run.parameters.routes.instanceRegister && {
+      ownerSubjectExchange: async () => void (await mintedOwner(run, routeContext(run, await parts.session()), { ...baseValues(run), ...defaultOwnerSourceValues(run) })?.reader()),
+    }),
     // flip:hosted
     ...hostedClientMembers({ run, sourceId: parts.sourceId, ...(parts.pushedOwner && { owner: parts.pushedOwner }) }),
     // flip:passive: the suite sends the setup requests of the passive operator records itself (M6), from the kit's routes.
