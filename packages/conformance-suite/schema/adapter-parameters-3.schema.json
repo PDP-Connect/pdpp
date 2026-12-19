@@ -716,6 +716,12 @@
       "minLength": 1,
       "not": { "pattern": "\\$\\{" }
     },
+    "refusalCodeAttribute": {
+      "description": "The attribute of the refusal notice element that holds the OAuth error code the product refused with. A notice that carries it is read as the product's refusal with that error.",
+      "type": "string",
+      "minLength": 1,
+      "not": { "pattern": "\\$\\{" }
+    },
     "sourceLevelViews": {
       "description": "True when the product publishes owner views from a source-level list. The suite then sends each declaration document it submits for the fixture source with the views its streams declare also listed at source level (one list, no view added).",
       "type": "boolean"
