@@ -178,3 +178,25 @@ test("a connection ending that can only be put back under its own handle is not 
   assert.ok(ownerInstanceControl({ ...options, run: kit() }));
   assert.equal(ownerInstanceControl({ ...options, run: kit("retires-handle") }), undefined);
 });
+
+test("a product that retires removed handles is offered the connection ending when the run can restore the whole store: copy before, restore after", async () => {
+  const server = createServer((_request, response) => response.writeHead(204).end());
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const route = { method: "DELETE", url: "{rs}/x/{instanceId}", as: "none" } as const;
+    const routes = { instanceDisconnect: route, instanceRegister: route, ingest: route };
+    const kit = { bases: { rs: origin }, multiInstance: true, parameters: { ...parametersFor(), routes, instanceRemoval: "retires-handle" }, secrets: {} } as unknown as KitRun;
+    const calls: string[] = [];
+    const wholeStore = { capture: async () => (calls.push("capture"), "copy-1"), restore: async (handle: string) => void calls.push(`restore ${handle}`) };
+    const control = ownerInstanceControl({ originals: new Map(), run: kit, sourceAlias: "a", sourceId: "b", wholeStore: () => wholeStore });
+    assert.ok(control);
+    await control.disconnectOwnerInstance("i1");
+    await control.disconnectOwnerInstance("i2");
+    await control.restore();
+    await control.restore();
+    assert.deepEqual(calls, ["capture", "restore copy-1"]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

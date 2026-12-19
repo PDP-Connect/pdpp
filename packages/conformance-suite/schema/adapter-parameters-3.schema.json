@@ -2294,6 +2294,7 @@
               "readBudget",
               "secondOwner",
               "confidentialClient",
+              "traceConnects",
               "durable",
               "historyLoss",
               "hostedIdentity",
