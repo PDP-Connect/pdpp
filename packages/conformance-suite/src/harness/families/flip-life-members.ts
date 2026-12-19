@@ -86,6 +86,9 @@ function grantDocument(issued: IssuedGrant): Record<string, unknown> {
  * second distinct one is `client2`. A third label, or a second one when the kit declares no `client2`, has no client to
  * take: `clientFor` answers undefined, and the case stops naming the client it cannot have.
  */
+/** A client label with this prefix asks for the kit's second client, which cases that leave grants active do not use. */
+export const DEDICATED_CLIENT_PREFIX = "dedicated-";
+
 export function clientRoster(run: KitRun) {
   const declared = run.parameters.clients ?? [];
   const taken = new Map<string, string>();
@@ -99,6 +102,14 @@ export function clientRoster(run: KitRun) {
       const known = byId ?? taken.get(label);
       if (known !== undefined) {
         return known;
+      }
+      if (label.startsWith(DEDICATED_CLIENT_PREFIX)) {
+        // A case that needs a client no other case has grants on: the kit's second client, never the default one.
+        const second = declared.some((client) => client.name === "client2") ? "client2" : undefined;
+        if (second !== undefined) {
+          taken.set(label, second);
+        }
+        return second;
       }
       const next = ["client", "client2"].find((name) => declared.some((client) => client.name === name) && ![...taken.values()].includes(name));
       if (next !== undefined) {

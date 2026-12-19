@@ -399,8 +399,8 @@ const noDefault = ownerCase(
     // Every surface is judged on grants of its own: a surface that confirms ends them, so a later surface judged on the
     // same grants would be confirmed on grants already ended and its positive control would show nothing.
     const pair = async () => {
-      const first = await issue(fixture);
-      const second = await issue(fixture, { accessMode: "single_use" });
+      const first = await issue(fixture, { client: APP_ENDING_CLIENT });
+      const second = await issue(fixture, { client: APP_ENDING_CLIENT, accessMode: "single_use" });
       needOwnerEvidence(
         successfulRead(await fixture.ownerHistory.read(second)),
         reason.fixture(
@@ -517,12 +517,19 @@ const noDefault = ownerCase(
   }
 );
 
+/**
+ * Ending a whole app asks for a choice on every grant of that client, so a case that ends one judges only the two grants it
+ * issued when no other case's active grant sits on the client. These cases issue on the second client, which the cases that
+ * leave grants active do not use.
+ */
+const APP_ENDING_CLIENT = "dedicated-app-ending";
+
 const afterEnding = ownerCase(
   "owner-disconnect-applies-distinct-dispositions",
   ["P1-3", "P1-5"],
   async (fixture, query) => {
-    const kept = await issue(fixture);
-    const deleted = await issue(fixture, { accessMode: "single_use" });
+    const kept = await issue(fixture, { client: APP_ENDING_CLIENT });
+    const deleted = await issue(fixture, { client: APP_ENDING_CLIENT, accessMode: "single_use" });
     needOwnerEvidence(
       successfulRead(await fixture.ownerHistory.read(deleted)),
       reason.fixture(

@@ -161,8 +161,8 @@ const withdrawalReview = lifecycleCase(
     }
     // Core 1576 asks for a disposition for each grant in scope, so both live grants are in scope; no clock is moved
     // and no consumed grant is needed.
-    const continuous = await fixture.issue({ accessMode: "continuous" });
-    const single = await fixture.issue({ accessMode: "single_use" });
+    const continuous = await fixture.issue({ accessMode: "continuous", client: "dedicated-withdrawal-review" });
+    const single = await fixture.issue({ accessMode: "single_use", client: "dedicated-withdrawal-review" });
     if (!(continuous && single)) {
       return notRun(reason.fixture("continuous-and-single-use-grants", "Both grant modes could not be issued."));
     }
