@@ -159,6 +159,25 @@ describe("what the routes cannot carry is not made up", () => {
     }
   });
 
+  it("reviews and ends every grant of one client on the interactive surface, through the client's own review and end routes", async () => {
+    const p = await product(200);
+    try {
+      const routes = {
+        ...p.run.parameters.routes,
+        ownerClientOffer: { method: "GET", url: "{as}/clients/{client.id}/affected", as: "owner" as const },
+        ownerClientEnd: { method: "POST", url: "{as}/clients/{client.id}/end", as: "owner" as const },
+      };
+      const run: KitRun = { ...p.run, parameters: { ...p.run.parameters, routes } };
+      const surface = ownerEndingsFromKit(run).interactive;
+      assert.ok(surface?.review);
+      assert.equal((await surface.review({ clientId: "client one" })).status, 200);
+      assert.equal((await surface.submit({ clientId: "client one" }, {})).status, 200);
+      assert.deepEqual(p.seen.map(({ method, url }) => [method, url]), [["GET", "/clients/client%20one/affected"], ["POST", "/clients/client%20one/end"]]);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("stops a client-wide ending the kit has no route for", async () => {
     const p = await product(200);
     try {

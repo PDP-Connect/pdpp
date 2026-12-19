@@ -35,7 +35,7 @@ export interface KitOwnerEndings {
 
 /** Members that need the owner to be listed or reviewed on a page have no route form; they are not built here. */
 export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
-  const { ownerGrants, ownerOffer, ownerDecommission, grantEnd, grantsEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
+  const { ownerGrants, ownerOffer, ownerClientOffer, ownerDecommission, grantEnd, grantsEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) => {
     const all = { ...baseValues(run), ...defaultOwnerSourceValues(run), ...values };
     const context = routeContext(run);
@@ -102,18 +102,30 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
         },
       } satisfies OwnerEndingSurface,
     }),
-    ...(grantsEnd && ownerOffer && {
+    ...(((grantsEnd && ownerOffer) || (ownerClientEnd && ownerClientOffer)) && {
       interactive: {
         kind: "interactive" as const,
         review: async (scope: OwnerEndingScope) => {
           if (!("grantId" in scope)) {
-            throw stop.control("ownerClientEnd", "A route by which the owner reviews ending every grant they gave one client (parameters.routes.ownerClientEnd)");
+            if (!ownerClientOffer) {
+              throw stop.control("ownerClientOffer", "A route by which the owner reviews ending every grant they gave one client (parameters.routes.ownerClientOffer)");
+            }
+            return await send(ownerClientOffer, { client: { id: scope.clientId } });
+          }
+          if (!ownerOffer) {
+            throw stop.control("ownerOffer", "A route by which the owner reviews ending one grant (parameters.routes.ownerOffer)");
           }
           return await send(ownerOffer, { grantId: scope.grantId });
         },
         submit: async (scope: OwnerEndingScope, choices: Readonly<Record<string, LifecycleDisposition>>) => {
           if (!("grantId" in scope)) {
-            throw stop.control("ownerClientEnd", "A route by which the owner ends every grant they gave one client (parameters.routes.ownerClientEnd)");
+            if (!ownerClientEnd) {
+              throw stop.control("ownerClientEnd", "A route by which the owner ends every grant they gave one client (parameters.routes.ownerClientEnd)");
+            }
+            return await send(ownerClientEnd, { client: { id: scope.clientId }, dispositions: choices });
+          }
+          if (!grantsEnd) {
+            throw stop.control("grantsEnd", "A route that ends grants with one disposition (parameters.routes.grantsEnd)");
           }
           const choice = choices[scope.grantId];
           if (choice !== "keep" && choice !== "delete") {

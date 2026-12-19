@@ -118,7 +118,7 @@ const FLOW_ROUTES = new Set([
 const SERVER_ROUTES = new Set([
   "clientRegister", "clientTrust", "declarationSubmit", "declarationDocumentSubmit", "eligibility", "ingest", "ingestDelete", "blobUpload", "ownerGrants",
   "grantEnd", "grantsEnd", "grantNarrow", "grantErase", "streamWithdraw", "tokenDisable", "securityEnd", "clientEnd", "decommission",
-  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerDecommission", "sourceAcceptance", "instanceList", "ownerSources", "lifecycleHistory", "lifecycleReestablish", "lookupTrace",
+  "grantConsent", "ownerClientEnd", "introspect", "ownerOffer", "ownerClientOffer", "ownerDecommission", "sourceAcceptance", "instanceList", "ownerSources", "lifecycleHistory", "lifecycleReestablish", "lookupTrace",
 ]);
 const LIFECYCLE_GRANT = new Set(["grantEnd", "grantsEnd", "grantErase", "tokenDisable", "grantNarrow", "streamWithdraw", "securityEnd", "clientEnd", "grantConsent", "ownerOffer"]);
 // `{instanceId}` is round 5's name for the same source instance as `{instance}` (section 1.10); both are placed alike.
@@ -204,7 +204,7 @@ function allowedAt(name: string, route: string, position: "url-start" | "url" | 
   if (name === "as" || name === "rs" || name === "app") return position === "url-start";
   if (name === "issuer" || name.startsWith("peer.")) return position === "body" && (route === "clientRegister" || route === "declarationSubmit" || app);
   if (name.startsWith("client.")) {
-    return (position === "url" || position === "body") && (route === "clientRegister" || route === "clientTrust" || ((route === "ownerClientEnd" || route === "tokenDisable") && name === "client.id"));
+    return (position === "url" || position === "body") && (route === "clientRegister" || route === "clientTrust" || ((route === "ownerClientEnd" || route === "ownerClientOffer" || route === "tokenDisable") && name === "client.id"));
   }
   // The operator's plain-text reason for a security ending (section 6.3).
   if (name === "reason") return position === "body" && route === "securityEnd";
