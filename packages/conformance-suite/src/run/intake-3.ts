@@ -100,6 +100,8 @@ const CASE_VALUES = new Set([
   "decision.grantId", "decision.disposition", "decision.timing",
   // flip:life — an erasure's timing in a grantErase body: the case's word (`now`, `at-end`) or the same choice as a boolean.
   "timing", "advance", "disposition", "dispositions", "disposition?", "dispositions?",
+  // The owner app's own ending route: its action, an id of the suite's own, and the grants or the client the ending names.
+  "action", "actionId", "grantIds?", "client.id?",
 ]);
 // Round 5 (CONTRACT-ROUND5 sections 1.10, 2 and 3): the flow routes' and controls' values.
 const ROUND5_VALUES = new Set([

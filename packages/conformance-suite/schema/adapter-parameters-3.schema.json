@@ -1287,6 +1287,34 @@
             }
           ]
         },
+        "ownerRevoke": {
+          "description": "The owner's ending of one grant on the revoke route, with the owner's keep or delete choice as the request's form carries it.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+          ]
+        },
+        "ownerRevokeNoChoice": {
+          "description": "The same revoke route with no choice sent, which the suite uses to ask whether the product refuses an ending with no choice.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+          ]
+        },
+        "decommissionConfirm": {
+          "description": "The owner's confirmation of a decommission, which ends every active grant of the server and takes the owner's choice for each (`dispositions`).",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+          ]
+        },
+        "accountEnd": {
+          "description": "The owner app's own ending route: it forwards the owner's per-grant choices to the server. The body names `action` (revoke or disconnect_client), `grantIds` or `client.id`, an `actionId` of the suite's own and `dispositions`.",
+          "allOf": [
+            { "$ref": "#/$defs/route" },
+            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+          ]
+        },
         "lifecycleHistory": {
           "description": "The owner's read of the authorization history's currency, as the product answers it now (Core 1814 to 1828). The suite reads `current` and `reason` from the body.",
           "allOf": [
@@ -2482,6 +2510,39 @@
         "accepted": { "type": "string", "minLength": 1, "maxLength": 128 },
         "duplicate": { "type": "string", "minLength": 1, "maxLength": 128 },
         "conflict": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "ownerEndings": {
+      "description": "The deployment's owner-ending interfaces (Core 1576). `interfaces` lists every interface the owner ends a grant through and says which of the kit's routes drive it (`use`); `separate` lists the routes that end grants where no owner chooses, each with why; `evidence` names the check that pins both lists to the product's code. The suite serves this list as the deployment's inventory and judges every listed interface.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidence", "interfaces", "separate"],
+      "properties": {
+        "evidence": { "type": "string", "minLength": 1 },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "route", "source", "use"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "kind": { "enum": ["interactive", "programmatic"] },
+              "route": { "type": "string" },
+              "source": { "type": "string" },
+              "use": { "enum": ["builtin-programmatic", "builtin-interactive", "revoke", "decommission", "account"] }
+            }
+          }
+        },
+        "separate": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["route", "source", "why"],
+            "properties": { "route": { "type": "string" }, "source": { "type": "string" }, "why": { "type": "string" } }
+          }
+        }
       }
     },
     "operatorHttp": {
