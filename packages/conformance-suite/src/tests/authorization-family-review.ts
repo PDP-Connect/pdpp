@@ -2690,7 +2690,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : {
               outcome: "inconclusive" as const,
               reason: reason.rerun(
-                `An accepted approval with a shown and bound label is needed to compare the chosen version${results.map(({ locale, accepted, approvalNote, surfaces, expected }) => ` (ui_locales "${locale}": ${accepted ? `shown ${JSON.stringify(surfaces?.shown ?? null)}, artifact ${JSON.stringify(surfaces?.artifact ?? null)}, retained ${JSON.stringify(surfaces?.retained ?? null)}; expected ${JSON.stringify(expected)}` : `the approval ${approvalNote}`})`).join("").slice(0, 900)}.`
+                `An accepted approval with a shown and bound label is needed to compare the chosen version${results.map(({ locale, accepted, approvalNote, surfaces, expected }) => ` (ui_locales "${locale}": ${accepted ? `shown ${surfaces?.shown ? `${surfaces.shown.language}:${surfaces.shown.text}` : "none"}, artifact ${surfaces?.artifact ? `${surfaces.artifact.language}:${surfaces.artifact.text}` : "none"}, retained ${surfaces?.retained ? `${surfaces.retained.language}:${surfaces.retained.text}` : "none"}; expected ${expected.language}:${expected.text}` : `the approval ${approvalNote}`})`).join("").slice(0, 900)}.`
               ),
             };
     };

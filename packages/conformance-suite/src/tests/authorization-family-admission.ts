@@ -1433,18 +1433,22 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       // Where the client is given only the entry's receipt (a push receipt, or a redirect to the owner's page), the product's
       // refusal is shown to the owner's page, not to the app. Core names the reason, not where it is seen, so the refusal the
       // owner's step receives from the product is read the way the review is: its typed code, as received.
+      const ownerStep: string[] = [];
       const refusedAtOwnerStep = async (response: Response): Promise<string | undefined> => {
         if (!(family.review && response.headers.get("location"))) {
+          ownerStep.push(`HTTP ${response.status} ${response.headers.get("location") ? "with a redirect but no owner review to read" : "with no redirect to the owner's page"}`);
           return;
         }
         try {
           await reviewFrom(family, response);
         } catch (error) {
           if (error instanceof ProductAnswer) {
+            ownerStep.push(`the owner's page refused (HTTP ${error.status}, code ${error.errorCode ?? "none"})`);
             return error.errorCode;
           }
           throw error;
         }
+        ownerStep.push("the owner's review opened");
         return;
       };
       let invalidReason = await denialReason(invalid, identities.invalid);
@@ -1459,7 +1463,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       let distinguished: AssertionOutcome = {
         outcome: "inconclusive" as const,
         reason: reason.rerun(
-          `Terminal decisions that distinguish hosted identity refusal from local policy denial (the mismatched identity: HTTP ${invalid.status}, ${invalidReason === undefined ? "no refusal code read" : `code ${invalidReason}`}; the policy-denied identity: HTTP ${policy.status}, ${policyReason === undefined ? "no refusal code read" : `code ${policyReason}`}).`
+          `Terminal decisions that distinguish hosted identity refusal from local policy denial (the mismatched identity: HTTP ${invalid.status}, ${invalidReason === undefined ? "no refusal code read" : `code ${invalidReason}`}; the policy-denied identity: HTTP ${policy.status}, ${policyReason === undefined ? "no refusal code read" : `code ${policyReason}`}; owner steps read: ${ownerStep.join("; ") || "none"}).`
         ),
       };
       // Core 1023 and item 50 name no error code for the identity refusal: it is any refusal that is not the policy denial.
