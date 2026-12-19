@@ -10,7 +10,7 @@ import { stop } from "../case-stop.ts";
 import { LIFECYCLE_RECOVERY } from "../client-selection.ts";
 import type { PdppResponse } from "../http.ts";
 import type { LifecycleFixture } from "../lifecycle-deployment.ts";
-import { oauth } from "../../tests/token-family.ts";
+import { oauth, PushedRequestRefused } from "../../tests/token-family.ts";
 import { type TokenLifecycleFamily, TokenFamilyCapture } from "./tokens.ts";
 
 export interface RecoveryMembers {
@@ -50,8 +50,12 @@ export function ordinaryAuthorizationFromFamily(family: TokenLifecycleFamily): P
   return {
     ordinaryDetail: family.ordinaryDetail,
     authorizeDetails: async (details) => {
-      const flow = await oauth({ ...family, capture: new TokenFamilyCapture() });
-      const reply = (await flow.exchange(details)) as PdppResponse;
+      const flow = await oauth({ ...family, capture: new TokenFamilyCapture() }, family.client, { surfaceRefusedRequest: true });
+      // A pushed request the product refuses is its answer to the details, not a failed arrangement.
+      const reply = (await flow.exchange(details).catch((error: unknown) => {
+        if (error instanceof PushedRequestRefused) return error.reply;
+        throw error;
+      })) as PdppResponse;
       return { status: reply.status, body: reply.json, ...(reply.evidence?.request && { request: reply.evidence.request }) };
     },
   };
