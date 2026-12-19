@@ -142,6 +142,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       { ...baseValues(run), sessionId: review.sessionId, decision: "approve", reviewDigest: revision, ownerNarrowing: narrowingByKind(streams), ...(retention !== undefined && routeCarries(route, "ownerConditions") && { ownerConditions: { retention } }), ...(review.sourceAlias !== undefined && { sourceAlias: review.sourceAlias }) },
       routeContext(run, await (await parts.owner()).ownerSession())
     );
+    if (retention !== undefined) process.stderr.write(`[narrow-route] retention decision answered ${reply.reply.status} ${JSON.stringify(reply.reply.json ?? null).slice(0, 400)}; digest read first ${String(review.revision).slice(0, 12)} then ${String(revision).slice(0, 12)}\n`);
     const redirect = text(reply.returned.redirectUri);
     const ok = redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300;
     return { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: `The decision route answered HTTP ${reply.reply.status}` }, ...(ok && { arrival: new URL(redirect).searchParams }), routeReply: reply.reply } as unknown as Awaited<ReturnType<PushedOwner["decideOpenReview"]>> & { readonly routeReply: RouteReply["reply"] };
