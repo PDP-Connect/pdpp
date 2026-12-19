@@ -346,8 +346,11 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
 /** The kit's review route read for the session a refused page names: its status and body, short, for a stop's text. */
 export async function refusedReviewNote(run: KitRun, owner: PushedOwner, location: string): Promise<string> {
   const route = run.parameters.routes?.reviewRead;
-  const sessionId = await sessionOfPage(run, owner, location).catch(() => undefined);
-  if (route === undefined || sessionId === undefined) return "";
-  const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
-  return read === undefined ? "" : `HTTP ${read.reply.status} ${JSON.stringify(read.reply.json ?? null).slice(0, 400)}`;
+  if (route === undefined) return "no reviewRead route";
+  const sessionId = await sessionOfPage(run, owner, location, 3000).catch(() => undefined);
+  if (sessionId === undefined) return `no session named (the page is at ${URL.canParse(location) ? new URL(location).pathname : location})`;
+  const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch((error: unknown) => error);
+  if (read instanceof Error) return `unreadable (${read.message.slice(0, 120)})`;
+  const answered = read as { readonly reply: { readonly status: number; readonly json?: unknown } };
+  return `HTTP ${answered.reply.status} ${JSON.stringify(answered.reply.json ?? null).slice(0, 400)}`;
 }
