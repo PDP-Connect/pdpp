@@ -492,6 +492,8 @@ admission cases that judge a product's answer to a document member use it. A kit
 `declarationDocumentSubmit` may map `returns.declarationVersion` (the version the product's reply names) and `returns.retainedDigest`
 (the digest of the bytes the product first accepted for that version). A reply that names the version the document carried is
 the product's decoded admission, as for `declarationSubmit`; the digest lets the equivocation case tell a retained revision from
+`grantErase` may map `returns.instructionId` and `returns.instructionAcceptedAt` (the identifier of the erasure instruction the reply names, and the instant it was accepted); a case that needs an acknowledged erasure instruction reads them.
+
 a replaced one when the product serves no readback. The cases that ask only whether a document was admitted (closed enums,
 view membership, consent-time fields) are answered over this route: a 2xx is `accepted`, a 4xx the product wrote as a refusal
 with its own error code is `rejected`, and any other answer (a refused credential, a 5xx, a throttle) says nothing about the
