@@ -88,7 +88,7 @@ import type { SentDeclaration } from "../harness/families/resources-from-routes.
 import { declaredFieldControl } from "../harness/seed/legacy-declaration.ts";
 import { legacySeedExtra } from "../harness/seed/legacy-extras.ts";
 import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixtures.ts";
-import type { ResourceControls } from "../harness/families/resources.ts";
+import type { ResourceControls, ResourceIntrospectionFacet } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import { readTopologyEvidence } from "../harness/kit/topology-evidence.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
@@ -302,6 +302,8 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** Starts the product again with its confidential client registered, once per run; absent when the run cannot start it again (set by buildRunLifecycle). */
   protected confidentialClient: (() => Promise<void>) | undefined;
+  /** The server's outbound internet connections, from the launcher's trace (configuration `traceConnects`); absent when the kit builds none. */
+  private outboundTrace: NonNullable<ResourceIntrospectionFacet["outbound"]> | undefined;
   /** The launcher's stored change of a grant (`fault`), when the run offers it: the token-kind control uses it. */
   private storedKindFault: ((change: string, grantId: string, selector?: string) => Promise<unknown>) | undefined;
 
@@ -433,6 +435,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         introspect,
         ...(ownerContexts && { ownerContexts }),
         queryBase,
+        ...(this.outboundTrace && { outbound: this.outboundTrace }),
         ...(ending && { endGrant: ending }),
         revokeAccessToken: async (token, clientId) => {
           const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
@@ -479,6 +482,18 @@ export class HttpTargetAdapter implements TargetAdapter {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
       this.confidentialClient = () => (started ??= channel.startAgain({ confidentialClient: true }));
+      if (abilities.fault && kit?.parameters.configurations?.builds.includes("traceConnects")) {
+        // The server is started again, once, under the launcher's trace of its connect calls (the state folder is kept).
+        let traced: Promise<void> | undefined;
+        const trace = async () => void (await (traced ??= channel.startAgain({ durable: true, traceConnects: true })));
+        this.outboundTrace = {
+          mark: async () => {
+            await trace();
+            return Number(await channel.fault("outbound-mark"));
+          },
+          since: async (mark) => JSON.parse(await channel.fault("outbound-since", String(mark))),
+        };
+      }
     }
     if (!runOffersLifecycle(abilities)) {
       return;

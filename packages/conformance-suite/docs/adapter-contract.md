@@ -404,6 +404,7 @@ can build in `configurations.builds`; it never learns which case asks. The close
 | `readBudget` | `{ "requests": n }`, 1 to 1000 | refuse reads past n per grant | read n + 1 is refused |
 | `secondOwner` | `true` | provision a second owner account and write its credential to the env file | a distinct Core subject at setup |
 | `confidentialClient` | `true` | accept confidential clients | token endpoint authentication methods in discovery |
+| `traceConnects` | `true` | run the server so that every outbound internet connection it opens is recorded from outside its process (a host trace of its connect calls), and answer the faults `outbound-mark` and `outbound-since` of section 4.12 | the launcher's own record; the product's replies name the authorization server it uses |
 | `durable` | `true` | keep all state in `$PDPP_STATE_DIR` across a restart | a read-back after the suite restarts the instance |
 | `historyLoss` | `true` | start from a state directory whose change history is discarded while grants and records remain | Core's change reads after setup |
 | `hostedIdentity` | `true` | sign owners in through the product's own hosted identity service instead of local accounts | the sign-in page origin |
@@ -693,6 +694,8 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `serving-instance` | running | read, from the machine, the identity of the process now answering | the identity, one line |
 | `child-write-arm` `--arg <n>` | running | make the product's `n`th write of the authorization anchor, counted from now, fail once with an I/O error (the suite sends one owner ending whose grants are written one by one, so the grant at index `i` is write `i+1`) | none |
 | `child-write-observe` `--arg <json>` | running | from the machine's own trace of that write and the store's records, read which grant's write failed and that the earlier grant's record was kept first; detach the fault. The argument is `{"grants":[...],"grantId","position"}` | `{"grantId","precedingGrantId","instanceId"}`, or none when the boundary was not seen |
+| `outbound-mark` | running | in an instance started with `traceConnects`: the position, as a whole number, that the trace of the server's outbound connections has now | the number |
+| `outbound-since` `--arg <n>` | running | the internet connections (not local sockets) the server's process opened after position `n` of that trace | `[{"family":"inet"\|"inet6","address","port"}]` |
 | `pending-action-write-arm` | running | make the next open of the file the product records an owner action taken while its history is unavailable in fail once with an I/O error, from outside the product | none |
 | `pending-action-write-observe` | running | read, from the machine's own trace, whether that open failed as made; detach the fault, and be safe to repeat | `{"failed":true\|false}` |
 | `evidence-write-arm` | running | make the next write of the terminal-event evidence file fail before it is acknowledged | none |

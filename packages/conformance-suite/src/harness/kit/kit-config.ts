@@ -211,6 +211,8 @@ export interface KitParameters {
    * `revocationExtension`.
    */
   readonly revocationEndpoint?: { readonly url: string; readonly source: string };
+  /** The configurations the launcher can build (section 4.1 `builds`). */
+  readonly configurations?: { readonly builds: readonly string[] };
   readonly revocationExtension?: { readonly disposition?: string; readonly reportedAt?: string };
   /**
    * What removing a connection through `instanceDisconnect` does to its handle. `restorable` (the default): registering

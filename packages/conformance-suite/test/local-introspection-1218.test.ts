@@ -284,3 +284,12 @@ describe("the fault action of the case channel", () => {
     }
   });
 });
+
+describe("the facet's outbound-connection trace", () => {
+  it("offers the launcher's trace as the facet's outbound measurement, and none when the kit builds none", async () => {
+    const outbound = { mark: async () => 3, since: async () => [] };
+    const parts = { introspect: async () => ({ status: 200, body: {} }), queryBase: "http://127.0.0.1:1/v1" };
+    assert.equal(kitLocalIntrospection({ ...parts, outbound }).outbound, outbound);
+    assert.equal(kitLocalIntrospection(parts).outbound, undefined);
+  });
+});
