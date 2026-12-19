@@ -133,6 +133,11 @@ function entryOf(run: KitRun, values: Readonly<Record<string, unknown>>, request
 const explanationOf = (outcome: OwnerOutcome): string | undefined =>
   outcome.ran.flatMap((task) => (task.captured?.[ELIGIBILITY_REGION]?.found ? [task.captured[ELIGIBILITY_REGION].text ?? ""] : [])).find((value) => value.trim() !== "");
 
+/** Where a paired flow stopped short of the client's callback, for the run's own log (the case keeps its reason). */
+const left = (why: string): void => {
+  process.stderr.write(`[privacy-fixture] a paired flow ended before the client's callback: ${why}\n`);
+};
+
 /**
  * One paired flow: push, the owner opens the review, the owner ends it with `deny` (decline on an eligible review; the
  * page's own return control on an ineligible one), and the client's callback. Undefined when the owner's page did not get
@@ -144,17 +149,26 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const receipt = transcriptOf(sent, state);
   const events: AuthorizationReviewEvent[] = [{ kind: "client", transcript: receipt }];
   const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
-  if (requestUri === undefined) return { events, receipt };
+  if (requestUri === undefined) {
+    left(`the push was answered ${sent.reply.status} with no request_uri`);
+    return { events, receipt };
+  }
   const opened = await owner.openReview(entryOf(run, values, requestUri));
   // The pushed receipt is already the product's answer: an ineligible page that explains/returns instead of
   // awaiting a decision still leaves the paired receipts to judge (AS-52 capability:par must not mask them).
-  if (opened.outcome.kind !== "awaiting-decision") return { events, receipt };
+  if (opened.outcome.kind !== "awaiting-decision") {
+    left(`the owner's page ended as ${opened.outcome.kind}${"reason" in opened.outcome ? `: ${opened.outcome.reason}` : ""}`);
+    return { events, receipt };
+  }
   events.push({ kind: "owner-authenticated" });
   const explained = explanationOf(opened.outcome);
   if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
   const ended = await owner.decideOpenReview("deny", opened);
   events.push({ kind: "owner-interaction-completed" });
-  if (ended.arrival === undefined) return { events, receipt };
+  if (ended.arrival === undefined) {
+    left("the client's listener received no callback after the owner's decision");
+    return { events, receipt };
+  }
   const callback = callbackOf(ended.arrival, client.redirectUri, state);
   events.push({ kind: "client", transcript: callback });
   return { events, receipt, callback };

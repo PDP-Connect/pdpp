@@ -59,6 +59,8 @@ export interface ResourceData {
   readonly declared: Readonly<Record<string, DeclaredCapabilities>>;
   /** The id of the view the primary stream's declaration publishes: its fields are the id and the title. */
   readonly ownerView: string;
+  /** A second name for the owner view: the same explicit field set under another id. */
+  readonly equivalentView: string;
   /** The parent, relations and related records of the owner-expansion cases, as the cases read them (`OwnerQueryFixture.expansion`). */
   readonly expansion: {
     readonly stream: string;
@@ -168,6 +170,7 @@ export function resourceData(
     data: { id, name, note_id: noteId, ...(single && { single_note_id: noteId }) },
   });
   const ownerView = "title";
+  const equivalentView = "title-alias";
   const none: DeclaredCapabilities = { query: {}, relationships: [], views: [] };
   // A stream with a consent-time field declares range filters over it, so a typed range (date or date-time) has a
   // declaration to be tested against. The primary stream's own declaration follows.
@@ -189,7 +192,10 @@ export function resourceData(
       // Listed as a relation but not offered for expansion: a request to expand it is refused.
       { name: "archive", stream: streams.related, foreign_key: "note_id", cardinality: "has_many" },
     ],
-    views: [{ id: ownerView, label: "Titles", fields: ["id", "title"] }],
+    views: [
+      { id: ownerView, label: "Titles", fields: ["id", "title"] },
+      { id: equivalentView, label: "Titles, by another name", fields: ["id", "title"] },
+    ],
   };
   const initialRecords = (): ClientFixtureRecord[] => [
     note(instances.first, records.shared, titles.sharedFirst, "2026-01-10T00:00:00Z", {
@@ -311,5 +317,5 @@ export function resourceData(
     otherInstance: "f7",
     outsideScope: [],
   } as const;
-  return { blob, cast, declared, expansion, initialRecords, ownerView, sources, streamFixtures };
+  return { blob, cast, declared, equivalentView, expansion, initialRecords, ownerView, sources, streamFixtures };
 }

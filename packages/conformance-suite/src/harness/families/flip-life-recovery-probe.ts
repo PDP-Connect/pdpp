@@ -127,7 +127,8 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
       }
       const sessionId = await sessionOfPage(sessionRun, owner, opened.outcome.url);
       if (sessionId === undefined) {
-        throw stop.control("owner-review", "the session the product's page opened for the recovery request, named by the page's location or by the recoveryReview address it fetched");
+        const fetched = ((await owner.pageAddresses?.()) ?? []).map((address) => (URL.canParse(address) ? new URL(address).pathname : address)).slice(-12);
+        throw stop.control("owner-review", `the session the product's page opened for the recovery request, named by the page's location or by the recoveryReview address it fetched (the page is at ${new URL(opened.outcome.url).pathname}; it fetched ${fetched.join(", ") || "nothing"})`);
       }
       const read = await callRoute(recoveryReview, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession()));
       if (read.reply.status !== 200) return { status: read.reply.status, body: read.reply.json, request: pushed };
