@@ -32,6 +32,7 @@ import { type DeclarationRevisionMembers, type EligibilityMembers, identityClien
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
 import { arrivalFromRoute, decideOnRoute, grantOfToken, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { ownerGrantsListing } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
 import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
@@ -167,6 +168,21 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const { reply } = await callRoute(route, { ...baseValues(kit), grantId, ...(source !== undefined && { sourceAlias: source }) }, routeContext(kit, await journey.signedInOwner()));
     return reply.status === 200 ? plainObject(reply.json) : null;
   };
+  /** The grant an approval issued when the client never exchanged its code: the owner's grant listing holds the one whose retained record names this review's digest. */
+  const grantOfReview = async (code: string | undefined, revision: string | undefined, source: string | undefined): Promise<string | undefined> => {
+    const known = code === undefined ? undefined : grantByApprovalCode.get(code);
+    if (known) return known;
+    const kit = parts.run;
+    if (code === undefined || !revision || kit === undefined) return undefined;
+    const listing = await ownerGrantsListing(kit, await journey.signedInOwner()).catch(() => undefined);
+    const listed = plainObject(listing === undefined ? undefined : (() => { try { return JSON.parse(listing.body); } catch { return undefined; } })()).grants;
+    const ids = (Array.isArray(listed) ? listed : []).flatMap((row) => { const id = text(plainObject(row).grant_id); return id ? [id] : []; });
+    for (const id of ids.slice(-40).reverse()) {
+      const record = await retainedRecord(id, source).catch(() => null);
+      if (plainObject(plainObject(record).evidence).review_digest === revision) return id;
+    }
+    return undefined;
+  };
   const request = async (outbound: Request): Promise<Response> => {
     const namedNow = await sourceNamedBy(outbound);
     if (namedNow !== undefined) requestedOrder = nextRequestOrder();
@@ -300,7 +316,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       retained: () => Promise.resolve(null),
       ...(kit?.parameters.routes?.grantConsent !== undefined && {
         retainedBinding: async () => {
-          const grantId = approvedCode === undefined ? undefined : grantByApprovalCode.get(approvedCode);
+          const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
           if (!grantId || read?.sourceAlias === undefined || !digest) return null;
           const scoped = bindRetainedOwnerFloor(await retainedRecord(grantId, read.sourceAlias), grantId, digest);
           return scoped === null ? null : {
@@ -313,9 +329,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           };
         },
         retainedDisplay: async () => {
-          const grantId = approvedCode === undefined ? undefined : grantByApprovalCode.get(approvedCode);
-          if (!grantId || read?.sourceAlias === undefined || !digest) return null;
-          const record = await retainedRecord(grantId, read.sourceAlias);
+          const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
+          if (!grantId || !digest) return null;
+          const record = await retainedRecord(grantId, read?.sourceAlias);
           if (bindRetainedOwnerFloor(record, grantId, digest) === null) return null;
           const values = record?.display_values;
           if (!Array.isArray(values)) return null;

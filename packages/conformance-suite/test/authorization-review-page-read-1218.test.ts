@@ -45,6 +45,12 @@ async function product(refuses = false) {
           },
         });
       }
+      if (url.pathname === "/api/grants") return send(200, { grants: [{ grant_id: "g-other" }, { grant_id: "g-1" }] });
+      if (url.pathname === "/api/consent") {
+        return send(200, url.searchParams.get("grant_id") === "g-1"
+          ? { grant_id: "g-1", evidence: { review_digest: "d-1" }, display_values: [{ id: "display.name", value: "Notes", language: "en" }] }
+          : { grant_id: "g-other", evidence: { review_digest: "d-0" }, display_values: [] });
+      }
       if (url.pathname === "/api/decide") {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         decided.push(body);
@@ -94,6 +100,8 @@ function kitRun(origin: string, narrowsOnRoute = false): KitRun {
             purposeDescription: "$.review.purpose_description",
           },
         },
+        ownerGrants: { method: "GET", url: "{as}/api/grants", as: "owner" },
+        grantConsent: { method: "GET", url: "{as}/api/consent?grant_id={grantId}", as: "owner" },
         reviewDecision: {
           method: "POST",
           url: "{as}/api/decide",
@@ -506,5 +514,18 @@ describe("a display task's regions", () => {
     assert.deepEqual(read(closed), { found: true, text: "Accounts: inst-a" });
     assert.deepEqual(read(open), { found: true, text: "Accounts: inst-b" });
     assert.deepEqual(read(hiddenForOtherReasons), { found: true, text: "" });
+  });
+
+  it("finds the retained display of an approval the client never exchanged by the review digest in the owner's grant listing", async () => {
+    const live = await product();
+    try {
+      const { journey } = journeyOn(live.origin, PAGE);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
+      const review = await family.review?.(`${live.origin}/review/s-1`);
+      await review?.finish("approve", review.revision);
+      assert.deepEqual(await review?.retainedDisplay?.(), [{ member: "display.name", language: "en", text: "Notes" }]);
+    } finally {
+      await live.close();
+    }
   });
 });
