@@ -23,6 +23,7 @@ const seeded = {
     [key("i1", "files", "g"), { id: "g", name: "G" }],
     [key("gone", "notes", "z"), { id: "z", title: "Z" }],
     [key("i1", "legacy_blobs", "l"), { id: "l", blob_ref: "y" }],
+    [key("i1", "legacy_compound_key", JSON.stringify(["o", "i"])), { owner_id: "o", item_id: "i" }],
   ]),
 };
 const unbounded = (declared: boolean): KitRun => {
@@ -39,9 +40,15 @@ test("the inventory is each stream's stored rows, with a disposable row copied f
   assert.deepEqual(notes?.records, [{ id: "a", instanceId: "i1" }, { id: "b", instanceId: "i2" }]);
   assert.deepEqual(notes?.disposable, { id: "rs7a-notes", instanceId: "i1", data: { id: "rs7a-notes", title: "A" } });
   assert.deepEqual(history.inventory.find(({ stream }) => stream === "files")?.disposable.data, { id: "rs7a-files", name: "G" });
-  assert.deepEqual(history.inventory.map(({ stream }) => stream), ["notes", "files", "legacy_blobs"]);
+  assert.deepEqual(history.inventory.map(({ stream }) => stream), ["notes", "files", "legacy_blobs", "legacy_compound_key"]);
   // A stream whose every record refers to a blob still gets a disposable row, with the blob member left out.
   assert.deepEqual(history.inventory.find(({ stream }) => stream === "legacy_blobs")?.disposable.data, { id: "rs7a-legacy_blobs" });
+  // A compound-key stream's disposable record is named by components of its own.
+  assert.deepEqual(history.inventory.find(({ stream }) => stream === "legacy_compound_key")?.disposable, {
+    id: JSON.stringify(["rs7a-owner_id", "rs7a-item_id"]),
+    instanceId: "i1",
+    data: { owner_id: "rs7a-owner_id", item_id: "rs7a-item_id" },
+  });
   assert.throws(() => history.advance(1));
 });
 
