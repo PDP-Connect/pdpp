@@ -87,7 +87,9 @@ export function secondRunOf(run: KitRun, second: SecondInstance): KitRun {
   if (bases.as === undefined && bases.rs === undefined) {
     throw stop.control("second-instance", "the second instance's authorization or resource server address in its context");
   }
-  return { ...run, bases, secrets };
+  // The second instance has its own owner wallet: the first instance's signer would sign for an account its page never asks for.
+  const { signer: _first, ...rest } = run;
+  return { ...rest, bases, secrets };
 }
 
 /** The one ordinary request both instances are sent: the suite's selection source, its first stream, every field. */
