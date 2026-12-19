@@ -4130,7 +4130,12 @@ async function observeLaterEnding(
 const lifecycleAnswerAndFirstEnding = defineCase(
   "7-1720-0",
   "token-family-lifecycle-answer-shape-and-first-ending",
-  async (family) => {
+  async (offered) => {
+    // Several grants in one query are asked only by a confidential client (Core 1698): run as the kit's when it offers one and holds it.
+    const family = await asConfidentialClient(offered).catch((error: unknown) => {
+      if (isStop(error)) return offered;
+      throw error;
+    });
     const { capture } = family;
     const as = await oauth(family);
     const first = await issue(family, as);

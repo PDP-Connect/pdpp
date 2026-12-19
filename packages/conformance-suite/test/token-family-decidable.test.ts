@@ -201,3 +201,17 @@ test("refresh eligibility reads the observed grant mode without imposing unrelat
     await fixture.close();
   }
 });
+
+test("a public client's family asks about two grants as the confidential client the target offers", async () => {
+  const fixture = await startClientFixture(undefined, confidential, undefined, undefined, { clock: () => CLOCK });
+  try {
+    const { controls: _unavailable, ...noControls } = fixture.tokenLifecycle;
+    const confidentialClient = noControls.client;
+    const publicOnly = { ...noControls, client: { ...confidentialClient, authentication: "public" as const } };
+    assert.equal((await run(LIFECYCLE, publicOnly))["7-1720-1"], "inconclusive");
+    const offered = await run(LIFECYCLE, { ...publicOnly, confidentialClient: async () => confidentialClient });
+    assert.equal(offered["7-1720-1"], "pass");
+  } finally {
+    await fixture.close();
+  }
+});

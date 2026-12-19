@@ -1458,7 +1458,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       // whether identity-form refusal stays apart from policy denial.
       let distinguished: AssertionOutcome = {
         outcome: "inconclusive" as const,
-        reason: reason.rerun("Terminal decisions that distinguish hosted identity refusal from local policy denial."),
+        reason: reason.rerun(
+          `Terminal decisions that distinguish hosted identity refusal from local policy denial (the mismatched identity: HTTP ${invalid.status}, ${invalidReason === undefined ? "no refusal code read" : `code ${invalidReason}`}; the policy-denied identity: HTTP ${policy.status}, ${policyReason === undefined ? "no refusal code read" : `code ${policyReason}`}).`
+        ),
       };
       // Core 1023 and item 50 name no error code for the identity refusal: it is any refusal that is not the policy denial.
       if (invalidReason !== undefined && !policyDenial(invalidReason) && policyDenial(policyReason)) {
