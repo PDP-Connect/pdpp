@@ -439,6 +439,8 @@ export class HttpTargetAdapter implements TargetAdapter {
     const shortLived =
       channel && abilities?.startAgain && abilities.lifetimes && kit.parameters.configurations?.builds.includes("lifetimes")
         ? async () => {
+            // The running instance is stopped first: a launcher asked to start again while it runs reuses the running server.
+            await (abilities.stopProduct ? channel.stopProduct() : channel.crash());
             await channel.startAgain({ durable: true, lifetimes: { accessToken: SHORT_ACCESS_TOKEN_SECONDS } });
             await this.takeTheNewBoot();
           }
@@ -499,11 +501,13 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (abilities.startAgain) {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
       let started: Promise<void> | undefined;
-      this.confidentialClient = () => (started ??= channel.startAgain({ confidentialClient: true }));
+      // The running instance is stopped first: a launcher asked to start again while it runs reuses the running server.
+      const stopped = () => (abilities.stopProduct ? channel.stopProduct() : channel.crash());
+      this.confidentialClient = () => (started ??= stopped().then(() => channel.startAgain({ confidentialClient: true })));
       if (abilities.fault && kit?.parameters.configurations?.builds.includes("traceConnects")) {
         // The server is started again, once, under the launcher's trace of its connect calls (the state folder is kept).
         let traced: Promise<void> | undefined;
-        const trace = async () => void (await (traced ??= channel.startAgain({ durable: true, traceConnects: true })));
+        const trace = async () => void (await (traced ??= stopped().then(() => channel.startAgain({ durable: true, traceConnects: true }))));
         this.outboundTrace = {
           mark: async () => {
             await trace();
