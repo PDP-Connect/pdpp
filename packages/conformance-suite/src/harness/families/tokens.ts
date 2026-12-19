@@ -389,6 +389,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * registers none.
    */
   readonly expiryClient?: TokenLifecycleFamily["client"];
+  /** A second public client the kit declares (`parameters.clients[client2]`), for a case that asks as another client. */
+  readonly otherClient?: TokenLifecycleFamily["client"];
   /** RFC 7662 result or the actual co-located equivalent used by the RS. */
   introspect: (token: string) => Promise<unknown>;
   /**

@@ -145,6 +145,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     // The kit's registered client whose grants end a few real seconds after issuance (parameters.clients[expiry]); the
     // owner's browser returns to the same listener as for every client of the kit.
     ...optional("expiryClient", expiryClientOf(parts.run, client.redirectUri)),
+    ...optional("otherClient", otherClientOf(parts.run, client.redirectUri)),
     introspect:
       parts.introspect ??
       (() => {
@@ -169,6 +170,12 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }),
   };
+}
+
+/** The kit's declared second client (`parameters.clients[client2]`); the owner's browser returns to the same listener. */
+function otherClientOf(run: KitRun | undefined, redirectUri: string): TokenLifecycleFamily["client"] | undefined {
+  const registered = run?.parameters.clients?.find((entry) => entry.name === "client2" && entry.registration === "preregistered");
+  return registered?.clientId === undefined ? undefined : { id: registered.clientId, redirectUri, authentication: "public" };
 }
 
 function expiryClientOf(run: KitRun | undefined, redirectUri: string): TokenLifecycleFamily["client"] | undefined {

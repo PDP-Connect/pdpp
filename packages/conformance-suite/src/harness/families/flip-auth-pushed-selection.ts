@@ -28,6 +28,7 @@ import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
 import { coreConditionsOf, ownerGrantsListing, retainedDisplayFromKit } from "../seed/consent-readback.ts";
+import { pairedIssuanceReads } from "./issuance-readback.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { narrowingByKind, ownerReviewQuery } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
@@ -241,7 +242,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;
               if (narrowed !== undefined && narrowed.arrival === undefined) {
                 // The product refused the owner's narrowing on its decision route (declining every stream is a refusal): that answer is the case's to judge.
-                return { outcome: answerOfRoute(narrowed.routeReply) };
+                return { outcome: answerOfRoute(narrowed.routeReply), ...(await pairedIssuanceReads(issuedBefore, listing)) };
               }
               // A proposed condition the decision route carries is the owner's call on that route, not the page's.
               const conditioned =
@@ -250,10 +251,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                   : undefined;
               if (conditioned !== undefined && conditioned.arrival === undefined) {
                 const refusalConditions = coreConditionsOf(conditioned.reply.reply.json);
-                const refusedAfter = issuedBefore && (await listing());
                 return {
                   outcome: answerOfRoute(conditioned.reply.reply),
-                  ...(issuedBefore && refusedAfter && { issuanceReads: { before: issuedBefore, after: refusedAfter } }),
+                  ...(await pairedIssuanceReads(issuedBefore, listing)),
                   ...(refusalConditions && { refusalCoreConditions: refusalConditions }),
                 };
               }
@@ -270,7 +270,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 // the product's decision route, whose answer is the product's.
                 const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined ? routeChoice : undefined);
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
-                  return { outcome: answerOfRoute(viaRoute.reply.reply) };
+                  return { outcome: answerOfRoute(viaRoute.reply.reply), ...(await pairedIssuanceReads(issuedBefore, listing)) };
                 }
                 callback = arrivalFromRoute(viaRoute?.arrival, state);
                 routedNote = viaRoute === undefined ? "; the product's decision route was not available" : `; the product's decision route answered ${viaRoute.reply.reply.status}${callback === undefined ? " with no redirect" : ` with a redirect carrying ${[...callback.keys()].join(", ") || "no parameters"}`}`;
@@ -281,11 +281,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const error = callback.get("error");
               const code = callback.get("code");
               if (code === null || error !== null) {
-                const refusedAfter = issuedBefore && (await listing());
                 const refusalConditions = coreConditionsOf(Object.fromEntries(callback));
                 return {
                   outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }), redirect: redirectOf(values.redirectUri, callback) },
-                  ...(issuedBefore && refusedAfter && { issuanceReads: { before: issuedBefore, after: refusedAfter } }),
+                  ...(await pairedIssuanceReads(issuedBefore, listing)),
                   ...(refusalConditions && { refusalCoreConditions: refusalConditions }),
                 };
               }

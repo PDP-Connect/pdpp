@@ -12,6 +12,7 @@
 // self-test fixture would, never a grant of another kind.
 
 import { CaseStop, stop } from "../case-stop.ts";
+import { isDeclaredClient } from "./declared-client.ts";
 import type { GrantRequest, IssuedGrant, TargetAdapter } from "../adapter.ts";
 import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
@@ -392,8 +393,10 @@ function protocolMembers(
 ): ProductLifecycleMembers {
   const stream = castStream().name;
   const read: NonNullable<ProductLifecycleMembers["read"]> = async (accessToken, clientId) => {
-    if (clientId !== undefined) {
-      throw stop.control("lifecycleDeployment.open.read.client", "A read as a second client: the suite's fixture holds one provisioned client (parameters.clients)");
+    // The read carries no client claim (the token names its client), so a read as any client the kit
+    // declares is this same ordinary read; only a client the kit does not declare stops the case.
+    if (clientId !== undefined && !isDeclaredClient(run.parameters.clients, clientId)) {
+      throw stop.control("lifecycleDeployment.open.read.client", "A read as a second client the kit does not declare (parameters.clients)");
     }
     const reply = await requestCore(where.queryBase, `${where.queryBase}/streams/${encodeURIComponent(stream)}/records`, { token: accessToken, query: { limit: "1" } });
     return reply.status;

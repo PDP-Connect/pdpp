@@ -7,6 +7,7 @@
 // grant's client; the token endpoint's reply is returned as it came. Nothing says the recovery was granted.
 
 import { stop } from "../case-stop.ts";
+import { recoveryClientFor } from "./declared-client.ts";
 import { LIFECYCLE_RECOVERY } from "../client-selection.ts";
 import type { PdppResponse } from "../http.ts";
 import type { LifecycleFixture } from "../lifecycle-deployment.ts";
@@ -20,24 +21,25 @@ export interface RecoveryMembers {
 
 /** `recover` and `recoverWithCapture` over the token family's own owner approval and the AS's discovered endpoints. */
 export function recoveryFromFamily(family: TokenLifecycleFamily): RecoveryMembers {
+  // The recovery is asked by its holder: the family's client, or the kit's declared second client.
   const holder = (clientId: string) => {
-    if (clientId !== family.client.id) {
-      throw stop.control("lifecycleDeployment.open.recover.client", "A recovery by a second separately provisioned client (parameters.clients)");
+    const client = recoveryClientFor(family.client, family.otherClient, clientId);
+    if (client === undefined) {
+      throw stop.control("lifecycleDeployment.open.recover.client", "A recovery by a second separately provisioned client the kit does not declare (parameters.clients[client2])");
     }
+    return client;
   };
-  const exchange = async (details: readonly unknown[]): Promise<PdppResponse> => {
-    const flow = await oauth({ ...family, capture: new TokenFamilyCapture() });
+  const exchange = async (client: TokenLifecycleFamily["client"], details: readonly unknown[]): Promise<PdppResponse> => {
+    const flow = await oauth({ ...family, capture: new TokenFamilyCapture() }, client);
     return (await flow.exchange(details)) as PdppResponse;
   };
   return {
     recover: async (clientId, grants, options) => {
-      holder(clientId);
-      const reply = await exchange([{ type: LIFECYCLE_RECOVERY, grant_ids: [...grants] }, ...(options?.mixed ? [family.ordinaryDetail] : [])]);
+      const reply = await exchange(holder(clientId), [{ type: LIFECYCLE_RECOVERY, grant_ids: [...grants] }, ...(options?.mixed ? [family.ordinaryDetail] : [])]);
       return { status: reply.status, body: reply.json, ...(reply.evidence?.request && { request: reply.evidence.request }) };
     },
     recoverWithCapture: async (clientId, grants) => {
-      holder(clientId);
-      return await exchange([{ type: LIFECYCLE_RECOVERY, grant_ids: [...grants] }]);
+      return await exchange(holder(clientId), [{ type: LIFECYCLE_RECOVERY, grant_ids: [...grants] }]);
     },
   };
 }
