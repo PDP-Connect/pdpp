@@ -199,7 +199,7 @@ test("a launcher that offers `fault` gives the run's history loss, database copy
   const handle = await fixture.captureMain?.();
   await fixture.restoreMain?.(String(handle));
   const start = 'start {"durable":true}';
-  assert.deepEqual(calls, ["stop", "fault history-loss", start, "stop", "fault database-copy main-1", "fault wall-clock-offset -150", start, "stop", "fault database-restore main-1", "fault wall-clock-offset 0", start]);
+  assert.deepEqual(calls, ["stop", "fault history-loss", start, "stop", "fault database-copy main-1", start, "stop", "fault database-restore main-1", start]);
   assert.deepEqual((await fixture.historyStorageDevices?.())?.files.map(({ name, device }) => `${name}:${device}`), ["database:64768"]);
   const bare = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
   assert.equal(bare?.loseHistory, undefined);

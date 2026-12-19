@@ -16,9 +16,6 @@ import type { RestorePath } from "../controls/v1.ts";
 import type { DeploymentLifetimes, HistoryStorageDevices, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
 
 /** Contract section 5: the suite's clock wait cap when the product runs on its real clock. */
-/** How far the product's clock is set back for the restart after a backup: longer than the slowest launcher restart seen. */
-const RESTART_CLOCK_ALLOWANCE_SECONDS = 150;
-
 export const REAL_WAIT_CAP_MS = 120_000;
 
 /** What only the product can do. Anything left out ends the case `not-run` naming it. */
@@ -184,16 +181,6 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       let revocationCrash: { readonly afterMs?: number } | undefined;
       let revocationCrashed = false;
       const restart = async () => await channelAction("start-again", () => channel.startAgain(configuration));
-      // A single-use code lives about a minute; a product that restarts through its launcher takes longer than that to come
-      // back. The restart after a backup therefore starts with the product's clock set back by the allowance below (launcher
-      // fault wall-clock-offset), so a code staged before the backup is still usable at its first redemption afterwards; the
-      // restore's restart sets the clock right again. A launcher that does not offer the fault restarts as before.
-      const holdClockAcrossRestart = async () => {
-        await channel.fault("wall-clock-offset", String(-RESTART_CLOCK_ALLOWANCE_SECONDS)).catch(() => undefined);
-      };
-      const releaseClockHold = async () => {
-        await channel.fault("wall-clock-offset", "0").catch(() => undefined);
-      };
       const product = (await options.product?.(time)) ?? {};
       const fixture: RunLifecycleFixture = {
         issue: missing("issue", "The product's grant issuance for a lifecycle fixture (the kit's issue member)"),
@@ -285,14 +272,12 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             copies += 1;
             const handle = `main-${copies}`;
             await channel.fault("database-copy", handle);
-            await holdClockAcrossRestart();
             await restart();
             return handle;
           },
           restoreMain: async (handle: string) => {
             await stopOrCrash();
             await channel.fault("database-restore", handle);
-            await releaseClockHold();
             await restart();
           },
           // Section 6.4 `binding-absent`, `grant-major`, `floor-absent` and `grant-shape`: one of two issued grants has its stored record
