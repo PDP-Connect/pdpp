@@ -91,11 +91,13 @@ export function earlierStepsOf(
  */
 export async function ownerGrantsListing(
   run: KitRun,
-  session?: RouteContext["session"]
+  session?: RouteContext["session"],
+  sourceAlias?: string
 ): Promise<{ readonly url: string; readonly body: string } | undefined> {
   const route = run.parameters.routes?.ownerGrants;
   if (route === undefined) return undefined;
-  const { reply } = await callRoute(route, baseValues(run), routeContext(run, session));
+  // The owner's credential is minted for one source: the listing shows the grants of the source the owner is read for.
+  const { reply } = await callRoute(route, { ...baseValues(run), ...(sourceAlias !== undefined && { sourceAlias }) }, routeContext(run, session));
   const url = requestUrlOnWire(reply.evidence);
   if (!(reply.status === 200 && url !== undefined)) {
     process.stderr.write(`[owner-grants] the owner's grant listing answered HTTP ${reply.status}${url === undefined ? " and was not found among the recorded exchanges" : ""}\n`);

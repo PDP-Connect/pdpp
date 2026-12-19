@@ -153,7 +153,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
    * The owner's grant listing as the product answered it now: the GET and the whole body, which the suite finds again among
    * the exchanges it recorded. Read before the client's request and after the outcome, it shows what the transaction issued.
    */
-  const listing = () => ownerGrantsListing(run);
+  const listing = () => ownerGrantsListing(run, undefined, productSourceId(run, SELECTION_FIXTURE.source));
 
   /** What the product's review route answered for the request whose review the page refused (for a stop's text). */
   let lastRefusedReview = "";
