@@ -13,10 +13,14 @@ import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-appro
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
+const pushed: string[] = [];
+
 async function trace(refused: boolean): Promise<string> {
   const server = createServer((incoming, outgoing) => {
-    incoming.resume();
+    let body = "";
+    incoming.on("data", (chunk: Buffer) => (body += chunk.toString()));
     incoming.on("end", () => {
+      if (incoming.url === "/par") pushed.push(body);
       if (incoming.url?.startsWith("/review/")) {
         outgoing.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "access_denied", error_description: "not eligible" }));
         return;
@@ -66,4 +70,12 @@ it("a result-delivery request whose review did not open says what the page showe
 
 it("a refused review names the review route's own answer", async () => {
   assert.match(await trace(true), /HTTP 400 \{"error":"access_denied"\}; the review route says HTTP 400 .*not eligible/u);
+});
+
+it("the selection requests name the selection fixture source, not the cast source", async () => {
+  pushed.length = 0;
+  await trace(false);
+  assert.ok(pushed.length > 0);
+  assert.ok(pushed.every((body) => body.includes(encodeURIComponent("pdpp-conformance.invalid/source/selection")) || body.includes("pdpp-conformance.invalid/source/selection")));
+  assert.ok(pushed.every((body) => !body.includes('"id":"src"') && !body.includes("%22src%22")));
 });

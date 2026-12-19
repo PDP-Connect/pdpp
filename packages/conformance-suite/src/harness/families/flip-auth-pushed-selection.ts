@@ -345,7 +345,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const seeded = await parts.selectionSource();
     if (seeded === undefined || tokenExchange === undefined) return null;
     const owner = await parts.owner();
-    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, await parts.sourceId()));
+    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, SELECTION_FIXTURE.source));
     const decided = async (without: boolean) => {
       const submission = await send([detail], undefined, undefined, without);
       const chosen = await submission.choose?.();
@@ -381,7 +381,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const seeded = await parts.selectionSource();
     if (seeded === undefined) return null;
     const owner = await parts.owner();
-    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, await parts.sourceId()));
+    const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, SELECTION_FIXTURE.source));
     const answer = (outcome: SelectionOutcome) => ({ status: outcome.status, ...(outcome.errorCode !== undefined && { decodedDecision: true as const }) });
     const registered = await send([detail]);
     const chosen = await registered.choose?.();
@@ -440,7 +440,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const pageRenderOf = (outcome: OwnerOutcome): PageRender | undefined =>
     outcome.ran.find(({ task }) => task === "show")?.captured?.consentRender?.pageRender;
   const renderDetail = async (changes: Readonly<Record<string, unknown>> = {}) => ({
-    ...selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.minimum] }] }, productSourceId(run, await parts.sourceId())),
+    ...selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.minimum] }] }, productSourceId(run, SELECTION_FIXTURE.source)),
     ...changes,
   });
   /** Push one synthetic request, open its review, and take the page render the `show` task captured. */
@@ -617,9 +617,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
 
   return {
     renderLocalizedConsent,
-    submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()))])).outcome,
+    submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, SELECTION_FIXTURE.source))])).outcome,
     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
-      (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()), { max_duration: maxDuration, on_expiry: "delete" })])).outcome,
+      (await send([selectionDetail(wanted, productSourceId(parts.run, SELECTION_FIXTURE.source), { max_duration: maxDuration, on_expiry: "delete" })])).outcome,
     selectionFixture: async (): Promise<SelectionFixture | null> => {
       const seeded = await parts.selectionSource();
       if (seeded === undefined) return null;
@@ -630,8 +630,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       // The requester identity states the kit registered clients for: the same members `controls.identityClient` answers from.
       const identityClient = run.parameters.identityClients !== undefined ? identityClientMember(run.parameters.identityClients, main) : undefined;
       const entryOfOwner = await publicEntry();
-      const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
-      const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, await parts.sourceId()));
+      const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, SELECTION_FIXTURE.source), instance: seeded.instanceId });
+      const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, SELECTION_FIXTURE.source));
       return { logoRender, renderInert, redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
     },
   };
