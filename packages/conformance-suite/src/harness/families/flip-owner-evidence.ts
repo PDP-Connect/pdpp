@@ -12,6 +12,7 @@ import { type KitRun, ownerLifecycleViewsOf } from "../kit/kit-config.ts";
 import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { ownerEndingsFromKit } from "../seed/owner-ending-routes.ts";
+import type { AuthorizationFamily } from "./authorization.ts";
 import type { OwnerErasureConfirmation, OwnerReceiptView } from "./tokens.ts";
 import { instantOf, ownerRowsFromKit, retainedHistoryOf, stageOf } from "./flip-owner-lifecycle.ts";
 
@@ -82,5 +83,57 @@ export function ownerErasureConfirmationFromKit(run: KitRun): ((grantId: string)
     const statements = Array.isArray(row?.statements) ? row.statements.filter((line): line is string => typeof line === "string" && line.trim() !== "") : [];
     if (statements.length === 0) return null;
     return { clientDutiesShown: statements.some((line) => DUTIES.test(line)), remoteDeletionUnproven: statements.some((line) => UNPROVEN.test(line)) };
+  };
+}
+
+const asRow = (value: unknown): Row => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Row) : {});
+
+/** The owner's words for one disposition: its statements, else the text fields the row carries. Nothing is invented. */
+function dispositionText(value: unknown): string {
+  if (typeof value === "string") return value;
+  const row = asRow(value);
+  if (Array.isArray(row.statements)) return row.statements.filter((line): line is string => typeof line === "string").join("\n");
+  return Object.values(row)
+    .flatMap((field) => (typeof field === "string" ? [field] : Array.isArray(field) ? field.filter((line): line is string => typeof line === "string") : []))
+    .join("\n");
+}
+
+/**
+ * The owner's narrowing review of one grant on the kit path (7.12-1, 7.15-10): the `ownerOffer` route's row for the
+ * grant, read through the kit's decoder, with `finish` sending the chosen disposition on the ending route the kit
+ * declares (`grantsEnd`, else `grantEnd`/`grantErase`). No offer route or no ending route: no member, so the case
+ * stops naming `family.narrowing` instead of judging a review the suite made up.
+ */
+export function narrowingFromKit(run: KitRun): AuthorizationFamily["narrowing"] {
+  const routes = run.parameters.routes;
+  const endings = ownerEndingsFromKit(run);
+  const submit = endings.interactive?.submit ?? endings.programmatic?.submit;
+  if (!routes?.ownerOffer || !endings.view || !submit) return undefined;
+  const offer = endings.view;
+  return async (grantId: string) => {
+    const reply = await offer("offer", grantId);
+    if (reply.status !== 200) {
+      throw new ProductAnswer("narrowing", { status: reply.status, body: reply.json, request: reply.evidence.request });
+    }
+    const declaration = declarationFor(ownerLifecycleViewsOf(run), requestUrlOnWire(reply.evidence));
+    const decoded = declaration ? decodeOwnerView(declaration, reply.json) : undefined;
+    const body = asRow(decoded?.json ?? reply.json);
+    const rows = Array.isArray(body.grants) ? body.grants : [];
+    const row = rows.map(asRow).find((entry) => (entry.grantId ?? entry.grant_id) === grantId);
+    if (!row) return null;
+    const options = asRow(row.options);
+    const selected = row.selected ?? options.selected;
+    return {
+      keep: dispositionText(row.keep ?? options.keep),
+      delete: dispositionText(row.delete ?? options.delete),
+      preselected: selected === "keep" || selected === "delete" ? selected : null,
+      readState: typeof row.readState === "string" ? row.readState : null,
+      finish: async (disposition: "keep" | "delete") => {
+        const sent = await submit({ grantId }, { [grantId]: disposition });
+        if (sent.status < 200 || sent.status >= 300) {
+          throw new ProductAnswer("narrowing.finish", { status: sent.status, body: sent.json, request: sent.evidence.request });
+        }
+      },
+    };
   };
 }

@@ -286,6 +286,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   declare readonly singleInstanceOwnerReadFixture: NonNullable<TargetAdapter["singleInstanceOwnerReadFixture"]>;
   declare readonly sparseProjectionFixture: NonNullable<TargetAdapter["sparseProjectionFixture"]>;
   declare readonly selectionPresetForControl?: string;
+  declare readonly selectionCapabilitiesArePublic?: true;
   declare readonly resourceSelection?: NonNullable<TargetAdapter["resourceSelection"]>;
   private selectionSeeded?: ReturnType<HttpTargetAdapter["seedSelection"]>;
   /** The suite's own seeded declaration and cast, kept once setup() has seeded them: the facts the members below read. */
@@ -629,6 +630,9 @@ export class HttpTargetAdapter implements TargetAdapter {
     }
     this.roles = config.roles;
     this.capabilities = config.capabilities;
+    // A kit that states declaration acceptance is public (parameters.declarationAcceptance.scope) establishes that the
+    // seeded source's capabilities are public: selection cases then judge a refusal at entry, not in owner review.
+    if (kit?.parameters.declarationAcceptance?.scope === "public") this.selectionCapabilitiesArePublic = true;
   }
 
   /**

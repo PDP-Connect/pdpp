@@ -194,3 +194,21 @@ describe("the generic target's record fixtures, seeded by name and written by ha
     assert.equal(await adapter.blobFixture(), null);
   });
 });
+
+describe("selection capabilities from the kit's declaration acceptance", () => {
+  const adapterFor = (scope?: "public" | "owner") => {
+    const base = runFor("http://127.0.0.1:1", false);
+    const parameters = parametersFor();
+    return new HttpTargetAdapter({
+      targetId: "stand-in", targetVersion: "0", baseUrl: "http://127.0.0.1:1", roles: ["authorization-server"],
+      capabilities: { separatedDeployment: false, ownerTokens: false, selfExport: false, incrementalSync: false, views: false, singleUseGrants: false, refreshTokens: false, blobs: false },
+      streams: [],
+      kit: { ...base, parameters: { ...parameters, ...(scope && { declarationAcceptance: { scope, source: "kit" } }) } },
+    });
+  };
+  it("public acceptance establishes public selection capabilities; owner or unstated does not", () => {
+    assert.equal(adapterFor("public").selectionCapabilitiesArePublic, true);
+    assert.equal(adapterFor("owner").selectionCapabilitiesArePublic, undefined);
+    assert.equal(adapterFor().selectionCapabilitiesArePublic, undefined);
+  });
+});

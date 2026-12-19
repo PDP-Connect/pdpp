@@ -669,7 +669,6 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
     return {
       name: stream.name,
       fields: [...stream.fields],
-      ...(declared && { semantics: declared.semantics }),
       primaryKey: [...(declared?.primaryKey ?? ["id"])],
       recordCount: heldIn(stream.name).length,
       ...(declared?.cursorField && { cursorField: declared.cursorField }),
@@ -693,7 +692,6 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
             {
               name: declared.name,
               fields: Object.keys(object(declared.properties)),
-              semantics: declared.semantics,
               primaryKey: [...(declared.primaryKey ?? ["id"])],
               recordCount: records.length,
               disposableOwnerRecords: records,

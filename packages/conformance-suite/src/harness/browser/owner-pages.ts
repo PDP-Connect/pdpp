@@ -581,6 +581,14 @@ export async function playOwner(options: {
   const stuck = async (url: string, reason: string): Promise<OwnerOutcome> => ({ kind: "stuck", url, reason, ...(await record()) });
   if (startUrl !== undefined) {
     await page.navigate(startUrl);
+    // The first load event can be the blank page's own, so navigate may return before the declared address
+    // commits and the origin check below would read "null". Wait once and navigate again from a blank page;
+    // the declared-origin check itself is unchanged.
+    const landed = await page.url().catch(() => "");
+    if (landed === "about:blank" || originOf(landed) === "null") {
+      await page.waitForLoad();
+      if ((await page.url().catch(() => "")) === "about:blank") await page.navigate(startUrl);
+    }
   }
   for (let step = 0; step < MAX_TASKS; step++) {
     if (returned()) {
