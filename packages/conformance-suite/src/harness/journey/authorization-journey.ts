@@ -380,7 +380,12 @@ export class AuthorizationJourney {
       // Redirects that came back since the review was opened answered other requests, not this one.
       const arrivedBefore = this.arrivalLog.length;
       const outcome = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, arrivedBefore, choice);
-      return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.arrivalLog.at(-1) as URLSearchParams }) };
+      const landed = this.arrivalLog.length > arrivedBefore ? (this.arrivalLog.at(-1) as URLSearchParams) : undefined;
+      if (landed !== undefined) {
+        // What the owner's browser landed on is a request the suite's own listener received, kept like any other exchange.
+        recordProductExchange({ method: "GET", url: `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}/callback?${landed.toString()}`, status: 200 });
+      }
+      return { outcome, ...(landed !== undefined && { arrival: landed }) };
     });
     this.queue = next.catch(() => undefined);
     return next;
