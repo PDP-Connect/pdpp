@@ -15,8 +15,10 @@
 //   decision.timeBounds     one item per time bound the owner sets: { stream, bound: "since" | "until", value }
 //   decision.expiresAt      the expiry the owner sets
 //   decision.language       the language the owner sets
+//   decision.pickInstances  one item per account the owner picks before the review: { stream, instance }; the
+//   decision.afterPicks     "choose-accounts" task, which the journey runs ahead of the decision
 
-import type { OwnerPageChoice } from "../journey/authorization-journey.ts";
+import { instancePickLists, type InstancePick, type OwnerPageChoice } from "../journey/authorization-journey.ts";
 import type { PageDecision } from "../browser/owner-pages.ts";
 import type { AuthorizationOwnerChoice } from "./authorization.ts";
 
@@ -46,7 +48,15 @@ export function planOwnerPageChoice(
   declaredFields: (stream: string) => readonly string[] | undefined
 ): PageChoicePlan | Unplayable | undefined {
   const kinds: { readonly control: string; readonly task: PageDecision }[] = [];
-  if (choice.streams !== undefined && Object.keys(choice.streams).length > 0) kinds.push({ control: "owner-review.narrow", task: "narrow" });
+  // A pick of accounts alone narrows nothing on the review: the page asks for the accounts, then shows the review as it is.
+  const picksOnly = (kept: AuthorizationOwnerChoice["streams"] extends infer S ? S extends Record<string, infer K> ? K : never : never) =>
+    kept !== null && kept !== undefined && kept.instanceIds !== undefined && kept.fields === undefined && kept.timeRange === undefined && kept.resources === undefined;
+  const picks: InstancePick[] = [];
+  for (const [stream, kept] of Object.entries(choice.streams ?? {})) {
+    if (picksOnly(kept)) for (const instance of kept?.instanceIds ?? []) picks.push({ stream, instance });
+  }
+  const narrows = Object.values(choice.streams ?? {}).some((kept) => !picksOnly(kept));
+  if (narrows) kinds.push({ control: "owner-review.narrow", task: "narrow" });
   if (choice.expiresAt !== undefined) kinds.push({ control: "owner-review.set-expiry", task: "set-expiry" });
   if (choice.language !== undefined) kinds.push({ control: "owner-review.set-language", task: "set-language" });
   if (choice.representativeSessions !== undefined && choice.representativeSessions.length > 0) {
@@ -54,7 +64,7 @@ export function planOwnerPageChoice(
   }
   const [first, second] = kinds;
   // An empty choice changes nothing the review shows or approves: it is the plain approval.
-  if (first === undefined) return undefined;
+  if (first === undefined) return picks.length === 0 ? undefined : { decision: "approve", choice: { values: {}, lists: instancePickLists(picks) } };
   // A page takes one decision task for a review: a choice of two kinds needs two, which no page task is.
   if (second !== undefined) return { control: second.control, needs: "One page task that carries this owner choice together with another" };
   if (!offered.has(first.task)) return { control: first.control, needs: NEEDS_TASK };
@@ -69,7 +79,7 @@ export function planOwnerPageChoice(
       values["decision.dropStream"] ??= stream;
       continue;
     }
-    if (kept === undefined) continue;
+    if (kept === undefined || picksOnly(kept)) continue;
     // A page that picks among instances or resources before the review is a step of its own; the review's controls take neither.
     if (kept.instanceIds !== undefined || kept.resources !== undefined) {
       return { control: "owner-review.narrow", needs: `An owner control that picks instances or resources of ${stream}` };
@@ -84,7 +94,7 @@ export function planOwnerPageChoice(
       if (value !== undefined) lists["decision.timeBounds"]?.push({ stream, bound, value });
     }
   }
-  return { decision: first.task, choice: { values, lists } };
+  return { decision: first.task, choice: { values, lists: { ...lists, ...instancePickLists(picks) } } };
 }
 
 /** The fields each stream of a source declaration declares (its schema's properties): what an owner who keeps some may clear. */

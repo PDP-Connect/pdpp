@@ -57,7 +57,16 @@ describe("the owner's choice, planned for the page tasks", () => {
     const both = planOwnerPageChoice({ language: "en-GB", expiresAt: "2027-01-01T00:00:00Z" }, OFFERED, declared);
     assert.ok(both && isUnplayable(both));
     assert.equal(both.control, "owner-review.set-language");
-    const instances = planOwnerPageChoice({ streams: { fixture_stream: { instanceIds: ["a"] } } }, OFFERED, declared);
+    // A pick of accounts alone is the plain approval after the page's own account step; a pick that also keeps fields is not played.
+    const picked = planOwnerPageChoice({ streams: { fixture_stream: { instanceIds: ["a", "b"] } } }, OFFERED, declared);
+    assert.ok(picked && !isUnplayable(picked));
+    assert.equal(picked.decision, "approve");
+    assert.deepEqual(picked.choice.lists["decision.pickInstances"], [
+      { stream: "fixture_stream", instance: "a" },
+      { stream: "fixture_stream", instance: "b" },
+    ]);
+    assert.deepEqual(picked.choice.lists["decision.afterPicks"], [{ picked: "2" }]);
+    const instances = planOwnerPageChoice({ streams: { fixture_stream: { instanceIds: ["a"], fields: ["x"], resources: ["r"] } } }, OFFERED, declared);
     assert.ok(instances && isUnplayable(instances));
     assert.equal(instances.control, "owner-review.narrow");
     const grantor = planOwnerPageChoice({ representativeSessions: ["grantor"] }, OFFERED, declared);
