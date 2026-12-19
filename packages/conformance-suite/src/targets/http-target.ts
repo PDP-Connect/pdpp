@@ -73,6 +73,7 @@ import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
 import type { DeploymentLifetimes, LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
+import { parseProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
 import { channelWholeStore, type ProductLifecycleMembers, runLifecycleDeployment, runOffersLifecycle } from "../harness/run-lifecycle-deployment.ts";
 import { declarationFacts } from "../harness/seed/declaration-facts.ts";
@@ -545,7 +546,16 @@ export class HttpTargetAdapter implements TargetAdapter {
       return;
     }
     const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
+    // The operator, not the kit or target, supplies independent readings. An absent or unusable
+    // file leaves the normal missing-input verdict; the judge still binds each reading to its captured text.
+    const proseReadingsPath = process.env.PDPP_CONFORMANCE_READINGS;
+    const proseReadings = (() => {
+      if (!proseReadingsPath) return undefined;
+      try { return parseProseReadings(JSON.parse(readFileSync(proseReadingsPath, "utf8"))); }
+      catch { return undefined; }
+    })();
     this.lifecycleDeployment = runLifecycleDeployment({
+      ...(proseReadings && { proseReadings }),
       abilities,
       adapterId: this.targetId,
       channel,

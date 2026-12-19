@@ -43,6 +43,8 @@ export interface RunLifecycleOptions {
   readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /** Independently supplied readings, still bound to the captured text at judgment. */
+  readonly proseReadings?: LifecycleDeployment["proseReadings"];
   /** Features the product declares it does not offer, each with its own statement. */
   readonly absentCapabilities?: Readonly<Partial<Record<keyof NonNullable<LifecycleDeployment["capabilities"]>, { readonly source: string }>>>;
   /** The product's own members for a fixture opened at `time`. */
@@ -144,6 +146,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
   const { channel } = options;
   return {
     ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
+    ...(options.proseReadings && { proseReadings: options.proseReadings }),
     ...(options.absentCapabilities && {
       capabilities: Object.fromEntries(
         Object.entries(options.absentCapabilities).map(([name, claim]) => [name, { supported: false, source: claim.source }])
