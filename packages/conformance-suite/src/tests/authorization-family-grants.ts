@@ -486,8 +486,26 @@ function recordedCallbackQuery(rows: readonly Evidence[], registeredRedirect: st
     if (parsed?.pathname === redirectPath) {
       return parsed.searchParams;
     }
+    // A decision route that answers with the address the owner is sent back to (`redirect_uri` in its body, or a Location
+    // header) records that callback in its own reply.
+    const landed = redirectOfReply(row);
+    const landedUrl = landed === undefined ? undefined : URL.parse(landed, "https://recorded.invalid");
+    if (landedUrl?.pathname === redirectPath) {
+      return landedUrl.searchParams;
+    }
   }
   return undefined;
+}
+
+function redirectOfReply(row: Evidence): string | undefined {
+  const location = Object.entries(row.wire?.response.headers ?? {}).find(([name]) => name.toLowerCase() === "location")?.[1];
+  if (location !== undefined) return location;
+  try {
+    const body = JSON.parse(row.wire?.response.body ?? "") as { redirect_uri?: unknown } | null;
+    return typeof body?.redirect_uri === "string" ? body.redirect_uri : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

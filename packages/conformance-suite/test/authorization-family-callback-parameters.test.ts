@@ -90,3 +90,14 @@ test("a verdict that is not a pass is left alone", () => {
 test("grantContentIn finds nothing in an opaque value", () => {
   assert.equal(grantContentIn("a8Fk29xQ", ISSUED), undefined);
 });
+
+test("a callback the decision route's own reply names is the recorded callback", () => {
+  const query = callbackWith({ handoff: "k3n2-opaque-session-ticket" });
+  const reply = (body: string, headers: Record<string, string> = {}) =>
+    ({ source: "x", observation: "HTTP 200", wire: { request: { target: "/api/decide", headers: {} }, response: { headers, body } } }) as unknown as Evidence;
+  assert.equal(callbackBoundVerdict(PASS, query, REDIRECT, ISSUED, [reply(JSON.stringify({ redirect_uri: `${REDIRECT}?${query}` }))]).outcome, "pass");
+  assert.equal(callbackBoundVerdict(PASS, query, REDIRECT, ISSUED, [reply("", { Location: `${REDIRECT}?${query}` })]).outcome, "pass");
+  const leaked = callbackWith({ handoff: "grt_0123456789abcdef01234567" });
+  assert.equal(callbackBoundVerdict(PASS, leaked, REDIRECT, ISSUED, [reply(JSON.stringify({ redirect_uri: `${REDIRECT}?${leaked}` }))]).outcome, "fail");
+  assert.equal(callbackBoundVerdict(PASS, query, REDIRECT, ISSUED, [reply("{}")]).outcome, "not-run");
+});
