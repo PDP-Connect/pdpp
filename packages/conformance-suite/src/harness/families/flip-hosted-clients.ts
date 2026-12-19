@@ -18,8 +18,9 @@
 import { createHash } from "node:crypto";
 import { stop } from "../case-stop.ts";
 import type { TargetAdapter } from "../adapter.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
-import { callRoute } from "../kit/route-template.ts";
+import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { callRoute, declaredAddress, expandAddress } from "../kit/route-template.ts";
+import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { productSourceId } from "../journey/api-approval.ts";
 import { DOCUMENT_HOST_ENV, documentHostStateFile, type DocumentHost, SharedDocumentHost } from "../../run/flip-hosted-document-host.ts";
 
@@ -104,6 +105,8 @@ export async function registerMetadataClients(run: KitRun, redirectUri: string):
 export interface HostedMemberParts {
   readonly run: KitRun;
   readonly sourceId: () => Promise<string>;
+  /** The owner's browser: a product that fetches the document when the owner's page opens the request needs it to admit the identity. */
+  readonly owner?: () => Promise<PushedOwner>;
 }
 
 interface OfferTerms {
@@ -126,6 +129,25 @@ const errorCodeOf = (body: unknown): string | undefined => {
   const code = object(error).code;
   return typeof code === "string" ? code : undefined;
 };
+
+/**
+ * The owner opens a pushed request that names a hosted identity: the product's answer to the opening is the identity decision.
+ * An opened review admitted the identity (the owner then declines, so no grant is issued); a shown refusal is the product's
+ * refusal, with its error code.
+ */
+export async function openIdentityRequest(
+  owner: Pick<PushedOwner, "openReview" | "shownRefusal" | "decideOpenReview">,
+  start: string
+): Promise<{ readonly admitted: boolean; readonly refusal?: Record<string, unknown>; readonly errorCode?: string }> {
+  const opened = await owner.openReview(start);
+  if (opened.outcome.kind === "awaiting-decision") {
+    await owner.decideOpenReview("deny", opened).catch(() => undefined);
+    return { admitted: true };
+  }
+  const refusal = await owner.shownRefusal();
+  const errorCode = typeof refusal?.error === "string" ? refusal.error : undefined;
+  return { admitted: false, ...(refusal && { refusal }), ...(errorCode && { errorCode }) };
+}
 
 /**
  * The two hosted-identity members, or none when the run was given no document host or the kit declares no
@@ -174,7 +196,24 @@ export function hostedClientMembers(parts: HostedMemberParts): Pick<TargetAdapte
     }
     const { reply } = pushed;
     const errorCode = errorCodeOf(reply.json);
-    const accepted = reply.status >= 200 && reply.status < 300 && errorCode === undefined && typeof object(reply.json).request_uri === "string";
+    const pushedOk = reply.status >= 200 && reply.status < 300 && errorCode === undefined && typeof object(reply.json).request_uri === "string";
+    // The product fetches the document when the owner's page opens the request, not when it is pushed: the owner opens it, and the
+    // product's answer to that opening is the identity decision. The owner then declines, so no grant is issued.
+    const entry = run.parameters.addresses?.consentEntry;
+    const requestUri = pushedOk ? object(reply.json).request_uri : undefined;
+    if (typeof requestUri === "string" && entry !== undefined && parts.owner !== undefined) {
+      const opening = await openIdentityRequest(await parts.owner(), declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address"));
+      return {
+        accepted: opening.admitted,
+        body: opening.refusal ?? reply.json,
+        documentFetched: host.fetches(path) > before,
+        ...(opening.errorCode === "unauthorized_client" && { policyDenied: true }),
+        ...(opening.errorCode && { errorCode: opening.errorCode }),
+        request: reply.evidence.request,
+        status: opening.admitted ? reply.status : 400,
+      };
+    }
+    const accepted = pushedOk;
     return {
       accepted,
       body: reply.json,
