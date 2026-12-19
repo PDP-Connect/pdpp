@@ -16,3 +16,12 @@ it("treats reading and waiting commands as quiet and acting commands as navigati
     assert.equal(startsNoNavigation(acting as never), false);
   }
 });
+
+it("gives up on a region the settled page does not draw within a fifth of a second", async () => {
+  const { captureRegion, SETTLED_WAIT_MS } = await import("../src/harness/browser/owner-pages.ts");
+  const page = { evaluate: async () => ({ found: false }) } as never;
+  const startedAt = Date.now();
+  const region = await captureRegion(page, "[data-testid=x]", "text", SETTLED_WAIT_MS);
+  assert.equal(region.found, false);
+  assert.ok(Date.now() - startedAt < 500);
+});

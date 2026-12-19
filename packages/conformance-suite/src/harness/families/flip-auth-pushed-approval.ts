@@ -178,9 +178,7 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
     run,
     state,
   });
-  const stageStart = Date.now();
   const opened = await owner.openReview(startUrl);
-  console.error(`[approval-timing] openReview ${Date.now() - stageStart} ms`);
   if (opened.outcome.kind !== "awaiting-decision") {
     return notReviewed(owner, opened.outcome);
   }
@@ -259,9 +257,7 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
       if (!arrival.has("state")) arrival.set("state", state);
       return arrived(arrival, decision, decideOptions, named);
     }
-    const decideStart = Date.now();
     const played = await owner.decideOpenReview(decision, opened);
-    console.error(`[approval-timing] decideOpenReview ${Date.now() - decideStart} ms`);
     if (played.arrival === undefined) {
       return notReviewed(owner, played.outcome);
     }
