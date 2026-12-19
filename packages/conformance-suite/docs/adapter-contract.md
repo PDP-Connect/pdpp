@@ -689,6 +689,7 @@ product afterwards, by ordinary requests; a fault's own output decides nothing e
 | `store-version-unsupported` | stopped | change the version the authorization store records for itself to one no build of the product supports | none |
 | `store-shape-malformed` | stopped | put text where the store's version record belongs | none |
 | `store-emptied` | stopped | replace the authorization store (database, sidecars, anchor and journal) with an empty one | none |
+| `store-binding-absent` `--arg <grant id>` | stopped | remove, from the stored record of that grant, the member that binds it to its client (the record stays intact in every other way) | none |
 | `database-copy` `--arg <id>` | stopped | keep a copy of the authorization database and its sidecars only, named `<id>` | none |
 | `database-restore` `--arg <id>` | stopped | put that copy back, leaving every other file as it is (the restore path `database-only`) | none |
 | `serving-instance` | running | read, from the machine, the identity of the process now answering | the identity, one line |

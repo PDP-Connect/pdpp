@@ -209,3 +209,56 @@ describe("the authorization family's introspection", () => {
     }
   });
 });
+
+describe("the introspect credential after the product started again", () => {
+  it("is minted again for the case's source when the kept one is refused", async () => {
+    let boot = 1;
+    const seen: { sourceId: unknown; authorization: string | undefined }[] = [];
+    const server = createServer((incoming, outgoing) => {
+      let body = "";
+      incoming.on("data", (chunk) => {
+        body += chunk;
+      });
+      incoming.on("end", () => {
+        const json = (status: number, value: unknown) => outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+        if (incoming.url === "/owner/token") {
+          const sourceId = JSON.parse(body || "{}").source_id;
+          seen.push({ sourceId, authorization: undefined });
+          return json(200, { access_token: `boot${boot}-${sourceId}` });
+        }
+        if (incoming.url === "/.well-known/oauth-authorization-server") return json(200, { introspection_endpoint: `http://${incoming.headers.host}/introspect` });
+        if (incoming.url === "/introspect") {
+          seen.push({ sourceId: "introspect", authorization: incoming.headers.authorization });
+          if (incoming.headers.authorization === `Bearer boot${boot}-alias`) return json(200, { active: true });
+          return json(401, { error: "invalid_client" });
+        }
+        return json(404, {});
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const base = runFor(origin);
+      const { ownerTokenMint: _own, ...others } = base.parameters.routes ?? {};
+      const run: KitRun = {
+        ...base,
+        parameters: {
+          ...base.parameters,
+          routes: {
+            ...others,
+            introspect: { method: "POST", url: "{as}/introspect", as: "owner", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "token={token}" },
+            ownerTokenMint: { method: "POST", url: "{as}/owner/token", as: "owner", body: { source_id: "{sourceAlias}" }, returns: { token: "$.access_token" } },
+          },
+        },
+      };
+      const ask = kitIntrospect(run, values);
+      assert.ok(ask);
+      assert.deepEqual((await ask("t")).body, { active: true });
+      boot = 2;
+      assert.deepEqual((await ask("t")).body, { active: true });
+      assert.ok(seen.filter((row) => row.sourceId !== "introspect").every((row) => row.sourceId === "alias"));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
