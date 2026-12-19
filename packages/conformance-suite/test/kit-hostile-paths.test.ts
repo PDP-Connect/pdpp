@@ -431,9 +431,31 @@ describe("a refusal of a well-formed request is the product's answer", () => {
       assert.ok(store);
       const id = JSON.stringify(["owner-1", "item-1"]);
       await store.controls.write!({ kind: "upsert", stream: "notes", instanceId: "cin_1", id, data: { owner_id: "owner-1", item_id: "item-1" } });
-      const sent = JSON.parse(product.pushes.at(-1)!.split("\n").filter(Boolean).at(-1)!) as { key: unknown; data: Record<string, unknown> };
+      const sent = JSON.parse(product.ingested.at(-1)!.split("\n").filter(Boolean).at(-1)!) as { key: unknown; data: Record<string, unknown> };
       assert.deepEqual(sent.key, ["owner-1", "item-1"]);
       assert.equal("id" in sent.data, false);
+    } finally {
+      await journey.close();
+      await product.close();
+    }
+  });
+
+  it("names a removed compound-key record's components in the removal's data", async () => {
+    const product = await standIn();
+    const base = runFor(product.origin);
+    const run = withParameters(base, (parameters) => {
+      parameters.routes.ingestDelete = { ...parameters.routes.ingest!, body: { $lines: "records", as: "record", body: { key: "{record.key}", op: "delete", data: "{record.data}" } } };
+    });
+    const journey = await AuthorizationJourney.open(run);
+    try {
+      const store = kitResourceControls({ queryBase: `${product.origin}/v1`, run, session: signedIn(product.origin) });
+      assert.ok(store);
+      const id = JSON.stringify(["owner-1", "item-1"]);
+      await store.controls.write!({ kind: "upsert", stream: "notes", instanceId: "cin_1", id, data: { owner_id: "owner-1", item_id: "item-1" } });
+      product.ingested.length = 0;
+      await store.controls.write!({ kind: "remove", stream: "notes", instanceId: "cin_1", id }).catch((error: unknown) => { if (!String(error instanceof Error ? error.message : JSON.stringify(error)).includes("still holds")) throw error; });
+      const sent = JSON.parse(product.ingested.at(-1)!.split("\n").filter(Boolean).at(-1)!) as { data: unknown };
+      assert.deepEqual(sent.data, { owner_id: "owner-1", item_id: "item-1" });
     } finally {
       await journey.close();
       await product.close();

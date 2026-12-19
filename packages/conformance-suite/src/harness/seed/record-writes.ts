@@ -99,6 +99,8 @@ export function kitResourceControls(options: {
   if (!(ingest && ownerReachable)) {
     return undefined;
   }
+  /** The data of each record the suite wrote, for the removal that names it. */
+  const written = new Map<string, Record<string, unknown>>();
   const values = {
     ...baseValues(run),
     source: DEFAULT_SOURCE,
@@ -176,7 +178,9 @@ export function kitResourceControls(options: {
         throw stop.control("seed.remove", "A route that removes one test record");
       }
       // Adapter contract /3 section 6: the suite calls ingestDelete once per record, with that record in scope.
-      const record = { id: change.id, key: compoundKey(change.id) ?? change.id, emittedAt: EMITTED };
+      // The removal names the record's primary-key members in its data (a compound key's components); a plain id is its own member.
+      const known = written.get(recordKey(change.instanceId, change.stream, change.id)) ?? originals.get(recordKey(change.instanceId, change.stream, change.id));
+      const record = { id: change.id, key: compoundKey(change.id) ?? change.id, emittedAt: EMITTED, data: known ?? { id: change.id } };
       const sent = await callRoute(ingestDelete, { ...caseValues, record, records: [record] }, await writerFor(change.instanceId));
       if (!accepted(sent.reply.status)) {
         throw routeRefusal("ingestDelete", "record removal route", sent.reply, ingestDelete.as !== "none");
@@ -198,6 +202,7 @@ export function kitResourceControls(options: {
       }
       data = { ...object(object(current.json).data), ...change.data };
     }
+    written.set(recordKey(change.instanceId, change.stream, change.id), data);
     const sent = await callRoute(
       ingest,
       { ...caseValues, records: [{ id: change.id, key: compound ?? change.id, emittedAt: EMITTED, data }] },

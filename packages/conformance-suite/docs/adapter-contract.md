@@ -849,7 +849,7 @@ percent-encoded.
 | `{source}`, `{sourceAlias}`, `{sourceName}` (page selectors only: the last part of the alias, which the owner's pages put before the owner's address), `{stream}`, `{streams}`, `{instance}` | suite source name, its product alias, one or more streams, the source instance; `{instanceId}` is the same value under its round-5 name, placed as `{instance}` |
 | `{records}`, `{declaration}` | what the suite supplies to `ingest` and `declarationSubmit` |
 | `{declaration.source.name}` | the source's display name in the suite's declaration |
-| `{record.key}`, `{record.data}`, `{record.emittedAt}`, `{record.op?}` | one record, inside a loop over `records` or a per-record route |
+| `{record.key}`, `{record.data}`, `{record.emittedAt}`, `{record.op?}` | one record, inside a loop over `records` or a per-record route; in `ingestDelete`, `{record.data}` holds the removed record's primary-key members (its data as written, or `{"id": key}` when the suite has none) |
 | `{stream.name}`, `{stream.properties}`, `{stream.required}`, `{stream.primaryKey}`, `{stream.cursorField?}`, `{stream.consentTimeField?}` | one stream of the declaration, inside a loop over `streams` |
 | `{blob.path}`, `{blob.contentType}`, `{blob.text}` | one blob, in `blobUpload` |
 | `{grantId}`, `{connectionId}`, `{cursor}` | ids from earlier steps (R5) |
