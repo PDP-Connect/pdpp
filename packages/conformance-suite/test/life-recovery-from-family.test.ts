@@ -16,6 +16,7 @@ import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 
 async function authorizationServer() {
   const tokenForms: Record<string, string>[] = [];
+  let pushedState: string | null = null;
   let origin = "";
   const server = createServer((incoming, outgoing) => {
     let body = "";
@@ -27,7 +28,20 @@ async function authorizationServer() {
         outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
       };
       if (incoming.url === "/meta") {
-        reply(200, { authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token` });
+        reply(200, {
+          authorization_endpoint: `${origin}/authorize`,
+          token_endpoint: `${origin}/token`,
+          pushed_authorization_request_endpoint: `${origin}/par`,
+        });
+      } else if (incoming.url === "/par") {
+        const form = Object.fromEntries(new URLSearchParams(body));
+        pushedState = form.state ?? null;
+        const details = JSON.parse(form.authorization_details ?? "[]") as { processing_permissions?: unknown }[];
+        if (details.some((detail) => "processing_permissions" in detail)) {
+          reply(400, { error: "invalid_authorization_details" });
+        } else {
+          reply(201, { request_uri: "urn:example:par:1" });
+        }
       } else if (incoming.url === "/token") {
         const form = Object.fromEntries(new URLSearchParams(body));
         tokenForms.push(form);
@@ -47,7 +61,7 @@ async function authorizationServer() {
     approve: async (authorizationUrl: string) => {
       const url = new URL(authorizationUrl);
       asked.push(url);
-      return `http://127.0.0.1:1/callback?code=c1&state=${url.searchParams.get("state")}`;
+      return `http://127.0.0.1:1/callback?code=c1&state=${url.searchParams.get("state") ?? pushedState}`;
     },
     client: { id: "public-client", redirectUri: "http://127.0.0.1:1/callback", authentication: "public" },
     metadataUrl: `${origin}/meta`,
@@ -110,6 +124,25 @@ describe("lifecycle recovery over the token family", () => {
         { type: "data_access", marker: "narrow" },
       ]);
       assert.ok(reply?.request, "the exchange carries its request for the case to cite");
+    } finally {
+      await as.close();
+    }
+  });
+
+  it("returns a pushed-request refusal as the reply instead of stopping at the fixture, and still issues the control", async () => {
+    const as = await authorizationServer();
+    try {
+      const pushedFamily = { ...as.family, authorizationEntry: undefined } as unknown as TokenLifecycleFamily;
+      const members = ordinaryAuthorizationFromFamily(pushedFamily);
+      const refused = await members.authorizeDetails?.([
+        { type: "data_access", processing_permissions: null },
+      ]);
+      assert.equal(refused?.status, 400);
+      assert.deepEqual(refused?.body, { error: "invalid_authorization_details" });
+      assert.equal(as.tokenForms.length, 0, "no code was redeemed for the refused request");
+      const control = await members.authorizeDetails?.([{ type: "data_access", marker: "ordinary" }]);
+      assert.equal(control?.status, 200);
+      assert.equal(as.tokenForms.length, 1);
     } finally {
       await as.close();
     }

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
-import type { CaseChannelAbilities, CaseChannelClient } from "../src/harness/case-channel-client.ts";
+import { CaseChannelError, type CaseChannelAbilities, type CaseChannelClient } from "../src/harness/case-channel-client.ts";
 import { REAL_WAIT_CAP_MS, runLifecycleDeployment } from "../src/harness/run-lifecycle-deployment.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
@@ -355,6 +355,15 @@ test("a revocation crash is the run's own kill: in the request a kill follows th
 
   const without = await runLifecycleDeployment({ abilities: { ...ALL, crash: false }, adapterId: "t", channel, metadataUrl: "http://as/m" }).open(Date.now());
   assert.equal(without?.crashDuringRevocation, undefined);
+});
+
+test("a channel action the run cannot confirm stops naming the verb, not as a suite error (broken twin)", async () => {
+  const { channel } = recordingChannel();
+  const failing: CaseChannelClient = { ...channel, crash: async () => { throw new CaseChannelError("crash", 409, "the product is already down"); } };
+  const fixture = await runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel: failing, metadataUrl: "http://as/m", product: async () => ({ revokeToken: async () => 200 }) }).open(Date.now());
+  assert.ok(fixture?.revokeToken && fixture.crashAfterRetainingRevocation);
+  await fixture.crashAfterRetainingRevocation();
+  assert.equal(await notRunCode(() => fixture.revokeToken?.("t", "refresh_token") ?? Promise.resolve()), "control:case-channel.crash");
 });
 
 test("a lifecycle request is paused by the suite's own proxy in front of the product's origin, and passes after release", async () => {

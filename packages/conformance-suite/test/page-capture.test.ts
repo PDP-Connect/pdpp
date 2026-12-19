@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { HeadlessBrowser } from "../src/harness/browser/cdp-browser.ts";
+import { type BrowserPage, HeadlessBrowser } from "../src/harness/browser/cdp-browser.ts";
 import { type PageTask, playOwner } from "../src/harness/browser/owner-pages.ts";
 import { browserInstalled, OWNER_TOKEN, parametersFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
 
@@ -130,5 +130,31 @@ describe("capturing a named region of the owner's page", { skip: !browserInstall
     } finally {
       await product.close();
     }
+  });
+});
+
+describe("starting the owner on the declared address", () => {
+  const fakePage = (landsOnSecond: boolean) => {
+    let url = "about:blank"; let navigations = 0;
+    const page = {
+      navigate: async (to: string) => { navigations += 1; if (navigations > 1 && landsOnSecond) url = to; },
+      waitForLoad: async () => {},
+      url: async () => url,
+      html: async () => "<html></html>",
+    };
+    return page as unknown as BrowserPage;
+  };
+  const play = (page: BrowserPage) => playOwner({
+    decision: "none", origins: new Set(["https://product.example"]), page, returned: () => false,
+    script: [{ task: "show", match: "{as}/authorize*", commands: [] }],
+    secrets: {}, startUrl: "https://product.example/authorize", values: { as: "https://product.example" },
+  });
+  it("re-navigates once when the first navigation has not committed off the blank page", async () => {
+    assert.equal((await play(fakePage(true))).kind, "awaiting-decision");
+  });
+  it("broken twin: a page that stays blank still stops on the null origin", async () => {
+    const outcome = await play(fakePage(false));
+    assert.equal(outcome.kind, "stuck");
+    assert.match(outcome.kind === "stuck" ? outcome.reason : "", /browser is on null/u);
   });
 });

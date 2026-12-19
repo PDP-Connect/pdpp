@@ -10,7 +10,7 @@
 
 import { type HoldingProxy, lifecycleOperationOf, startHoldingProxy } from "./holding-proxy.ts";
 import { stop } from "./case-stop.ts";
-import type { CaseChannelAbilities, CaseChannelClient, SecondInstance } from "./case-channel-client.ts";
+import { CaseChannelError, type CaseChannelAbilities, type CaseChannelClient, type SecondInstance } from "./case-channel-client.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { DeploymentLifetimes, HistoryStorageDevices, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
@@ -66,6 +66,22 @@ const missing = (member: string, text: string) => () => {
   throw stop.control(`lifecycleDeployment.open.${member}`, text);
 };
 
+/**
+ * A run action the channel could not perform or confirm (the kill landed on a product already down, the start
+ * never answered health, the clock move could not be read back) is a missing input naming the verb, never a
+ * suite error and never a verdict: the case did not get the arrangement it asked for.
+ */
+async function channelAction<T>(action: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof CaseChannelError) {
+      throw stop.control(`case-channel.${action}`, `The run could not ${action}: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
 /** An instant this far before the fixture opened is one a product on its real clock cannot be at. */
 const REAL_START_TOLERANCE_MS = 2000;
 
@@ -91,7 +107,7 @@ export function channelWholeStore(channel: CaseChannelClient, abilities: CaseCha
   }
   const down = async () => {
     if (abilities.stopProduct) await channel.stopProduct();
-    else await channel.crash();
+    else await channelAction("crash", () => channel.crash());
   };
   return {
     capture: async () => {
@@ -164,7 +180,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       // `crashAfterRetainingRevocation`: a kill once the product acknowledged it, the answer dropped) and whether it happened.
       let revocationCrash: { readonly afterMs?: number } | undefined;
       let revocationCrashed = false;
-      const restart = async () => await channel.startAgain(configuration);
+      const restart = async () => await channelAction("start-again", () => channel.startAgain(configuration));
       const product = (await options.product?.(time)) ?? {};
       const fixture: RunLifecycleFixture = {
         issue: missing("issue", "The product's grant issuance for a lifecycle fixture (the kit's issue member)"),
@@ -183,7 +199,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             control: "the launcher's clock verb",
             rewindWallBy: async (milliseconds: number) => {
               const move = Math.ceil(milliseconds / 1000);
-              await channel.moveClock({ setBack: move });
+              await channelAction("clock", () => channel.moveClock({ setBack: move }));
               offsetMs -= move * 1000;
             },
             sample: async () => {
@@ -210,7 +226,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           }
           if (abilities.clock) {
             const move = Math.ceil(ahead / 1000);
-            await channel.moveClock({ advance: move });
+            await channelAction("clock", () => channel.moveClock({ advance: move }));
             offsetMs += move * 1000;
             return;
           }
@@ -226,7 +242,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           await new Promise((done) => setTimeout(done, ahead));
         },
         restartAfterCrash: async () => {
-          await channel.crash();
+          await channelAction("crash", () => channel.crash());
           await restart();
         },
         restartFromDurableHistory: async () => {
@@ -385,7 +401,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             // Acknowledged first, then killed, and the answer never reaches the caller; a refusal retained nothing and is relayed.
             const status = await send(...request);
             if (status !== 200) return status;
-            await channel.crash();
+            await channelAction("crash", () => channel.crash());
             revocationCrashed = true;
             return null;
           }
@@ -396,7 +412,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           const answered = send(...request).then((status) => ({ status }), (error: unknown) => ({ error }));
           const killing = timer.then(async () => {
             if (!sent) return;
-            await channel.crash();
+            await channelAction("crash", () => channel.crash());
             revocationCrashed = true;
           });
           const result = await answered;
@@ -438,7 +454,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
     if (abilities.stopProduct) {
       await channel.stopProduct();
     } else {
-      await channel.crash();
+      await channelAction("crash", () => channel.crash());
     }
   }
 }

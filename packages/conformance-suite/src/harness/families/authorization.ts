@@ -28,6 +28,8 @@ import type {
 export type OwnerEligibility = "eligible" | "no-instance" | "optional-ineligible" | PrivateSelectionVariant;
 
 export interface AuthorizationOwnerChoice {
+  /** A condition the owner proposes on the review, in the owner's words; a route carries it as `{ownerCondition}`. */
+  readonly condition?: string;
   readonly expiresAt?: string;
   readonly language?: string;
   readonly representativeSessions?: readonly string[];

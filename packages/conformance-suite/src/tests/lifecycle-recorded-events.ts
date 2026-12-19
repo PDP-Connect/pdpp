@@ -25,6 +25,7 @@ import {
   issuedExchange,
   lifecycleCase,
   lifecycleControlGap,
+  leaveHistoryCurrent,
   matches,
   object,
   observedTakeover,
@@ -289,6 +290,10 @@ const pairwiseContinuity = lifecycleCase(
     );
     if (stopped) {
       return stopped;
+    }
+    if (!fixture.issueAttempt) {
+      // With no way to observe a refused issuance, the leg this case measures is the same pair after the owner's recovery.
+      await leaveHistoryCurrent(fixture);
     }
     let again = await decidingRun(() => fixture.issue({}));
     let observed: readonly Evidence[] = [];

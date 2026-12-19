@@ -31,6 +31,7 @@ import { type DeclarationRevisionMembers, type EligibilityMembers, identityClien
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
 import { arrivalFromRoute, decideOnRoute, pageOfferedNoDecision, readOpenReview } from "./flip-auth-review-capture.ts";
+import { narrowingFromKit } from "./flip-owner-evidence.ts";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -390,8 +391,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
               Promise.resolve(sourceId === seeded.sourceId && revision === seeded.declaration.declaration_version ? seeded.declaration : null),
           }),
         };
+  const narrowing = parts.run ? narrowingFromKit(parts.run) : undefined;
   return {
     kind: "authorization",
+    ...(narrowing && { narrowing }),
     limits: [
       "The suite sent each request itself and played the owner in its own browser on the product's pages. The redirect to the client is the one the suite's listener received.",
     ],

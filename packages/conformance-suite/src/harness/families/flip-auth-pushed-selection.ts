@@ -27,6 +27,7 @@ import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type Sel
 import { caseChannelFromEnv } from "../case-channel-client.ts";
 import { approvalLinkFromKit } from "../seed/approval-link.ts";
 import { streamCompletionFromChannel } from "../seed/stream-completion.ts";
+import { coreConditionsOf, ownerGrantsListing, retainedDisplayFromKit } from "../seed/consent-readback.ts";
 import { productSourceId, sentRequestOf } from "../journey/api-approval.ts";
 import { narrowingByKind, ownerReviewQuery } from "../journey/api-approval-review.ts";
 import { routeCarries } from "../journey/api-approval-members.ts";
@@ -138,13 +139,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
    * The owner's grant listing as the product answered it now: the GET and the whole body, which the suite finds again among
    * the exchanges it recorded. Read before the client's request and after the outcome, it shows what the transaction issued.
    */
-  const listing = async (): Promise<{ readonly url: string; readonly body: string } | undefined> => {
-    const route = run.parameters.routes?.ownerGrants;
-    if (route === undefined) return undefined;
-    const { reply } = await callRoute(route, baseValues(run), routeContext(run));
-    const url = requestUrlOnWire(reply.evidence);
-    return reply.status === 200 && url !== undefined ? { url, body: reply.text } : undefined;
-  };
+  const listing = () => ownerGrantsListing(run);
 
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1], redirectUriOverride?: string, redeemWithoutProof = false): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
@@ -198,7 +193,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         // Otherwise the page plays it, and what the page has no control for goes to the decision route with the same choice.
         let routed: ReturnType<typeof choiceOf> | undefined;
         let routeChoice: Readonly<Record<string, unknown>> | undefined;
-        if (selection !== undefined && !narrowsNothing(selection, details)) {
+        if (selection?.proposedCondition !== undefined && routeCarries(run.parameters.routes?.reviewDecision, "ownerCondition")) {
+          routeChoice = { ownerCondition: selection.proposedCondition };
+        }
+        if (selection !== undefined && !narrowsNothing(selection, details) && !(selection.proposedCondition !== undefined && routeChoice !== undefined && narrowsNothing({ streams: selection.streams }, details))) {
           const requested = details.flatMap((entry) => ((entry as { streams?: { name?: unknown }[] } | null)?.streams ?? []).flatMap(({ name }) => (typeof name === "string" ? [name] : [])));
           const wanted = choiceOf(selection, requested);
           if (routeCarries(run.parameters.routes?.reviewDecision, "ownerNarrowing")) {
@@ -215,22 +213,43 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         return {
           review: {
             shown: review.terms,
+            ...(review.earlierSteps.length > 0 && { earlierSteps: review.earlierSteps }),
             ...(review.offersNoExplanation && { openDisclosureExplanation: null }),
             ...(review.artifact && { artifact: review.artifact }),
+            // The terms the review revision binds are the ones the review route read under that digest.
+            ...(review.artifact && review.revision !== undefined && review.revision !== "" && { revision: review.artifact }),
             approve: async () => {
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams) : undefined;
               if (narrowed !== undefined && narrowed.arrival === undefined) {
                 // The product refused the owner's narrowing on its decision route (declining every stream is a refusal): that answer is the case's to judge.
                 return { outcome: answerOfRoute(narrowed.routeReply) };
               }
-              const decided = narrowed ?? (await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice));
-              let callback = narrowed === undefined ? decided.arrival : arrivalFromRoute(decided.arrival, state);
+              // A proposed condition the decision route carries is the owner's call on that route, not the page's.
+              const conditioned =
+                narrowed === undefined && routeChoice?.ownerCondition !== undefined
+                  ? await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, "approve", routeChoice)
+                  : undefined;
+              if (conditioned !== undefined && conditioned.arrival === undefined) {
+                const refusalConditions = coreConditionsOf(conditioned.reply.reply.json);
+                const refusedAfter = issuedBefore && (await listing());
+                return {
+                  outcome: answerOfRoute(conditioned.reply.reply),
+                  ...(issuedBefore && refusedAfter && { issuanceReads: { before: issuedBefore, after: refusedAfter } }),
+                  ...(refusalConditions && { refusalCoreConditions: refusalConditions }),
+                };
+              }
+              const decided =
+                narrowed ??
+                (conditioned?.arrival !== undefined
+                  ? { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: "The decision route answered the owner's proposed condition" }, arrival: conditioned.arrival }
+                  : await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice));
+              let callback = narrowed === undefined && conditioned === undefined ? decided.arrival : arrivalFromRoute(decided.arrival, state);
               let routedNote = "";
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
               if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
                 // The page offered no way to approve, or no control for the owner's choice: the owner's call, with the choice, goes to
                 // the product's decision route, whose answer is the product's.
-                const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry ? routeChoice : undefined);
+                const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined ? routeChoice : undefined);
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
                   return { outcome: answerOfRoute(viaRoute.reply.reply) };
                 }
@@ -244,9 +263,11 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const code = callback.get("code");
               if (code === null || error !== null) {
                 const refusedAfter = issuedBefore && (await listing());
+                const refusalConditions = coreConditionsOf(Object.fromEntries(callback));
                 return {
                   outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }), redirect: redirectOf(values.redirectUri, callback) },
                   ...(issuedBefore && refusedAfter && { issuanceReads: { before: issuedBefore, after: refusedAfter } }),
+                  ...(refusalConditions && { refusalCoreConditions: refusalConditions }),
                 };
               }
               // AS-32: the same kind of code redeemed with the client's proof left out.
@@ -257,7 +278,9 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const retainedTerms = await retainedRecipientTerms(text(plainObject(outcome.body).grant_id), review.sourceAlias);
               const issuedAfter = issuedBefore && (await listing());
               const bindings = await instanceBindingsOf(parts.introspectToken, outcome.body, grant, values.clientId);
+              const retainedDisplay = await retainedDisplayFromKit(run, text(plainObject(outcome.body).grant_id), review.sourceAlias, await owner.ownerSession());
               return {
+                ...(retainedDisplay && { retainedDisplay }),
                 outcome,
                 ...(bindings.length > 0 && { instanceBindings: bindings }),
                 ...(issuedBefore && issuedAfter && { issuanceReads: { before: issuedBefore, after: issuedAfter } }),
@@ -344,15 +367,17 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
    */
   const instanceList = run.parameters.routes?.instanceList;
   const publicEntry = async (): Promise<SelectionFixture["publicEntry"]> => {
-    const eligibility = instanceList && entry !== undefined ? eligibilityFromKit({ run }) : undefined;
-    if (eligibility === undefined || instanceList === undefined) return undefined;
     const owner = await parts.owner();
+    const eligibility = instanceList && entry !== undefined ? eligibilityFromKit({ run, session: await owner.ownerSession() }) : undefined;
+    if (eligibility === undefined || instanceList === undefined) return undefined;
     const client = owner.client();
-    const named = productSourceId(run, await parts.sourceId());
+    // Eligibility disconnects the selection source's connection, so the instances read and the detail built
+    // must name that source, not the cast source parts.sourceId() gives.
+    const named = productSourceId(run, SELECTION_FIXTURE.source);
     const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, named);
     return publicEntryFromKit({
       eligibleInstances: async () => {
-        const listed = await callRoute(instanceList, { ...baseValues(run), source: named, sourceAlias: named }, routeContext(run, await owner.ownerSession()));
+        const listed = await callRoute(instanceList, { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: named }, routeContext(run, await owner.ownerSession()));
         const ids = listed.returned.instanceIds;
         return (Array.isArray(ids) ? ids : ids === undefined ? [] : [ids]).flatMap((id) => (typeof id === "string" ? [id] : []));
       },
@@ -378,7 +403,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const entryOfOwner = await publicEntry();
       const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
       const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, await parts.sourceId()));
-      return { redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }) };
+      return { redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
     },
   };
 }

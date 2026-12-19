@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { IssuedGrant } from "../src/harness/adapter.ts";
-import { discoveredTokenEndpoint, grantEndOf } from "../src/targets/http-target.ts";
+import { discoveredEndpoints, discoveredTokenEndpoint, grantEndOf } from "../src/targets/http-target.ts";
 
 const grant = (body: unknown): IssuedGrant => ({ accessToken: "at", grantId: "g", streams: [], tokenResponseBody: body }) as IssuedGrant;
 
@@ -30,6 +30,24 @@ describe("discoveredTokenEndpoint", () => {
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     try {
       assert.equal(await discoveredTokenEndpoint(`http://127.0.0.1:${(server.address() as AddressInfo).port}/.well-known/x`), "https://as.example/token");
+    } finally {
+      server.close();
+    }
+  });
+  it("names both the token and revocation endpoints, each without its query", async () => {
+    const server = createServer((_q, r) => r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token_endpoint: "https://as.example/token?x=1", revocation_endpoint: "https://as.example/revoke?y=2" })));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      assert.deepEqual(await discoveredEndpoints(`http://127.0.0.1:${(server.address() as AddressInfo).port}/.well-known/x`), { issuance: "https://as.example/token", unrequestedEnd: "https://as.example/revoke" });
+    } finally {
+      server.close();
+    }
+  });
+  it("leaves an endpoint discovery does not name undefined (broken twin)", async () => {
+    const server = createServer((_q, r) => r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token_endpoint: "https://as.example/token" })));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      assert.deepEqual(await discoveredEndpoints(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`), { issuance: "https://as.example/token" });
     } finally {
       server.close();
     }

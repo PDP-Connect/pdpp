@@ -47,6 +47,8 @@ export interface KitTokensParts {
   readonly searchState?: Parameters<typeof inspectStoredCredentials>[1];
   /** The owner lifecycle fixture, when the run offers a lifecycle deployment (flip-owner-lifecycle.ts). */
   readonly openOwnerLifecycle?: TokenLifecycleFamily["openOwnerLifecycle"];
+  /** The same fixture where the run moves the product's clock (http-target ownerLifecycleOpener); dropped here, the movable-clock case stops even on a kit with a clock verb. */
+  readonly openOwnerLifecycleMovableClock?: TokenLifecycleFamily["openOwnerLifecycleMovableClock"];
   /** The owner-side controls the kit's routes support (tokens-owner-controls.ts). */
   readonly ownerControls?: Pick<TokenLifecycleFamily, "observeOwnerErasureConfirmation" | "observeOwnerReceiptView" | "ownerIntrospectionScope"> & {
     readonly controls?: Pick<NonNullable<TokenLifecycleFamily["controls"]>, "disableLifecycleToken" | "endGrants"> | undefined;
@@ -106,7 +108,21 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     }
     const review = await reviewBySession({ run, sessionId, session, ...(expiresAt !== undefined && { choice: { expiresAt } }) });
     const finished = await review.finish("approve", review.revision);
-    return finished.status >= 300 && finished.status < 400 ? finished.headers.get("location") : null;
+    if (finished.status >= 300 && finished.status < 400) return finished.headers.get("location");
+    if (finished.status >= 200 && finished.status < 300) {
+      throw stop.control(
+        "routes.reviewDecision.returns.redirectUri",
+        "The callback the owner's approval redirects to, in the product's decision answer (parameters.routes.reviewDecision.returns.redirectUri)"
+      );
+    }
+    // No callback came back: the decision route's own answer is the product's, not a missing fixture.
+    // Surface it (status and decoded body) so the case is judged on that answer, never on a null callback.
+    const body = await finished.clone().json().catch(() => undefined);
+    throw new ProductAnswer("authorization.review", {
+      status: finished.status,
+      body,
+      request: { method: "POST", url: authorizationUrl },
+    });
   };
   return {
     kind: "tokens",
@@ -119,6 +135,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     ...(parts.ownerControls?.observeOwnerReceiptView && { observeOwnerReceiptView: parts.ownerControls.observeOwnerReceiptView }),
     ...(parts.ownerControls?.ownerIntrospectionScope && { ownerIntrospectionScope: parts.ownerControls.ownerIntrospectionScope }),
     ...(parts.openOwnerLifecycle && { openOwnerLifecycle: parts.openOwnerLifecycle }),
+    ...(parts.openOwnerLifecycleMovableClock && { openOwnerLifecycleMovableClock: parts.openOwnerLifecycleMovableClock }),
     // The owner's receipt stage and erasure statements, read from the grant list the kit's decoder describes.
     ...(parts.run && { ...optional("observeOwnerReceiptView", ownerReceiptViewFromKit(parts.run)), ...optional("observeOwnerErasureConfirmation", ownerErasureConfirmationFromKit(parts.run)) }),
     approve,

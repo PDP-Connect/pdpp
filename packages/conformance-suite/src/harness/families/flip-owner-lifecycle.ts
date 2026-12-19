@@ -9,7 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { stop } from "../case-stop.ts";
 import { type PdppResponse, requestCore } from "../http.ts";
-import { baseValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
+import { baseValues, defaultOwnerSourceValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, expandAddress, type RouteTemplate } from "../kit/route-template.ts";
 import { requestUrlOnWire } from "../http.ts";
 import type { LifecycleFixture, LifecycleOwnerView } from "../lifecycle-deployment.ts";
@@ -40,7 +40,7 @@ function endpointOf(run: KitRun, route: RouteTemplate | undefined): string | und
     return undefined;
   }
   try {
-    const url = new URL(expandAddress(route.url, baseValues(run), run.secrets));
+    const url = new URL(expandAddress(route.url, { ...baseValues(run), ...defaultOwnerSourceValues(run) }, run.secrets));
     return `${url.origin}${url.pathname}`;
   } catch {
     return undefined;
@@ -72,6 +72,8 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     issuance: endpointOf(run, routes.tokenExchange),
     securityEnd: endpointOf(run, routes.securityEnd),
     historyCurrency: endpointOf(run, routes.lifecycleHistory),
+    // The kit's introspect route: the capture of a token question is bound to the address it was asked at.
+    introspection: endpointOf(run, routes.introspect),
   };
   const submitUrl = endpointOf(run, routes.grantsEnd);
   const submitBinding = submitUrl === undefined ? {} : { submitEndpoint: submitUrl };
@@ -154,6 +156,33 @@ export function stageOf(value: unknown): ReviewRow["stage"] | undefined {
   }
 }
 
+/** Core's own member names for one exception report: retained_until is a date, `{kind, value}` or "unknown". */
+function retainedUntilText(value: unknown): string | undefined {
+  if (typeof value === "string" && value !== "") return value;
+  const { kind, value: at } = (typeof value === "object" && value !== null ? value : {}) as { kind?: unknown; value?: unknown };
+  if (kind === "unknown") return "unknown";
+  if (kind === "event" && typeof at === "string") return `event:${at}`;
+  return kind === "date" && typeof at === "string" ? at : undefined;
+}
+
+/**
+ * The retained-report history a decoded `exceptions` fact carries, in the fixture's own words. A kit cannot declare
+ * `retainedUntil`/`retainedHistory` as decoder facts beside `exceptions`: their paths would overlap the `exceptions`
+ * path, which the decoder refuses, and neither the latest entry nor the `{kind, value}` form is a path. The suite
+ * derives both from the one fact the kit declared, as it already does for `erasureEvidence.instruction`.
+ */
+export function retainedHistoryOf(value: unknown): NonNullable<ReviewRow["retainedHistory"]> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const raw = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+    const retainedUntil = retainedUntilText(raw.retained_until ?? raw.retainedUntil);
+    const reportedAt = instantOf(raw.reported_at ?? raw.reportedAt);
+    const basis = textOf(raw.retention_basis ?? raw.basis);
+    const scope = textOf(raw.retention_scope ?? raw.scope);
+    return retainedUntil === undefined || reportedAt === undefined ? [] : [{ retainedUntil, reportedAt, ...(basis && { basis }), ...(scope && { scope }) }];
+  });
+}
+
 /** One decoded owner row in the lifecycle fixture's own words. Only what the product's answer carried is set. */
 function reviewRowOf(raw: Readonly<Record<string, unknown>>): ReviewRow | undefined {
   const grantId = textOf(raw.grantId);
@@ -166,7 +195,8 @@ function reviewRowOf(raw: Readonly<Record<string, unknown>>): ReviewRow | undefi
   const deletionDate = instantOf(raw.deletionDate);
   const selected = textOf(raw.selected);
   const reason = textOf(raw.reason);
-  const retainedUntil = textOf(raw.retainedUntil);
+  const retainedHistory = retainedHistoryOf(raw.exceptions);
+  const retainedUntil = textOf(raw.retainedUntil) ?? retainedHistory.at(-1)?.retainedUntil;
   const deliveryWarning = textOf(raw.deliveryWarning);
   return {
     grantId,
@@ -177,6 +207,7 @@ function reviewRowOf(raw: Readonly<Record<string, unknown>>): ReviewRow | undefi
     ...(stage && { stage }),
     ...(receipt !== undefined && { receipt }),
     ...(retainedUntil !== undefined && { retainedUntil }),
+    ...(retainedHistory.length > 0 && { retainedHistory }),
     ...(deletionDate !== undefined && { deletionDate }),
     ...(deliveryWarning !== undefined && { deliveryWarning }),
   };
@@ -234,7 +265,9 @@ export function ownerRowsFromKit(run: KitRun): ((view: "erasure" | "security" | 
 /** The run's lifecycle fixture with the owner's history the kit's routes serve. */
 export function ownerLifecycleFromKit(fixture: LifecycleFixture & { readonly now: () => number }, parts: OwnerLifecycleParts): OwnerLifecycleFixture {
   const ownerReview = fixture.ownerReview ?? ownerReviewFromKit(parts);
-  return { ...fixture, ...(ownerReview && { ownerReview }), ...(parts.recoverWithCapture && { recoverWithCapture: parts.recoverWithCapture }), ownerHistory: ownerHistoryFromKit(parts, fixture) };
+  // The discovery address the journey observed (RFC 8414 inserted path), not the run fixture's appended guess:
+  // a case that holds the metadata against its issuer must fetch the document the rest of the kit read.
+  return { ...fixture, metadataUrl: parts.metadataUrl, ...(ownerReview && { ownerReview }), ...(parts.recoverWithCapture && { recoverWithCapture: parts.recoverWithCapture }), ownerHistory: ownerHistoryFromKit(parts, fixture) };
 }
 
 /**

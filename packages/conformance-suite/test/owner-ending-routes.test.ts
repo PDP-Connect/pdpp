@@ -240,3 +240,44 @@ describe("the owner's view decoders a kit declares", () => {
     }
   });
 });
+
+import { narrowingFromKit } from "../src/harness/families/flip-owner-evidence.ts";
+
+describe("the owner's narrowing review through the kit's routes", () => {
+  it("reads keep/delete/preselected/readState from the offer row and finishes on grantsEnd; no offer route, no member", async () => {
+    const seen: { url: string | undefined; body: string }[] = [];
+    const server = createServer((incoming, outgoing) => {
+      let body = "";
+      incoming.on("data", (chunk) => { body += chunk; });
+      incoming.on("end", () => {
+        seen.push({ url: incoming.url, body });
+        const offer = { grants: [{ grantId: "grt_1", selected: null, readState: "active",
+          keep: { statements: ["Keep what was already received."] },
+          delete: { statements: ["Ask the client to delete it."] } }] };
+        outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(incoming.url?.includes("/offer") ? offer : {}));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const base = runFor(origin);
+      const run: KitRun = { ...base, parameters: { ...base.parameters, routes: { ...base.parameters.routes,
+        ownerOffer: { method: "GET", url: "{as}/grants/{grantId}/offer", as: "owner" },
+        grantsEnd: { method: "POST", url: "{as}/grants/end", as: "owner", body: { grantId: "{grantId}", disposition: "{disposition}" } } } } };
+      const narrowing = narrowingFromKit(run);
+      assert.ok(narrowing);
+      const review = await narrowing("grt_1");
+      assert.equal(review?.keep, "Keep what was already received.");
+      assert.equal(review?.delete, "Ask the client to delete it.");
+      assert.equal(review?.preselected, null);
+      assert.equal(review?.readState, "active");
+      await review?.finish("keep");
+      assert.deepEqual(JSON.parse(seen.at(-1)?.body ?? ""), { grantId: "grt_1", disposition: "keep" });
+      assert.equal(await narrowing("grt_missing"), null);
+      const without: KitRun = { ...run, parameters: { ...run.parameters, routes: { grantsEnd: run.parameters.routes?.grantsEnd as never } } };
+      assert.equal(narrowingFromKit(without), undefined);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

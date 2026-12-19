@@ -47,6 +47,10 @@ export interface CapturedRegion {
   readonly found: boolean;
   /** How many elements the region contains: markup written as text has none, markup the page interpreted has some. */
   readonly childElements?: number;
+  /** Element names inside the region, in document order: markup written as text has none. */
+  readonly elements?: readonly string[];
+  /** The region's parsed structure: each element's tag and attribute names, nested; text and attribute values omitted. */
+  readonly structure?: string;
   /** An image's own state: it loaded, and its natural size. */
   readonly loaded?: boolean;
   readonly naturalHeight?: number;
@@ -359,7 +363,8 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
   for (const attribute of Array.from(el.attributes)) if (attribute.name.startsWith("data-") && attribute.name !== "data-testid") data[attribute.name.slice(5)] = attribute.value;
   const langOwner = el.closest("[lang]");
   const ownLang = langOwner !== null && langOwner !== document.documentElement ? langOwner.getAttribute("lang") : null;
-  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length, ...(Object.keys(data).length > 0 && { data }), ...(ownLang && { lang: ownLang }), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
+  const shape = (node) => node.tagName.toLowerCase() + "[" + Array.from(node.attributes).map((a) => a.name).sort().join(" ") + "](" + Array.from(node.children).map(shape).join("") + ")";
+  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length, elements: Array.from(el.querySelectorAll("*")).map((child) => child.tagName.toLowerCase()), structure: shape(el), ...(Object.keys(data).length > 0 && { data }), ...(ownLang && { lang: ownLang }), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
   const category = el.closest("[data-category]");
   if (category !== null) region.category = category.getAttribute("data-category");
   const items = Array.from(el.querySelectorAll("li")).map((item) => (item.innerText || item.textContent || "").replace(/\\s+/g, " ").trim());
@@ -581,6 +586,14 @@ export async function playOwner(options: {
   const stuck = async (url: string, reason: string): Promise<OwnerOutcome> => ({ kind: "stuck", url, reason, ...(await record()) });
   if (startUrl !== undefined) {
     await page.navigate(startUrl);
+    // The first load event can be the blank page's own, so navigate may return before the declared address
+    // commits and the origin check below would read "null". Wait once and navigate again from a blank page;
+    // the declared-origin check itself is unchanged.
+    const landed = await page.url().catch(() => "");
+    if (landed === "about:blank" || originOf(landed) === "null") {
+      await page.waitForLoad();
+      if ((await page.url().catch(() => "")) === "about:blank") await page.navigate(startUrl);
+    }
   }
   for (let step = 0; step < MAX_TASKS; step++) {
     if (returned()) {

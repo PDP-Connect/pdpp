@@ -15,6 +15,9 @@ import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
 import { kitProjectionMeaning } from "./seed/projection-meaning.ts";
 import { kitOwnerReads } from "./families/tokens-owner-controls.ts";
 import { kitIntrospect } from "./seed/token-introspect.ts";
+import { connectionOf } from "./kit/kit-config.ts";
+import { SELECTION_CONNECTION } from "./seed/selection-seed.ts";
+import { source as SELECTION_SOURCE } from "./standins/authorization.ts";
 import { productSourceId } from "./journey/api-approval.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
@@ -98,10 +101,14 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
   const { run } = parts;
   const ownerGrantRow = ownerGrantRowOf(parts);
   const approval: ApiApprovalMembers | undefined = apiApprovalMembers({ run, client: parts.client, session: parts.session, sourceId: parts.sourceId, ...(ownerGrantRow && { ownerGrantRow }), ...(parts.storedFault && { storedFault: parts.storedFault }) });
-  const introspect = kitIntrospect(run, async () => {
-    const source = await parts.sourceId();
-    return { source, sourceAlias: productSourceId(run, source) };
-  });
+  // The grants this introspector is asked about are the selection source's: mint for that scope (as
+  // authorization-kit-members does), not the cast source, or a per-source mint answers inactive/bindings-less.
+  const selectionConnection = connectionOf(run, SELECTION_SOURCE.id, SELECTION_CONNECTION);
+  const introspect = kitIntrospect(run, async () => ({
+    source: SELECTION_SOURCE.id,
+    sourceAlias: run.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id,
+    ...(selectionConnection !== undefined && { instance: selectionConnection, instanceId: selectionConnection }),
+  }));
   const selection = selectionMembers({ ...parts, ...(introspect && { introspectToken: introspect }) });
   const submitDeclaration = declarationSubmitMember({ run, session: parts.session });
   const submitDeclarationDocument = declarationDocumentMember({ run, session: parts.session });

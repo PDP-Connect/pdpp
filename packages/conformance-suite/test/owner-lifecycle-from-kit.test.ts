@@ -94,6 +94,10 @@ describe("the owner lifecycle fixture from a kit", () => {
       const exchanging = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, tokenExchange: { method: "POST", url: "{as}/token" } } } } as typeof run;
       assert.equal(ownerHistoryFromKit({ ...p.parts, run: exchanging }, {}).captures?.endpoints.issuance, `${run.bases.as}/token`);
       assert.equal(ownerHistoryFromKit(p.parts, {}).captures?.endpoints.issuance, undefined);
+      // The introspection capture is bound to the kit's introspect route; without the route it stays unbound.
+      const asking = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, introspect: { method: "POST", url: "{as}/introspect", as: "owner" } } } } as typeof run;
+      assert.equal(ownerHistoryFromKit({ ...p.parts, run: asking }, {}).captures?.endpoints.introspection, `${run.bases.as}/introspect`);
+      assert.equal(ownerHistoryFromKit(p.parts, {}).captures?.endpoints.introspection, undefined);
     } finally {
       await p.close();
     }
@@ -170,6 +174,8 @@ describe("the owner lifecycle fixture from a kit", () => {
       await fixture.advanceTo(Date.now() + 3_600_000);
       assert.ok(fixture.now() - before >= 3_599_000, "the fixture's clock moved with advanceTo");
       assert.ok(fixture.ownerHistory);
+      // The fixture names the discovery address the journey observed, not the run fixture's appended guess.
+      assert.equal(fixture.metadataUrl, p.parts.metadataUrl);
       assert.equal(typeof fixture.restartAfterCrash, "function");
     } finally {
       await p.close();

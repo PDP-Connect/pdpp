@@ -130,6 +130,8 @@ export interface StandIn {
   readonly declarations: readonly StandInDeclaration[];
   /** The body of each request pushed to the product, as received. */
   readonly pushes: string[];
+  /** The body of each ingest request the product received. */
+  readonly ingested: string[];
   /** The body of each sign-in the product received. */
   readonly logins: string[];
   /** The query of each owner read of a list, as the product received it. */
@@ -198,6 +200,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
     /** Every declaration the product was sent, oldest first. */
     declarations: [] as StandInDeclaration[],
     pushes: [] as string[],
+    ingested: [] as string[],
     registered: [] as string[],
     mints: 0,
     redirects: [] as string[],
@@ -262,6 +265,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         return json(response, state.flags.declarationStatus ?? 201, {});
       }
       if (path.startsWith("/ingest/")) {
+        state.ingested.push(body);
         if (state.flags.ingestStatus) return json(response, state.flags.ingestStatus, { error: "nope" });
         const stream = decodeURIComponent(path.slice("/ingest/".length));
         const handle = handleFor(url.searchParams.get("instance"));

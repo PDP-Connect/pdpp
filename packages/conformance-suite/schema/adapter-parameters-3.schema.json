@@ -572,6 +572,16 @@
         "source": {"type": "string", "minLength": 1}
       }
     },
+    "clientOffersDeletion": {
+      "description": "Whether the synthetic client offers deletion inside the client, as the operator states it independently of any review (Core 6.16 held-data statements). The final review must carry the offered-deletion instruction only when this is true; without it the held-data case stops naming selectionFixture.clientOffersDeletion. `source` is how the operator established it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offers", "source"],
+      "properties": {
+        "offers": { "type": "boolean" },
+        "source": { "type": "string", "minLength": 1 }
+      }
+    },
     "declarationAcceptance": {
       "description": "Whose state the acceptance of a source's declaration is on this product (Core 1214, 1220, 1222, 2543): `public` (accepted for every owner, so a request that only the declaration makes invalid is refused before the owner's review) or `owner` (accepted privately, per owner, so the check is deferred to the owner's review). Without it the suite cannot tell a deferral from an accepted invalid request, and the records that depend on it are not run. `source` is the product's own statement of why.",
       "type": "object",
@@ -627,7 +637,9 @@
               "statement": { "type": "string" }
             }
           },
-          "redirectUri": { "type": "string", "minLength": 1 }
+          "redirectUri": { "type": "string", "minLength": 1 },
+          "logoUri": { "type": "string", "minLength": 1, "description": "The logo address the product registered for this client (logo_uri), when it holds one; the consent-page logo case (AS-7) reads the rendered images and the logo host against it." },
+          "proxiedLogoOrigin": { "type": "string", "minLength": 1, "description": "The origin of the approved local copy the product serves this client's logo from, when it has one." }
         }
       }
     },
@@ -2994,6 +3006,8 @@
               "declarationVersion",
               "streams",
               "retainedDigest",
+              "instructionId",
+              "instructionAcceptedAt",
               "instanceIds",
               "sourceIds",
               "instructionId",

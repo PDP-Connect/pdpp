@@ -164,7 +164,10 @@ export class BrowserPage {
 
   async navigate(url: string): Promise<void> {
     const loaded = this.settled(10_000);
-    await this.send("Page.navigate", { url });
+    const reply = (await this.send("Page.navigate", { url })) as { errorText?: string };
+    // A refused navigation (for example an unreachable declared origin) must not read as a page that merely
+    // has not moved: surface the browser's own reason instead of waiting for a load that will never commit.
+    if (reply.errorText) throw new Error(`The browser could not navigate to the declared address: ${reply.errorText}`);
     await loaded;
   }
 

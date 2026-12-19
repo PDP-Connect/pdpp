@@ -33,7 +33,9 @@ export function kitEndGrant(
         ? stop.control("grantErase", "A route that ends the grant and erases what the client holds (parameters.routes.grantErase)")
         : stop.control("grantEnd", "A route that ends the grant without erasure (parameters.routes.grantEnd)");
     }
-    const context = routeContext(run);
+    // No generic 401 mint here: callRoute would mint for the default source, dropping the seeded connection, before
+    // the seeded-source mint below can run. This route's replacement credential is the seeded one.
+    const { mintOwnerToken: _mintOwnerToken, ...context } = routeContext(run);
     if (context.credentials.owner === undefined) {
       throw stop.control("identities.owner", "An owner credential, to end the grant");
     }

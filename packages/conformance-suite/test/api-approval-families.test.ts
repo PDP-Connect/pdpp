@@ -320,6 +320,15 @@ describe("the token family for a product whose owner approves by its own routes"
     assert.equal(namingInstance(asked, undefined), asked);
   });
 
+  it("offers the movable-clock lifecycle opener the run built, and none when it built none", () =>
+    withFamily({}, {}, async (_family, live, journey, run) => {
+      const movable = async () => ({ movableClock: { control: "the launcher's clock verb" } }) as never;
+      const tokens = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture: { fields: ["id"], sourceId: SOURCE, stream: "notes" }, queryBase: `${live.origin}/v1`, run, openOwnerLifecycleMovableClock: movable });
+      assert.equal(tokens.openOwnerLifecycleMovableClock, movable);
+      const plain = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture: { fields: ["id"], sourceId: SOURCE, stream: "notes" }, queryBase: `${live.origin}/v1`, run });
+      assert.equal(plain.openOwnerLifecycleMovableClock, undefined);
+    }));
+
   it("keeps today's expiry stop when the kit names no review address", () =>
     withFamily({}, { reviewEntry: null }, async (_family, live, journey, run) => {
       const tokens = tokensFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), fixture: { fields: ["id"], sourceId: SOURCE, stream: "notes" }, queryBase: `${live.origin}/v1`, run });

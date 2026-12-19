@@ -126,6 +126,10 @@ export interface KitIdentityClient {
   readonly names?: { readonly binding?: string; readonly registration?: string; readonly statement?: string };
   /** The redirect address the product holds for it; the suite's own listener address when the product holds none. */
   readonly redirectUri?: string;
+  /** The logo address the product registered for this client (`logo_uri`), when it holds one (case AS-7). */
+  readonly logoUri?: string;
+  /** The origin of the approved local copy the product serves this client's logo from, when it has one. */
+  readonly proxiedLogoOrigin?: string;
   readonly sources: readonly ("binding" | "registration" | "statement")[];
   readonly trusted: boolean;
 }
@@ -152,6 +156,12 @@ export interface KitParameters {
   readonly approvalArtifactFormat?: "consent-review-model-v1" | "reference-approval-review-v1" | "synthetic-approval-review";
   /** The exact wording the product's final review uses for each held-data facet, in one language (`selectionFixture.disclosureTemplate`). */
   readonly disclosureTemplate?: DisclosureTemplate;
+  /**
+   * Whether the synthetic client offers deletion inside the client (`selectionFixture.clientOffersDeletion`), as the
+   * operator states it independently of any review. Without it the held-data case cannot tell whether the
+   * offered-deletion instruction belongs on the final review, and stops naming it.
+   */
+  readonly clientOffersDeletion?: { readonly offers: boolean; readonly source: string };
   /**
    * Clients the product registered before the run, each in a requester identity state (which name sources the requester
    * has, and whether the product's registry gives it a positive trust signal). A case asks for the client in a state and
@@ -335,7 +345,17 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
     return true;
   };
   const mintOwnerToken = ownerTokenMinter(run, credentials, origins);
-  return { credentials, origins, secrets: run.secrets, renew, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
+  // A declared cookie credential (or page session) is presented as that cookie when a route is sent as its actor,
+  // so a second owner's decision is that owner's own session, not a bearer the product never issued.
+  const cookies: Partial<Record<Actor, { cookie: string; origin: string }>> = {};
+  for (const [actor, identity] of Object.entries(identities)) {
+    const page = (identity as { pageSession?: { name: string; credential: string; at?: string } } | undefined)?.pageSession;
+    const name = identity?.presentation?.kind === "cookie" ? identity.presentation.name : page?.name;
+    const value = secretOf(identity?.presentation?.kind === "cookie" ? identity.credential : page?.credential, run.secrets);
+    const at = (page?.at ?? "{app}").replace(/^\{(as|rs|app)\}/u, (whole, base: string) => (run.bases as Record<string, string | undefined>)[base] ?? whole);
+    if (name && value && URL.canParse(at)) cookies[actor as Actor] = { cookie: `${name}=${value}`, origin: new URL(at).origin };
+  }
+  return { credentials, origins, secrets: run.secrets, renew, cookies, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
 }
 
 /** The mint route asked for the source alone: the members that name one connection are left out, as the token is for the source. */
@@ -366,7 +386,7 @@ function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string
       bootsSeen = productBoots();
       kept.clear();
     }
-    const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : (run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE);
+    const sourceAlias = typeof values.sourceAlias === "string" ? values.sourceAlias : defaultOwnerSourceValues(run).sourceAlias;
     const held = kept.get(sourceAlias);
     if (held) return held;
     const minted = (async () => {
@@ -619,6 +639,11 @@ export function ownerLifecycleViewsOf(run: KitRun): readonly OwnerViewDeclaratio
     ...view,
     url: view.url.replace(/^\{(as|rs|app)\}/u, (whole, name: string) => (bases[name] ?? whole).replace(/\/$/u, "")),
   }));
+}
+
+/** The lifecycle suite uses its default source, with the alias declared for this kit. */
+export function defaultOwnerSourceValues(run: KitRun): { readonly source: string; readonly sourceAlias: string } {
+  return { source: DEFAULT_SOURCE, sourceAlias: run.parameters.sourceAliases?.[DEFAULT_SOURCE] ?? DEFAULT_SOURCE };
 }
 
 /** The value of every route placeholder that is not about a case: the product's own base addresses. */

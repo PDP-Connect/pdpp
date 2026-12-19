@@ -11,7 +11,7 @@
 
 import { stop } from "../case-stop.ts";
 import type { PdppResponse } from "../http.ts";
-import { baseValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
+import { baseValues, defaultOwnerSourceValues, type KitRun, ownerLifecycleViewsOf, routeContext } from "../kit/kit-config.ts";
 import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
 import type { OwnerEndingScope, OwnerEndingSurface, OwnerHistoryView, OwnerLifecycleCapture } from "../owner-lifecycle.ts";
@@ -37,7 +37,7 @@ export interface KitOwnerEndings {
 export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
   const { ownerGrants, ownerOffer, ownerDecommission, grantEnd, grantsEnd, grantErase, ownerClientEnd, securityEnd } = run.parameters.routes ?? {};
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) => {
-    const all = { ...baseValues(run), ...values };
+    const all = { ...baseValues(run), ...defaultOwnerSourceValues(run), ...values };
     const context = routeContext(run);
     const first = (await callRoute(route, all, context)).reply;
     if (first.status !== 401) return first;
@@ -67,7 +67,7 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
     }),
     ...(ownerGrants && {
       grantIds: async () => {
-        const sent = await callRoute(ownerGrants, baseValues(run), routeContext(run));
+        const sent = await callRoute(ownerGrants, { ...baseValues(run), ...defaultOwnerSourceValues(run) }, routeContext(run));
         if (sent.reply.status < 200 || sent.reply.status >= 300) {
           throw routeRefusal("ownerGrants", "owner grant list route", sent.reply);
         }
@@ -83,8 +83,8 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
             if (!ownerClientEnd) {
               throw stop.control("ownerClientEnd", "A route by which the owner ends every grant they gave one client (parameters.routes.ownerClientEnd)");
             }
-            // The route carries no dispositions (no case value names them); what the product does with no choice is its answer.
-            return await send(ownerClientEnd, { client: { id: scope.clientId } });
+            // The case's per-grant choices go to the route as `{dispositions}`; a route that does not name them sends none.
+            return await send(ownerClientEnd, { client: { id: scope.clientId }, dispositions: choices });
           }
           if (!grantEnd) {
             throw stop.control("grantEnd", "A route by which the owner ends one grant (parameters.routes.grantEnd)");

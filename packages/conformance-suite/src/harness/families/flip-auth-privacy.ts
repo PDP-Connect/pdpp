@@ -146,7 +146,9 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
   if (requestUri === undefined) return { events, receipt };
   const opened = await owner.openReview(entryOf(run, values, requestUri));
-  if (opened.outcome.kind !== "awaiting-decision") return undefined;
+  // The pushed receipt is already the product's answer: an ineligible page that explains/returns instead of
+  // awaiting a decision still leaves the paired receipts to judge (AS-52 capability:par must not mask them).
+  if (opened.outcome.kind !== "awaiting-decision") return { events, receipt };
   events.push({ kind: "owner-authenticated" });
   const explained = explanationOf(opened.outcome);
   if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
@@ -222,7 +224,7 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
         ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt } }),
         ...(eligible?.callback && { declined: eligible.callback }),
         ...(ineligible?.callback && { ineligible: ineligible.callback }),
-        ...(eligible && ineligible && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events } }),
+        ...(eligible?.callback && ineligible?.callback && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events } }),
       };
     } finally {
       await journey?.close();
