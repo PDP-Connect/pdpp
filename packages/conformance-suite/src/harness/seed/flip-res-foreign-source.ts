@@ -41,6 +41,23 @@ export interface OwnerScopesWithForeign extends OwnerScopes {
 const accepted = (status: number) => status >= 200 && status < 300;
 const object = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
+/** A seeded witness needs the exact row and data read under the already confirmed source scope. */
+export function confirmedForeignExpansionId(
+  record: ForeignRecord,
+  relatedStream: string,
+  observedInstance: string,
+  reply: { readonly status: number; readonly json: unknown }
+): string | undefined {
+  const rows = object(reply.json).data;
+  if (record.stream !== relatedStream || reply.status !== 200 || !Array.isArray(rows)) return undefined;
+  const held = rows.map(object).some((row) => {
+    const data = object(row.data);
+    return row.id === record.id && row.instance_id === observedInstance &&
+      Object.entries(record.data).every(([field, value]) => data[field] === value);
+  });
+  return held ? record.id : undefined;
+}
+
 /**
  * The scopes the seed built, with the other-source restriction and the cross-source reference added when the kit gives
  * what they need. Unchanged (and the same object) when it does not.
@@ -56,7 +73,8 @@ export function withForeignSource(
 ): OwnerScopesWithForeign | OwnerScopes | undefined {
   const { cast, queryBase, run, session } = options;
   const { ingest, instanceRegister, ownerTokenMint } = run.parameters.routes ?? {};
-  const record = (run.parameters.seed as { readonly foreign?: ForeignRecord } | undefined)?.foreign;
+  const seed = run.parameters.seed as { readonly foreign?: ForeignRecord; readonly foreignExpansion?: ForeignRecord } | undefined;
+  const record = seed?.foreign;
   const alias = run.parameters.sourceAliases?.[FOREIGN_SOURCE];
   if (!(inner && record && alias && ingest && instanceRegister && ownerTokenMint)) return inner;
   const context = routeContext(run, session);
@@ -119,8 +137,31 @@ export function withForeignSource(
       return;
     }
     const identity = { subject: "owner", source: FOREIGN_SOURCE, connection: handle };
+    const expansion = seed?.foreignExpansion;
+    let expansionId: string | undefined;
+    if (expansion?.stream === cast.streams.related) {
+      try {
+        const written = await callRoute(
+          ingest,
+          { ...values, stream: expansion.stream, records: [{ id: expansion.id, key: expansion.id, emittedAt: EMITTED, data: expansion.data }] },
+          writer
+        );
+        if (accepted(written.reply.status)) {
+          const actual = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(expansion.stream)}/records`, {
+            token,
+            query: { ...scope, limit: "10" },
+          });
+          expansionId = confirmedForeignExpansionId(expansion, cast.streams.related, listedInstance, actual);
+        }
+      } catch {
+        // The optional expansion witness does not invalidate the existing reference and blob witnesses.
+      }
+    }
     foreign = {
-      witness: sourceWitness({ id: record.id, stream: record.stream, relatedStream: cast.streams.related, token, identity }),
+      witness: {
+        ...sourceWitness({ id: record.id, stream: record.stream, relatedStream: cast.streams.related, token, identity }),
+        ...(expansionId === undefined ? {} : { expansionId }),
+      },
       restriction: {
         dimension: "source",
         token,
