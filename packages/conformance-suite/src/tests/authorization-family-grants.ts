@@ -2080,6 +2080,39 @@ const unshownInstanceChoice = (error: unknown) =>
   (error instanceof ProductAnswer && error.status >= 400 && error.status < 500);
 
 /**
+ * The handle the AS issues this client for the owner's other instance of the fixture source: the owner's second
+ * connection (setSecondInstance) picked alone, read back from the grant's stream. AS-11b counts handles in one request,
+ * so a second well-formed handle the AS issued is enough; it need not be eligible. Undefined when the target cannot
+ * arrange a second instance or the grant for it is not issued.
+ */
+export async function secondInstanceHandle(
+  family: AuthorizationFamily,
+  stream: string,
+  fields: readonly string[],
+  own: string | undefined
+): Promise<string | undefined> {
+  const arrange = family.controls?.setSecondInstance;
+  if (!(arrange && own)) return undefined;
+  try {
+    const listed = await arrange();
+    const raw = Array.isArray(listed) ? [...new Set(listed.filter((handle): handle is string => typeof handle === "string"))] : [];
+    for (const handle of raw.reverse()) {
+      // biome-ignore lint/performance/noAwaitInLoops: one owner transaction at a time on the same target.
+      const result = await attempt(family, selection({ streams: [{ name: stream, fields: [...fields] }] }), {
+        streams: { [stream]: { instanceIds: [handle] } },
+      });
+      const row = (Array.isArray(result.grant.streams) ? result.grant.streams : []).map(record).find((entry) => entry.name === stream);
+      const ids = Array.isArray(row?.instance_ids) ? (row.instance_ids as unknown[]) : [];
+      const issued = ids.map(text).find((id) => id !== undefined && id !== own);
+      if (result.issued && issued) return issued;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
  * 7-1398-4 beyond the ordinary grant's one handle. The target gives the owner a second eligible instance of the fixture
  * source (setSecondInstance answers the source's instance handles as the owner's own routes list them) and the owner
  * picks both. An issued grant is judged on that stream's handles. A refusal is kept as measured: when the AS refuses the
@@ -3145,7 +3178,9 @@ export const AUTHORIZATION_GRANT_CASES = [
       const ownHandle = text(
         (Array.isArray(stream(ordinary.grant).instance_ids) ? (stream(ordinary.grant).instance_ids as unknown[]) : [])[0]
       );
-      const otherHandle = await family.controls?.otherSourceInstance?.(family.client.id);
+      const otherHandle =
+        (await family.controls?.otherSourceInstance?.(family.client.id)) ??
+        (await secondInstanceHandle(family, name, fields, ownHandle));
       const twoHandles =
         ownHandle !== undefined && otherHandle && otherHandle !== ownHandle
           ? await sendEach([

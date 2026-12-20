@@ -433,7 +433,11 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
 
   /** The product's clock as its `Date` header says, with the local time the answer came back. */
   const productClock = async (view: InstanceView): Promise<{ readonly product: number; readonly local: number }> => {
-    const answer = await guardedFetch(view.health, {}, Object.values(ledger.instances.find((entry) => entry.n === view.n)?.ports ?? {}).map((port) => `http://127.0.0.1:${port}`), 5000);
+    const allowed = Object.values(ledger.instances.find((entry) => entry.n === view.n)?.ports ?? {}).map((port) => `http://127.0.0.1:${port}`);
+    const answer = await guardedFetch(view.health, {}, allowed, 5000).catch((error: unknown) => {
+      const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
+      throw new Refusal(`The product's health address ${view.health} (allowed ${allowed.join(", ") || "none"}) gave no answer to the clock read: ${error instanceof Error ? error.message : String(error)}${cause}`);
+    });
     await answer.body?.cancel().catch(() => undefined);
     const product = Date.parse(answer.headers.get("date") ?? "");
     if (!Number.isFinite(product)) {

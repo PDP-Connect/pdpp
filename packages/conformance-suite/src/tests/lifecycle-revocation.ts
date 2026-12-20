@@ -876,7 +876,7 @@ async function inRequestEndedSweep(
         notRun(
           reason.fixture(
             "kill-points-within-case-time",
-            `Every kill point of the sweep within the case's time limit; ${samples.length} were taken before another restart could not finish in time`
+            `Every kill point of the sweep within the case's time limit; ${samples.length} were taken before another restart could not finish in time (the last point took ${Math.round((lastPointMs ?? 0) / 1000)} s, ${Math.round((caseTimeLeftMs() ?? 0) / 1000)} s of the case were left)`
           )
         )
       );
@@ -1067,7 +1067,7 @@ const consumedScopeInRequest = lifecycleCase(
                 notRun(
                   reason.fixture(
                     "kill-points-within-case-time",
-                    `Every kill point of the sweep within the case's time limit; ${samples.length} were taken before another restart could not finish in time`
+                    `Every kill point of the sweep within the case's time limit; ${samples.length} were taken before another restart could not finish in time (the last point took ${Math.round((lastPointMs ?? 0) / 1000)} s, ${Math.round((caseTimeLeftMs() ?? 0) / 1000)} s of the case were left)`
                   )
                 )
               )
