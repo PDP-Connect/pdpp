@@ -83,6 +83,7 @@ export const KIT_ROUTE_NAMES = [
   "pushedRequest",
   "reviewRead",
   "reviewDecision",
+  "privacyDecision",
   "recoveryRequest",
   "recoveryReview",
   "recoveryApprove",

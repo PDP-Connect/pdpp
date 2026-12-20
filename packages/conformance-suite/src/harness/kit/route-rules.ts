@@ -42,6 +42,9 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   // A representative's approval is the grantor's decision on the same route (owner-review.approve-as-grantor); the second
   // owner is the representative session with no authority over this owner's request.
   reviewDecision: { actors: ["owner"], requires: [["sessionId"], ["decision"]], suiteSendsAs: ["grantor", "secondOwner"] },
+  // The owner's decision on the authorization server's own origin, for a review whose page cannot carry the choice:
+  // the recorded answer that sends the client its callback must come from that origin, not the owner app's.
+  privacyDecision: { actors: ["owner"], requires: [["sessionId"], ["decision"]] },
   // A lifecycle recovery (Core 1804) is asked for like any pushed request, read like a review and approved like a decision.
   recoveryRequest: { actors: CLIENT_SIDE, requires: REQUEST_VALUES },
   recoveryReview: { actors: ["owner"], requires: [["sessionId"]] },
