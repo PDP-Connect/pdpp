@@ -347,6 +347,8 @@ const WRITE_ALLOWED: Record<string, { calls: string[]; why: string }> = {
   "lifecycle.ts": { calls: ["mkdirSync", "cpSync", "openSync"], why: "the result folder itself, the scratch state folders and copies of them (outside the result folder), and the watchdog's private log" },
   "launcher.ts": { calls: ["openSync"], why: "a verb's own stdout file, named by the caller in its private folder, for a verb whose output is its result (collect)" },
   "fence.ts": { calls: ["openSync"], why: "reads a file with O_NOFOLLOW; it is a read" },
+  "assessment-join.ts": { calls: ["openSync"], why: "reads each part's assessment with O_RDONLY and O_NOFOLLOW; it is a read" },
+  "main.ts": { calls: ["mkdirSync"], why: "the new, empty folder `run join --out` names, checked empty first; its files are written by flip-runtool-measure.ts" },
   "suite-executor.ts": { calls: ["openSync", "mkdirSync"], why: "the suite child's private folder and its stdout and stderr files, in the private fence, outside the result folder; what is published goes through put" },
   "flip-hosted-document-host.ts": { calls: ["mkdirSync", "writeFileSync"], why: "the client metadata documents the suite publishes on the machine's public document host, in a Root folder of that host's docroot; removed through Root" },
   "flip-collect-executor.ts": { calls: ["mkdirSync", "chmodSync"], why: "each collect call's state folder, and the read-only mode of the declaration copy, both in the private folder outside the result folder; published files go through put" },

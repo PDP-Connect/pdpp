@@ -171,6 +171,8 @@ test("a read the peer was never asked about is a local validation, and one it wa
     const before = started.peer.now();
     await new Promise((resolve) => setTimeout(resolve, 20));
     const quiet = { kind: "client" as const, dispatchedAs: "client" as const, status: 200, startedAt: before, finishedAt: started.peer.now() };
+    // The windows are inclusive and the clock counts milliseconds: a call in the same millisecond would fall in both.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     const asking = started.peer.now();
     await fetch(`${started.peer.address}/oauth/introspect`, {
       method: "POST",
