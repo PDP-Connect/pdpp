@@ -78,8 +78,8 @@ export function revocationInterruption(
       if (!armed) return await send();
       armed = false;
       const answer = await send();
-      // A refusal retained nothing: the product did not acknowledge, so nothing is killed after it.
-      if (answer.status !== 200) return answer;
+      // A refusal retained nothing: the product did not acknowledge, so nothing is killed after it. Any 2xx is an acknowledgement.
+      if (answer.status < 200 || answer.status >= 300) return answer;
       await action("crash", () => channel.crash());
       throw new Error("The product was killed after it acknowledged the revocation; the answer was never delivered.");
     },

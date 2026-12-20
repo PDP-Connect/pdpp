@@ -205,10 +205,6 @@ export interface KitParameters {
     readonly outcome: string;
   };
   /**
-   * What the product's operator states about its own HTTP deployment, which no response under test can show (Core 2494):
-   * the cross-origin policy its browser clients meet. The browser origin is the kit's `{app}` base.
-   */
-  /**
    * The deployment's owner-ending interfaces (Core 1576): each interface the owner ends a grant through, the ones the kit's
    * routes drive (`use`), those the product serves elsewhere that no owner chooses on (`separate`), and what pins the list to
    * the product's code (`evidence`, the unit test that fails when a route that ends grants is in neither list).
@@ -218,6 +214,10 @@ export interface KitParameters {
     readonly interfaces: readonly { readonly id: string; readonly kind: "interactive" | "programmatic"; readonly route: string; readonly source: string; readonly component?: string; readonly use: "builtin-programmatic" | "builtin-interactive" | "revoke" | "decommission" | "account" }[];
     readonly separate: readonly { readonly route: string; readonly source: string; readonly why: string }[];
   };
+  /**
+   * What the product's operator states about its own HTTP deployment, which no response under test can show (Core 2494):
+   * the cross-origin policy its browser clients meet. The browser origin is the kit's `{app}` base.
+   */
   readonly operatorHttp?: { readonly browser?: { readonly credentialed: boolean; readonly policyAllowsAnyOrigin: boolean }; readonly retainedRevision?: Readonly<Record<string, unknown>> };
   /** The prefix the product gives the instance ids the suite's passive records open (flip:passive). */
   readonly passive?: { readonly instanceIdPrefix?: string };

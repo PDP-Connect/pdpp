@@ -50,7 +50,7 @@ export function planOwnerPageChoice(
   const kinds: { readonly control: string; readonly task: PageDecision }[] = [];
   // A pick of accounts alone narrows nothing on the review: the page asks for the accounts, then shows the review as it is.
   const picksOnly = (kept: AuthorizationOwnerChoice["streams"] extends infer S ? S extends Record<string, infer K> ? K : never : never) =>
-    kept !== null && kept !== undefined && kept.instanceIds !== undefined && kept.fields === undefined && kept.timeRange === undefined && kept.resources === undefined;
+    kept !== null && kept !== undefined && kept.instanceIds !== undefined && kept.instanceIds.length > 0 && kept.fields === undefined && kept.timeRange === undefined && kept.resources === undefined;
   const picks: InstancePick[] = [];
   for (const [stream, kept] of Object.entries(choice.streams ?? {})) {
     if (picksOnly(kept)) for (const instance of kept?.instanceIds ?? []) picks.push({ stream, instance });

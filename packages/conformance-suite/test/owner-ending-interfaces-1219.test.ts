@@ -15,7 +15,7 @@ import { ENDING_INVENTORY_URL, ownerHistoryFromKit } from "../src/harness/famili
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
-async function product() {
+async function product(options: { readonly postStatus?: number; readonly offerStatus?: number } = {}) {
   const seen: { method: string | undefined; url: string | undefined; body: string }[] = [];
   const server = createServer((incoming, outgoing) => {
     let body = "";
@@ -30,7 +30,7 @@ async function product() {
         : url.startsWith("/owner/decommission") && incoming.method === "GET"
           ? { grants: [{ grant_id: "g1", client_id: "c1" }, { grant_id: "g2", client_id: "c1" }, { grant_id: "x", client_id: "other" }, { grant_id: "y", client_id: "other", disposition: "keep" }] }
           : {};
-      outgoing.writeHead(incoming.method === "GET" ? 200 : 400, { "content-type": "application/json" }).end(JSON.stringify(json));
+      outgoing.writeHead(url.startsWith("/owner/grants/affected") ? (options.offerStatus ?? 200) : incoming.method === "GET" ? 200 : (options.postStatus ?? 400), { "content-type": "application/json" }).end(JSON.stringify(json));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -135,6 +135,30 @@ describe("the owner-ending interfaces a kit declares", () => {
       p.seen.length = 0;
       await revoke.submit({ clientId: "c1" }, { g1: "keep", g2: "delete" });
       assert.deepEqual(p.seen.filter(({ method }) => method === "POST").map(({ body }) => body), ["grant_id=g1&disposition=keep", "grant_id=g2&disposition=delete"]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("hands back an acceptance when a grant with no choice was accepted, not another grant's refusal (broken twin: first refusal masks it)", async () => {
+    const p = await product({ postStatus: 200 });
+    try {
+      const revoke = ownerHistoryFromKit(p.parts, {}).endingSurfaces.find(({ id }) => id === "ps-revoke");
+      assert.ok(revoke);
+      const reply = await revoke.submit({ clientId: "c1" }, {});
+      assert.equal(reply.status, 200);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("stops, rather than sending the case's choices alone, when the read of the client's earlier grants fails", async () => {
+    const p = await product({ offerStatus: 500 });
+    try {
+      const ending = ownerHistoryFromKit(p.parts, {}).endingSurfaces.find(({ id }) => id === "ps-owner-grants-end");
+      assert.ok(ending);
+      await assert.rejects(ending.submit({ clientId: "c1" }, { g1: "keep" }), /owner's own read of the client's grants/);
+      assert.equal(p.seen.some(({ method }) => method === "POST"), false);
     } finally {
       await p.close();
     }

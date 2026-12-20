@@ -49,8 +49,9 @@ describe("a page's required-fields line", () => {
 import { labelMemberMatches } from "../src/harness/seed/consent-readback.ts";
 
 describe("a retained display member", () => {
-  it("matches the fixture's label by the stream's own name as well as by its alias", () => {
+  it("matches the fixture's label by the stream's own name, and not by the alias form (broken twin: alias form retained)", () => {
     assert.ok(labelMemberMatches("streams[fixture_items].display.label", "streams.items.display.label", "fixture_items"));
+    assert.ok(!labelMemberMatches("streams.items.display.label", "streams.items.display.label", "fixture_items"));
     assert.ok(labelMemberMatches("display.name", "display.name", "fixture_items"));
     assert.ok(!labelMemberMatches("streams[other].display.label", "streams.items.display.label", "fixture_items"));
   });

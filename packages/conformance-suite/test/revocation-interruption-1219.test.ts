@@ -36,6 +36,14 @@ test("a revocation the product refused retained nothing, so no kill follows and 
   assert.deepEqual(run.calls, []);
 });
 
+test("any 2xx acknowledges the revocation, so the product is killed after a 202 as well", async () => {
+  const run = channel();
+  const interruption = revocationInterruption(run, { clock: true, configuration: {} });
+  await interruption.crashAfterNextRevocation();
+  await assert.rejects(interruption.around(async () => ({ status: 202 })));
+  assert.deepEqual(run.calls, ["crash"]);
+});
+
 test("the clock moves by the launcher, once for what is still ahead, and not past the short-move cap", async () => {
   const run = channel();
   const interruption = revocationInterruption(run, { clock: true, configuration: {}, now: () => 1_000_000 });

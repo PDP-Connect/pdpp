@@ -39,13 +39,15 @@ export const floorOf = (words: string | undefined): string[] | undefined => {
   return named?.length === 1 && named[0]?.toLowerCase() === "none" ? [] : named;
 };
 
-/** Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
- * to look for. An uncaptured field stays unread even when the artifact states it. */
 /** The digest the owner approves with: the narrowed read's when the owner narrows (the product digests the narrowed selection), else the plain read's. */
 export function approvalDigest(plain: Readonly<Record<string, unknown>>, narrowed: Readonly<Record<string, unknown>> | undefined): string | undefined {
   return text(narrowed?.reviewDigest) ?? text(plain.reviewDigest);
 }
 
+/**
+ * Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
+ * to look for. An uncaptured field stays unread even when the artifact states it.
+ */
 export async function readOpenReview(
   run: KitRun,
   owner: PushedOwner,

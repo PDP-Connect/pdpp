@@ -124,5 +124,6 @@ export async function retainedDisplayFromKit(
  * name (`streams[name].display.label`); the fixture's label names the stream by its alias (`streams.alias.display.label`).
  */
 export function labelMemberMatches(retained: string, wanted: string, stream: string): boolean {
-  return retained === wanted || retained === wanted.replace(/^streams\.[^.]+\./u, `streams[${stream}].`);
+  // A stream's label is named in the record by the stream's own name; a retained alias form is not that form.
+  return /^streams\.[^.]+\./u.test(wanted) ? retained === wanted.replace(/^streams\.[^.]+\./u, `streams[${stream}].`) : retained === wanted;
 }

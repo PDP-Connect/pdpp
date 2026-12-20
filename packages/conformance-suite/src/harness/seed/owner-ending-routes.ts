@@ -48,8 +48,10 @@ async function withEarlierEndingsKept(
 ): Promise<Readonly<Record<string, LifecycleDisposition>>> {
   if (!offer) return choices;
   const reply = await offer();
+  // Proceeding without the read would let the product refuse the earlier grants' missing choices, which looks like a refusal of this case's own.
   const rows = reply.status === 200 && typeof reply.json === "object" && reply.json !== null ? (reply.json as { grants?: unknown }).grants : undefined;
-  const recorded = (Array.isArray(rows) ? rows : []).flatMap((row) => {
+  if (!Array.isArray(rows)) throw stop.fixture("owner-ending-scope", "The owner's own read of the client's grants before an ending (an answer listing them)");
+  const recorded = rows.flatMap((row) => {
     const { grant_id, grantId, effect } = (typeof row === "object" && row !== null ? row : {}) as Record<string, unknown>;
     const id = typeof grant_id === "string" ? grant_id : typeof grantId === "string" ? grantId : undefined;
     return effect === "record" && id !== undefined ? [id] : [];
@@ -109,8 +111,8 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
       case "revoke":
         // One grant per request, each with its own choice. A scope with a grant that has no valid choice sends only the requests
         // for those grants (the missing or invalid value as given): sending the others would end them, and the case asks
-        // whether a missing choice is refused. The reply handed back is the first that is not a 200, else the last.
-        return ownerRevoke && ownerRevokeNoChoice && {
+        // whether a missing choice is refused. With grants lacking a choice the reply handed back is a 200 if any request was accepted (the product ended a grant with no choice), else the first refusal; otherwise the first that is not a 200, else the last.
+        return !(ownerRevoke && ownerRevokeNoChoice) ? undefined : {
           ...base,
           submit: async (scope, choices) => {
             const grantIds = (await grantsOf(scope)).filter(({ effect }) => effect !== "record").map(({ id }) => id);
@@ -122,13 +124,14 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
               // biome-ignore lint/performance/noAwaitInLoops: one grant's request at a time, in the scope's order.
               replies.push(await send(given === undefined ? ownerRevokeNoChoice : ownerRevoke, given === undefined ? { grantId } : { grantId, disposition: given }));
             }
+            if (lacking.length > 0) return replies.find(({ status }) => status === 200) ?? (replies[0] as PdppResponse);
             return replies.find(({ status }) => status !== 200) ?? (replies[replies.length - 1] as PdppResponse);
           },
         };
       case "decommission":
         // Ends every active grant of the server, so the owner must decide each one. The scope is one client; the grants of every
         // other client are kept, so what is judged is whether the scope's grants without a choice are refused.
-        return decommissionConfirm && ownerDecommission && {
+        return !(decommissionConfirm && ownerDecommission) ? undefined : {
           ...base,
           submit: async (scope, choices) => {
             const view = await send(ownerDecommission, {});

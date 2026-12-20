@@ -283,7 +283,7 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
     if (!priorVersion) return undefined;
     const opened = [await parts.open("mutable_state"), await parts.open("mutable_state")];
     if (!(opened[0] && opened[1])) return undefined;
-    // Instances are ordered by their owner handle, as the case expects.
+    // Instances are ordered by their instance id, the order the case expects its two witnesses in.
     const pair: readonly [RecordOperatorFixture, RecordOperatorFixture] = opened[0].instanceId < opened[1].instanceId ? [opened[0], opened[1]] : [opened[1], opened[0]];
     for (const id of Object.keys(OWNER_LIST_SORT_WITNESSES) as (keyof typeof OWNER_LIST_SORT_WITNESSES)[]) {
       const row = sortRow(id);

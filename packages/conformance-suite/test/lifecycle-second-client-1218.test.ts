@@ -41,6 +41,13 @@ describe("the clients a lifecycle fixture names by label", () => {
     assert.equal(roster.clientFor("fixture-a"), "client");
   });
 
+  it("gives no dedicated client when an ordinary label already holds client2 (broken twin: it would share that client's grants)", () => {
+    const roster = clientRoster(withClients("client", "client2"));
+    assert.equal(roster.clientFor("fixture-a"), "client");
+    assert.equal(roster.clientFor("fixture-b"), "client2");
+    assert.equal(roster.clientFor("dedicated-app-ending"), undefined);
+  });
+
   it("has no client for a dedicated label when the kit declares no client2 (broken twin)", () => {
     assert.equal(clientRoster(withClients("client")).clientFor("dedicated-app-ending"), undefined);
   });

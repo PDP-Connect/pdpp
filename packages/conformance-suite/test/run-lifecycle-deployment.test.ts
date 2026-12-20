@@ -446,3 +446,26 @@ test("a clock move asked while the product is killed starts it first, and the re
     "killed, started for the clock move, then moved; the case's own restart adds none"
   );
 });
+
+test("a 202 acknowledgement is dropped like a 200, and a refusal that arrives after the kill began is relayed, not read as a cut connection", async () => {
+  const { calls, channel } = recordingChannel();
+  let answer: number | null = 202;
+  let delay = 0;
+  const fixture = await runLifecycleDeployment({
+    abilities: ALL,
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({ revokeToken: async () => { await new Promise((done) => setTimeout(done, delay)); return answer; } }),
+  }).open(Date.now());
+  assert.ok(fixture?.revokeToken && fixture.crashDuringRevocation && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash);
+  await fixture.crashAfterRetainingRevocation();
+  assert.equal(await fixture.revokeToken("t", "refresh_token"), null);
+  await fixture.restartAfterRevocationCrash();
+  calls.length = 0;
+  answer = 401;
+  delay = 40;
+  await fixture.crashDuringRevocation(5);
+  assert.equal(await fixture.revokeToken("t", "refresh_token"), 401);
+  assert.deepEqual(calls, ["crash"]);
+});

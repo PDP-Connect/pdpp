@@ -75,7 +75,8 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   ownerRevoke: { actors: ["owner"], requires: [["grantId"], ["disposition"]] },
   ownerRevokeNoChoice: { actors: ["owner"], requires: [["grantId"]] },
   decommissionConfirm: { actors: ["owner"], requires: [["dispositions"]] },
-  accountEnd: { actors: ["owner"], requires: [["actionId"], ["dispositions"]] },
+  // `action` is what tells a grant ending from a client disconnect on this one route, so a template may not fix it.
+  accountEnd: { actors: ["owner"], requires: [["action"], ["actionId"], ["dispositions"]] },
   // The sources the deployment serves, as the owner lists them: whole-deployment, no scope named.
   ownerSources: { actors: ["owner"], requires: [] },
   // The owner's read of the history's currency and the owner's re-establishment of it: whole-server owner actions, no grant named.

@@ -181,7 +181,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const listing = await ownerGrantsListing(kit, await journey.signedInOwner()).catch(() => undefined);
     const listed = plainObject(listing === undefined ? undefined : (() => { try { return JSON.parse(listing.body); } catch { return undefined; } })()).grants;
     const ids = (Array.isArray(listed) ? listed : []).flatMap((row) => { const id = text(plainObject(row).grant_id); return id ? [id] : []; });
-    for (const id of ids.slice(-40).reverse()) {
+    // Newest first, and on to the oldest: a grant that is not among the latest is still the one this review issued.
+    for (const id of [...ids].reverse()) {
       const record = await retainedRecord(id, source).catch(() => null);
       const digest = plainObject(plainObject(record).evidence).review_digest;
       if (digest === revision) return id;

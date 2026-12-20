@@ -105,7 +105,9 @@ export function clientRoster(run: KitRun) {
       }
       if (label.startsWith(DEDICATED_CLIENT_PREFIX)) {
         // A case that needs a client no other case has grants on: the kit's second client, never the default one.
-        const second = declared.some((client) => client.name === "client2") ? "client2" : undefined;
+        // Never when an ordinary label already holds it: that client has other cases' grants.
+        const heldByOrdinary = [...taken.entries()].some(([other, name]) => name === "client2" && !other.startsWith(DEDICATED_CLIENT_PREFIX));
+        const second = declared.some((client) => client.name === "client2") && !heldByOrdinary ? "client2" : undefined;
         if (second !== undefined) {
           taken.set(label, second);
         }

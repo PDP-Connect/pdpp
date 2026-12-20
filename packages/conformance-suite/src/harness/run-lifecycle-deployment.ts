@@ -455,7 +455,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           if (plan.afterMs === undefined) {
             // Acknowledged first, then killed, and the answer never reaches the caller; a refusal retained nothing and is relayed.
             const status = await send(...request);
-            if (status !== 200) return status;
+            if (status === null || status < 200 || status >= 300) return status;
             await channelAction("crash", () => channel.crash());
             revocationCrashed = true;
             return null;
@@ -482,7 +482,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
             throw result.error;
           }
           await killing;
-          return cut ? null : result.status;
+          // A refusal that reached the suite is relayed even when the kill began first: it retained nothing, so nothing was cut.
+          return cut && !(result.status !== null && (result.status < 200 || result.status >= 300)) ? null : result.status;
         };
       }
       if (abilities.fault) {
