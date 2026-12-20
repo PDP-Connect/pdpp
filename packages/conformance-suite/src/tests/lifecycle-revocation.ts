@@ -361,9 +361,15 @@ export function withRevocationStageOutcomes(
   verdict: CaseVerdict,
   stages: { readonly retry: CaseVerdict; readonly sweep: CaseVerdict }
 ): CaseVerdict {
-  if (verdict.outcome !== "not-run") return verdict;
+  if (verdict.outcome !== "not-run" && verdict.outcome !== "inconclusive") return verdict;
+  // Name which stage stopped, but copy no stage detail: a stage's reason text can carry what it observed.
   const text = `${verdict.reason.text} Stage outcomes: retry=${stages.retry.outcome}; sweep=${stages.sweep.outcome}.`;
-  // Blocked verdicts carry a violation and a distinct reason code; preserve that pairing.
+  // Branch on the outcome so each verdict keeps the reason type its kind carries: an inconclusive
+  // verdict keeps its rerun reason, a blocked not-run its blocked-by reason and violation, and a
+  // plain not-run its need reason. A single spread over the union widens the reason code.
+  if (verdict.outcome === "inconclusive") {
+    return { ...verdict, reason: { ...verdict.reason, text } };
+  }
   if ("violation" in verdict) {
     return { ...verdict, reason: { ...verdict.reason, text } };
   }
@@ -575,6 +581,13 @@ function undecodedSample(samples: readonly InRequestSample[]): CaseVerdict | und
   );
 }
 
+/** Every kill the sweep took, as the not-run reason records it: the observation that was lacked, named per kill point. */
+export function killSampleSummary(samples: readonly InRequestSample[]): string {
+  return samples.length === 0
+    ? "no kills were taken"
+    : samples.map((sample) => `${sample.afterMs} ms ${sample.state} (${sample.answered ? "answered" : "cut"})`).join("; ");
+}
+
 /**
  * S10-revocation-17 on the sweep. A kill that lands inside the request shows the order of its writes from outside:
  * ended without the disposition is the order Core 2783 forbids. The record is decided only when unanswered kills fell
@@ -605,7 +618,7 @@ export function judgeInRequestOrdering(samples: readonly InRequestSample[]): Cas
     return notRun(
       reason.fixture(
         "in-request-kills-straddle-commit",
-        `Kills inside the revocation request on both sides of its commit. Of ${samples.length} kills, ${before.length} unanswered left the family untouched and ${after.length} unanswered found it ended with its disposition.`
+        `Kills inside the revocation request on both sides of its commit. Of ${samples.length} kills, ${before.length} unanswered left the family untouched and ${after.length} unanswered found it ended with its disposition. Kills: ${killSampleSummary(samples)}.`
       )
     );
   }
@@ -657,7 +670,7 @@ export function judgeInRequestRetention(samples: readonly InRequestSample[]): Ca
     return notRun(
       reason.fixture(
         "in-request-kill-after-effect",
-        "An unanswered kill that found the revocation's effect, so what was retained before it could be read."
+        `An unanswered kill that found the revocation's effect, so what was retained before it could be read. Kills: ${killSampleSummary(samples)}.`
       )
     );
   }
