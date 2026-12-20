@@ -7,7 +7,7 @@ import { healthAndBuild } from "../src/targets/http-target.ts";
 const commit = "1".repeat(40);
 const digest = "sha256:" + "2".repeat(64);
 function run(pin: string, launched?: string): KitRun {
-  return { bases: {}, secrets: launched ? { PRODUCT_BUILD_COMMIT: launched } : {}, parameters: { subject: { pins: { product: pin } } } } as KitRun;
+  return { bases: {}, secrets: launched ? { PRODUCT_BUILD_COMMIT: launched } : {}, parameters: { subject: { pins: { product: pin } } } } as unknown as KitRun;
 }
 
 test("a content pin needs the recorded full commit from the actual launcher", () => {

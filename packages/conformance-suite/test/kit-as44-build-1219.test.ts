@@ -6,7 +6,7 @@ import { healthAndBuild } from "../src/targets/http-target.ts";
 import { boundToBuild } from "../src/tests/lifecycle-revocation.ts";
 
 function run(product?: unknown): KitRun {
-  return { bases: {}, secrets: {}, parameters: { subject: { pins: product === undefined ? {} : { product } } } } as KitRun;
+  return { bases: {}, secrets: {}, parameters: { subject: { pins: product === undefined ? {} : { product } } } } as unknown as KitRun;
 }
 
 test("a present product pin must be a full lowercase commit", () => {
