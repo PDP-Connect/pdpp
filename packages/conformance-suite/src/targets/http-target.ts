@@ -96,6 +96,7 @@ import { legacyFixtures, type LegacyFixtures } from "../harness/seed/legacy-fixt
 import type { ResourceControls, ResourceGrant, ResourceIntrospectionFacet, ResourcesFamily } from "../harness/families/resources.ts";
 import type { IntrospectedIssuance } from "../harness/separated-introspection.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
+import type { Evidence } from "../report/result.ts";
 import { readTopologyEvidence } from "../harness/kit/topology-evidence.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
@@ -453,7 +454,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         },
         introspection: { status: answer.status, body: answer.body },
         tokenResult: { status: issued.status, body: issued.json },
-        redactedExchanges: [answer.response?.evidence, issued.evidence].filter((entry) => entry?.request !== undefined),
+        redactedExchanges: [answer.response?.evidence, issued.evidence].filter((entry): entry is Evidence => entry?.request !== undefined),
       };
     };
     return async () => {
