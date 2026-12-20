@@ -4,10 +4,14 @@
 // The authorization privacy fixture (`authorizationPrivacyFixture`) for a product that takes the client's request by push
 // (flow `pushed-authorization-request`), built from the kit's routes and the run's second instance.
 //
-// Ineligibility, as this file defines it: the same owner, the same client and the same request, sent to two instances of
-// the product. On the run's instance the suite has seeded its selection source and the owner holds one instance of it
-// (eligible). On a second instance the run starts for the case, the suite declares the same source and connects none, so
-// the owner holds no eligible instance of it (ineligible). Nothing else differs. How the product ends that review is its
+// Ineligibility, as this file defines it: the same owner and the same client, sent to two instances of the product. On
+// the run's instance the suite has seeded its selection source and the owner holds one instance of it (eligible), and
+// the request names a stream its declaration declares. On a second instance the run starts for the case, the suite
+// declares the same source, and the request names a stream that declaration does not declare (ineligible): the signed
+// adapter's private ineligibility (vana-ps-privacy.ts `UNDECLARED_STREAM`/`refusedFlow`), which the product opens
+// exactly as an eligible request and explains only in the owner's review. A second instance with no connection is not
+// ineligible on a product whose launch provisions the owner's connection on every boot: its review is an ordinary
+// reviewable request and no explanation exists to capture. How the product ends that review is its
 // own: the owner opens the review on the product's page, the page explains why nothing can be shared (read by the kit's
 // `show` task as the region `eligibility`, a `capture` command), and the owner ends the review with the kit's `deny` task,
 // which on that page is the product's control that returns the owner to the client. The client's callback is the answer.
@@ -131,8 +135,8 @@ export function secondRunOf(run: KitRun, second: SecondInstance): KitRun {
   return { ...rest, bases, secrets, ...ownerSignerEntry(run.parameters, secrets) };
 }
 
-/** The one ordinary request both instances are sent: the suite's selection source, its first stream, every field. */
-function ordinaryRequest() {
+/** The ordinary eligible request: the suite's selection source, its first stream, every field. */
+export function ordinaryRequest() {
   const [stream] = selectionDescriptors().streams;
   if (stream === undefined) throw stop.control("seed", "a stream of the suite's selection source");
   return [
@@ -142,6 +146,25 @@ function ordinaryRequest() {
       purpose_code: "https://pdpp.dev/purpose/export",
       access_mode: "continuous",
       streams: [{ name: stream.name, fields: Object.keys(stream.properties) }],
+    },
+  ];
+}
+
+/**
+ * A stream the selection source's retained declaration does not declare: the private reason a request is ineligible
+ * (the signed adapter's `UNDECLARED_STREAM`). The request is otherwise the ordinary one, with the floor field the
+ * signed adapter asked for, so nothing public about it differs but the stream name.
+ */
+export const UNDECLARED_STREAM = "fixture_undeclared_stream";
+
+export function ineligibleRequest() {
+  return [
+    {
+      type: DATA_ACCESS,
+      source: { id: SELECTION_SOURCE.id },
+      purpose_code: "https://pdpp.dev/purpose/export",
+      access_mode: "continuous",
+      streams: [{ name: UNDECLARED_STREAM, fields: [SELECTION_FIXTURE.floor] }],
     },
   ];
 }
@@ -436,7 +459,7 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       const state = randomBytes(12).toString("base64url");
       journey = await AuthorizationJourney.open(ineligibleRun);
       const eligible = await reviewFlow(run, owner, state, details);
-      const ineligible = await reviewFlow(ineligibleRun, journey, state, details);
+      const ineligible = await reviewFlow(ineligibleRun, journey, state, ineligibleRequest());
       const control = eligible?.callback && ineligible?.callback ? await controlPair(run, owner, state, details).catch(() => undefined) : undefined;
       const successful = await approvedFlow(run, owner, state, details, seeded.instanceId).catch(() => undefined);
       return {
