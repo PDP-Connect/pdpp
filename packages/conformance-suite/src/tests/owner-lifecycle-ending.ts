@@ -395,10 +395,11 @@ const choices = {
 /** What the product answered when the complete submission was not accepted: its status, error code and the reason it gave. */
 export function refusalNote(reply: PdppResponse): string {
   if (reply.status >= 200 && reply.status < 300) return "";
-  const { error, code, error_description: description } = body(reply);
+  const { error, code, error_description: description, missing } = body(reply);
   const named = typeof error === "string" ? error : typeof code === "string" ? code : undefined;
   const said = typeof description === "string" ? `: ${description.slice(0, 240)}` : "";
-  return ` (the complete submission was refused with HTTP ${reply.status}${named ? ` ${named}` : ""}${said})`;
+  const lacking = Array.isArray(missing) ? `; it lists ${missing.length} grant(s) without a choice: ${missing.join(", ")}` : "";
+  return ` (the complete submission was refused with HTTP ${reply.status}${named ? ` ${named}` : ""}${said}${lacking})`;
 }
 
 /** The grants in a client-wide ending's scope that the case did not issue, as the owner's own review shows them: how many, and in which read state. */
@@ -410,7 +411,7 @@ export async function otherGrantsNote(
   if (!review) return "";
   const others = list(body(await review(scope)).grants).filter(({ grantId }) => typeof grantId === "string" && !own.includes(grantId));
   if (others.length === 0) return "";
-  return ` The client's other ${others.length} grant(s) in scope: ${others.map(({ readState, effect, keep }) => `${String(readState)}/${String(effect)}/${String(object(keep).purpose)}`).join(", ")}.`;
+  return ` The client's other ${others.length} grant(s) in scope: ${others.map(({ grantId, readState, effect }) => `${String(grantId)} ${String(readState)}/${String(effect)}`).join(", ")}.`;
 }
 
 const noDefault = ownerCase(
