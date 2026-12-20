@@ -13,6 +13,9 @@ test("a slow decision is given the signed adapter's 30 seconds, not two", async 
     waitForLoad: async () => {},
     html: async () => "<html></html>",
     cookieHeader: async () => "",
+    // The page's network events, which the owner reads for its own writes; this page sends none.
+    onEvent: () => () => {},
+    send: async () => undefined,
     evaluate: async (script: string) => {
       if (script.includes(".click()")) {
         setTimeout(() => { returned = true; url = "http://127.0.0.1/callback?code=c"; }, 2500);
