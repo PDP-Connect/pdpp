@@ -30,6 +30,7 @@ import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { readDateMeaning, readStatementPeriod } from "./review-temporal-wording.ts";
+import { sampleReviewBounds } from "./consent-review-bounds.ts";
 import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
@@ -1098,6 +1099,18 @@ const NOTE_AFTER = /^\s*\([^()]*\)/u;
 export function readInstantBounds(text: string, requireMeaning: boolean): CaseVerdict | undefined {
   if (ROLLING_WINDOW === text || /\brolling\b|\b(?:last|past|previous) \d+ (?:days?|weeks?|months?)\b/iu.test(text)) {
     return fail("The owner review described the date-time window as rolling.");
+  }
+  // Written-instant wording ("From <instant> (included) Up to <instant> (not included)") is read by the
+  // generic bounds reader: exact instants and inclusivity are still required, anything else stays undecided.
+  const sampled = sampleReviewBounds(text, INSTANT_RANGE, "date-time");
+  if (sampled === "wrong-bound") {
+    return fail("The displayed date-time bound differs from the exact approved instant.");
+  }
+  if (sampled === "wrong-inclusivity") {
+    return fail("The owner review did not state the inclusive start and exclusive end of the date-time window.");
+  }
+  if (sampled === "match") {
+    return requireMeaning && !text.includes(INSTANT_MEANING) ? undefined : pass();
   }
   const tokens = [...text.matchAll(DATE_TIME_TOKEN)];
   if (tokens.length !== 2 || (requireMeaning && !text.includes(INSTANT_MEANING))) {

@@ -71,6 +71,8 @@ export interface PushStageOptions {
   readonly instanceId?: string;
   /** The client that asks, when it is not the journey's own. */
   readonly client?: RequestingClient;
+  /** The kit identity that approves (`GrantRequest.owner`); a second owner's own session reads and decides. */
+  readonly ownerIdentity?: "owner" | "secondOwner";
 }
 
 /** A client name that asks for a client no other case holds grants on. */
@@ -226,7 +228,13 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
     );
   }
   const session = await owner.ownerSession();
-  const read = await callRoute(reviewRead, { ...base, sessionId }, routeContext(run, session));
+  // A second owner's grant is read and decided with that owner's own session: the routes are sent as that actor
+  // (routeContext presents its declared cookie), never with the run owner's session or browser decision.
+  const secondOwner = options.ownerIdentity === "secondOwner";
+  if (secondOwner && run.parameters.identities?.secondOwner === undefined) {
+    throw stop.control("identities.secondOwner", "A second separately provisioned owner (parameters.identities.secondOwner)");
+  }
+  const read = await callRoute(secondOwner ? { ...reviewRead, as: "secondOwner" as const } : reviewRead, { ...base, sessionId }, routeContext(run, secondOwner ? undefined : session));
   jsonObjectOf(read.reply, "reviewRead");
   const listed = read.returned.streams;
   const reviewedSource = text(read.returned.source);
@@ -271,7 +279,7 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
   const decide = async (decision: "approve" | "deny", digest?: string | null, decideOptions: DecideOptions = {}): Promise<ApiDecision> => {
     // A withheld approval goes by the decision route when the kit has one: its answer can name the grant the approval created,
     // which the owner's page does not tell the client.
-    const unshown = digest === null || (digest !== undefined && digest !== reviewDigest) || (decideOptions.withhold === true && reviewDecision !== undefined);
+    const unshown = secondOwner || digest === null || (digest !== undefined && digest !== reviewDigest) || (decideOptions.withhold === true && reviewDecision !== undefined);
     if (unshown) {
       // The page sends only the revision it showed. A case that asks for another goes to the product's decision route.
       if (!reviewDecision) {
@@ -279,7 +287,7 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
       }
       // No digest asked for means the review's own: a withheld approval still carries what the owner read. Only null sends none.
       const sentDigest = digest === undefined ? reviewDigest : digest;
-      const decided: RouteReply = await callRoute(reviewDecision, { ...base, sessionId, decision, ...(sentDigest !== null && sentDigest !== undefined && { reviewDigest: sentDigest }) }, routeContext(run, session));
+      const decided: RouteReply = await callRoute(secondOwner ? { ...reviewDecision, as: "secondOwner" as const } : reviewDecision, { ...base, sessionId, decision, ...(sentDigest !== null && sentDigest !== undefined && { reviewDigest: sentDigest }) }, routeContext(run, secondOwner ? undefined : session));
       if (decided.reply.status >= 400 && decided.reply.status < 500) return { kind: "approval-refused", decided };
       const location = text(decided.returned.redirectUri) ?? text(plainObject(decided.reply.json).redirect_uri);
       const named = text(decided.returned.grantId) ?? text(plainObject(decided.reply.json).grant_id);
@@ -340,11 +348,12 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
     ...(parts.storedFault && { storedFault: parts.storedFault }),
     ...(parts.ownerGrantRow && { ownerGrantRow: parts.ownerGrantRow }),
     sourceId: parts.sourceId,
-    stage: async ({ selection, terms, values, client }) =>
+    stage: async ({ selection, terms, values, client, owner: ownerIdentity }) =>
       stageByPush(selection, {
         run,
         client,
         owner: await parts.owner(),
+        ...(ownerIdentity !== undefined && { ownerIdentity }),
         sourceId: await parts.sourceId(),
         terms,
         ...(values && { values }),

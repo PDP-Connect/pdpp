@@ -177,12 +177,19 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (asking === undefined) {
       throw stop.control("lifecycleDeployment.issue.identity", "A second separately provisioned client in this fixture (parameters.clients)");
     }
+    let owner: "owner" | "secondOwner" | undefined;
     if (options.ownerId !== undefined) {
-      // One owner is provisioned. A second label is a second owner, which the kit's identities do not give this fixture.
+      // The first label is the run's owner; a second distinct label is the kit's second separately provisioned
+      // owner (`parameters.identities.secondOwner`), whose own session decides. Without that identity, or for a
+      // third label, this fixture cannot issue the grant the case asked for.
+      const before = owners.size;
       owners.add(options.ownerId);
-      if (owners.size > 1) {
+      if (owners.size > 2 || (owners.size > 1 && run.parameters.identities?.secondOwner === undefined)) {
         throw stop.control("lifecycleDeployment.issue.identity", "A second separately provisioned owner in this fixture (parameters.identities.secondOwner)");
       }
+      owner = owners.size > 1 && before === 1 ? "secondOwner" : undefined;
+      // A repeat of the second label stays the second owner.
+      if (owner === undefined && owners.size > 1 && [...owners][1] === options.ownerId) owner = "secondOwner";
     }
     if (options.refresh === false && options.accessMode !== "single_use") {
       throw stop.control("lifecycleDeployment.issue.refresh", "A continuous client configuration that does not issue refresh tokens");
@@ -192,6 +199,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     const issued = await parts.issueGrant({
       streams: [{ name: stream.name, fields: options.fields ?? stream.fields }],
       ...(asking !== "client" && { client: asking }),
+      ...(owner !== undefined && { owner }),
       ...(options.accessMode && { accessMode: options.accessMode }),
       ...(options.retentionDays !== undefined && { retention: { maxDuration: `P${options.retentionDays}D`, onExpiry: "delete" as const } }),
     }).catch(async (error: unknown) => {

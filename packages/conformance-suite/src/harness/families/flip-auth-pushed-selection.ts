@@ -25,6 +25,7 @@ import { ownerChoiceValues } from "../journey/api-approval-review.ts";
 import { isUnplayable, type PageChoicePlan, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { eligibilityFromKit } from "./authorization-kit-members.ts";
 import { publicEntryFromKit } from "../journey/public-entry.ts";
+import { mintedOwner } from "../seed/minted-owner.ts";
 import { createRetrievalCanary } from "../seed/retrieval-canary.ts";
 import { type OwnerSelection, SELECTION_FIXTURE, type SelectionFixture, type SelectionSubmission } from "../selection-fixture.ts";
 import { caseChannelFromEnv } from "../case-channel-client.ts";
@@ -434,7 +435,18 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, named);
     return publicEntryFromKit({
       eligibleInstances: async () => {
-        const listed = await callRoute(instanceList, { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: named }, routeContext(run, await owner.ownerSession()));
+        const values = { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: named };
+        const context = routeContext(run, await owner.ownerSession());
+        // The owner's own credential may be proof of the owner only and read no connections (contract 6.3): read
+        // the list under the credential minted for the whole source, as eligibility's removal does, so an eligible
+        // owner is not read as holding no instance. A kit with no mint route keeps the owner's own credential.
+        const minted = mintedOwner(run, context, values);
+        const token = minted ? await minted.reader() : undefined;
+        const listed = await callRoute(
+          instanceList,
+          values,
+          token ? { ...context, credentials: { ...context.credentials, owner: token } } : context
+        );
         const ids = listed.returned.instanceIds;
         return (Array.isArray(ids) ? ids : ids === undefined ? [] : [ids]).flatMap((id) => (typeof id === "string" ? [id] : []));
       },
