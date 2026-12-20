@@ -19,8 +19,8 @@ test("a present product pin must be a full lowercase commit", () => {
   assert.equal(healthAndBuild(run()).declaredBuild, undefined);
 });
 
-test("the Personal Server kit measures the responding build on product health, not OAuth metadata", async () => {
-  const hold = "https://personal-server.example.invalid";
+test("the kit measures the responding build on the health endpoint rather than discovery", async () => {
+  const hold = "https://fixture.invalid";
   const commit = "a".repeat(40);
   const fixture = run(commit);
   const addresses = { health: "{rs}/health" };
