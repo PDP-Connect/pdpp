@@ -210,11 +210,19 @@ const explanationOf = (outcome: OwnerOutcome): string | undefined =>
  * review is not one, so an eligible flow gains nothing here.
  */
 async function reviewExplanation(run: KitRun, owner: PushedOwner, url: string): Promise<string | undefined> {
-  const route = run.parameters.routes?.reviewRead;
-  if (route === undefined) return undefined;
   const sessionId = await sessionOfPage(run, owner, url).catch(() => undefined);
   if (sessionId === undefined) return undefined;
-  const read = await callRoute(route, { ...baseValues(run), sessionId, sourceAlias: selectionSourceAlias(run) }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
+  const values = { ...baseValues(run), sessionId, sourceAlias: selectionSourceAlias(run) };
+  // The signed run read the review on the authorization server itself (the declared owner-decision base plus
+  // the session's review suffix, as the deny below is built), and the ineligible review answered 403 with the
+  // explanation. That recorded read is the capture; the kit's reviewRead route is the product's consent page
+  // route, which an ineligible flow may never record. Prefer the server review when the kit declares the base.
+  const serverReview = ownerDecisionReviewUrl(run.parameters.addresses?.ownerDecision, values, sessionId);
+  const route = serverReview !== undefined
+    ? { as: "owner" as const, method: "GET", url: serverReview }
+    : run.parameters.routes?.reviewRead;
+  if (route === undefined) return undefined;
+  const read = await callRoute(route, values, routeContext(run, await owner.ownerSession())).catch(() => undefined);
   if (read === undefined || (read.reply.status !== 403 && read.reply.status !== 400)) return undefined;
   const body = plainObject(read.reply.json);
   const value = text(body.error_description) ?? text(body.message);
@@ -232,6 +240,12 @@ async function reviewExplanation(run: KitRun, owner: PushedOwner, url: string): 
 export function ownerDecisionDenyUrl(address: string | undefined, bases: Readonly<Record<string, string>>, sessionId: string): string | undefined {
   if (address === undefined) return undefined;
   return `${expandAddress(address, bases, {})}/${encodeURIComponent(sessionId)}/deny`;
+}
+
+/** The owner's review on the authorization server itself, from the same declared base as the deny. */
+export function ownerDecisionReviewUrl(address: string | undefined, bases: Readonly<Record<string, string>>, sessionId: string): string | undefined {
+  if (address === undefined) return undefined;
+  return `${expandAddress(address, bases, {})}/${encodeURIComponent(sessionId)}/review`;
 }
 
 async function denyOnOwnerDecision(
@@ -280,8 +294,8 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   if (opened.outcome.kind !== "awaiting-decision") {
     // An already-returned outcome has captured page observations, but no current review URL.
     const reviewUrl = opened.outcome.kind === "stuck" ? opened.outcome.url : undefined;
-    const explainedEarly = explanationOf(opened.outcome) ??
-      (reviewUrl === undefined ? undefined : await reviewExplanation(run, owner, reviewUrl));
+    const explainedEarly = (reviewUrl === undefined ? undefined : await reviewExplanation(run, owner, reviewUrl)) ??
+      explanationOf(opened.outcome);
     if (explainedEarly !== undefined) {
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
@@ -297,7 +311,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
     return { events, receipt };
   }
   events.push({ kind: "owner-authenticated" });
-  const explained = explanationOf(opened.outcome) ?? (await reviewExplanation(run, owner, opened.outcome.url));
+  const explained = (await reviewExplanation(run, owner, opened.outcome.url)) ?? explanationOf(opened.outcome);
   if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
   // The denial goes on the kit's decision route first, through the suite's recorder (the signed adapter denied
   // on the product's route, vana-ps-privacy.ts Flow.deny): a page return control navigates the browser straight

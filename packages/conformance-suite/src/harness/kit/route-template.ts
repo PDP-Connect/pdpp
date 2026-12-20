@@ -368,6 +368,19 @@ export async function callRoute(
   // A product whose owner credential only mints scoped ones answers 401 to it on its owner routes: the route is asked once
   // more under the credential minted for the case's source (`ownerTokenMint`), the way `introspect` is (contract 6.2).
   let scoped: string | undefined;
+  // An owner route that names its source (`sourceAlias`) but places no `{ownerToken}` header is answered 401
+  // to the bootstrap credential and only then retried under the source-scoped mint below, recording a refused
+  // exchange before the real one (AS-52 deny/review). Mint the scoped credential first for such a route, so
+  // one exchange is recorded; a failed mint leaves the bootstrap credential and the 401 retry as they were.
+  if (
+    route.as === "owner" &&
+    context.mintOwnerToken &&
+    typeof values.sourceAlias === "string" &&
+    values.sourceAlias !== "" &&
+    !JSON.stringify(route.headers ?? {}).includes("{ownerToken}")
+  ) {
+    scoped = await context.mintOwnerToken(values).catch(() => undefined);
+  }
   const send = () => {
     const token = route.as === "none" ? undefined : (scoped ?? context.credentials[route.as]);
     return request(url, "", {
@@ -382,7 +395,7 @@ export async function callRoute(
   if (reply.status === 401 && renew && route.as !== "none" && (await renew(route.as))) {
     reply = await send();
   }
-  if (reply.status === 401 && route.as === "owner" && context.mintOwnerToken && !JSON.stringify(route.headers ?? {}).includes("{ownerToken}")) {
+  if (reply.status === 401 && scoped === undefined && route.as === "owner" && context.mintOwnerToken && !JSON.stringify(route.headers ?? {}).includes("{ownerToken}")) {
     scoped = await context.mintOwnerToken(values).catch(() => undefined);
     if (scoped !== undefined) reply = await send();
   }
