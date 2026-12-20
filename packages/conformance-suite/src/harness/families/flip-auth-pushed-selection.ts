@@ -95,6 +95,57 @@ export function narrowsNothing(selection: OwnerSelection, details: readonly unkn
   });
 }
 
+
+/**
+ * AS-30: the request whose stated minimum the owner's narrowed choice cannot meet. The main stream is required with a
+ * minimum (its minimum field, 2026-01-10 up to 2026-01-21) beside the optional stream; the choice narrows the main
+ * stream to 2026-01-01 up to 2026-01-05, which holds none of the minimum window.
+ */
+export const minimumRefusalDetail = (sourceId: string) => ({
+  type: "https://pdpp.dev/data-access",
+  source: { id: sourceId },
+  access_mode: "continuous",
+  purpose_code: "https://pdpp.dev/purpose/personalization",
+  purpose_description: "Organize the selected synthetic records into a reading list.",
+  retention: { max_duration: "P30D", on_expiry: "delete" },
+  streams: [
+    {
+      name: SELECTION_FIXTURE.stream,
+      fields: [SELECTION_FIXTURE.minimum, SELECTION_FIXTURE.removable],
+      time_range: { since: "2026-01-01", until: "2026-02-01" },
+      minimum: { fields: [SELECTION_FIXTURE.minimum], time_range: { since: "2026-01-10", until: "2026-01-21" } },
+      necessity: "required",
+    },
+    { name: SELECTION_FIXTURE.optional, fields: [SELECTION_FIXTURE.floor] },
+  ],
+});
+
+/** The owner's choice narrowed below that minimum: the optional stream as asked, the main stream's window moved off it. */
+export const minimumRefusalChoice = (): OwnerSelection => ({
+  streams: [
+    { name: SELECTION_FIXTURE.optional, fields: [SELECTION_FIXTURE.floor] },
+    { name: SELECTION_FIXTURE.stream, timeRange: { since: "2026-01-01", until: "2026-01-05" } },
+  ],
+});
+
+/**
+ * Every OAuth error description the refusal delivered, by body or by redirect; null when no refusal body or redirect
+ * could be read, so an unreadable refusal never stands for "none".
+ */
+export const refusalDescriptions = (outcome: SelectionOutcome): readonly string[] | null => {
+  const descriptions: string[] = [];
+  const body = plainObject(outcome.body);
+  if (Object.keys(body).length > 0) {
+    const description = text(body.error_description);
+    if (description !== undefined) descriptions.push(description);
+  }
+  if (outcome.redirect !== undefined) {
+    const description = new URL(outcome.redirect.location).searchParams.get("error_description");
+    if (description !== null && !descriptions.includes(description)) descriptions.push(description);
+  }
+  return Object.keys(body).length > 0 || outcome.redirect !== undefined ? descriptions : null;
+};
+
 export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const { run } = parts;
   const pushedRequest = run.parameters.routes?.pushedRequest;
@@ -654,7 +705,23 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const entryOfOwner = await publicEntry();
       const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, SELECTION_FIXTURE.source), instance: seeded.instanceId });
       const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, SELECTION_FIXTURE.source));
-      return { logoRender, renderInert, redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
+      const declaredRefusal = run.parameters.minimumRefusal;
+      const minimumRefusal: SelectionFixture["minimumRefusal"] =
+        declaredRefusal === undefined
+          ? undefined
+          : {
+              unapproved: { source: declaredRefusal.source, instance: seeded.instanceId, record: declaredRefusal.record, field: SELECTION_FIXTURE.outside },
+              capture: async () => {
+                const staged = await submit([minimumRefusalDetail(productSourceId(run, SELECTION_FIXTURE.source))]);
+                const chosen = staged === null ? null : await staged.choose?.(minimumRefusalChoice());
+                if (!chosen) return null;
+                const decision = "refusal" in chosen ? chosen.refusal : await chosen.review.approve();
+                if (!decision) return null;
+                const descriptions = refusalDescriptions(decision.outcome);
+                return descriptions === null ? null : { outcome: decision.outcome, descriptions };
+              },
+            };
+      return { logoRender, renderInert, redirectValidation, resultDelivery, ...(minimumRefusal && { minimumRefusal }), ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
     },
   };
 }

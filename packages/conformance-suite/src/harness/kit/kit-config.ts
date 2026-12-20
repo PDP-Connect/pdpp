@@ -235,6 +235,12 @@ export interface KitParameters {
   readonly refusalCodeAttribute?: string;
   /** A pattern for the words of the product's 409 stale_review error description when it refuses the owner's proposed term (the product has no code of its own for it). */
   readonly ownerTermRefusal?: string;
+  /**
+   * The private identifiers a refused minimum must not name that only the kit knows (AS-30): `source`, another source
+   * the deployment holds that the request does not name, and `record`, a seeded record key of the fixture source. The
+   * suite adds the fixture instance and the undeclared field it seeded itself. With none declared the case stops.
+   */
+  readonly minimumRefusal?: { readonly source: string; readonly record: string };
   readonly sourceAliases?: Readonly<Record<string, string>>;
   /**
    * The product's handle for the connection the suite writes for a suite source; `${NAME}` names a launcher value. A

@@ -1021,6 +1021,16 @@
         "pattern": "\\$\\{"
       }
     },
+    "minimumRefusal": {
+      "description": "The private identifiers only the kit knows that a refusal of an unmet minimum must not name (AS-30): source is another source the deployment holds that the request does not name, and record is a seeded record key of the fixture source. The suite adds the fixture instance and the undeclared field it seeded itself, sends a request whose stated minimum the owner's narrowed choice cannot meet through the kit's declared owner-choice route, and reads the refusal descriptions. With none declared the case stops naming the declaration.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "record"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } },
+        "record": { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
+      }
+    },
     "refusalCodeAttribute": {
       "description": "The attribute of the refusal notice element that holds the OAuth error code the product refused with. A notice that carries it is read as the product's refusal with that error.",
       "type": "string",
