@@ -24,7 +24,8 @@ import { OwnerPages, ownerSignerEntry } from "../harness/browser/flip-pages-owne
 import { withOwnerPages } from "../harness/families/flip-pages-owner-members.ts";
 import type { ProductLifecycleMembers } from "../harness/run-lifecycle-deployment.ts";
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
-import { otherOwnerGrantIssuer } from "../harness/seed/other-owner-server.ts";
+import { atOtherOwnerPageStage, matchesPreregisteredCallback, otherOwnerGrantIssuer, otherOwnerSetupProblem, secondOwnerInstancePicker } from "../harness/seed/other-owner-server.ts";
+import { stop } from "../harness/case-stop.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
 import { kitTargetMembers } from "../harness/kit-target-members.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
@@ -201,13 +202,13 @@ class LifecycleKitTarget extends HttpTargetAdapter {
   }
 
   /**
-   * One owner per server (`ownerSubjects: "single"`, no `identities.secondOwner`): a second distinct owner label
+   * One owner per server (`ownerSubjects: "single"`): a second distinct owner label
    * issues on a second instance of the kit's launcher, seeded with the same cast and read through that run's own
    * journey/members/source — never the primary run's seeded source. Absent (no channel, or the channel cannot
    * start a second instance) the hook is left out, so the lifecycle fixture keeps its existing control stop.
    */
   private async otherOwnerIssuer(run: KitRun): Promise<ReturnType<typeof otherOwnerGrantIssuer> | undefined> {
-    if (run.parameters.ownerSubjects !== "single" || run.parameters.identities?.secondOwner !== undefined) return undefined;
+    if (run.parameters.ownerSubjects !== "single") return undefined;
     if (this.#otherOwner) return this.#otherOwner;
     const channel = caseChannelFromEnv();
     if (channel === undefined || !(await channel.abilities().catch(() => undefined))?.secondInstance) return undefined;
@@ -215,6 +216,13 @@ class LifecycleKitTarget extends HttpTargetAdapter {
       channel,
       run,
       prepare: async (secondRun) => {
+        const isolation = otherOwnerSetupProblem(run, secondRun);
+        if (isolation) {
+          throw stop.control(`lifecycleDeployment.issue.secondOwner.${isolation}`,
+            isolation === "endpoint" ? "Distinct authorization and resource origins for the second owner's instance"
+              : isolation === "callback" ? "The second instance's own allocated callback listener, separate from the first"
+                : "A separately provisioned owner subject for the second instance (no subject values recorded)");
+        }
         if (this.queryBase === undefined) throw new Error("the product's query base is not known yet, so the second owner's server cannot be seeded");
         const root = secondRun.bases.rs ?? secondRun.bases.as;
         if (root === undefined) throw new Error("the second instance gave no authorization or resource server address");
@@ -222,7 +230,11 @@ class LifecycleKitTarget extends HttpTargetAdapter {
         const queryBase = `${root.replace(/\/+$/u, "")}${path}`;
         const journey = await AuthorizationJourney.open(secondRun);
         try {
-          const cast = await seedResourceCast({ queryBase, run: secondRun, session: await journey.ownerSession() });
+          if (!matchesPreregisteredCallback(secondRun, journey.client().redirectUri)) {
+            throw stop.control("lifecycleDeployment.issue.secondOwner.callback-bind", "The preregistered client did not bind the second instance's allocated callback listener");
+          }
+          const session = await atOtherOwnerPageStage("sign-in", () => journey.ownerSession());
+          const cast = await seedResourceCast({ queryBase, run: secondRun, session });
           const sourceId = cast.fixture.sourceId;
           const members = kitTargetMembers({
             run: secondRun,
@@ -231,13 +243,14 @@ class LifecycleKitTarget extends HttpTargetAdapter {
             pushedOwner: async () => journey,
             envelopeOwner: async () => journey,
             sourceId: async () => sourceId,
+            ...secondOwnerInstancePicker(secondRun, cast.fixture.cast.instances.first),
             // The selection source is seeded on the primary server only; this run issues lifecycle grants.
             selectionSource: async () => undefined,
             grant: async (selection, options) => journey.grant(selection, options),
             queryBase: () => queryBase,
           });
           this.#otherOwnerJourney = journey;
-          return async (wanted) => (members.issueGrant ? members.issueGrant(wanted) : null);
+          return async (wanted) => atOtherOwnerPageStage("review", async () => (members.issueGrant ? members.issueGrant(wanted) : null));
         } catch (error) {
           await journey.close().catch(() => undefined);
           throw error;

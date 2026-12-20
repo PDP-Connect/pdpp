@@ -7,10 +7,72 @@
 // it back with that server's own owner credential (adapter contract section 4.2, `ownerSubjects`).
 
 import type { SecondInstance } from "../case-channel-client.ts";
+import { CaseStop, stop } from "../case-stop.ts";
 import type { OtherOwnerServer } from "../families/resources.ts";
 import type { GrantRequest, IssuedGrant } from "../adapter.ts";
-import type { KitRun } from "../kit/kit-config.ts";
+import { type KitRun, secretOf } from "../kit/kit-config.ts";
 import { secondRunOf } from "../families/flip-auth-privacy.ts";
+
+/** Reject a repeated endpoint or a reused declared owner before attempting to seed the second instance. */
+export function otherOwnerSetupProblem(primary: KitRun, secondary: KitRun): "endpoint" | "subject" | "callback" | undefined {
+  const endpoints = ["as", "rs"] as const;
+  let checked = false;
+  for (const name of endpoints) {
+    const first = primary.bases[name];
+    if (!first) continue;
+    const second = secondary.bases[name];
+    const firstUrl = URL.parse(first);
+    const secondUrl = second ? URL.parse(second) : null;
+    if (!firstUrl || !secondUrl || firstUrl.origin === secondUrl.origin) return "endpoint";
+    checked = true;
+  }
+  if (!checked) return "endpoint";
+  const primaryCallback = primary.bases.callback;
+  if (primaryCallback) {
+    const secondCallback = secondary.bases.callback;
+    const first = URL.parse(primaryCallback);
+    const next = secondCallback ? URL.parse(secondCallback) : null;
+    if (!first || !next || first.origin === next.origin) return "callback";
+  }
+  const primarySubject = primary.parameters.identities?.owner?.subject;
+  const secondarySubject = secondary.parameters.identities?.owner?.subject;
+  if (primarySubject || secondarySubject) {
+    const a = secretOf(primarySubject, primary.secrets);
+    const b = secretOf(secondarySubject, secondary.secrets);
+    if (!(a && b) || a === b) return "subject";
+  }
+  return undefined;
+}
+
+/** A preregistered client cannot use an arbitrary port if the allocated listener failed to bind. */
+export function matchesPreregisteredCallback(run: KitRun, redirectUri: string): boolean {
+  const callback = run.bases.callback;
+  if (!callback || !run.parameters.clients?.some(({ registration }) => registration === "preregistered")) return true;
+  const allocated = URL.parse(callback);
+  const actual = URL.parse(redirectUri);
+  return allocated !== null && actual !== null && allocated.origin === actual.origin;
+}
+
+/** As for the primary kit, a multi-instance owner picks an instance of its own seed. */
+export function secondOwnerInstancePicker(run: Pick<KitRun, "multiInstance">, seededFirst: string | undefined) {
+  if (!run.multiInstance) return {};
+  if (!seededFirst) throw stop.control("lifecycleDeployment.issue.secondOwner.seeded-instance",
+    "The isolated owner's first seeded connection, to select it on the product's ordinary account picker");
+  return { ownerInstance: async () => seededFirst };
+}
+
+/** Give the runner a precise prerequisite without writing raw page text, URLs, or session values. */
+export async function atOtherOwnerPageStage<T>(stage: "sign-in" | "review", operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!(error instanceof CaseStop) || error.outcome.reason.code !== "control:kit.pages") throw error;
+    const typed = stop.control(`lifecycleDeployment.issue.secondOwner.pages-${stage}`,
+      stage === "sign-in" ? "The second owner's declared sign-in did not complete on the isolated instance"
+        : "The second owner's ordinary consent review did not complete on the isolated instance");
+    throw new CaseStop(typed.outcome, error.exchange ? { exchange: error.exchange } : undefined);
+  }
+}
 
 /** What seeding the second server yields: a stream the second owner's read lists, and that owner's bearer. */
 export interface SeededOtherOwner {

@@ -30,6 +30,7 @@ import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiSta
 import { sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { grantedHandles, type InstancePick, type OwnerPageChoice } from "../journey/authorization-journey.ts";
 import { pushedStartUrl } from "../journey/pushed-request.ts";
+import type { Evidence } from "../../report/result.ts";
 
 /**
  * The owner's browser, as the authorization journey keeps it (journey/authorization-journey.ts satisfies this). One owner
@@ -169,6 +170,13 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
   }
 }
 
+/** Keep an already observed redacted push on a page stop, not on a product refusal or another error. */
+export function withObservedPush(error: unknown, evidence?: Evidence): unknown {
+  return evidence && error instanceof CaseStop && error.outcome.reason.code === "control:kit.pages" && !error.exchange
+    ? new CaseStop(error.outcome, { exchange: evidence })
+    : error;
+}
+
 async function stageByPushOnce(asked: readonly ResourceStreamSelection[], options: PushStageOptions): Promise<ApiStage> {
   const { run, owner, sourceId } = options;
   const selection = namingInstance(asked, options.instanceId);
@@ -202,7 +210,9 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
     codeChallengeMethod: "S256",
   };
 
+  let pushedEvidence: Evidence | undefined;
   const startUrl = await pushedStartUrl({
+    onPushed: ({ evidence }) => { pushedEvidence = evidence; },
     authorizeUrl: run.parameters.addresses?.consentEntry === undefined ? owner.authorizationEndpoint() : "",
     authorizationDetails: details,
     clientId: client.id,
@@ -216,9 +226,13 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
   // unnamedInstancePicks. Offer the instance each stream names (namingInstance filled the unnamed ones).
   const instancePicks: readonly InstancePick[] | undefined =
     options.instanceId === undefined ? undefined : selection.flatMap((stream) => stream.instanceIds.map((instance) => ({ stream: stream.name, instance })));
-  const opened = await owner.openReview(startUrl, instancePicks);
+  const opened = await owner.openReview(startUrl, instancePicks).catch((error: unknown) => {
+    throw withObservedPush(error, pushedEvidence);
+  });
   if (opened.outcome.kind !== "awaiting-decision") {
-    return notReviewed(owner, opened.outcome);
+    return notReviewed(owner, opened.outcome).catch((error: unknown) => {
+      throw withObservedPush(error, pushedEvidence);
+    });
   }
   const sessionId = await sessionOfPage(run, owner, opened.outcome.url);
   if (sessionId === undefined) {
