@@ -29,7 +29,7 @@ test("the other grants of a client in an ending's scope are counted with their s
     ({ status: 200, json: { grants: [{ grantId: "a" }, { grantId: "x", readState: "active", effect: "end", keep: { purpose: "p1" } }, { grantId: "y", readState: "revoked", effect: "record" }] } }) as never;
   assert.equal(
     await otherGrantsNote(review, { clientId: "c" }, ["a"]),
-    " The client's other 2 grant(s) in scope: x active/end, y revoked/record."
+    ` The client's other 2 grant(s) in scope: x active/end {"grantId":"x","readState":"active","effect":"end","keep":{"purpose":"p1"}}; y revoked/record {"grantId":"y","readState":"revoked","effect":"record"}.`
   );
   assert.equal(await otherGrantsNote(review, { clientId: "c" }, ["a", "x", "y"]), "");
   assert.equal(await otherGrantsNote(undefined, { clientId: "c" }, []), "");

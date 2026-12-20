@@ -411,7 +411,7 @@ export async function otherGrantsNote(
   if (!review) return "";
   const others = list(body(await review(scope)).grants).filter(({ grantId }) => typeof grantId === "string" && !own.includes(grantId));
   if (others.length === 0) return "";
-  return ` The client's other ${others.length} grant(s) in scope: ${others.map(({ grantId, readState, effect }) => `${String(grantId)} ${String(readState)}/${String(effect)}`).join(", ")}.`;
+  return ` The client's other ${others.length} grant(s) in scope: ${others.map((row) => `${String(row.grantId)} ${String(row.readState)}/${String(row.effect)} ${JSON.stringify(row).slice(0, 300)}`).join("; ")}.`;
 }
 
 const noDefault = ownerCase(
