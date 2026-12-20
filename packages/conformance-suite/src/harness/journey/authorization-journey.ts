@@ -77,6 +77,8 @@ const DECISION_TASKS: ReadonlySet<string> = new Set(["approve", "deny", "narrow"
 
 /** What one authorization request asks of the owner's pages besides its streams. */
 export interface AuthorizeOptions {
+  /** The client asking: the kit's second client for a grant in another pairwise sector. Absent: the suite's client. */
+  readonly client?: { readonly id: string; readonly redirectUri: string };
   /** The owner's choice on the review (a deny, or an approval narrowed by `choice`). Approve by default. */
   readonly choice?: OwnerPageChoice;
   readonly decision?: OwnerDecision | "narrow";
@@ -471,7 +473,7 @@ export class AuthorizationJourney {
    */
   async grant(
     selection: readonly ResourceStreamSelection[],
-    options: { readonly sourceId: string; readonly preset?: string; readonly instancePicks?: readonly InstancePick[] }
+    options: { readonly sourceId: string; readonly preset?: string; readonly instancePicks?: readonly InstancePick[]; readonly client?: AuthorizeOptions["client"] }
   ): Promise<ResourceGrant> {
     const decided = await this.decide(selection, { ...options, decision: "approve" });
     if (decided.kind === "refused") {
@@ -586,13 +588,15 @@ export class AuthorizationJourney {
   ): Promise<{ readonly kind: "granted"; readonly grant: ResourceGrant } | RefusedAuthorization> {
     const { run } = this;
     const origin = `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}`;
+    const clientId = options.client?.id ?? this.clientId;
+    const redirectUri = options.client?.redirectUri ?? `${origin}/callback`;
     if (run.parameters.authorizationEntry?.flow === "api-approval") {
       if (options.preset !== undefined) throw kitFault("authorizationEntry", "a request by selection preset is sent through the product's consent pages, not the api-approval entry.");
       if (options.decision === "narrow") throw kitFault("authorizationEntry", "a narrowed approval is taken on the product's consent pages, not the api-approval entry.");
       const approved = await approveByApi(selection, {
-        clientId: this.clientId,
+        clientId,
         decision: options.decision ?? "approve",
-        redirectUri: `${origin}/callback`,
+        redirectUri,
         run,
         session: await this.ownerSession(),
         sourceId: options.sourceId,
@@ -628,8 +632,8 @@ export class AuthorizationJourney {
     // the case set. `validateKit` already refused a kit that names a reserved parameter.
     const parameters = new URLSearchParams({
       ...run.parameters.authorizationEntry?.parameters,
-      client_id: this.clientId,
-      redirect_uri: `${origin}/callback`,
+      client_id: clientId,
+      redirect_uri: redirectUri,
       response_type: "code",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
@@ -645,9 +649,9 @@ export class AuthorizationJourney {
         ? await pushedStartUrl({
             authorizeUrl: this.authorizeUrl,
             authorizationDetails: details,
-            clientId: this.clientId,
+            clientId,
             codeChallenge: parameters.get("code_challenge") ?? "",
-            redirectUri: `${origin}/callback`,
+            redirectUri,
             run,
             state,
           })
@@ -720,8 +724,8 @@ export class AuthorizationJourney {
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code,
-        redirect_uri: `${origin}/callback`,
-        client_id: this.clientId,
+        redirect_uri: redirectUri,
+        client_id: clientId,
         code_verifier: verifier,
       }).toString(),
     });

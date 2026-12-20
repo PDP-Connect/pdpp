@@ -13,6 +13,7 @@ import type { ResourceCollectionTimeline } from "../resource-collection.ts";
 import type { ProvenanceClass, ResourceProvenanceProbe } from "../resource-provenance.ts";
 import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
 import type { WholeStoreBackup } from "../whole-store-backup.ts";
+import type { IntrospectedIssuance } from "../separated-introspection.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -403,6 +404,19 @@ export interface ResourceIntrospectionFacet {
    * `introspect` asks. Absent when the product serves the owner one source only.
    */
   readonly ownerContexts?: () => Promise<readonly { readonly source: string; readonly status: number; readonly body: unknown }[]>;
+  /**
+   * The four ordinary grants AS-29 judges, taken through the local-equivalent route on a co-located target: the
+   * suite's client twice and the kit's second client (another pairwise sector) on the fixture source, and the
+   * suite's client on the kit's second source. Each capture pairs the token response the client received with the
+   * product's own answer for that token (`introspect`) and the approval facts the suite arranged. A member is
+   * absent when the kit gives no second client, no second source, or no issuance capture for that grant.
+   */
+  readonly pairwiseCaptures?: () => Promise<{
+    readonly client?: IntrospectedIssuance;
+    readonly repeatedClient?: IntrospectedIssuance;
+    readonly otherClient?: IntrospectedIssuance;
+    readonly otherSource?: IntrospectedIssuance;
+  }>;
   /**
    * Declared by a co-located facet whose `answer` changes the stored state the resource server resolves in its own
    * process (Core 1957, 2006: "a local equivalent"), so no RS-to-AS call exists to capture. A case then judges the read

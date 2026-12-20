@@ -44,6 +44,8 @@ export interface LocalIntrospectionParts {
   readonly introspect: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /** The product's answers for the owner's token of each source the owner holds. */
   readonly ownerContexts?: ResourceIntrospectionFacet["ownerContexts"];
+  /** The four AS-29 grants through this facet's introspect route; built by the target, which holds the journey and seed. */
+  readonly pairwiseCaptures?: ResourceIntrospectionFacet["pairwiseCaptures"];
   /** The owner's ending of a grant (`routes.grantEnd`, disposition keep). */
   readonly endGrant?: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
   /**
@@ -264,6 +266,7 @@ export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceI
     introspect: (token) => parts.introspect(token),
     ...(parts.outbound && { outbound: parts.outbound }),
     ...(parts.ownerContexts && { ownerContexts: parts.ownerContexts }),
+    ...(parts.pairwiseCaptures && { pairwiseCaptures: parts.pairwiseCaptures }),
     calls: () => [],
     requests: () => {
       arm();
