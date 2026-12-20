@@ -305,7 +305,7 @@ describe("the authorization family built from a kit's page tasks", () => {
 });
 
 describe("a click the page may not offer", { skip: !browserInstalled }, () => {
-  // Account shows an owner's grants behind a "Show apps" button, and no button once the list is open (12-18: the erase and end tasks waited for a button that was not there).
+  // The owner-facing service uses a disclosure to show the owner's grants. Once the list is open, the disclosure is absent.
   const SHOWN = `<!doctype html><body><ul data-testid="list">grants</ul></body>`;
   const LOCKED = `<!doctype html><body><button data-testid="show" onclick="document.body.insertAdjacentHTML('beforeend','<ul data-testid=list>grants</ul>')">Show</button></body>`;
   const TASK: PageCommand[] = [
@@ -341,7 +341,7 @@ describe("a click the page may not offer", { skip: !browserInstalled }, () => {
 });
 
 describe("a field the page keeps ticked", { skip: !browserInstalled }, () => {
-  // Account keeps a required field ticked and disabled (12-18: the AS-53 narrowing cases stopped on unticking `id`).
+  // The owner-facing service keeps a required field checked and disabled.
   const PAGE = `<!doctype html><body><input type="checkbox" data-testid="field-id" checked disabled></body>`;
   async function play(commands: readonly PageCommand[]): Promise<string> {
     const server = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(PAGE));

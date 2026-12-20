@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The collect executor reports the whole catalogue (flip-needs collect item 6): a role the declaration does not claim is
+// The collect executor reports the whole catalogue: a role the declaration does not claim is
 // not applicable, by that role; a role it claims but this executor has no case for is not run, naming why.
 
 import assert from "node:assert/strict";

@@ -34,6 +34,9 @@ test("the probe stores the floor-absent change on the issued grant and states no
 
 test("broken twin: another kind is not offered, and a kit with no stored change gives no probe", async () => {
   const family = await resourceFamilyFromReads(routes, undefined, parts(async () => {}));
-  await assert.rejects(() => family.openFailureProbe?.("internal-fault") as Promise<unknown>, /stored change of a grant only/);
+  await assert.rejects(
+    () => family.openFailureProbe?.("internal-fault") as Promise<unknown>,
+    /no declared fault\/operator-receipt hook/u
+  );
   assert.equal((await resourceFamilyFromReads(routes, undefined, parts())).openFailureProbe, undefined);
 });

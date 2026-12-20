@@ -246,8 +246,18 @@ export type OwnerLifecycleGrant = LifecycleGrantFixture & {
   readonly issuanceCapture?: PdppResponse;
 };
 
+/** Optional per-attempt diagnostic; absence of evidence still yields the same fixture stop. */
+export type OwnerIssueDiagnostic = {
+  readonly stage: "fixture-client" | "authorization" | "redeem" | "issued-grant";
+  readonly status: number | undefined;
+  readonly error: unknown;
+};
+
 export type OwnerLifecycleFixture = Omit<LifecycleFixture, "issue"> & {
-  readonly issue: (options: Parameters<LifecycleFixture["issue"]>[0]) => Promise<OwnerLifecycleGrant | null>;
+  readonly issue: (
+    options: Parameters<LifecycleFixture["issue"]>[0],
+    diagnostic?: (failure: OwnerIssueDiagnostic) => void
+  ) => Promise<OwnerLifecycleGrant | null>;
   readonly ownerHistory?: OwnerLifecycleHistory;
   /** Open the independently registered profile for an advertised permission in this disposable namespace. */
   readonly openProcessingProfile?: (permission: string) => Promise<LifecycleProcessingProfile | null>;

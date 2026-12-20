@@ -17,8 +17,8 @@ import { sessionOfLocation } from "./api-approval-entry.ts";
 /** The one named refusal Core lets a product give a grant over several accounts of one stream (Core 1398, 1184). */
 const FAN_IN_REFUSAL = "unsupported_instance_fan_in";
 /**
- * The words Account puts with the refusal: it keeps a server code only when it knows it, and otherwise answers
- * `invalid_request` with the server's own message. The signed adapter (vana-account-routes.ts isFanInRefusal) took the
+ * The words the owner-facing service puts with the refusal: it keeps a server code only when it knows it, and otherwise answers
+ * `invalid_request` with the server's own message. The signed adapter took the
  * refusal by this message, so the suite does too; the answer is then raised under the registered code it stands for.
  */
 const FAN_IN_DESCRIPTION = "Select one connection per stream";

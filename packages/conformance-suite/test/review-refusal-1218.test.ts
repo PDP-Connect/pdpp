@@ -71,7 +71,7 @@ describe("the session the browser's own review request names", () => {
     assert.equal(sessionOfRequestUrl(run, "http://x/pdpp/authorize?request_uri=u"), undefined);
   });
 
-  it("is used over the page path, and Account's invalid_request with the server's message is the fan-in refusal", async () => {
+  it("is used over the page path, and the owner-facing service's invalid_request with the server's message is the fan-in refusal", async () => {
     const requested = await withProduct(
       { status: 400, body: { error: "invalid_request", error_description: "Select one connection per stream" } },
       async (run) => {

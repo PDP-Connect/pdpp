@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// A product that starts again may print new private values (a per-boot owner token, a new Account session). The run
+// A product that starts again may print new private values (a per-boot owner token, a new owner session). The run
 // rewrites the instance's private context file on every start; this reads its `env` back into the kit run, so a route
 // that names `${OWNER_TOKEN}` after a restart sends the product's current value, not the first boot's.
 

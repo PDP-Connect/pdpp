@@ -159,9 +159,10 @@ function requestAccepted(details: readonly unknown[]): boolean {
       if (!keys.length || keys.some((key) => key !== "fields" && key !== "time_range")) {
         return false;
       }
+      const minimumField = stream.name === FIXTURE.dateTime ? FIXTURE.instantField : FIXTURE.minimum;
       if (
         minimum.fields !== undefined &&
-        (!Array.isArray(minimum.fields) || minimum.fields.length !== 1 || minimum.fields[0] !== FIXTURE.minimum)
+        (!Array.isArray(minimum.fields) || minimum.fields.length !== 1 || minimum.fields[0] !== minimumField)
       ) {
         return false;
       }
