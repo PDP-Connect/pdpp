@@ -68,6 +68,7 @@ import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { kitIntrospect } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
+import { type RevocationInterruption, revocationInterruption } from "../harness/families/revocation-interruption.ts";
 import { caseChannelFromEnv, onProductBoot, operatorDiagnosticControl } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
@@ -317,6 +318,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   /** The launcher's stored change of a grant (`fault`), when the run offers it: the token-kind control uses it. */
   private storedKindFault: ((change: string, grantId: string, selector?: string) => Promise<unknown>) | undefined;
 
+  /** The interruption of a revocation, the restart and the clock the run offers (set by buildRunLifecycle()); absent outside a run that can crash and start again. */
+  private revocationInterruption: RevocationInterruption | undefined;
   /** Built in `setup` from the run's case channel when the run offers a crash and a start again; absent otherwise. */
   lifecycleDeployment?: LifecycleDeployment;
 
@@ -512,6 +515,14 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
+    // A product the run can kill and start again: a revocation can be interrupted after it was acknowledged, and the clock moved.
+    this.revocationInterruption =
+      abilities.crash && abilities.startAgain
+        ? revocationInterruption(channel, {
+            clock: abilities.clock,
+            configuration: { durable: true, ...(needsConfidentialRestart(kit.parameters) && { confidentialClient: true }) },
+          })
+        : undefined;
     this.searchState = abilities.state && channel.searchState ? (values) => (channel.searchState as NonNullable<typeof channel.searchState>)(values) : undefined;
     if (abilities.startAgain) {
       // The product registers the kit's confidential client only when it starts with that configuration: once per run.
@@ -823,6 +834,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ownerControls: kitTokenOwnerControls(kit, mintValues, kitIntrospect(kit, mintValues)),
               run: kit,
               ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
+              ...(this.revocationInterruption && { interruption: this.revocationInterruption }),
               searchState: (values) => (this.searchState ? this.searchState(values) : Promise.resolve({ files: 0, found: [] })),
               ...this.ownerLifecycleOpener(kit, journey.metadataUrl(), queryBase, ((other) => (other ? ([journey.client().id, other.id] as const) : undefined))(journey.otherClient())),
               fixture: {

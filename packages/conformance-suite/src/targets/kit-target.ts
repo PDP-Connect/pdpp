@@ -153,7 +153,7 @@ class LifecycleKitTarget extends HttpTargetAdapter {
   protected override async lifecycleProductMembers(_time: number): Promise<ProductLifecycleMembers> {
     const run = this.#kit;
     const reviewed = run && ownerReviewFromKit({ run });
-    const evidence = run && erasureEvidenceFromKit(run);
+    const evidence = run && erasureEvidenceFromKit(run, this.queryBase === undefined ? undefined : new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, ""));
     const tokens = this.families?.tokens;
     const recovery = tokens && recoveryFromFamily(tokens);
     // The kit's `introspect` route asks the product about a credential the fixture holds; the answer is the product's.

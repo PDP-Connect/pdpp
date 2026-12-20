@@ -406,7 +406,6 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             { ...baseValues(kit), sessionId: read.sessionId, decision: "approve", reviewDigest: digest, ownerNarrowing: narrowingByKind(choice.streams), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
             routeContext(kit, await journey.signedInOwner())
           );
-          process.stderr.write(`[narrow-route] digest ${digest} query ${ownerReviewQuery(choice.streams)} narrowing ${JSON.stringify(narrowingByKind(choice.streams))} status ${routed.reply.status}\n`);
           const redirect = text(routed.returned.redirectUri);
           // An approval the route took binds its code to this review's digest, like one taken on the page.
           const routedCode = redirect === undefined ? null : URL.parse(redirect)?.searchParams.get("code") ?? null;

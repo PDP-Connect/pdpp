@@ -451,21 +451,26 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           // The kill comes `afterMs` after the request was sent, whether or not the product has answered; an answer that came
           // first reaches the caller, one that did not is a cut connection (null). A request that was never sent is not followed by a kill.
           let sent = true;
+          // The kill is under way once its time came: an answer that reaches the suite after that is the product's last
+          // word before the kill, and is not delivered (the connection was cut).
+          let killBegan = false;
           const timer = new Promise<void>((resume) => setTimeout(resume, plan.afterMs));
           const answered = send(...request).then((status) => ({ status }), (error: unknown) => ({ error }));
           const killing = timer.then(async () => {
             if (!sent) return;
+            killBegan = true;
             await channelAction("crash", () => channel.crash());
             revocationCrashed = true;
           });
           const result = await answered;
+          const cut = killBegan;
           if ("error" in result) {
             sent = false;
             await killing;
             throw result.error;
           }
           await killing;
-          return result.status;
+          return cut ? null : result.status;
         };
       }
       if (abilities.fault) {

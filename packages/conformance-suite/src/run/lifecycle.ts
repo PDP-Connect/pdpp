@@ -885,6 +885,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         }
         // The clock move boots the product again: the credentials it made at that boot replace the earlier ones (section 4.1).
         takeCredentialsGivenAgain(view, entry.envFile);
+        // The launcher's move boots the product again: its answer is read once it is up, not while it starts.
+        await ready(view.health, Object.values(entry.ports).map((port) => `http://127.0.0.1:${port}`), Date.now() + timings.startSeconds * 1000);
         // Section 4.8: the move is read back from the product, not taken from the launcher; 2 s of tolerance.
         const after = await productClock(view);
         const expected = before.product + (after.local - before.local) + (move === "advance" ? 1 : -1) * seconds * 1000;

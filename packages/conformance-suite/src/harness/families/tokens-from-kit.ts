@@ -7,6 +7,7 @@
 // registration and page tasks. A member the parameters cannot support is left out, so the cases that need it stop with
 // the member's name and never reach a verdict.
 
+import type { RevocationInterruption } from "./revocation-interruption.ts";
 import { openRecovering } from "../kit/history-recovery.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
@@ -46,6 +47,8 @@ export interface KitTokensParts {
   readonly confidentialClient?: () => Promise<void>;
   /** The run's read-only search of the product's state folder (case channel `search-state`), when the run offers a channel. */
   readonly searchState?: Parameters<typeof inspectStoredCredentials>[1];
+  /** The run's interruption of a revocation, its restart and its clock, when the run can crash and start the product again. */
+  readonly interruption?: RevocationInterruption;
   /** The owner lifecycle fixture, when the run offers a lifecycle deployment (flip-owner-lifecycle.ts). */
   readonly openOwnerLifecycle?: TokenLifecycleFamily["openOwnerLifecycle"];
   /** The same fixture where the run moves the product's clock (http-target ownerLifecycleOpener); dropped here, the movable-clock case stops even on a kit with a clock verb. */
@@ -131,7 +134,19 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
     ],
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
-    ...(parts.endGrant && { controls: { endGrant: parts.endGrant, ...parts.ownerControls?.controls } }),
+    ...((parts.endGrant || parts.interruption) && {
+      controls: {
+        ...(parts.endGrant && { endGrant: parts.endGrant }),
+        ...parts.ownerControls?.controls,
+        ...(parts.interruption && {
+          advanceBriefly: parts.interruption.advanceTo,
+          crash: parts.interruption.crash,
+          crashAfterNextRevocation: parts.interruption.crashAfterNextRevocation,
+          restart: parts.interruption.restart,
+        }),
+      },
+    }),
+    ...(parts.interruption && { aroundRevocation: parts.interruption.around }),
     ...(parts.ownerControls?.observeOwnerErasureConfirmation && { observeOwnerErasureConfirmation: parts.ownerControls.observeOwnerErasureConfirmation }),
     ...(parts.ownerControls?.observeOwnerReceiptView && { observeOwnerReceiptView: parts.ownerControls.observeOwnerReceiptView }),
     ...(parts.ownerControls?.ownerIntrospectionScope && { ownerIntrospectionScope: parts.ownerControls.ownerIntrospectionScope }),

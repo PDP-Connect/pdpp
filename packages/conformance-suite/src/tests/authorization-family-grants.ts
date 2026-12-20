@@ -1938,8 +1938,6 @@ async function approvalNotCarried(result: { issued: boolean; query?: unknown; ap
   if (result.issued || result.query || !approval) {
     return false;
   }
-  // Why a narrowing was not carried, for a reader of the run's log: the product's own answer to the approval.
-  process.stderr.write(`[narrow-approval] status ${approval.status} body ${(await approval.clone().text().catch(() => "")).slice(0, 300)}\n`);
   if (approval.status === 409) {
     return true;
   }

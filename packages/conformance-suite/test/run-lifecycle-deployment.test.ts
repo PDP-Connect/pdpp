@@ -407,3 +407,20 @@ test("the kit's stated RFC 7009 endpoint is the fixture's revocation address, an
   const none = runLifecycleDeployment({ abilities: ALL, adapterId: "t", channel, metadataUrl: "http://as/m" });
   assert.equal((await none.open(Date.now()))?.revocationUrl, undefined);
 });
+
+test("an answer that reaches the suite after the in-request kill began is not delivered", async () => {
+  const { calls, channel } = recordingChannel();
+  const deployment = runLifecycleDeployment({
+    abilities: ALL,
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({ revokeToken: async () => await new Promise<number>((done) => setTimeout(() => done(200), 40)) }),
+  });
+  const fixture = await deployment.open(Date.now());
+  assert.ok(fixture?.revokeToken && fixture.crashDuringRevocation);
+  calls.length = 0;
+  await fixture.crashDuringRevocation(0);
+  assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), null, "the kill began first: the late answer is dropped");
+  assert.deepEqual(calls, ["crash"]);
+});

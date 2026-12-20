@@ -244,6 +244,11 @@ const SAFE_FIELDS = [
 ] as const;
 
 export interface TokenLifecycleControls extends FamilyControls {
+  /**
+   * A short move of the product's own clock (at most a few minutes), for a case that needs a moment to pass between two
+   * requests. A product whose clock the run moves offers this, not `advanceTo`: a day-long move would change every later case.
+   */
+  advanceBriefly?: (time: number) => Promise<void>;
   /** Interrupt the next accepted RFC 7009 request after applying it and before responding. */
   crashAfterNextRevocation: () => Promise<void>;
   /** Disable one issued token for lifecycle use, as the AS does after a client-side disablement. */
@@ -344,6 +349,11 @@ export interface CapturedLifecycleDuties {
 }
 
 export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
+  /**
+   * The suite's own revocation request goes through this, when the run can kill the product after it acknowledged one
+   * (`crashAfterNextRevocation`): the product's answer is dropped and the send fails as a cut connection.
+   */
+  readonly aroundRevocation?: <T extends { readonly status: number }>(send: () => Promise<T>) => Promise<T>;
   /**
    * The owner's approval of a pending authorization request. It receives the authorization URL
    * the client would send the owner to and returns the callback URL the AS redirects to after the

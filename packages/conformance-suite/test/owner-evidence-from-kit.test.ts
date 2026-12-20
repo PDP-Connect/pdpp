@@ -72,6 +72,21 @@ async function product(facts: Record<string, unknown> = { statements: fact("life
 }
 
 describe("the owner's erasure instruction as the grant list declares it", () => {
+  it("offers the source value read only where the suite can read records (a query base) and the kit declares an ingest route", async () => {
+    const p = await product();
+    try {
+      const ingest = { method: "POST" as const, url: "{as}/ingest", as: "owner" as const };
+      const withIngest: KitRun = { ...p.run, parameters: { ...p.run.parameters, routes: { ...p.run.parameters.routes, ingest } } };
+      assert.equal(erasureEvidenceFromKit(withIngest)?.readSourceSentinel, undefined, "no query base: no read through a grant");
+      assert.equal(typeof erasureEvidenceFromKit(withIngest, "http://127.0.0.1:1/v1")?.readSourceSentinel, "function");
+      const { ingest: _dropped, ...routes } = p.run.parameters.routes ?? {};
+      const without: KitRun = { ...p.run, parameters: { ...p.run.parameters, routes } };
+      assert.equal(erasureEvidenceFromKit(without, "http://127.0.0.1:1/v1")?.readSourceSentinel, undefined, "no ingest route: nothing to seed");
+    } finally {
+      await p.close();
+    }
+  });
+
   it("reads the instruction's distinct times and its exception under Core's names", async () => {
     const p = await product();
     try {

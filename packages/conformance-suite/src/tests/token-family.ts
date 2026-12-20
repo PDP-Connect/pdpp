@@ -288,12 +288,14 @@ export async function oauth(
     replay = false,
     headers: Readonly<Record<string, string>> = client.headers ?? {}
   ) => {
-    const response = await request(family.metadataUrl, endpoint(name), {
-      body: new URLSearchParams(fields).toString(),
-      headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
-      method: "POST",
-      redirect: "manual",
-    });
+    const send = () =>
+      request(family.metadataUrl, endpoint(name), {
+        body: new URLSearchParams(fields).toString(),
+        headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        redirect: "manual",
+      });
+    const response = name === "revocation_endpoint" && family.aroundRevocation ? await family.aroundRevocation(send) : await send();
     const grantType = Array.isArray(fields) ? undefined : fields.grant_type;
     const route = name === "token_endpoint" ? tokenRoute(grantType, replay) : routes[name];
     return capture.response(route, response);
@@ -1952,7 +1954,7 @@ const confidentialDisposition = defineCase(
       reason.control("tokens.controls.restart", "Restart in the fixture's declared failure domain")
     );
     const advance = needed(
-      family.controls?.advanceTo,
+      family.controls?.advanceTo ?? family.controls?.advanceBriefly,
       reason.control("tokens.controls.advanceTo", "Controlled clock for revocation and retry")
     );
     const as = await oauth(family);
