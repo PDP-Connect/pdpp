@@ -1582,21 +1582,23 @@ function endGrantOf(
 
 
 const BUILD_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+/** A product pinned by the sha256 digest of its packaged files names no commit, so it declares no build to compare. */
+const CONTENT_DIGEST = /^sha256:[0-9a-f]{64}$/u;
 
 /**
  * The health address a server answers its build on (the kit's `addresses.health`, bases filled in) and the build the kit's
  * `subject.pins` name for the product: a pinned commit is a build whose tracked files the run did not change. Either is
  * left out when the kit gives none, and a case that needs the comparison then says which input is missing.
- * An omitted value remains absent; a present invalid product pin is a setup error, not an omitted build.
+ * An omitted value or a content-digest pin declares no build; any other malformed product pin is a setup error.
  */
 export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; readonly declaredBuild?: { readonly commit: string; readonly dirty: boolean } } {
   const template = (kit.parameters as { readonly addresses?: { readonly health?: unknown } }).addresses?.health;
   const pinned = (kit.parameters as { readonly subject?: { readonly pins?: { readonly product?: unknown } } }).subject?.pins?.product;
-  if (pinned !== undefined && (typeof pinned !== "string" || !BUILD_COMMIT.test(pinned))) {
-    throw new Error("subject.pins.product must be a full commit of 40 or 64 lowercase hexadecimal characters");
+  if (pinned !== undefined && (typeof pinned !== "string" || !(BUILD_COMMIT.test(pinned) || CONTENT_DIGEST.test(pinned)))) {
+    throw new Error("subject.pins.product must be a full commit (40 or 64 lowercase hexadecimal characters) or a sha256: content digest");
   }
   return {
     ...(typeof template === "string" && { healthUrl: template.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole) }),
-    ...(typeof pinned === "string" && { declaredBuild: { commit: pinned, dirty: false } }),
+    ...(typeof pinned === "string" && BUILD_COMMIT.test(pinned) && { declaredBuild: { commit: pinned, dirty: false } }),
   };
 }
