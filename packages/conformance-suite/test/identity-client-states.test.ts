@@ -37,6 +37,6 @@ it("the state with no name source and no trust is the kit's declared client, els
   const state = { sources: [], trusted: false } as const;
   const viaKit = await identityClientMember(declared, main)(state);
   assert.equal(viaKit?.id, "music_recommendations");
-  assert.equal(viaKit?.redirectUri, "https://app.example.com/callback");
+  assert.equal(viaKit?.redirectUri, main.redirectUri);
   assert.equal((await identityClientMember(undefined, main)(state))?.id, "suite_main");
 });

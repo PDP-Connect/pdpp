@@ -1544,7 +1544,7 @@ describe("the single-instance owner read needs independent scope and a working e
     });
     const result = await runCase(caseById(caseId), makeContext(adapter, []));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-    assert.equal(legacyDetail(result), "singleInstanceOwnerReadFixture failed while arranging the case.");
+    assert.equal(legacyDetail(result), "singleInstanceOwnerReadFixture failed while arranging the case: Error: Connection inventory unavailable");
   });
 
   it("skips without reading with the selector omitted when the explicit control misses", async () => {

@@ -7,7 +7,7 @@
 // It stands in for no product behaviour.
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 
 /** One connection the listener accepted. */
@@ -26,9 +26,8 @@ export interface LogoHostRecorder {
   /** When the listener began listening (ISO-8601); undefined before `origin()` was first awaited. */
   startedAt(): string | undefined;
   /**
-   * The positive control: one fetch from the run to the listener, made by the caller outside the page window. Resolves
-   * the connections the listener counted for it (1 for a listener that hears). The listener answers nothing, so the
-   * fetch itself fails; only the count matters.
+   * The positive control: one loopback connection from the run to the listener, outside the page window.
+   * Resolves with the connections the listener counted for it (1 for a listener that hears).
    */
   control(): Promise<{ readonly at: string; readonly hits: number }>;
   /** Writes the full log to `<dir>/logo-host-listener.json` and returns the path; undefined when there is no directory. */
@@ -71,8 +70,14 @@ export function startLogoHostRecorder(): LogoHostRecorder {
       const origin = await this.origin();
       const before = hits;
       const sent = new Date().toISOString();
-      // The listener destroys the socket at once, so the fetch rejects; the count is read after it settles.
-      await fetch(`${origin}/positive-control`, { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+      // The recorder observes TCP accepts, not HTTP requests. Use one bounded connection to the same listener
+      // without depending on the fetch client's port policy, proxy, or TLS negotiation.
+      await new Promise<void>((resolve) => {
+        const socket = createConnection({ host: "127.0.0.1", port: Number(new URL(origin).port) });
+        socket.setTimeout(5000, () => socket.destroy());
+        socket.on("error", () => undefined);
+        socket.once("close", () => resolve());
+      });
       // The control's time is when the listener heard it, not when the fetch was sent.
       const heard = hits > before ? log[log.length - 1]?.at : undefined;
       return { at: heard ?? sent, hits: hits - before };

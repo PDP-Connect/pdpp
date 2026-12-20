@@ -664,8 +664,7 @@ export function guardCast(
 
 /**
  * The streams the seed loaded, as a case reads them (`TargetAdapter.setup`): every fact is one the suite wrote into its own
- * declaration or read back from the product, the primary stream first. What the suite did not declare stays absent (no
- * semantics: the kit's declaration route decides how the product holds the stream).
+ * declaration or read back from the product, the primary stream first. Undeclared semantics are not synthesized.
  */
 export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "fixture" | "readback">): SeededStream[] {
   const primary = seeded.fixture.cast.streams.primary;
@@ -679,6 +678,7 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
       fields: [...stream.fields],
       primaryKey: [...(declared?.primaryKey ?? ["id"])],
       recordCount: heldIn(stream.name).length,
+      ...(declared?.semantics && { semantics: declared.semantics }),
       ...(declared?.cursorField && { cursorField: declared.cursorField }),
       // The suite wrote the declaration, so what an unnarrowed `["*"]` request is permitted is known without asking the
       // product: every field the declared schema names (Core Section 6, a wildcard expands to the stream's declared fields).
@@ -702,6 +702,7 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
               fields: Object.keys(object(declared.properties)),
               primaryKey: [...(declared.primaryKey ?? ["id"])],
               recordCount: records.length,
+              ...(declared.semantics && { semantics: declared.semantics }),
               disposableOwnerRecords: records,
               // The suite wrote the declaration, so the fields the owner's schema must name as required are its own.
               expectedOwnerMetadata: {
@@ -722,6 +723,7 @@ export function seededStreamsOf(seeded: Pick<SeededResources, "declaration" | "f
       fields: Object.keys(object(declared.properties)),
       primaryKey: [...(declared.primaryKey ?? [])],
       recordCount: heldIn(declared.name).length,
+      ...(declared.semantics && { semantics: declared.semantics }),
     }));
   return [...cast, ...disposable, ...compound];
 }

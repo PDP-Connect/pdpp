@@ -26,7 +26,11 @@ async function product(status: number) {
     });
     incoming.on("end", () => {
       seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, body });
-      const listing = (incoming.url ?? "").startsWith("/client-offer") ? { grants: [{ grant_id: "grt_old", effect: "record" }, { grant_id: "grt_1", effect: "end" }] } : incoming.url === "/grants" ? { data: [{ id: "grt_1" }, { id: "grt_2" }] } : {};
+      const clientOffer = (incoming.url ?? "").startsWith("/client-offer") ||
+        incoming.url === "/clients/client%20one/affected";
+      const listing = clientOffer
+        ? { grants: [{ grant_id: "grt_old", effect: "record" }, { grant_id: "grt_1", effect: "end" }] }
+        : incoming.url === "/grants" ? { data: [{ id: "grt_1" }, { id: "grt_2" }] } : {};
       outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(listing));
     });
   });

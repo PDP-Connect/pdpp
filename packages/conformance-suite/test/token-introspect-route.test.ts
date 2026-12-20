@@ -99,7 +99,8 @@ describe("the kit's introspect route", () => {
       const ask = kitIntrospect(p.withMint(true), values);
       assert.ok(ask);
       const answer = await ask("tok_abc");
-      assert.deepEqual(answer, { status: 200, body: { active: true, token: "tok_abc" } });
+      assert.deepEqual({ status: answer?.status, body: answer?.body }, { status: 200, body: { active: true, token: "tok_abc" } });
+      assert.equal(answer?.response?.status, 200, "the recorded exchange is retained");
       const question = p.seen.find(({ url }) => url === "/introspect");
       assert.equal(question?.authorization, `Bearer ${MINTED}`);
       assert.equal(question?.body, "token=tok_abc");
@@ -112,7 +113,8 @@ describe("the kit's introspect route", () => {
     const p = await product(true);
     try {
       const answer = await kitIntrospect(p.withMint(true), values)?.("tok_abc");
-      assert.deepEqual(answer, { status: 200, body: { active: true, token: "tok_abc" } });
+      assert.deepEqual({ status: answer?.status, body: answer?.body }, { status: 200, body: { active: true, token: "tok_abc" } });
+      assert.equal(answer?.response?.status, 200, "the recorded exchange is retained");
     } finally {
       await p.close();
     }
@@ -134,7 +136,8 @@ describe("the kit's introspect route", () => {
     const p = await product();
     try {
       const answer = await kitIntrospect(p.withMint(false), values)?.("tok_abc");
-      assert.deepEqual(answer, { status: 200, body: { active: false } });
+      assert.deepEqual({ status: answer?.status, body: answer?.body }, { status: 200, body: { active: false } });
+      assert.equal(answer?.response?.status, 200, "the recorded exchange is retained");
     } finally {
       await p.close();
     }
@@ -144,7 +147,10 @@ describe("the kit's introspect route", () => {
 describe("the token family's introspection", () => {
   const family = (run: KitRun, origin: string, introspect?: ReturnType<typeof kitIntrospect>) =>
     tokensFamilyFromKit({
-      journey: { client: () => ({ id: "client_1", redirectUri: "http://127.0.0.1/callback" }) } as never,
+      journey: {
+        client: () => ({ id: "client_1", redirectUri: "http://127.0.0.1/callback" }),
+        otherClient: () => undefined,
+      } as never,
       metadataUrl: `${origin}/.well-known/oauth-authorization-server`,
       queryBase: `${origin}/v1`,
       fixture: { fields: ["id"], sourceId: "https://fixture.invalid/source", stream: "items" },
@@ -156,8 +162,8 @@ describe("the token family's introspection", () => {
     const p = await product();
     try {
       const run = p.withMint(true);
-      const answer = await family(run, p.origin, kitIntrospect(run, values)).introspect("tok_abc");
-      assert.deepEqual(answer, { status: 200, body: { active: true, token: "tok_abc" } });
+      const answer = (await family(run, p.origin, kitIntrospect(run, values)).introspect("tok_abc")) as { status?: number; body?: unknown } | undefined;
+      assert.deepEqual({ status: answer?.status, body: answer?.body }, { status: 200, body: { active: true, token: "tok_abc" } });
     } finally {
       await p.close();
     }
@@ -194,7 +200,8 @@ describe("the authorization family's introspection", () => {
     const p = await product();
     try {
       const members = await authorizationKitMembers(journey, p.withMint(true), true);
-      assert.deepEqual(await members.introspect?.("tok_abc"), { status: 200, body: { active: true, token: "tok_abc" } });
+      const answer = await members.introspect?.("tok_abc");
+      assert.deepEqual({ status: answer?.status, body: answer?.body }, { status: 200, body: { active: true, token: "tok_abc" } });
     } finally {
       await p.close();
     }

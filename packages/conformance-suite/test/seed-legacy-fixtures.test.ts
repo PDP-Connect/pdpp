@@ -572,7 +572,10 @@ describe("what the suite knows from its own declaration", () => {
       assert.deepEqual(notes?.expectedUnnarrowedWildcardFields, notes?.fields);
       assert.ok((notes?.expectedUnnarrowedWildcardFields ?? []).length > 1);
       const views = seeded.declaration.streams.find(({ name }) => name === "notes")?.views;
-      assert.equal(views?.length, 1);
+      assert.deepEqual(views, [
+        { id: "title", label: "Titles", fields: ["id", "title"] },
+        { id: "title-alias", label: "Titles, by another name", fields: ["id", "title"] },
+      ]);
     });
   });
 });

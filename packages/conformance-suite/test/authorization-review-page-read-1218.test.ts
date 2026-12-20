@@ -541,12 +541,29 @@ describe("the reads that bind a review's connection to the client's handle", () 
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {
       const { journey } = journeyOn(origin, {});
-      const plain = authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run: kitRun(origin) });
+      const base = kitRun(origin);
+      const run: KitRun = {
+        ...base,
+        parameters: {
+          ...base.parameters,
+          addresses: { ...base.parameters.addresses, streamRecords: "{rs}/v1/streams/{stream}/records" },
+        },
+      };
+      const plain = authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run });
       assert.equal(plain.instanceRecords, undefined, "no mint route, no owner read to compare with");
-      const run = kitRun(origin);
-      const minting: KitRun = { ...run, parameters: { ...run.parameters, routes: { ...run.parameters.routes, ownerTokenMint: { method: "POST", url: "{as}/owner/token", as: "owner", returns: { token: "$.access_token" } } } } };
+      const minting: KitRun = {
+        ...run,
+        parameters: {
+          ...run.parameters,
+          routes: {
+            ...run.parameters.routes,
+            ownerTokenMint: { method: "POST", url: "{as}/owner/token", as: "owner", returns: { token: "$.access_token" } },
+          },
+        },
+      };
       const family = authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run: minting });
-      await family.instanceRecords?.client("tok", "notes");
+      assert.ok(family.instanceRecords, "the kit declares both the records address and owner mint");
+      await family.instanceRecords.client("tok", "notes");
       assert.deepEqual(seen, [{ url: "/v1/streams/notes/records", auth: "Bearer tok" }]);
     } finally {
       server.closeAllConnections();

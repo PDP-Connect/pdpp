@@ -29,10 +29,11 @@ test("a control that fails names no handle, and the case keeps its not-run reaso
 test("the health address and the pinned product commit become the build the run declares", async () => {
   const { healthAndBuild } = await import("../src/targets/http-target.ts");
   const commit = "a".repeat(40);
-  const kit = (parameters: unknown) => ({ parameters, bases: { rs: "http://127.0.0.1:9" } }) as never;
+  const kit = (parameters: unknown) => ({ parameters, bases: { rs: "http://127.0.0.1:9" }, secrets: {} }) as never;
   assert.deepEqual(healthAndBuild(kit({ addresses: { health: "{rs}/health" }, subject: { pins: { product: commit } } })), {
     healthUrl: "http://127.0.0.1:9/health",
     declaredBuild: { commit, dirty: false },
   });
-  assert.deepEqual(healthAndBuild(kit({ subject: { pins: { product: "sha256:xyz" } } })), {});
+  const digest = `sha256:${"b".repeat(64)}`;
+  assert.deepEqual(healthAndBuild(kit({ subject: { pins: { product: digest } } })), {});
 });
