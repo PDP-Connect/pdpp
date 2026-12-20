@@ -49,7 +49,7 @@ test("no tracked file of the suite names a product, a company or a product scree
     if (bytes.includes(0)) continue;
     for (const line of forbiddenLines(bytes.toString("utf8"), ANY_CASE, AS_WRITTEN)) found.push(`${file}:${line}`);
   }
-  assert.deepEqual(found, [], "rename these to the role or an invented name; see docs/flip-needs/neutral.md");
+  assert.deepEqual(found, [], "rename these to the role or an invented name");
 });
 
 test("broken twin: an invented forbidden word is found alone, in any case, and as a hyphenated or spaced pair", () => {

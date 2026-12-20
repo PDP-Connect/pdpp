@@ -592,7 +592,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       return;
     }
     // A product that starts again prints new private values and drops its earlier sessions (the per-boot owner token,
-    // the Account session): the run's values are read again and the owner signs in anew before the next request.
+    // the owner session): the run's values are read again and the owner signs in anew before the next request.
     const channel: typeof plain = {
       ...plain,
       startAgain: async (configuration) => {
@@ -668,7 +668,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   /**
-   * The run started the instance again, and its bring-up may have given the owner new values (Account makes a new page
+   * The run started the instance again, and its bring-up may have given the owner new values (the owner-facing service makes a new page
    * session on every start). The run rewrote the context file; the kit's secrets and signer take its values, and the owner's
    * browser that held the old session is dropped, so the next page task presents the new one.
    */

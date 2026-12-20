@@ -25,7 +25,7 @@ const C = "c".repeat(40);
 const DECL = `sha256:${"d".repeat(64)}`;
 const kit = (product: string, extra: Record<string, unknown> = {}) => ({
   contract: "pdpp-conformance-controls/3",
-  subject: { id: "personal-server", pins: { suite: C, product, components: { account: B } } },
+  subject: { id: "product-under-test", pins: { suite: C, product, components: { account: B } } },
   launcher: { command: ["./launch"] },
   ...extra,
 });
@@ -40,7 +40,7 @@ const signedDir = (artifactSha256: readonly string[], configSha256: string) => {
 describe("the pins a run computes from its kit", () => {
   it("name the product and each component, and move with the commit but not with the suite pin", () => {
     const one = runSubjectPins(kit(A), DECL);
-    const same = runSubjectPins({ ...kit(A), subject: { id: "personal-server", pins: { suite: A, product: A, components: { account: B } } } }, DECL);
+    const same = runSubjectPins({ ...kit(A), subject: { id: "product-under-test", pins: { suite: A, product: A, components: { account: B } } } }, DECL);
     const other = runSubjectPins(kit(B), DECL);
     assert.ok(one && same && other);
     assert.equal(one.artifactSha256.length, 2);

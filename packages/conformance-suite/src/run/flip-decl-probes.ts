@@ -17,7 +17,7 @@
 //   multi-grant-credentials   two grants for one client are two credentials
 //   expansions                an owner read with a declared `expand` carries no expanded record
 // `declaration-retrieval` is not written: it needs the suite's `declaration-host` peer and a product route that takes a
-// declaration pointer, and the suite has neither (docs/flip-needs/decl.md).
+// declaration pointer, and the suite has neither.
 
 import type { AbsenceCheck } from "../harness/absence-probes.ts";
 import type { ProbeSpec } from "./absence-3.ts";

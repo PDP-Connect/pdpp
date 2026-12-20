@@ -16,6 +16,7 @@ import {
 import type { DeploymentLifetimes, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type {
   OwnerHistoryFixture,
+  OwnerIssueDiagnostic,
   OwnerLifecycleFixture,
   OwnerLifecycleGrant,
   OwnerLifecycleHistory,
@@ -539,17 +540,41 @@ export async function lifecycle(fixture: OwnerLifecycleFixture) {
 
 export type Query = Awaited<ReturnType<typeof lifecycle>>;
 
+const ISSUE_STAGES: Readonly<Record<OwnerIssueDiagnostic["stage"], string>> = {
+  "fixture-client": "the fixture client was not available",
+  authorization: "owner authorization did not produce a usable callback",
+  redeem: "ordinary code redemption did not succeed",
+  "issued-grant": "the successful exchange lacked required grant evidence",
+};
+const ISSUE_ERRORS = new Set([
+  "access_denied", "invalid_client", "invalid_grant", "invalid_request", "invalid_scope", "server_error",
+  "temporarily_unavailable", "unauthorized_client", "unsupported_grant_type", "unsupported_response_type",
+]);
+
+function ownerIssueDetail(failure: OwnerIssueDiagnostic): string {
+  const { stage, status, error } = failure;
+  const knownError = typeof error === "string" && ISSUE_ERRORS.has(error);
+  const code = knownError ? `OAuth ${error}` : error == null ? "no OAuth code reported" : "unrecognized OAuth error";
+  const validStatus = typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599;
+  const step = Object.hasOwn(ISSUE_STAGES, stage) ? ISSUE_STAGES[stage] : "unrecognized issuance stage";
+  return `${step}; ${validStatus ? `HTTP ${status}` : "no HTTP status observed"}; ${code}`;
+}
+
 export const issue = async (
-  fixture: OwnerLifecycleFixture,
+  fixture: Pick<OwnerLifecycleFixture, "issue">,
   options: Parameters<OwnerLifecycleFixture["issue"]>[0] = {}
-) =>
-  needOwnerEvidence(
-    await fixture.issue(options),
+) => {
+  const present = typeof fixture.issue === "function";
+  let detail = present ? "fixture.issue returned no grant and supplied no stage diagnostic" : "fixture.issue absent";
+  const grant = present ? await fixture.issue(options, (failure) => { detail = ownerIssueDetail(failure); }) : null;
+  return needOwnerEvidence(
+    grant,
     reason.fixture(
       "disposable-owner-lifecycle-grant",
-      "An ordinarily issued disposable OAuth grant for the owner lifecycle"
+      `An ordinarily issued disposable OAuth grant for the owner lifecycle (${detail})`
     )
   );
+};
 
 export async function recordedEnding(
   fixture: OwnerHistoryFixture,

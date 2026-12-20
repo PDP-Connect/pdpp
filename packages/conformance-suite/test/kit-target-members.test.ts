@@ -151,7 +151,7 @@ describe("the view evolution member", () => {
 });
 
 describe("after the run starts the instance again", () => {
-  it("the kit's secrets take the values the new start gave (Account's page session is new on every start)", async () => {
+  it("the kit's secrets take the values the new start gave (the owner's page session is new on every start)", async () => {
     class Probe extends HttpTargetAdapter {
       refresh() {
         return this.afterProductRestart();

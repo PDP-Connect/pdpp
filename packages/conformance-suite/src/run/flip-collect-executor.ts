@@ -99,7 +99,7 @@ async function callCollect(context: ExecContext, input: { readonly declarationFi
   const err = join(state, "stderr");
   const started = Date.now();
   // The run's own verb call: a fence window ties what `collect` starts to the run, the group is stopped with it, and
-  // stdout goes whole to a private file (contract section 4.10; flip-needs collect items 3 and 4).
+  // stdout goes whole to a private file (contract section 4.10).
   const result = await (async () => {
     try {
       return await context.verb?.("collect", {
@@ -129,7 +129,7 @@ async function callCollect(context: ExecContext, input: { readonly declarationFi
 /**
  * The rows of every record outside this executor's role, so the run reports the whole catalogue: a role the declaration
  * does not claim is not applicable (`role:<role>`, as a report states a role the subject does not claim); a role it claims
- * that this executor has no case for is not run, naming that (flip-needs collect item 6).
+ * that this executor has no case for is not run, naming that.
  */
 export function otherRoleRows(claimed: readonly string[]): RecordRow[] {
   return CORE_RECORDS.filter((record) => record.role !== ROLE).map((record) =>

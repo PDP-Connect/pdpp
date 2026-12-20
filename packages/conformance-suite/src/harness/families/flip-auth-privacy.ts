@@ -248,7 +248,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   // The pushed receipt is already the product's answer: an ineligible page that explains/returns instead of
   // awaiting a decision still leaves the paired receipts to judge (AS-52 capability:par must not mask them).
   // It may also be the only place the owner-facing explanation appears (the signed adapter read it from the
-  // refused review, vana-ps-privacy.ts refusedFlow, then denied the same session for the client's answer):
+  // refused review, then denied the same session for the client's answer):
   // capture that explanation here and end the session on the decision route, instead of dropping both.
   if (opened.outcome.kind !== "awaiting-decision") {
     // An already-returned outcome has captured page observations, but no current review URL.

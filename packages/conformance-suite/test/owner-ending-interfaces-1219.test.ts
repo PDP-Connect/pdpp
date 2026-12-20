@@ -201,7 +201,7 @@ describe("the owner-ending interfaces a kit declares", () => {
 });
 
 describe("decoders for the ending answers", () => {
-  it("reads completeness and each grant's stage from an ending answer, and the outcome from the Account route", async () => {
+  it("reads completeness and each grant's stage from an ending answer, and the outcome from the owner-facing service route", async () => {
     const { decodeOwnerView } = await import("../src/harness/owner-view-decoder.ts");
     const ending = {
       url: "https://as.test/revoke",

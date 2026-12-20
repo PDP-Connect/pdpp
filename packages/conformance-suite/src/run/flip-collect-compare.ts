@@ -82,7 +82,7 @@ export interface Provenance {
 /**
  * Every key component of every record must appear in the bytes the peer sent. A component is looked for as it is and as a
  * JSON string would write it (escaped), because a recorded response may be JSON. A key the runtime derives (a hash) is
- * not in the bytes, and the contract says such a record fails: nothing here forgives it (see docs/flip-needs/collect.md).
+ * not in the bytes, and the contract says such a record fails: nothing here forgives it.
  */
 export function provenance(records: readonly Json[], served: readonly Served[]): Provenance {
   const texts = served.filter((entry) => entry.status === 200).map((entry) => entry.body.toString("utf8"));
