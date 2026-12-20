@@ -20,7 +20,7 @@ import { type PdppResponse, request, requestCore } from "../http.ts";
 import { baseValues, confidentialClientAuthorization, defaultOwnerSourceValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { historyNotCurrent, reestablishHistory } from "../kit/history-recovery.ts";
-import { callRoute, type RouteTemplate } from "../kit/route-template.ts";
+import { callRoute, expandAddress, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
 import type { ProductLifecycleMembers } from "../run-lifecycle-deployment.ts";
 import { DEFAULT_NAMES, resourceData } from "../standins/resources-data.ts";
@@ -587,6 +587,23 @@ export async function clientRefresh(run: KitRun, metadataUrl: string, refreshTok
  * naming itself as the public client: `clientId` when the caller knows which client holds the credential (a client the run
  * registered by document has no id the kit declares), else the kit's `client`. The product's reply is returned as it came.
  */
+/** The revocation endpoint the kit declares, on the product's bases; undefined when it declares none usable. */
+export function declaredRevocationEndpoint(run: KitRun): string | undefined {
+  const declared = run.parameters.revocationEndpoint?.url;
+  if (!declared) {
+    return undefined;
+  }
+  try {
+    const endpoint = expandAddress(declared, baseValues(run), run.secrets);
+    return URL.canParse(endpoint) ? endpoint : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Discovery's revocation endpoint, read once per metadata address (see clientRevocation). */
+const discoveredRevocationEndpoints = new Map<string, string>();
+
 export async function clientRevocation(
   run: KitRun,
   metadataUrl: string,
@@ -601,10 +618,20 @@ export async function clientRevocation(
   if (client?.clientId === undefined) {
     throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a revocation names");
   }
-  const metadata = await request(metadataUrl, "");
-  const endpoint = text(plainObject(metadata.json).revocation_endpoint);
+  // The endpoint the kit declares (`parameters.revocationEndpoint`) is used as declared, with no discovery
+  // round-trip before the POST: an in-request crash kill is timed from when the revocation request is sent
+  // (run-lifecycle-deployment.ts), so a discovery fetch inside that window would move every kill point
+  // before the request it is meant to interrupt. Without a declaration, discovery is read once per
+  // metadata address and kept, for the same reason. The declared endpoint is still held against discovery
+  // by the case that checks it; a wrong declaration answers as the product answers, never as a pass.
+  let endpoint = declaredRevocationEndpoint(run) ?? discoveredRevocationEndpoints.get(metadataUrl);
   if (endpoint === undefined) {
-    throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation_endpoint in the authorization server's discovery document");
+    const metadata = await request(metadataUrl, "");
+    endpoint = text(plainObject(metadata.json).revocation_endpoint);
+    if (endpoint === undefined) {
+      throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation_endpoint in the authorization server's discovery document");
+    }
+    discoveredRevocationEndpoints.set(metadataUrl, endpoint);
   }
   return await request(endpoint, "", {
     method: "POST",
