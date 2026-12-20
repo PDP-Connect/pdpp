@@ -34,7 +34,8 @@ test("the client in each identity state is the one the kit declared, and a state
   assert.deepEqual(await ask({ sources: ["registration"], trusted: false }), {
     id: "named", names: { registration: "Registered Requester" }, redirectUri: main.redirectUri,
   });
-  assert.equal((await ask({ sources: ["registration"], trusted: true }))?.redirectUri, "https://app.example/cb");
+  // A registered requester returns to the suite's own listener, not the address the product registered it at.
+  assert.equal((await ask({ sources: ["registration"], trusted: true }))?.redirectUri, main.redirectUri);
   assert.equal(await ask({ sources: ["binding", "statement"], trusted: false }), null);
   assert.equal(await identityClientMember(undefined, main)({ sources: ["registration"], trusted: true }), null);
 });

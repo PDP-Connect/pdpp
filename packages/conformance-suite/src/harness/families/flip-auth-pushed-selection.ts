@@ -159,12 +159,16 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
 
   /** What the product's review route answered for the request whose review the page refused (for a stop's text). */
   let lastRefusedReview = "";
+  /** A request body a repeat key has sent: equal keys send the same state and challenge, so the product's digest of the body is equal too. */
+  const repeated = new Map<string, { readonly verifier: string; readonly state: string }>();
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1] & { readonly uiLocales?: string }, redirectUriOverride?: string, redeemWithoutProof = false, onOpened?: (outcome: OwnerOutcome) => void): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
     const issuedBefore = await listing();
     const client = owner.client();
-    const verifier = randomBytes(32).toString("base64url");
-    const state = randomBytes(12).toString("base64url");
+    const kept = options?.repeatKey === undefined ? undefined : repeated.get(options.repeatKey);
+    const verifier = kept?.verifier ?? randomBytes(32).toString("base64url");
+    const state = kept?.state ?? randomBytes(12).toString("base64url");
+    if (options?.repeatKey !== undefined && kept === undefined) repeated.set(options.repeatKey, { verifier, state });
     const values = {
       ...baseValues(run),
       clientId: options?.clientId ?? client.id,

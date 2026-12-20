@@ -43,6 +43,7 @@ function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "dec
   const asked: { decision?: string; picks?: unknown } = {};
   const journey = {
     authorizationEndpoint: () => `${origin}/authorize`,
+    discoveredTokenAddress: () => `${origin}/token`,
     client: () => ({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
     signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin }),
     lastArrival: () => undefined,
