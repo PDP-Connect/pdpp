@@ -65,7 +65,7 @@ import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, se
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { kitTokenOwnerControls } from "../harness/families/tokens-owner-controls.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
-import { kitIntrospect } from "../harness/seed/token-introspect.ts";
+import { kitIntrospect, kitIntrospectByScope } from "../harness/seed/token-introspect.ts";
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
 import { type RevocationInterruption, revocationInterruption } from "../harness/families/revocation-interruption.ts";
@@ -417,9 +417,9 @@ export class HttpTargetAdapter implements TargetAdapter {
    */
   private pairwiseCaptures(
     kit: KitRun,
-    fixture: NonNullable<ResourcesFamily["fixture"]>,
-    introspect: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>
+    fixture: NonNullable<ResourcesFamily["fixture"]>
   ): NonNullable<ResourceIntrospectionFacet["pairwiseCaptures"]> {
+    const askForGrant = kitIntrospectByScope(kit);
     const object = (value: unknown): Record<string, unknown> =>
       typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
     const deliveredGrant = (body: unknown): Record<string, unknown> => {
@@ -429,7 +429,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     };
     const capture = async (
       grant: ResourceGrant,
-      approved: { readonly clientId: string; readonly sourceId: string; readonly stream: string; readonly stored: string; readonly requiredFields?: readonly string[] }
+      approved: { readonly clientId: string; readonly logicalSource: string; readonly sourceId: string; readonly stream: string; readonly stored: string; readonly requiredFields?: readonly string[] }
     ): Promise<IntrospectedIssuance | undefined> => {
       const issued = grant.issuanceCapture;
       const handle = grant.handles?.[approved.stored];
@@ -441,7 +441,8 @@ export class HttpTargetAdapter implements TargetAdapter {
       // is read from the grant it issued, as localClientContext reads the revision and client.
       const requiredFields = approved.requiredFields ?? (Array.isArray(floor) && floor.every((field) => typeof field === "string") ? (floor as string[]) : undefined);
       if (!(issued && handle && typeof revision === "string" && requiredFields)) return undefined;
-      const answer = await introspect(grant.token);
+      const answer = await askForGrant(grant.token, { source: approved.logicalSource, sourceAlias: approved.sourceId, instance: approved.stored });
+      if (!answer) return undefined;
       return {
         approved: {
           clientId: approved.clientId,
@@ -452,6 +453,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         },
         introspection: { status: answer.status, body: answer.body },
         tokenResult: { status: issued.status, body: issued.json },
+        redactedExchanges: [answer.response?.evidence, issued.evidence].filter((entry) => entry?.request !== undefined),
       };
     };
     return async () => {
@@ -463,7 +465,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const selection = [{ name: streams.primary, fields: [...new Set([...requiredFields, "id", "title"])], instanceIds: [instances.first] }];
       requireHeld(fixture.storedInstances, selection);
       const instancePicks = unnamedInstancePicks(selection, fixture);
-      const primary = { sourceId: fixture.productSourceId ?? fixture.sourceId, stream: streams.primary, stored: instances.first, requiredFields };
+      const primary = { logicalSource: fixture.sourceId, sourceId: fixture.productSourceId ?? fixture.sourceId, stream: streams.primary, stored: instances.first, requiredFields };
       const grantPrimary = (client?: { readonly id: string; readonly redirectUri: string }) =>
         journey.grant(selection, { sourceId: fixture.sourceId, ...(instancePicks && { instancePicks }), ...(client && { client }) });
       const client = await capture(await grantPrimary(), { ...primary, clientId: journey.client().id });
@@ -480,7 +482,7 @@ export class HttpTargetAdapter implements TargetAdapter {
                 [{ name: foreign.stream, fields: Object.keys(foreign.data ?? { id: true }), instanceIds: [stored] }],
                 { sourceId: FOREIGN_SOURCE }
               ),
-              { clientId: journey.client().id, sourceId: alias, stream: foreign.stream, stored }
+              { clientId: journey.client().id, logicalSource: FOREIGN_SOURCE, sourceId: alias, stream: foreign.stream, stored }
             )
           : undefined;
       return {
@@ -500,7 +502,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     kit: KitRun,
     fixture: { readonly sourceId: string; readonly cast: { readonly instances: { readonly first: string } } } | undefined,
     queryBase: string,
-    pairwise?: (introspect: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>) => ResourceIntrospectionFacet["pairwiseCaptures"]
+    pairwise?: ResourceIntrospectionFacet["pairwiseCaptures"]
   ): Promise<Pick<ResourceKitParts, "introspection" | "installLegacyAuthorization" | "operatorDiagnostic">> {
     const mintValues = async () => ({
       source: fixture?.sourceId,
@@ -558,7 +560,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       introspection: kitLocalIntrospection({
         introspect,
         ...(ownerContexts && { ownerContexts }),
-        ...(pairwise && { pairwiseCaptures: pairwise((token) => introspect(token)) }),
+        ...(pairwise && { pairwiseCaptures: pairwise }),
         queryBase,
         ...(this.outboundTrace && { outbound: this.outboundTrace }),
         ...(ending && { endGrant: ending }),
@@ -890,8 +892,8 @@ export class HttpTargetAdapter implements TargetAdapter {
               grantFromPreset,
               ...(receipts && { reviewReceipts: receipts }),
               ...(seeded.disconnectOwnerInstance && { disconnectOwnerInstance: seeded.disconnectOwnerInstance }),
-              ...(await this.localIntrospection(kit, seeded.fixture, queryBase, (introspect) =>
-                seeded.fixture ? this.pairwiseCaptures(kit, seeded.fixture, introspect) : undefined
+              ...(await this.localIntrospection(kit, seeded.fixture, queryBase,
+                seeded.fixture ? this.pairwiseCaptures(kit, seeded.fixture) : undefined
               )),
             }
         ),

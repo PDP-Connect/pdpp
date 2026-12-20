@@ -61,3 +61,25 @@ export function kitIntrospect(
     return { status: sent.reply.status, body: sent.reply.json, response: sent.reply };
   };
 }
+
+/** The product's declared source and seeded instance the grant is actually about. */
+export interface KitIntrospectionScope {
+  readonly source: string;
+  readonly sourceAlias: string;
+  readonly instance: string;
+}
+
+/** Keep the normal mint/ask flow, but never share a cached source credential across grant scopes. */
+export function kitIntrospectByScope(run: KitRun, create = kitIntrospect) {
+  const readers = new Map<string, NonNullable<ReturnType<typeof kitIntrospect>>>();
+  return async (token: string, scope: KitIntrospectionScope): Promise<IntrospectionAnswer | undefined> => {
+    const key = JSON.stringify([scope.source, scope.sourceAlias, scope.instance]);
+    let reader = readers.get(key);
+    if (!reader) {
+      reader = create(run, async () => ({ ...scope, instanceId: scope.instance }));
+      if (!reader) return undefined;
+      readers.set(key, reader);
+    }
+    return reader(token);
+  };
+}

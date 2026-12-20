@@ -23,7 +23,7 @@ import type {
 } from "../harness/separated-introspection.ts";
 import { INTROSPECTION_TIME_VECTORS } from "../harness/separated-introspection.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
-import type { CaseScope } from "../report/result.ts";
+import type { CaseScope, Evidence } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { CoreCondition } from "../requirements/catalog.ts";
@@ -1104,6 +1104,45 @@ async function localOwnerContext(adapter: TargetAdapter): Promise<CaseVerdict> {
   return ownerAcrossSources(first, second, context.subject_id as string);
 }
 
+type PairwiseRole = "client" | "repeatedClient" | "otherClient" | "otherSource";
+
+export function pairwiseComparisons(captures: Readonly<Record<PairwiseRole, IntrospectedIssuance>>) {
+  const { client, repeatedClient, otherClient, otherSource } = captures;
+  const primarySubject = clientSubject(client);
+  const original = scopeHandles(client);
+  const disjoint = (capture: IntrospectedIssuance) => [...scopeHandles(capture)].every((handle) => !original.has(handle));
+  const checks = [
+    ["repeat: client subject stays equal", primarySubject === clientSubject(repeatedClient)],
+    ["other source: client subject stays equal", primarySubject === clientSubject(otherSource)],
+    ["other client sector: client subject differs", primarySubject !== clientSubject(otherClient)],
+    ["repeat: the same stored bindings keep their handles", isDeepStrictEqual(storedBindings(client, true), storedBindings(repeatedClient, true))],
+    ["other client sector: no handle is reused", disjoint(otherClient)],
+    ["other source: no handle is reused", disjoint(otherSource)],
+  ] as const;
+  const subjects = new Map<string, number>();
+  const handles = new Map<string, number>();
+  const alias = (value: unknown, labels: Map<string, number>, kind: string) => {
+    if (typeof value !== "string" || value === "") return "missing";
+    if (!labels.has(value)) labels.set(value, labels.size + 1);
+    return `${kind}-${labels.get(value)}`;
+  };
+  // Case-local aliases retain equality and collision evidence without writing identifiers or reusable hashes.
+  const values = (Object.keys(captures) as PairwiseRole[]).map((role) => {
+    const capture = captures[role];
+    const subject = alias(clientSubject(capture), subjects, "subject");
+    const visibleHandles = [...scopeHandles(capture)].map((handle) => alias(handle, handles, "handle"));
+    return `${role}: ${subject}; [${visibleHandles.join(", ")}]`;
+  });
+  const evidence = {
+    source: "AS-29 pairwise comparisons",
+    observation: [...checks.map(([label, matched]) => `${matched ? "matched" : "mismatch"}: ${label}`), ...values].join("; "),
+  };
+  return { failed: checks.flatMap(([label, matched]) => matched ? [] : [label]), evidence };
+}
+
+const pairwiseExchanges = (captures: readonly IntrospectedIssuance[]): Evidence[] =>
+  captures.flatMap(({ redactedExchanges, introspection, tokenResult }) => (redactedExchanges?.length ? redactedExchanges : capturedExchanges(introspection, tokenResult)));
+
 /** AS-29's judgment over its four captures, shared by the separated fixture and the co-located local route. */
 function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
   readonly client?: IntrospectedIssuance;
@@ -1116,11 +1155,16 @@ function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
   const captured = [client, repeatedClient, otherClient, otherSource].filter(
     (capture): capture is IntrospectedIssuance => capture !== undefined
   );
-  const problems = captured.flatMap((capture) => issuanceProblem(capture) ?? []);
+  const labelled = { client, repeatedClient, otherClient, otherSource };
+  const problems = Object.entries(labelled).flatMap(([role, capture]) => {
+    const problem = capture && issuanceProblem(capture);
+    return problem && capture ? [`${role}: ${problem} (issuance HTTP ${capture.tokenResult.status}; introspection HTTP ${capture.introspection.status})`] : [];
+  });
+  const evidence = pairwiseExchanges(captured);
   if (problems.length) {
     return fail(
-      `At least one consent or introspection capture changed its independent grant or instance binding: ${problems[0]}.`,
-      captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
+      `At least one consent or introspection capture changed its independent grant or instance binding: ${problems.join("; ")}.`,
+      evidence
     );
   }
   if (!(client && repeatedClient && otherClient && otherSource)) {
@@ -1136,7 +1180,8 @@ function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
       reason.fixture(
         "separated-client-source-grants",
         `Requires ordinary grants for repeated consent, another client sector and a different source; missing capture(s): ${missing}.`
-      )
+      ),
+      evidence
     );
   }
   const sameSource = [repeatedClient, otherClient].every(
@@ -1157,7 +1202,8 @@ function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
       reason.fixture(
         "distinguishable-source-and-pairwise-scopes",
         `The independent fixture did not distinguish the stated source, instance and pairwise scopes: ${undistinguished.join("; ")}.`
-      )
+      ),
+      evidence
     );
   }
   if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
@@ -1165,23 +1211,14 @@ function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
       reason.fixture(
         "distinct-repeat-consent-grant",
         "The repeated-consent capture did not contain a distinct issued grant."
-      )
+      ),
+      evidence
     );
   }
-  const original = scopeHandles(client);
-  const disjoint = (capture: IntrospectedIssuance) =>
-    [...scopeHandles(capture)].every((handle) => !original.has(handle));
-  return clientSubject(client) === clientSubject(repeatedClient) &&
-    clientSubject(client) === clientSubject(otherSource) &&
-    clientSubject(client) !== clientSubject(otherClient) &&
-    isDeepStrictEqual(storedBindings(client, true), storedBindings(repeatedClient, true)) &&
-    disjoint(otherClient) &&
-    disjoint(otherSource)
-    ? pass(captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult)))
-    : fail(
-        "A pairwise ID changed within its scope or a handle was reused across independent clients or sources.",
-        captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
-      );
+  const compared = pairwiseComparisons({ client, repeatedClient, otherClient, otherSource });
+  return compared.failed.length
+    ? fail(`AS-29 mismatched comparisons: ${compared.failed.join("; ")}. ${compared.evidence.observation}`, evidence)
+    : pass(evidence);
 }
 
 export const SEPARATED_INTROSPECTION_CASES = [
