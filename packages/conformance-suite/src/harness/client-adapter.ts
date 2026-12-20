@@ -819,7 +819,6 @@ class SyntheticRsClient {
     let hops = 0;
     // At most one retry and the permitted hops, so the loop settles within this many requests.
     for (let request = 0; request <= MAX_REDIRECT_HOPS + 1; request += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: each hop or retry depends on the response before it.
       const response = await this.send(current, query, method, retried);
       this.lastStatus = response.status;
       const code = await errorCodeOf(response);
@@ -1140,7 +1139,6 @@ async function startFixture(
     }
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one fixture handler must expose each protocol response mode so the request log remains the single independent observation.
   const server: Server = createServer(async (request, response) => {
     const origin = `http://127.0.0.1:${request.socket.localPort}`;
     const url = new URL(request.url ?? "/", origin);
@@ -1707,7 +1705,6 @@ export async function createPdppClientUnderTest(
         return { errorCode: "protocol_error", ok: false, status: response.status };
       }
       pageCursors.add(cursor);
-      // biome-ignore lint/performance/noAwaitInLoops: each response supplies the cursor for the next page.
       response = await getPage(stream, {
         ...(defectSet.has("omit-sync-context-on-continuation") ? {} : query),
         cursor,
@@ -1761,7 +1758,6 @@ export async function createPdppClientUnderTest(
       readStreamMetadata: async (stream) =>
         actionResult(await client.getJson(`/v1/streams/${encodeURIComponent(stream)}`)),
     },
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one synthetic authorization flow carries each seeded defect switch.
     authorize: async (selection) => {
       const selectedStreams = Array.isArray(selection.streams) ? (selection.streams as Record<string, unknown>[]) : [];
       if (options.selectsByView === false && selectedStreams.some((row) => row.view !== undefined)) {
@@ -1893,7 +1889,6 @@ export async function createPdppClientUnderTest(
     fixture,
     surfacesPeerOutcome: true,
     storedCopy: async (stream) => [...(syncStates.get(stream)?.records.values() ?? [])],
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one stand-in page read carries each seeded client defect switch and validates the list envelope as sync does.
     readPage: async (stream, cursor) => {
       const sentCursor =
         cursor === undefined || !defectSet.has("construct-cursor") ? cursor : `${cursor}-constructed-by-client`;

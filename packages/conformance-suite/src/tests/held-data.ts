@@ -852,7 +852,6 @@ const backup = heldDataCase(
     const restore = fixture.restoreBackup.bind(fixture);
     const probePaths = async (): Promise<CaseVerdict | undefined> => {
       for (const path of paths) {
-        // biome-ignore lint/performance/noAwaitInLoops: each recovery path needs its own before and after control.
         const state = await fixture.observe();
         await restore(path, [input.id, control.id]);
         const after = await fixture.observe();

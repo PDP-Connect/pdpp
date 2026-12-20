@@ -22,6 +22,7 @@ describe("a route context after the product started again", () => {
     const run: KitRun = {
       bases: {},
       multiInstance: false,
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
       parameters: { ...parametersFor(), identities: { owner: { credential: "${OWNER_TOKEN}", presentation: { kind: "bearer" } } } },
       secrets: { OWNER_TOKEN: "first-boot-token" },
     };

@@ -33,7 +33,8 @@ async function product(noTokenEndpoint = false, revocationExtension?: { disposit
       };
       if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { revocation_endpoint: `${origin}/revoke`, ...(noTokenEndpoint ? {} : { token_endpoint: `${origin}/token` }) });
       else if (incoming.url === "/token") reply(200, { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 3600 });
-      else if (incoming.url?.startsWith("/streams/")) incoming.headers.authorization === "Bearer live" ? reply(200, { data: [] }) : reply(401, { error: "invalid_token" });
+      else if (incoming.url?.startsWith("/streams/") && incoming.headers.authorization === "Bearer live") reply(200, { data: [] });
+      else if (incoming.url?.startsWith("/streams/")) reply(401, { error: "invalid_token" });
       else reply(200, {});
     });
   });

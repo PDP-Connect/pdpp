@@ -215,7 +215,6 @@ function watchWrites(page: BrowserPage, origins: ReadonlySet<string>) {
     async settle(): Promise<void> {
       const deadline = Date.now() + ANSWER_MS;
       while ((pending.size > 0 || Date.now() - last < SETTLE_MS) && Date.now() < deadline) {
-        // biome-ignore lint/performance/noAwaitInLoops: waiting for the page's own requests to be answered.
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       await Promise.all(done);

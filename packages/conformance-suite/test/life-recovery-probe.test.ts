@@ -147,7 +147,7 @@ describe("the staged recovery a kit's routes give", () => {
       const open = owner(p.origin);
       let opens = 0;
       const stuck = { kind: "stuck" as const, reason: "the page showed nothing", finalOrigin: p.origin, ran: [], captures: [] };
-      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => ({ ...open, openReview: async () => ({ outcome: (opens++, stuck), arrivedBefore: 0 }) }) as unknown as PushedOwner });
+      const probe = recoveryProbeFromKit({ run: p.run, owner: async () => ({ ...open, openReview: async () => { opens++; return { outcome: stuck, arrivedBefore: 0 }; } }) as unknown as PushedOwner });
       await assert.rejects(Promise.resolve(probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] }])), /did not open the recovery review/u);
       assert.equal(opens, 1);
     } finally {

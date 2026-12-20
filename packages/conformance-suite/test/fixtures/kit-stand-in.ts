@@ -149,7 +149,7 @@ const json = (response: ServerResponse, status: number, body: unknown) =>
 
 interface StandInDeclaration {
   readonly source?: { readonly version?: string };
-  readonly streams?: readonly { name: string; properties: Record<string, unknown> }[];
+  readonly streams?: readonly { name: string; properties: Record<string, unknown>; semantics?: unknown }[];
 }
 
 interface Row {

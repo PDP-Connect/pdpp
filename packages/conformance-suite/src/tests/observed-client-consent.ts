@@ -163,7 +163,6 @@ function observedSelectionCase({
     caseId,
     family: "heldData",
     requirements: [requirementRecord(id)],
-    // biome-ignore lint/suspicious/useAwait: judgments consume already captured exchanges and do not use the network.
     async run({ observedSelectionExchanges }): Promise<AssertionOutcome> {
       const checks = (observedSelectionExchanges ?? []).flatMap(sentDetails).map(({ detail, receipt }) => ({
         result: judge(detail),

@@ -148,9 +148,9 @@ export function startCaseTimeLimit(
   }
   const { signal } = controller;
   return {
-    within<T>(run: () => Promise<T>): Promise<T> {
+    async within<T>(run: () => Promise<T>): Promise<T> {
       if (signal.aborted) {
-        return Promise.reject(signal.reason);
+        throw signal.reason;
       }
       const timedOut = new Promise<never>((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -159,16 +159,19 @@ export function startCaseTimeLimit(
       const finished = Promise.race([caseSignals.run({ signal, deadlineAt: startedAt + limitMs }, run), timedOut]);
       // Whatever the case did to the product's clock is undone when it ends, so a case that shares the instance after it is not judged on a moved clock.
       const restore = async () => await restoreProductClock(caseChannelFromEnv());
-      return finished.then(
-        async (value) => {
+      let value: T;
+      try {
+        value = await finished;
+      } catch (error) {
+        try {
           await restore();
-          return value;
-        },
-        async (error: unknown) => {
-          await restore().catch(() => undefined);
-          throw error;
+        } catch {
+          // Keep the original case error when cleanup also fails.
         }
-      );
+        throw error;
+      }
+      await restore();
+      return value;
     },
     end() {
       clearTimeout(timer);

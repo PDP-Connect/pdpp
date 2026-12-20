@@ -19,6 +19,7 @@ function kit(origin: string, routes: NonNullable<KitRun["parameters"]["routes"]>
   return {
     bases: { as: origin, rs: origin },
     multiInstance: false,
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     parameters: { ...parametersFor(), identities: { owner: { credential: "${FIXTURE_OWNER}" } }, routes },
     secrets: { FIXTURE_OWNER: "synthetic-owner" },
   };

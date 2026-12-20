@@ -1156,7 +1156,6 @@ export async function runCases(
     // its state (issuing and revoking grants). Running them concurrently would
     // let one case's revocation surface as another's failure, so the suite
     // trades wall-clock time for attributable results.
-    // biome-ignore lint/performance/noAwaitInLoops: cases share mutable target state and must not interleave.
     results.push(await runCase(conformanceCase, runContext));
   }
   return results;

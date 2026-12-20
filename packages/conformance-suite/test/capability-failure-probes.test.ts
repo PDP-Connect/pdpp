@@ -229,7 +229,7 @@ test("8.L2430a: with no expiry probe and no isolated horizon clock, a run's whol
   // restores the copy and judges the read after it. This stand-in keeps no history to lose, so the read is HTTP 200 and the
   // verdict is a failure of the envelope; a product that loses the history answers 410 (the stand-in's own probe path above).
   let steps = 0;
-  const wholeStoreBackup = { capture: async () => (steps++, "copy-1"), restore: async () => void steps++ };
+  const wholeStoreBackup = { capture: async () => { steps++; return "copy-1"; }, restore: async () => void steps++ };
   const after = await decide("8.L2430a", { ...bare, wholeStoreBackup });
   assert.equal(steps, 2, "the case took the copy and put it back");
   assert.notEqual(legacyOutcomeName(after.outcome), "not-verified", JSON.stringify(after).slice(0, 400));

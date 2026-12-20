@@ -133,8 +133,8 @@ function parseHistoryDevices(text: string): HistoryStorageDevices {
   let value: unknown;
   try {
     value = JSON.parse(text);
-  } catch {
-    throw stop.control("lifecycleDeployment.open.historyStorageDevices", "The launcher's `fault history-devices` printed JSON; it printed something else");
+  } catch (error) {
+    throw stop.control("lifecycleDeployment.open.historyStorageDevices", "The launcher's `fault history-devices` printed JSON; it printed something else", error);
   }
   const files = (value as { files?: unknown } | null)?.files;
   if (!(Array.isArray(files) && files.length > 0 && files.every((row) => typeof row?.name === "string" && typeof row?.device === "string" && typeof row?.read === "string"))) {

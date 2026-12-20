@@ -208,7 +208,6 @@ const requestShapes = lifecycleCase(
       [detail([live.grantId, "unissued-recovery-fixture-id"])],
     ];
     for (const authorizationDetails of invalid) {
-      // biome-ignore lint/performance/noAwaitInLoops: Each staged request must get its own response on the same fixture.
       const denied = await decidingRun(() => probe.stage(live.clientId, OWNER, authorizationDetails));
       staged.push(denied);
       const named = authorizationDetails
@@ -633,7 +632,6 @@ async function observeRecoveryReads(
   let allRefused = true;
   const exchanges: Evidence[] = [];
   for (const credential of credentials) {
-    // biome-ignore lint/performance/noAwaitInLoops: preserve a decoded result before any later unavailable probe.
     const observation = await read(credential);
     exchanges.push(...readExchange(observation));
     if (observation.decodedDecision && observation.status >= 200 && observation.status < 300) {
@@ -655,7 +653,6 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
   "recovery-does-not-create-or-reopen-data-grant",
   "Approving recovery preserves the existing data-grant inventory and read lifecycle.",
   "adapter-observed",
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Independently observed failures are decided before later probes.
   async (fixture, query) => {
     const probe = fixture.recoveryProbe;
     if (!(probe?.inventory && fixture.recover && fixture.introspect && fixture.readObservation)) {

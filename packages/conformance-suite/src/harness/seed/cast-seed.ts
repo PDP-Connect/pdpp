@@ -201,7 +201,6 @@ async function listStream(
   const rows: Record<string, unknown>[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 20; page += 1) {
-    // biome-ignore lint/performance/noAwaitInLoops: pages are read in order.
     const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
       token,
       query: { ...scope, limit: "100", ...(cursor && { cursor }) },
@@ -380,7 +379,6 @@ export async function seedResourceCast(options: {
         .filter((record) => record.stream === stream.name && record.instance_id === instance)
         .map(({ id, data }) => ({ id, key: stream.primaryKey.length > 1 ? JSON.parse(id) : id, emittedAt: "2026-03-01T00:00:00Z", data }));
       if (rows.length === 0) continue;
-      // biome-ignore lint/performance/noAwaitInLoops: one instance's records for one stream, then the next.
       const sent = await callRoute(ingest, { ...caseValues, stream: stream.name, instance, instanceId: instance, records: rows }, await writerFor(instance));
       if (!accepted(sent.reply.status)) {
         throw routeRefusal("ingest", `ingest route (stream ${stream.name})`, sent.reply, ingest.as !== "none");
@@ -394,7 +392,6 @@ export async function seedResourceCast(options: {
   const reader = await freshOwnerReader();
   const readBack = new Map<string, readonly Record<string, unknown>[]>();
   for (const stream of streams) {
-    // biome-ignore lint/performance/noAwaitInLoops: one stream's read, then the next.
     readBack.set(stream.name, await listStream(queryBase, reader, stream.name, scope));
   }
   const handles = [
@@ -487,7 +484,6 @@ export async function seedResourceCast(options: {
     const confirmed: string[] = [];
     for (const handle of shown) {
       if (!roleOfHandle.has(handle)) continue;
-      // biome-ignore lint/performance/noAwaitInLoops: one instance's read, then the next.
       const written = roleOfHandle.get(handle) === "second" ? second : first;
       const all = readBack.get(stream.name) ?? [];
       const rows =

@@ -135,7 +135,6 @@ export function kitResourceControls(options: {
   const listed = async (stream: string, id: string, instanceId: string): Promise<PdppResponse> => {
     let cursor: string | undefined;
     for (let page = 0; page < 20; page += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: pages are read in order.
       const reply = await ownerRequest(`${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
         // Core's list read names no instance: the rows carry it, and isRecord picks this instance's.
         ...scope,
@@ -241,7 +240,6 @@ export function kitResourceControls(options: {
   const restore = async (): Promise<void> => {
     for (const entry of removedByCases) {
       const key = recordKey(entry.instanceId, entry.stream, entry.id);
-      // biome-ignore lint/performance/noAwaitInLoops: a few records, read in order.
       if (!touched.has(key) && originals.has(key) && (await ownerRead(entry.stream, entry.id, entry.instanceId)).status === 404) {
         touched.set(key, entry);
       }
@@ -250,7 +248,6 @@ export function kitResourceControls(options: {
     touched.clear();
     for (const { stream, id, instanceId } of pending) {
       const original = originals.get(recordKey(instanceId, stream, id));
-      // biome-ignore lint/performance/noAwaitInLoops: one record at a time keeps the product's change order.
       await (original ? write({ kind: "upsert", stream, instanceId, id, data: original }) : write({ kind: "remove", stream, instanceId, id }));
     }
     touched.clear();

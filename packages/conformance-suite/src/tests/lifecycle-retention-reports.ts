@@ -74,7 +74,6 @@ const retainedUntilValidation = lifecycleCase(
     const reportedAt = assessedAt;
     const endDate = iso(reportedAt + 90 * DAY);
     for (const retainedUntil of ["planned", "event: ", iso(reportedAt - HOUR)]) {
-      // biome-ignore lint/performance/noAwaitInLoops: each invalid submission targets the same grant.
       const refused = await query(
         grant,
         { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
@@ -93,7 +92,6 @@ const retainedUntilValidation = lifecycleCase(
       return fail("A retained report cannot name a future reported_at.");
     }
     for (const retainedUntil of [EVENT, endDate, "unknown"]) {
-      // biome-ignore lint/performance/noAwaitInLoops: corrections are submitted in order to the same instruction.
       const accepted = await query(
         grant,
         { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },

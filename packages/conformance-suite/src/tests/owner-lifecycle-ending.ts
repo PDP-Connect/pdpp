@@ -75,7 +75,6 @@ async function ownerProcessingControls(
     const grants: string[] = [];
     const authorities: { expiresAt: number; cessationMs: number; reply: PdppResponse }[] = [];
     for (const permission of permissions) {
-      // biome-ignore lint/performance/noAwaitInLoops: Keep each isolated grant approval and receipt in order.
       const profile = await openOwnerProcessing(fixture, permission);
       const grant = await processingGrant(profile);
       grants.push(grant.grantId);
@@ -462,7 +461,6 @@ const noDefault = ownerCase(
     const invalid = "invalid-disposition" as LifecycleDisposition;
     const decisions: Array<{ kind: OwnerEndingSurface["kind"]; decided: ReturnType<typeof observed> }> = [];
     for (const surface of entryPoints) {
-      // biome-ignore lint/performance/noAwaitInLoops: each surface is judged on grants of its own, one after another.
       const { first, second } = await pair();
       const scope = { clientId: first.clientId };
       const complete = { [first.grantId]: "keep", [second.grantId]: "keep" } as const;
@@ -470,7 +468,6 @@ const noDefault = ownerCase(
       const baseline = await Promise.all([query(first), query(second)]);
       const attempts: { refusal: PdppResponse; after: readonly [PdppResponse, PdppResponse] }[] = [];
       for (const candidate of candidates) {
-        // biome-ignore lint/performance/noAwaitInLoops: inspect the state immediately after each owner action.
         const refusal = await surface.submit(scope, candidate);
         const after = await Promise.all([query(first), query(second)]);
         attempts.push({ refusal, after });
@@ -933,7 +930,6 @@ const decommission = ownerCase(
   async (fixture, query) => {
     const grants: LifecycleGrantFixture[] = [];
     for (let index = 0; index < 4; index += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: the same registered client issues each grant through consent.
       const grant = await issue(fixture);
       const read = await fixture.ownerHistory.read(grant);
       needOwnerEvidence(
@@ -959,7 +955,6 @@ const decommission = ownerCase(
       decodedOwner(first)
     );
     for (const grant of [recorded, sent, received]) {
-      // biome-ignore lint/performance/noAwaitInLoops: owner choices enter the same history in order.
       await fixture.ownerErase(grant.grantId, "now");
     }
     const sentReply = await query(sent);

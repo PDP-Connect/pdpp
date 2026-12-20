@@ -7,7 +7,7 @@
 // from either reaches this address. It stands in for no product behaviour. (Ported from the earlier code adapter's
 // logo host recorder; the kit declares no part of it.)
 
-import { createServer, type Server, type Socket } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 
 /** One connection the listener accepted. */
 export interface LogoHostConnection {
@@ -23,9 +23,7 @@ export interface LogoHostRecorder {
   /** Every connection accepted so far, in order, with its time. */
   connections(): readonly LogoHostConnection[];
   /**
-   * The positive control: one fetch from the run to the listener, made by the caller outside the page window. Resolves
-   * the connections the listener counted for it (1 for a listener that hears). The listener answers nothing, so the
-   * fetch itself fails; only the count matters.
+   * The positive control: one TCP connection from the run, outside the page window. Only the listener's count matters.
    */
   control(): Promise<{ readonly at: string; readonly hits: number }>;
   close(): Promise<void>;
@@ -64,10 +62,14 @@ export function startLogoHostRecorder(): LogoHostRecorder {
       const bound = await origin();
       const before = hits;
       const sent = new Date().toISOString();
-      // The listener destroys the socket at once, so the fetch rejects; the count is read after it settles.
-      await fetch(`${bound}/positive-control`, { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
-      // The control's time is when the listener heard it, not when the fetch was sent.
-      const heard = hits > before ? log[log.length - 1]?.at : undefined;
+      await new Promise<void>((resolve) => {
+        const socket = createConnection({ host: "127.0.0.1", port: Number(new URL(bound).port) });
+        socket.setTimeout(5000, () => socket.destroy());
+        socket.on("error", () => undefined);
+        socket.once("close", () => resolve());
+      });
+      // The control's time is when the listener heard the connection.
+      const heard = hits > before ? log.at(-1)?.at : undefined;
       return { at: heard ?? sent, hits: hits - before };
     },
     async close() {

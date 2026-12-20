@@ -46,6 +46,7 @@ describe("repeat keys on a pushed selection submission", () => {
           ...base.parameters,
           authorizationEntry: { flow: "pushed-authorization-request" } as never,
           addresses: { ...base.parameters.addresses, consentEntry: "{app}/consent?request_uri={requestUri}" },
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
           identities: { owner: { credential: "${OWNER}" } },
           sourceAliases: { "https://pdpp-conformance.invalid/source/selection": "https://pdpp-conformance.invalid/source/selection" },
           connectionAliases: { "https://pdpp-conformance.invalid/source/selection": "selection:owner" },

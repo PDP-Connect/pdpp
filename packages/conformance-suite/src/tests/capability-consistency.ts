@@ -113,7 +113,6 @@ function signalAfterResponse(reply: { readonly status: number } | undefined, mea
 }
 
 function metadataSignal(item: ConsistencyItem, reply: CapabilityObservations["authorizationMetadata"]): Signal {
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One switch maps each item to its own metadata member; splitting it would scatter that one table.
   return signalAfterResponse(reply, () => {
     const document = object(reply?.body);
     if (!(reply && document && hasEndpoint(reply.expectedIssuer)) || document.issuer !== reply.expectedIssuer) {

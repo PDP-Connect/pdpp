@@ -19,7 +19,7 @@ const setup = (decision: "accepted" | "rejected" = "accepted") => {
     instanceId: "conn_1",
     ownerToken: "owner",
     stream: "operator_append",
-    write: async (record) => (written.push(record), decision),
+    write: async (record) => { written.push(record); return decision; },
   });
   const grant = async (selection: readonly ResourceStreamSelection[]): Promise<ResourceGrant> => {
     asked.push([...selection]);

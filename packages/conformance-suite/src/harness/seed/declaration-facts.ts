@@ -124,7 +124,6 @@ export async function declarationFacts(read: StreamMetadataRead, declared: Reado
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
   const floorStreams = [];
   for (const name of [FIXTURE.stream, SEEDS.fieldFloor.stream]) {
-    // biome-ignore lint/performance/noAwaitInLoops: two ordered reads
     const metadata = await read(name);
     if (metadata !== undefined) floorStreams.push({ name, primaryKey: strings(metadata.primary_key), required: strings(object(metadata.schema)?.required) });
   }

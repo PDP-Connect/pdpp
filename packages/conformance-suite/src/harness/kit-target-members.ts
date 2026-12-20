@@ -199,7 +199,6 @@ function withBeginningSyncInventory(members: KitTargetMembers, parts: KitTargetM
         if (!asked || (asked.resources?.length ?? 0) > 0 || ids.length === 0) {
           continue;
         }
-        // biome-ignore lint/performance/noAwaitInLoops: the first stream with a defined inventory ends the search.
         const answer = await introspect(issued.accessToken).catch(() => undefined);
         const bindings = (answer?.body as { pdpp_instance_bindings?: unknown } | undefined)?.pdpp_instance_bindings;
         const handles = new Set(

@@ -36,7 +36,6 @@ function withheld(result: ClientActionResult): boolean {
 const DEADLINE_OFFSETS = { timely: STOP_USE_MS, deadline: 3000, late: -1000, outage: -1000 } as const;
 type Timing = keyof typeof DEADLINE_OFFSETS;
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the receipt, deadline and resource barriers form one ordered observation.
 async function observe(client: ClientUnderTest, timing: Timing, setPeerTime: (time: number) => void) {
   const { fixture, heldDataPassThrough: service, appFacingOutput } = client;
   if (!(service && appFacingOutput)) {

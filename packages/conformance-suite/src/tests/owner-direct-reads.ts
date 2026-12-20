@@ -349,7 +349,6 @@ const restored = ownerCase(
 
     const arms: Awaited<ReturnType<typeof readAll>>[number][] = [];
     for (const path of detected as string[]) {
-      // biome-ignore lint/performance/noAwaitInLoops: Apply and recover each declared restore path in isolation.
       await restore(path, backup);
       try {
         arms.push(...(await readAll(history, grant)));

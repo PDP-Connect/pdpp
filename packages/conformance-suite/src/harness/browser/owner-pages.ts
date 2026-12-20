@@ -396,7 +396,6 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
 export async function captureRegion(page: BrowserPage, selector: string, mode: string, waitMs = WAIT_MS): Promise<CapturedRegion> {
   const deadline = Date.now() + waitMs;
   for (;;) {
-    // biome-ignore lint/performance/noAwaitInLoops: polling the page until the region appears.
     const region = await page.evaluate<CapturedRegion>(REGION_READER(selector, mode));
     if (region.found || Date.now() >= deadline) return region;
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -474,7 +473,6 @@ async function runCommand(
       if (optional) return;
       throw new Error(`The page offers nothing matching ${selector}.${await nearbyControls(page, selector)}`);
     }
-    // biome-ignore lint/performance/noAwaitInLoops: polling the page until its control appears.
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (action === "text") {
@@ -541,7 +539,6 @@ export async function runCommands(
         `The browser is on ${originOf(url) === "null" ? `a page with no origin (${url === "" ? "its address could not be read" : url.slice(0, 40)})` : originOf(url)}, which is not one of the origins the product declared. The ${command[0]} command did not run and no secret was typed there.`
       );
     }
-    // biome-ignore lint/performance/noAwaitInLoops: one command after another on one page.
     const startedAt = Date.now();
     await runCommand(page, command, secrets, values, captured, settled);
     // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
@@ -663,7 +660,6 @@ export async function playOwner(options: {
     const captured: Record<string, CapturedRegion> = {};
     const ranTask: RanTask = { address: addressOf(url), task: task.task, commands };
     tasksRun.push(ranTask);
-    // biome-ignore lint/performance/noAwaitInLoops: the owner's steps are sequential by nature.
     const html = await page.html().catch(() => "");
     if (task.task !== "sign-in") {
       captures.push({ url, task: task.task, phase: "before", html });

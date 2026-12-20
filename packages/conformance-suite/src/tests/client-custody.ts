@@ -320,7 +320,6 @@ const codeNotMessage: ConformanceCase = {
         records: [RECORD],
       });
       const before = client.fixture.requestLog().length;
-      // biome-ignore lint/performance/noAwaitInLoops: each wording is served to the same fixture in turn.
       const result = await client.readPage(STREAM).catch(clientThrew);
       const reads = recordReads(client, before);
       if (reads.length === 0) {

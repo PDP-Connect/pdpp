@@ -7,7 +7,6 @@ import type {
   SourceArtifactStandIn,
 } from "../families/source-artifacts.ts";
 
-// biome-ignore lint/suspicious/noExplicitAny: faults edit arbitrary nested members of a declaration under test.
 type Json = Record<string, any>;
 
 /** A declaration that uses every member the checks govern and breaks none of their duties. */

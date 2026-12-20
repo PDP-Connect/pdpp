@@ -66,7 +66,6 @@ const recordIds = (testCase: { caseId: string; requirements?: readonly { id: str
 
 it("7.3-9 and 7.3-10 stay Not run when only a refusal of a package request was observed, and the reason says what it does not show", async () => {
   for (const testCase of GRANT_DELIVERY_CASES.filter(({ caseId }) => caseId.includes("package-"))) {
-    // biome-ignore lint/performance/noAwaitInLoops: each case reads its own fresh lifecycle deployment.
     const result = await runWithWireEdit(
       testCase,
       withReply(declared(lifecycleTarget(), NO_PACKAGES), REFUSED),

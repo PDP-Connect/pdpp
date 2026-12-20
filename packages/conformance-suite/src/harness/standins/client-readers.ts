@@ -142,7 +142,6 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           ...(accepted && { sourceClaims: { recordAbsent: false, collectionComplete: false } }),
         };
       },
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one reader carries each seeded defect switch.
       async readPage(stream) {
         const refused = { ok: false, status: 0, records: [], verifiedEvidenceIds: [] };
         if (
@@ -226,7 +225,6 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
         );
         if (has("retrieve-evidence-uri")) {
           for (const uri of (row.evidence ?? []).flatMap((item) => item.refs ?? [])) {
-            // biome-ignore lint/performance/noAwaitInLoops: the seeded defect fetches each advertised URI in order.
             await fetch(uri).then((r) => r.body?.cancel());
           }
         }
@@ -296,7 +294,6 @@ export function openResultReaderWith(defects: DefectSet, companion = false): Ope
     }
     let token = initial;
     let allowed = resultStreams(token, defects, companion);
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this defect-aware stand-in keeps one refresh decision beside its token state.
     async function refresh() {
       if (has("refresh-reports-ok-without-wire")) {
         return { ok: true, status: 200 };
@@ -410,7 +407,6 @@ export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = fa
     Promise.resolve({
       close: () => Promise.resolve(),
       ...(has("no-lifecycle-hook") ? {} : { queryLifecycle }),
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one issuer-bound report path carries each seeded defect switch.
       async reportLifecycle(handle) {
         const grant = stored.get(handle);
         assert.ok(grant);

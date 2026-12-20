@@ -488,7 +488,6 @@ export function createFixtureGrants(
     return true;
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The transition keeps the first ending and records a separately reported receipt.
   function end(state: GrantState, now: number, disposition?: Disposition, receipt?: string) {
     const at = iso(now);
     const status = readState(state, now);
@@ -556,7 +555,6 @@ export function createFixtureGrants(
     return true;
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Access checks and the write must precede the returned final state.
   function lifecycleAnswer(
     grantId: string,
     form: URLSearchParams,
@@ -781,7 +779,6 @@ export function createFixtureGrants(
     oauthJson(response, 401, { error: "invalid_token" });
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The endpoint distinguishes request, authentication and persistence failures.
   function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string, registeredClient = client) {
     const now = clock();
     if (

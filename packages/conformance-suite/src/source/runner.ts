@@ -280,7 +280,6 @@ async function checkStream(
   const identities = new Set<string>();
   let servedRecords = 0;
   while (evidence.pages_checked < MAX_RECORD_PAGES) {
-    // biome-ignore lint/performance/noAwaitInLoops: Each page needs the previous page's cursor.
     const read = await readRecordPage(url, ownerToken);
     if (read.status !== "pass") {
       return { ...evidence, ...read, page: evidence.pages_checked + 1 };
@@ -404,7 +403,6 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
   );
   const probes: SourceReport["endpoint_inventory"]["probes"] = [];
   for (const [index, endpoint] of target.endpoints.entries()) {
-    // biome-ignore lint/performance/noAwaitInLoops: Keep probes serial to bound load on the deployment.
     probes.push({ index, ...sourceCheckWithReason(await probeEndpoint(endpoint)) });
   }
   const publicProbes = probes.filter(({ index }) => target.endpoints[index]?.public === true);
@@ -420,7 +418,6 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
 
   const recordChecks: StreamCheck[] = [];
   for (const stream of streams) {
-    // biome-ignore lint/performance/noAwaitInLoops: Keep owner reads serial to bound load on the deployment.
     recordChecks.push(sourceCheckWithReason(await checkStream(stream, target.queryBase, ownerToken)));
   }
   const statusOfRecords = outcome(recordChecks);

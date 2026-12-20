@@ -133,7 +133,7 @@ describe("a product that does not honour its earlier credentials after it starts
   it("writes and reads under credentials minted again after the whole-store copy, not the ones from before it (Core 315)", async () => {
     const live = await product();
     try {
-      const store = { capture: async () => (live.restart(), "c"), restore: async () => (live.restart(), undefined) };
+      const store = { capture: async () => { live.restart(); return "c"; }, restore: async () => { live.restart(); } };
       const fixture = await kitRecordOperatorFixture({ run: runFor(live.origin), session: async () => undefined, wholeStore: () => store })?.("mutable_state");
       assert.ok(fixture?.wholeStore);
       const before = fixture.ownerToken;
@@ -158,7 +158,7 @@ describe("what the record fixture carries for the history and time-window rules"
         run: runFor(live.origin),
         session: async () => undefined,
         wholeStore: () => store,
-        grant: async (selection, options) => (asked.push([selection, options]), { grantId: "g", token: "tok", issuedGrant: { streams: [] }, handles: {} }),
+        grant: async (selection, options) => { asked.push([selection, options]); return { grantId: "g", token: "tok", issuedGrant: { streams: [] }, handles: {} }; },
       });
       const mutable = await open?.("mutable_state");
       const append = await open?.("append_only");

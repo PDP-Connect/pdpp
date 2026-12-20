@@ -107,7 +107,6 @@ const operationCase: ConformanceCase = {
       const before = client.fixture.requestLog().length;
       const started = operation.run(operations);
       if (started) {
-        // biome-ignore lint/performance/noAwaitInLoops: each operation is observed alone on the same loopback fixture.
         await attempt(started);
       }
       const sent = requestAfter(client, before).filter(({ path }) => CORE_PATH.test(path));

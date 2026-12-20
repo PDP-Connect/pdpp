@@ -17,7 +17,9 @@ import { lacking } from "./fixtures/lacking.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const EXPIRY_CASE = "8.15-10/positive-client-context-includes-known-expiry";
-const LOCAL_INPUT = /local[- ]equivalent/iu;
+const MULTI_GRANTS_INPUT = /ordinary grants for repeated consent/iu;
+const OWNER_CONTEXT_INPUT = /owner's token for each of two sources/iu;
+const CLIENT_CONTEXT_INPUT = /the resources family: an ordinary client grant/iu;
 const TOPOLOGY_INPUT = /applicability\.topology/u;
 const NO_FIXTURE = /could not arrange an isolated lifecycle fixture/iu;
 const EVIDENCE_SOURCE = "Synthetic deployment role manifest";
@@ -88,7 +90,6 @@ test("a present or unsourced absent optional path, and unobserved core issuance,
     ["token-redelivery", { "token-redelivery": { supported: false, source: " " } }],
     ["authorization-code", { "device-code": { supported: false, source: EVIDENCE_SOURCE } }],
   ] as const) {
-    // biome-ignore lint/performance/noAwaitInLoops: each isolated target returns its own absent synthetic fixture.
     const run = await runCase(
       issuanceCase(path),
       makeContext(
@@ -118,14 +119,19 @@ const REMOTE_RECORDS = [
 test("co-location evidence never excuses the local-equivalent duties and names the local observation still required", async () => {
   const target = Object.assign(new SelfTestAdapter(), { applicability: TOPOLOGY });
   for (const [record, caseId] of REMOTE_RECORDS) {
-    // biome-ignore lint/performance/noAwaitInLoops: each check produces a different scoped case verdict over one static declaration.
     const result = await runCase(separatedCase(caseId), makeContext(target, []));
     // Core 2006 and 2008 admit a local equivalent in a co-located deployment, so topology alone is neither a pass nor
     // an exemption. A case that does not cite the expressly separated condition is Not verified, naming that input.
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", record);
     const judgment = resultAtRecord(result, record);
     assert.equal(judgment.outcome, "not-run", record);
-    assert.match(lacking(judgment), LOCAL_INPUT);
+    let missingLocalInput = CLIENT_CONTEXT_INPUT;
+    if (record === "8.3-4") {
+      missingLocalInput = MULTI_GRANTS_INPUT;
+    } else if (record === "8.3-5" || record === "8.3-6") {
+      missingLocalInput = OWNER_CONTEXT_INPUT;
+    }
+    assert.match(lacking(judgment), missingLocalInput, record);
   }
 });
 
@@ -156,11 +162,13 @@ test("a real observation still runs and judges the expiry value despite a contra
     [100, "pass"],
     [99, "fail"],
   ] as const) {
-    const target = Object.assign(new SelfTestAdapter(), {
+    const standIn = new SelfTestAdapter();
+    const target = Object.assign(standIn, {
       applicability: TOPOLOGY,
+      // The separated observation is real for this fixture, despite the co-located manifest.
+      capabilities: { ...standIn.capabilities, separatedDeployment: true },
       separatedIntrospectionFixture: () => Promise.resolve(recordedExpiry(reported)),
     });
-    // biome-ignore lint/performance/noAwaitInLoops: each synthetic observation has its own target and verdict.
     const result = await runCase(probe, makeContext(target, []));
     assert.equal(legacyOutcomeName(result.outcome), expected);
   }
@@ -169,11 +177,13 @@ test("a real observation still runs and judges the expiry value despite a contra
 test("an already captured non-decision cannot decide the expiry requirement", async () => {
   const probe = separatedCase(EXPIRY_CASE);
   for (const status of [429, 503]) {
-    const target = Object.assign(new SelfTestAdapter(), {
+    const standIn = new SelfTestAdapter();
+    const target = Object.assign(standIn, {
       applicability: TOPOLOGY,
+      // The separated observation is real for this fixture, despite the co-located manifest.
+      capabilities: { ...standIn.capabilities, separatedDeployment: true },
       separatedIntrospectionFixture: () => Promise.resolve(recordedExpiry(99, status)),
     });
-    // biome-ignore lint/performance/noAwaitInLoops: no exchange is sent; each synthetic status is classified alone.
     const result = await runCase(probe, makeContext(target, []));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", String(status));
   }

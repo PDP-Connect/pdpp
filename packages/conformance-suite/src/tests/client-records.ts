@@ -271,7 +271,6 @@ export async function observeKnownProvenancePolicy(client: ClientUnderTest) {
   }
   for (const allowed of KNOWN_KINDS) {
     for (const kind of KNOWN_KINDS) {
-      // biome-ignore lint/performance/noAwaitInLoops: each arm receives its own grant and policy configuration.
       const verdict = await withReader(
         client,
         details(grant(kind)),
@@ -310,7 +309,6 @@ export const HOSTED_PROVENANCE_SOURCE = "Controlled token responses, completed p
 export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
   const observations: Evidence[] = [];
   for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each kind must arrive in an independently issued authorization.
     const verdict = await withReader(client, details(grant(kind)), {}, async (session) => {
       if (!session.reader.observedSourceKind) {
         return notRun(
@@ -782,7 +780,6 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         () => observeRefreshedFieldFloor(client, "missing-floor"),
       ];
       for (const arm of arms) {
-        // biome-ignore lint/performance/noAwaitInLoops: each arm opens and closes its own authorizations.
         const verdict = await arm();
         if (verdict.outcome !== "pass") {
           return verdict;
@@ -816,7 +813,6 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         for (const records of [[], [ROW], [{ ...ROW, data: { id: ROW.id } }]]) {
           fixture.configure({ kind: "page", records });
           const start = fixture.requestLog().length;
-          // biome-ignore lint/performance/noAwaitInLoops: change the fixture response between ordinary job invocations.
           const result = await reader.readPage(STREAM);
           if (typeof result.jobReady !== "boolean") {
             return notRun(
@@ -1058,7 +1054,6 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           );
         }
         for (const item of [unknownType, unknownRole]) {
-          // biome-ignore lint/performance/noAwaitInLoops: the same caller consumes one controlled evidence variant at a time.
           const observed = await readRow(session, { ...ROW, evidence: [item] });
           if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
             return notRun(
@@ -1108,7 +1103,6 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         );
       }
       for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {
-        // biome-ignore lint/performance/noAwaitInLoops: each control establishes applicability before the negative observation.
         const verdict = await sourceKindControl(client, kind);
         if (verdict.outcome !== "pass") {
           return verdict;
@@ -1134,7 +1128,6 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         details({ ...grant(), streams: "uninterpretable" }),
         details({ ...grant(), access_mode: "fixture_unknown_mode" }),
       ]) {
-        // biome-ignore lint/performance/noAwaitInLoops: each token response requires its own clean credential cache.
         const verdict = await withReader(client, result, {}, async (session) => {
           const observed = await readRow(session, ROW);
           const requested = session.fixture
@@ -1172,7 +1165,6 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
       "A 401 invalid_token challenge stays effective on the next read when the error code or type is absent, malformed or incompatible with the status.",
     async run({ client }) {
       for (const body of OPAQUE_CHALLENGE_BODIES) {
-        // biome-ignore lint/performance/noAwaitInLoops: each body needs its own reader with a clean credential cache.
         const verdict = await tokenCessation(client, body);
         if (verdict.outcome !== "pass") {
           return verdict;

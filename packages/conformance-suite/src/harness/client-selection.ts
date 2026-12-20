@@ -302,7 +302,6 @@ function resolveStream(request: Detail, stream: ClientFixtureStream): CandidateS
   };
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: owner choices must preserve each independent bound.
 function narrowStream(candidate: CandidateStream, choice: ClientFixtureOwnerChoice): FixtureStreamGrant | undefined {
   const { grant, eligibleInstances, minimumFields, minimumTime, consentTime } = candidate;
   const fields = choice.fields ?? grant.fields;

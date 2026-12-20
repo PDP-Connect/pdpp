@@ -107,7 +107,6 @@ export async function readOpenReview(
       if (command[0] !== "capture" || !isStreamRegion(fillSelector(command[2], {}))) continue;
       for (const { name } of artifact?.streams ?? []) {
         try {
-          // biome-ignore lint/performance/noAwaitInLoops: one page, one region after another.
           regions[command[1].replaceAll("{stream}", name)] = await owner.readRegion(fillSelector(command[2], { stream: name }));
         } catch {
           // A stream name that cannot go in a selector names no region: its terms stay unread.

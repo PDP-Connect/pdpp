@@ -139,7 +139,6 @@ async function walk(
   const used = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
     const response = await requestCore(adapter.baseUrl, recordsPath, {
       token: fixture.grant.accessToken,
       query: { ...query, ...(cursor === undefined ? {} : { cursor }) },
@@ -814,7 +813,6 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const evidence: Evidence[] = [];
       for (const { query, pageMax, label } of PAGE_WALKS) {
-        // biome-ignore lint/performance/noAwaitInLoops: four walks, kept sequential so evidence stays ordered.
         const result = await walk(run, fixture, { ...query, order: "asc" });
         evidence.push(...result.evidence);
         const oversized = result.pages.findIndex((page) => page.ids.length > pageMax);
@@ -935,7 +933,6 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           [recordIdentity(second, "z"), recordIdentity(second, "a")],
         ];
         for (const [slot, own] of fixture.perInstance.entries()) {
-          // biome-ignore lint/performance/noAwaitInLoops: two walks, kept sequential so evidence stays ordered.
           const result = await walk(run, { grant: own.grant, stream: fixture.stream }, { limit: "4", order: "asc" });
           evidence.push(...result.evidence);
           if (result.stoppedAt?.reason === "status") {

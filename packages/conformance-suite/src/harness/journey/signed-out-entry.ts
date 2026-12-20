@@ -69,7 +69,6 @@ async function boundedBody(response: Response): Promise<{ sha: string; text: str
     reader = response.clone().body?.getReader();
     if (reader) {
       for (;;) {
-        // biome-ignore lint/performance/noAwaitInLoops: one sequential read of a bounded clone of a received reply.
         const read = await reader.read();
         if (read.done) {
           ended = true;

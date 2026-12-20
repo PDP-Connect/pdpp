@@ -77,7 +77,6 @@ const revokeCurrent = (reportReceipt: boolean) =>
     reportReceipt ? "P4-current-family-token-records-owner-delete" : "P4-family-delete-without-owner-receipt-date",
     "P4. Current family revocation records an effective erasure and preserves an earlier owner receipt only when supplied.",
     "adapter-observed",
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Revocation, lifecycle answer and owner receipt are one ordered protocol observation and stay local to the case.
     async (fixture, query) => {
       if (!(fixture.revokeToken && fixture.ownerReview)) {
         return lifecycleControlGap(
@@ -1251,7 +1250,6 @@ const durableFamilyRevocation = lifecycleCase(
     }
     const introspect = (token: string) => recorded(fixture, async () => fixture.introspect?.(token));
     let originalInstruction: ReturnType<typeof object> | undefined;
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Decide a decoded contradiction before querying the next independent witness.
     const observeStage = async (stage: string) => {
       const stateResponse = await query(grant);
       const after = entry(stateResponse, grant);

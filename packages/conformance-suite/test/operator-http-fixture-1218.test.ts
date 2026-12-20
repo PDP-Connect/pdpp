@@ -40,7 +40,7 @@ const run = (origin: string, app?: string): KitRun =>
 
 const open = async (): Promise<RecordOperatorFixture> => {
   const written: FixtureRecordWrite[] = [];
-  return { instanceId: "conn_1", ownerToken: "t", stream: "operator_mutable", write: async (record) => (written.push(record), "accepted") };
+  return { instanceId: "conn_1", ownerToken: "t", stream: "operator_mutable", write: async (record) => { written.push(record); return "accepted"; } };
 };
 const grant = async (): Promise<ResourceGrant> => ({ grantId: "g1", token: "tok", issuedGrant: { streams: [] } });
 
@@ -97,7 +97,7 @@ describe("operatorHttpFixture from a kit's routes", () => {
     const live = await product();
     try {
       const sent: Record<string, unknown>[] = [];
-      const publish = async (document: Readonly<Record<string, unknown>>) => (sent.push({ ...document }), { accepted: true, body: { version: document.declaration_version, digest: "d" } });
+      const publish = async (document: Readonly<Record<string, unknown>>) => { sent.push({ ...document }); return { accepted: true, body: { version: document.declaration_version, digest: "d" } }; };
       const made = await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open, grant, publish, introspect })?.();
       assert.equal(sent.length, 1);
       assert.notEqual(sent[0]?.declaration_version, "operator-v1");
@@ -115,15 +115,15 @@ describe("operatorHttpFixture from a kit's routes", () => {
     const live = await product();
     try {
       const sent: Record<string, unknown>[] = [];
-      const publish = async (document: Readonly<Record<string, unknown>>) => (sent.push({ ...document }), { accepted: true, body: { version: document.declaration_version, digest: "d" } });
+      const publish = async (document: Readonly<Record<string, unknown>>) => { sent.push({ ...document }); return { accepted: true, body: { version: document.declaration_version, digest: "d" } }; };
       const rows: { readonly instance: string; readonly id: unknown }[] = [];
       let opens = 0;
       const pairOpen = async (): Promise<RecordOperatorFixture> => {
         const instanceId = `conn_${(opens += 1)}`;
-        return { instanceId, ownerToken: "t", stream: "operator_mutable", write: async (record) => (rows.push({ instance: instanceId, id: record.key }), "accepted") };
+        return { instanceId, ownerToken: "t", stream: "operator_mutable", write: async (record) => { rows.push({ instance: instanceId, id: record.key }); return "accepted"; } };
       };
       const grants: unknown[] = [];
-      const grantOf = async (selection: readonly { readonly name: string }[]): Promise<ResourceGrant> => (grants.push(selection[0]?.name), { grantId: `g${grants.length}`, token: "tok", issuedGrant: { n: grants.length } });
+      const grantOf = async (selection: readonly { readonly name: string }[]): Promise<ResourceGrant> => { grants.push(selection[0]?.name); return { grantId: `g${grants.length}`, token: "tok", issuedGrant: { n: grants.length } }; };
       const ownerReader = async () => "owner";
       const made = await kitOperatorHttpFixture({ run: withRevision(live.origin), queryBase: () => "/v1", open: pairOpen, grant: grantOf, publish, introspect, ownerReader })?.();
       const sort = made?.ownerListSort;
