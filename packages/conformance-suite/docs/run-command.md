@@ -42,7 +42,8 @@ not start or a result was refused as not measured (below), 75 cleanup could not 
   *schema* (it validates against `schema/assessment-3.schema.json`);
   *digest* (the suite name and revision, clean or changed, are this checkout's; the Core text shipped with the suite still
   hashes to the digest the suite pins and the file carries that digest; its counts equal the counts of its own rows; its
-  exit code equals the exit of the command line that wrote it);
+  exit code is one the command line that wrote it can produce from it: that exit also counts diagnostic cases outside
+  every record, so an assessment that says 2 may come with exit 1);
   *origin* (the rows are exactly the suite's catalogue, each record once and worded as in the suite; every case a row names
   is a case the suite has; a row that says Pass, Warning or Fail names at least one case).
   Any problem refuses the whole file: status `failed`, exit 70, no rows. `run.json` `verified` lists the checks that passed.
@@ -52,7 +53,7 @@ not start or a result was refused as not measured (below), 75 cleanup could not 
 - **Coverage.** An empty run is neither `everyRecordRan` nor `everyOfferedRecordRan`. A `control:<name>` reason counts as an
   action the kit does not offer only when the run can show it: the launcher does not list the verb, the verb answered exit 3
   in this run, or the declaration lists the action in `notOffered`. Any other `control:` gap is counted as `notRunOther`, and
-  `--accept-unoffered` does not turn it into a pass.
+  `--accept-unoffered` does not turn it into a pass. Nor does it pass a run whose child exited 1 or whose rows say Fail.
 - **A reset that fails.** A `reset` verb that errors, times out or is stopped is a refusal. Only an absent verb, or exit 3,
   falls back to `down` then `up`. A launcher with no `down` is noted in `run.json`; the sweep stops the product.
 - **Addresses.** Intake refuses a route, page, redirect template or address whose text only starts like a listener: the
