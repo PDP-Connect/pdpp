@@ -20,6 +20,17 @@ import { connectionWitness } from "./owner-scope-witnesses.ts";
 
 const OPERATIONS = ["record", "blob"] as const;
 
+export async function independentlyHeldRelatedId(
+  id: string | undefined, heldInSecond: () => Promise<boolean>, firstStatus: () => Promise<number>
+): Promise<string | undefined> {
+  if (!id) return undefined;
+  try {
+    if (!(await heldInSecond())) return undefined;
+    const status = await firstStatus();
+    return status === 403 || status === 404 ? id : undefined;
+  } catch { return undefined; }
+}
+
 export interface OwnerScopes {
   /** Why the credentials are left out, when they are (an arrangement fault or a failed mint); undefined when supplied. */
   reason(): string | undefined;
@@ -99,7 +110,13 @@ export function ownerScopes(options: {
       settled = true;
       return;
     }
-    const { connectionExpansionId } = options;
+    const candidate = options.connectionExpansionId;
+    const connectionExpansionId = candidate === undefined ? undefined : await independentlyHeldRelatedId(
+      candidate,
+      () => holds(onSecond, candidate, second, cast.streams.related),
+      async () => (await request(queryBase, `${queryBase}/streams/${encodeURIComponent(cast.streams.related)}/records/${encodeURIComponent(candidate)}`, {
+        token: onFirst, query: { ...scope, instance_id: second },
+      })).status);
     const identity = { subject, source: sourceId, connection: first };
     const blobScope: OwnerBlobScopeFixture = {
       authorized: { identity, operations: [...OPERATIONS] },
