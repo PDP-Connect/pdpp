@@ -30,9 +30,8 @@ export interface LifecycleRouteParts {
   readonly issueGrant: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
   /**
    * Issue a grant for a second distinct owner label when the product serves one owner per server
-   * (`ownerSubjects: "single"`) and declares no `identities.secondOwner`: the target supplies this from a
-   * second instance/run (its own owner), so the grant is that owner's, never the primary owner's relabelled.
-   * Left out, a second owner label stops naming `parameters.identities.secondOwner`, as before.
+   * (`ownerSubjects: "single"`): the target supplies a second instance's own owner, not a second login
+   * attached to the first instance. Without this hook a single-owner fixture cannot supply a second owner.
    */
   readonly issueOtherOwnerGrant?: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
   readonly run: KitRun;
@@ -149,6 +148,15 @@ export function clientRoster(run: KitRun, fixtureSerial = 0) {
   };
 }
 
+/** Select the provisioned fixture; a single-owner server never treats another login as a separate owner. */
+export function lifecycleSecondOwnerPath(
+  parameters: Pick<KitRun["parameters"], "ownerSubjects" | "identities">,
+  canStartIsolatedOwner: boolean
+): "isolated" | "same-server" | "missing-isolated" | "missing-identity" {
+  if (parameters.ownerSubjects === "single") return canStartIsolatedOwner ? "isolated" : "missing-isolated";
+  return parameters.identities?.secondOwner ? "same-server" : "missing-identity";
+}
+
 /**
  * `issue`, `ownerEnd` and `ownerErase` for a kit that declares `grantEnd` (and `grantErase` for an ending that deletes).
  * A member whose route the kit does not declare is left out, so the case that needs it ends `not-run` naming it.
@@ -187,21 +195,20 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     let owner: "owner" | "secondOwner" | undefined;
     let otherOwner = false;
     if (options.ownerId !== undefined) {
-      // The first label is the run's owner; a second distinct label is the kit's second separately provisioned
-      // owner (`parameters.identities.secondOwner`), whose own session decides. Without that identity, or for a
-      // third label, this fixture cannot issue the grant the case asked for.
-      const before = owners.size;
+      // Labels select the first or second legitimately provisioned owner. They are not credentials.
       owners.add(options.ownerId);
-      const secondLabel = owners.size > 1 && [...owners][1] === options.ownerId;
-      // One owner per server and no secondOwner identity: a second distinct label is the other owner's
-      // server, when the target supplied a way to issue there. Without it, the control stop is unchanged.
-      otherOwner = secondLabel && run.parameters.identities?.secondOwner === undefined && run.parameters.ownerSubjects === "single" && parts.issueOtherOwnerGrant !== undefined;
-      if (owners.size > 2 || (owners.size > 1 && run.parameters.identities?.secondOwner === undefined && !otherOwner)) {
-        throw stop.control("lifecycleDeployment.issue.identity", "A second separately provisioned owner in this fixture (parameters.identities.secondOwner)");
+      if (owners.size > 2) throw stop.control("lifecycleDeployment.issue.identity", "A third separately provisioned owner is not available in this fixture");
+      if (owners.size > 1 && [...owners][1] === options.ownerId) {
+        const path = lifecycleSecondOwnerPath(run.parameters, parts.issueOtherOwnerGrant !== undefined);
+        if (path === "missing-isolated") {
+          throw stop.control("lifecycleDeployment.issue.secondOwner.instance", "A separately provisioned second owner on a second instance, required by ownerSubjects single");
+        }
+        if (path === "missing-identity") {
+          throw stop.control("lifecycleDeployment.issue.identity", "A second separately provisioned owner in this fixture (parameters.identities.secondOwner)");
+        }
+        otherOwner = path === "isolated";
+        if (path === "same-server") owner = "secondOwner";
       }
-      owner = owners.size > 1 && before === 1 && !otherOwner ? "secondOwner" : undefined;
-      // A repeat of the second label stays the second owner (or the other owner's server).
-      if (owner === undefined && secondLabel && !otherOwner) owner = "secondOwner";
     }
     if (options.refresh === false && options.accessMode !== "single_use") {
       throw stop.control("lifecycleDeployment.issue.refresh", "A continuous client configuration that does not issue refresh tokens");

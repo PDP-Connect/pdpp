@@ -124,7 +124,8 @@ export function secondRunOf(run: KitRun, second: SecondInstance): KitRun {
   const names = Array.isArray(launcher.envNames) ? launcher.envNames.filter((name): name is string => typeof name === "string") : [];
   const secrets = Object.fromEntries(names.flatMap((name) => (typeof values[name] === "string" ? [[name, values[name] as string]] : [])));
   const bases: Record<string, string> = {};
-  for (const name of ["as", "rs", "app"] as const) {
+  // The launcher registered this instance's own listener, including its callback for preregistered clients.
+  for (const name of ["as", "rs", "app", "callback"] as const) {
     if (typeof values[name] === "string" && values[name] !== "") bases[name] = values[name];
   }
   if (bases.as === undefined && bases.rs === undefined) {

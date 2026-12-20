@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
+import { isStop, stopEvidence, stopOutcomeOf } from "../harness/case-stop.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -78,7 +78,8 @@ export type ContrastMissing = "issue returned no grant" | `control stop ${string
 /** Missing independently observed ownership contrasts cannot establish the entire record. */
 export function missingRecoveryOwnershipEvidence(
   foreignClient: ContrastMissing | null,
-  otherOwner: ContrastMissing | null
+  otherOwner: ContrastMissing | null,
+  observed: readonly Evidence[] = []
 ) {
   if (!(foreignClient || otherOwner)) return null;
   const missing = [
@@ -88,20 +89,22 @@ export function missingRecoveryOwnershipEvidence(
   return notRun(reason.fixture(
     "recovery-independent-owner-client-contrasts",
     `An independently observed different-client grant and different-owner grant are both required for this decision; missing: ${missing}.`
-  ));
+  ), observed);
 }
 
 async function issueIfProvided(
   fixture: LifecycleFixture,
   options: Parameters<LifecycleFixture["issue"]>[0]
-): Promise<{ grant: LifecycleGrantFixture | null; missing: ContrastMissing | null }> {
+): Promise<{ grant: LifecycleGrantFixture | null; missing: ContrastMissing | null; evidence: readonly Evidence[] }> {
   try {
     const grant = await fixture.issue(options);
-    return grant ? { grant, missing: null } : { grant: null, missing: "issue returned no grant" };
+    return grant ? { grant, missing: null, evidence: [] } : { grant: null, missing: "issue returned no grant", evidence: [] };
   } catch (error) {
-    const stopped = isStop(error) ? stopOutcomeOf(error) : undefined;
-    if (stopped?.outcome === "not-run" && stopped.reason.code.startsWith("control:")) {
-      return { grant: null, missing: `control stop ${stopped.reason.code}` };
+    if (isStop(error)) {
+      const stopped = stopOutcomeOf(error);
+      if (stopped.outcome === "not-run" && stopped.reason.code.startsWith("control:")) {
+        return { grant: null, missing: `control stop ${stopped.reason.code}`, evidence: stopEvidence(error) };
+      }
     }
     throw error;
   }
@@ -222,7 +225,8 @@ const requestShapes = lifecycleCase(
         return fail("A malformed, mixed, foreign, or unknown recovery request was not refused generically.");
       }
     }
-    const coverage = missingRecoveryOwnershipEvidence(otherClientIssue.missing, otherOwnerIssue.missing);
+    const coverage = missingRecoveryOwnershipEvidence(otherClientIssue.missing, otherOwnerIssue.missing,
+      [...otherClientIssue.evidence, ...otherOwnerIssue.evidence]);
     if (coverage) return coverage;
     return noDecision
       ? inconclusive("A recovery request got no decision (no status, timeout, throttle or service error).")
