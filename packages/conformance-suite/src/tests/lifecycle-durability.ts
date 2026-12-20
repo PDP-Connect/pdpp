@@ -174,7 +174,6 @@ const withdrawalReview = lifecycleCase(
     }
     const scope = [continuous.grantId, single.grantId];
     const view = await fixture.ownerReview("disconnect", scope);
-    process.stderr.write(`[disconnect-review] scope ${JSON.stringify(scope)}; view ${JSON.stringify(view.grants)}\n`);
     if (
       view.grants.length !== 2 ||
       !scope.every((id) =>

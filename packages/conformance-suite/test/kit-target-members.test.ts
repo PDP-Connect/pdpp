@@ -99,6 +99,13 @@ describe("kitTargetMembers", () => {
       assert.equal(typeof built.ownerSubjectExchange, "function");
       await built.ownerSubjectExchange?.();
       assert.ok(asked.some((line) => line.startsWith("POST /owner/token")), asked.join("; "));
+      // A mint route that names a subject offers a second one: the exchange does not stand for its absence.
+      const naming = kitTargetMembers(parts(run(origin, {
+        ...ROUTES,
+        ownerTokenMint: { method: "POST", url: "{as}/owner/token", as: "owner", body: { source_id: "{sourceAlias}", subject: "{subjectId}" }, returns: { token: "$.access_token" } },
+        instanceRegister: { method: "PUT", url: "{as}/connections/{instanceId}", as: "owner", body: {} },
+      })));
+      await assert.rejects(() => naming.ownerSubjectExchange?.() ?? Promise.resolve(), /names a subject/u);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

@@ -47,7 +47,7 @@ async function product() {
     ...base,
     parameters: {
       ...base.parameters,
-      ownerEndings: { evidence: "a test", interfaces: declared, separate: [{ route: "POST /pdpp/v1/token/revoke", source: "s", why: "The client revokes its own token with no owner present." }] },
+      ownerEndings: { evidence: { test: "t.test.ts", name: "the pinned test" }, interfaces: declared, separate: [{ route: "POST /pdpp/v1/token/revoke", source: "s", why: "The client revokes its own token with no owner present." }] },
       routes: {
         ...base.parameters.routes,
         grantEnd: { method: "POST", url: "{as}/revoke", as: "owner" },
@@ -61,7 +61,7 @@ async function product() {
       },
     },
   };
-  const parts = { run, metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin };
+  const parts = { run, readRepoFile: (path: string) => (path === "t.test.ts" ? 'test("the pinned test"' : path === "s" ? "x" : undefined), metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin };
   return { parts, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
@@ -89,6 +89,24 @@ describe("the owner-ending interfaces a kit declares", () => {
       const body = inventory?.json as { interfaces: { id: string }[]; separate: unknown[] };
       assert.equal(body.interfaces.length, 5);
       assert.equal(body.separate.length, 1);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("refuses an inventory whose evidence is not in the product's checkout, and says why (broken twin: the same list with its test found)", async () => {
+    const p = await product();
+    try {
+      const without = (read: (path: string) => string | undefined) => ownerHistoryFromKit({ ...p.parts, readRepoFile: read }, {});
+      for (const [read, wanted] of [
+        [() => undefined, /t\.test\.ts that pins the inventory is not in the product's checkout/u],
+        [(path: string) => (path === "t.test.ts" ? "no such name" : "x"), /holds no test named "the pinned test"/u],
+        [(path: string) => (path === "t.test.ts" ? 'test("the pinned test"' : undefined), /source s of POST .* is not in the product's checkout/u],
+      ] as const) {
+        const history = without(read);
+        assert.throws(() => history.captures?.endingInventory?.(), wanted);
+      }
+      assert.equal((await ownerHistoryFromKit(p.parts, {}).captures?.endingInventory?.())?.status, 200);
     } finally {
       await p.close();
     }

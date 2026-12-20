@@ -840,6 +840,8 @@ export interface SelectionOutcome {
    * `reason` is the page's own text and `url` the page it served.
    */
   readonly ownerPageRefusal?: { readonly reason: string; readonly url: string };
+  /** Set when the 409 stale_review answered the owner's proposed term in the words the kit declares for refusing a term (`ownerTermRefusal`): a refusal, not the review having moved on. */
+  readonly ownerTermRefused?: true;
   /**
    * Set when the answer was the OAuth redirect binding (RFC 6749 4.1.2): the Location the client was sent to and the
    * redirect_uri the client registered. The suite reads the error from the Location itself; `errorCode` is only a

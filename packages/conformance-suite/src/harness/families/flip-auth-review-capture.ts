@@ -239,7 +239,6 @@ export async function readOpenReview(
     // What the earlier-step read had to work with, for a run where no earlier wording was found.
     const wording = (artifact?.streams ?? []).map(({ name }) => `${name}: ${(["label", "detail", "description"] as const).map((part) => `${part}=${JSON.stringify(regions?.[`stream.${name}.${part}`]?.found === true ? regions[`stream.${name}.${part}`]?.text ?? null : null)}`).join(" ")}`);
     const ids = Array.isArray(returned.displayValues) ? (returned.displayValues as Array<Record<string, unknown>>).map((row) => String(row?.id)) : [];
-    process.stderr.write(`[earlier-step] page wording ${wording.join("; ") || "none"}; review display values ${ids.join(", ") || "none"}\n`);
   }
   return {
     artifact,
@@ -279,10 +278,20 @@ export function grantOfToken(status: number, body: unknown): Record<string, unkn
 export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
 
 /** The product's answer on its decision route when it sends the owner nowhere (a refusal): the status, its body and its error code. */
-export const answerOfRoute = (reply: { readonly status: number; readonly json?: unknown }) => {
+export const answerOfRoute = (reply: { readonly status: number; readonly json?: unknown }, ownerTermRefusal?: string) => {
   const body = plainObject(reply.json);
   const errorCode = text(body.error);
-  return { status: reply.status, body, ...(errorCode !== undefined && { errorCode }) };
+  return { status: reply.status, body, ...(errorCode !== undefined && { errorCode }), ...(namesRefusedOwnerTerm(reply.status, errorCode, body, ownerTermRefusal) && { ownerTermRefused: true as const }) };
+};
+
+/**
+ * True when the product's 409 stale_review is its refusal of the owner's proposed term rather than the review having moved
+ * on. The kit declares the words its error description uses for that (`ownerTermRefusal`, a pattern); with none declared
+ * no answer is read as a refusal.
+ */
+export const namesRefusedOwnerTerm = (status: number, errorCode: string | undefined, body: Record<string, unknown>, declared: string | undefined): boolean => {
+  const description = text(body.error_description);
+  return declared !== undefined && status === 409 && errorCode === "stale_review" && description !== undefined && new RegExp(declared, "iu").test(description);
 };
 
 /**

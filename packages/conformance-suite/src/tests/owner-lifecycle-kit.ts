@@ -93,8 +93,6 @@ export const successfulRead = (reply: PdppResponse) =>
 export const refusedRead = (reply: PdppResponse) => reply.status === 401 && !!reply.headers.get("www-authenticate");
 export const decodedOwner = (reply: PdppResponse) =>
   reply.status === 200 && Array.isArray(body(reply).grants) && !decodeProblems.get(reply)?.missing.length;
-/** What an owner answer's declared decoder could not find, for a diagnostic. */
-export const decodeProblemsOf = (reply: PdppResponse) => decodeProblems.get(reply);
 export const decodedAnswer = (reply: PdppResponse) =>
   available(reply) && (Array.isArray(body(reply).grants) || typeof body(reply).error === "string");
 
@@ -186,7 +184,6 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
     if (reply.evidence) {
       used.add(reply.evidence);
     }
-    if (!bound) process.stderr.write(`[unbound-capture] ${label} ${JSON.stringify({ expected: endpoint, wire: requestUrlOnWire(reply.evidence), status: reply.status, matches: matchesCapturedResponse(reply, method), reused })}\n`);
     ownerSources.set(snapshot, { label, bound, expected: endpoint, reused });
     return snapshot;
   }
@@ -292,9 +289,6 @@ export function undeclaredView(replies: readonly PdppResponse[], description: st
       } as const)
     : undefined;
 }
-
-/** Where a reply's exchange went on the wire and whether it is bound to its declared address, for a diagnostic. */
-export const captureFacts = (reply: PdppResponse) => ({ wire: requestUrlOnWire(reply.evidence), unbound: unboundCapture(reply) ?? null, matches: matchesCapturedResponse(reply), expected: ownerSources.get(reply)?.expected ?? null, reused: ownerSources.get(reply)?.reused ?? null });
 
 export function unboundCapture(reply: PdppResponse): string | undefined {
   const source = ownerSources.get(reply);

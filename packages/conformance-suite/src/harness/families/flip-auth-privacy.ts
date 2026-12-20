@@ -140,11 +140,6 @@ function entryOf(run: KitRun, values: Readonly<Record<string, unknown>>, request
 const explanationOf = (outcome: OwnerOutcome): string | undefined =>
   outcome.ran.flatMap((task) => (task.captured?.[ELIGIBILITY_REGION]?.found ? [task.captured[ELIGIBILITY_REGION].text ?? ""] : [])).find((value) => value.trim() !== "");
 
-/** Where a paired flow stopped short of the client's callback, for the run's own log (the case keeps its reason). */
-const left = (why: string): void => {
-  process.stderr.write(`[privacy-fixture] a paired flow ended before the client's callback: ${why}\n`);
-};
-
 /**
  * One paired flow: push, the owner opens the review, the owner ends it with `deny` (decline on an eligible review; the
  * page's own return control on an ineligible one), and the client's callback. Undefined when the owner's page did not get
@@ -157,14 +152,12 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const events: AuthorizationReviewEvent[] = [{ kind: "client", transcript: receipt }];
   const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
   if (requestUri === undefined) {
-    left(`the push was answered ${sent.reply.status} with no request_uri`);
     return { events, receipt };
   }
   const opened = await openRecovering(run, () => owner.openReview(entryOf(run, values, requestUri)));
   // The pushed receipt is already the product's answer: an ineligible page that explains/returns instead of
   // awaiting a decision still leaves the paired receipts to judge (AS-52 capability:par must not mask them).
   if (opened.outcome.kind !== "awaiting-decision") {
-    left(`the owner's page ended as ${opened.outcome.kind}${"reason" in opened.outcome ? `: ${opened.outcome.reason}` : ""}`);
     return { events, receipt };
   }
   events.push({ kind: "owner-authenticated" });
@@ -177,13 +170,11 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
     // adapter ended such a session on the product's own deny route). The owner's denial then goes to the kit's
     // decision route for the same session, and the callback it answers is the client's answer.
     if (!pageCannotCarryChoice(ended.outcome)) {
-      left("the client's listener received no callback after the owner's decision");
       return { events, receipt };
     }
     const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
     const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
     if (routed?.arrival === undefined) {
-      left("the client's listener received no callback after the owner's decision");
       return { events, receipt };
     }
     const callback = callbackOf(routed.arrival, client.redirectUri, state);

@@ -9,6 +9,7 @@
 // so the case that needs it keeps the reason it has without one.
 
 import type { TargetAdapter } from "./adapter.ts";
+import { stop } from "./case-stop.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "./families/resources.ts";
 import { kitMultiInstance } from "./seed/multi-instance.ts";
 import { kitOperatorHttpFixture } from "./seed/operator-http-fixture.ts";
@@ -146,7 +147,20 @@ export function kitTargetMembers(parts: KitTargetMemberParts): KitTargetMembers 
     // A product that mints the owner's credential for one source names no second owner subject: one more request to its own mint
     // route is the exchange a second-subject leg that does not apply cites.
     ...(run.parameters.routes?.ownerTokenMint && run.parameters.routes.instanceRegister && {
-      ownerSubjectExchange: async () => void (await mintedOwner(run, routeContext(run, await parts.session()), { ...baseValues(run), ...defaultOwnerSourceValues(run) })?.reader()),
+      ownerSubjectExchange: async () => {
+        // "The mint names no second subject" rests on two things the member shows: the route the kit declares has nowhere to
+        // put a subject, and the product answered it with a credential.
+        const route = run.parameters.routes?.ownerTokenMint;
+        if (route === undefined || /\{subject/u.test(JSON.stringify(route))) {
+          throw stop.control("identities.ownerTokenMint", "An owner-credential mint route that takes a source alone: the kit's route names a subject");
+        }
+        const minted = mintedOwner(run, routeContext(run, await parts.session()), { ...baseValues(run), ...defaultOwnerSourceValues(run) });
+        const credential = minted === undefined ? undefined : await minted.reader();
+        if (!credential) {
+          throw stop.control("identities.ownerTokenMint", "The product's owner-credential mint answering with a credential for the seeded source");
+        }
+        return { minted: true };
+      },
     }),
     // flip:hosted
     ...hostedClientMembers({ run, sourceId: parts.sourceId, ...(parts.pushedOwner && { owner: parts.pushedOwner }) }),

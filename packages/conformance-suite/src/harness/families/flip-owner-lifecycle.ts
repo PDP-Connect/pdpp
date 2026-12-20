@@ -15,6 +15,8 @@ import { requestUrlOnWire } from "../http.ts";
 import type { LifecycleFixture, LifecycleOwnerView } from "../lifecycle-deployment.ts";
 import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
 import { DATABASE_ONLY_RESTORE, type DatabaseOnlyRestore, type DatabaseOnlyStep, type OwnerEndingSurface, type OwnerHistoryView, type OwnerLifecycleFixture, type OwnerLifecycleHistory } from "../owner-lifecycle.ts";
+import { endingsEvidenceProblem } from "../kit/ending-evidence.ts";
+import type { ReadRepoFile } from "../../run/citations-3.ts";
 import { ownerEndingsFromKit } from "../seed/owner-ending-routes.ts";
 import { DEFAULT_NAMES } from "../standins/resources-data.ts";
 import { clientRevocation } from "./flip-life-members.ts";
@@ -28,6 +30,8 @@ export interface OwnerLifecycleParts {
   /** A client's recovery with its token endpoint reply captured, when the token family can run one (flip-life-recovery.ts). */
   readonly recoverWithCapture?: OwnerLifecycleFixture["recoverWithCapture"];
   readonly run: KitRun;
+  /** The product's files in the checkout the kit sits in: the inventory's evidence is read through it. */
+  readonly readRepoFile?: ReadRepoFile;
   /** The ids of the run's two client apps, as the journey presents them (a client registered by metadata document has no id in the kit). */
   readonly clients?: readonly [string, string];
 }
@@ -103,14 +107,16 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
   const endingSurfaces: readonly OwnerEndingSurface[] = listed
     ? listed.flatMap(({ surface }) => (surface ? [surface] : []))
     : [endings.programmatic, endings.interactive && { ...endings.interactive, ...submitBinding }].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined);
-  // The inventory names only the interfaces the kit's routes drive: one it declares but cannot drive is left out of the list, and the
-  // case then finds the inventory does not match what it was given to exercise.
-  const inventoryBody = declared && listed && JSON.stringify({
+  // The inventory names every interface the kit declares, drivable or not (`endingSurfaces` leaves out the ones the kit cannot
+  // drive), so the case finds the inventory does not match what it was given to exercise.
+  const pinned = (run.parameters as { readonly subject?: { readonly pins?: { readonly components?: Record<string, unknown> } } }).subject?.pins?.components;
+  const evidenceProblem = declared && endingsEvidenceProblem(declared, parts.readRepoFile, Object.keys(pinned ?? {}));
+  const inventoryBody = declared && listed && !evidenceProblem ? JSON.stringify({
     served_by: "the conformance kit, from the product's routes at its pinned revision",
     evidence: declared.evidence,
     interfaces: listed.map(({ entry }) => ({ id: entry.id, kind: entry.kind, route: entry.route, source: entry.source })),
     separate: declared.separate,
-  });
+  }) : undefined;
   const inventoryFetch: typeof fetch = async () => new Response(inventoryBody, { status: 200, headers: { "content-type": "application/json" } });
   return {
     ...(clients && { clients }),
@@ -120,6 +126,11 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     ...(restore && { databaseOnlyRestore: restore }),
     captures: {
       ...(inventoryBody !== undefined && { endingInventory: () => request(ENDING_INVENTORY_URL, "", { fetch: inventoryFetch }) }),
+      ...(evidenceProblem && {
+        endingInventory: () => {
+          throw control("inventory", `A kit inventory of the owner's ending interfaces pinned to the product's code: ${evidenceProblem}`);
+        },
+      }),
       endpoints: Object.fromEntries(Object.entries(endpoints).filter(([, url]) => url !== undefined)) as Record<string, string>,
       ...(views && { ownerLifecycleView: views }),
     },

@@ -277,7 +277,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               const narrowed = routed?.streams && review.sessionId !== undefined && review.revision !== undefined ? await narrowOnRoute(review, routed.streams, routed.retention) : undefined;
               if (narrowed !== undefined && narrowed.arrival === undefined) {
                 // The product refused the owner's narrowing on its decision route (declining every stream is a refusal): that answer is the case's to judge.
-                return { outcome: answerOfRoute(narrowed.routeReply), ...(await pairedIssuanceReads(issuedBefore, listing)) };
+                return { outcome: answerOfRoute(narrowed.routeReply, run.parameters.ownerTermRefusal), ...(await pairedIssuanceReads(issuedBefore, listing)) };
               }
               // A proposed condition the decision route carries is the owner's call on that route, not the page's.
               const conditioned =
@@ -287,7 +287,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               if (conditioned !== undefined && conditioned.arrival === undefined) {
                 const refusalConditions = coreConditionsOf(conditioned.reply.reply.json);
                 return {
-                  outcome: answerOfRoute(conditioned.reply.reply),
+                  outcome: answerOfRoute(conditioned.reply.reply, run.parameters.ownerTermRefusal),
                   ...(await pairedIssuanceReads(issuedBefore, listing)),
                   ...(refusalConditions && { refusalCoreConditions: refusalConditions }),
                 };
@@ -305,7 +305,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 // the product's decision route, whose answer is the product's.
                 const viaRoute = await decideOnRoute(run, owner, { sessionId: review.sessionId, revision: review.revision, sourceAlias: review.sourceAlias }, plan?.decision === "deny" ? "deny" : "approve", pageCannotCarry || routeChoice?.ownerCondition !== undefined || routeChoice?.ownerConditions !== undefined ? routeChoice : undefined);
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
-                  return { outcome: answerOfRoute(viaRoute.reply.reply), ...(await pairedIssuanceReads(issuedBefore, listing)) };
+                  return { outcome: answerOfRoute(viaRoute.reply.reply, run.parameters.ownerTermRefusal), ...(await pairedIssuanceReads(issuedBefore, listing)) };
                 }
                 callback = arrivalFromRoute(viaRoute?.arrival, state);
                 routedNote = viaRoute === undefined ? "; the product's decision route was not available" : `; the product's decision route answered ${viaRoute.reply.reply.status}${callback === undefined ? " with no redirect" : ` with a redirect carrying ${[...callback.keys()].join(", ") || "no parameters"}`}`;
@@ -616,7 +616,6 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         approveAndReadRetainedDisplay: async () => {
           const approved = chosen && "review" in chosen ? await chosen.review.approve() : null;
           const retained = approved?.retainedDisplay?.filter(({ member }) => labelMemberMatches(member, input.label.member, SELECTION_FIXTURE.stream)).map((entry) => ({ ...entry, member: input.label.member }));
-          process.stderr.write(`[retained-label] member ${input.label.member}; approved ${approved === null ? "none" : "yes"}; retained ${JSON.stringify(approved?.retainedDisplay)}; bound ${JSON.stringify(boundDisplay)}; chose ${JSON.stringify(input.label.values)}\n`);
           return retained === undefined || retained.length === 0
             ? null
             : retained.map(({ language, member, text }) => ({ member, text, ...(language ? { language } : {}) }));

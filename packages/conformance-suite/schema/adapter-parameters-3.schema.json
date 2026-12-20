@@ -219,6 +219,17 @@
               "pattern": "\\{version\\}"
             }
           ]
+        },
+        "streamRecords": {
+          "description": "Where the product serves one stream's records to a bearer, with {stream} where the stream name goes. The suite reads it with a client's token and with the owner's credential to tell which instance each reads.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/url"
+            },
+            {
+              "pattern": "\\{stream\\}"
+            }
+          ]
         }
       }
     },
@@ -712,6 +723,12 @@
     },
     "refusalNotice": {
       "description": "A CSS selector for the notice the product's own page shows when its server refused to open the owner's request (a page that does not carry the server's error code). A page that shows no review and shows this notice is read as the product's refusal of the request, with no error code.",
+      "type": "string",
+      "minLength": 1,
+      "not": { "pattern": "\\$\\{" }
+    },
+    "ownerTermRefusal": {
+      "description": "A regular expression for the words of the error description of the product's 409 stale_review when that answer refuses the owner's proposed term (the product has no error code of its own for the refusal). With none declared, no stale_review is read as a refusal of a term.",
       "type": "string",
       "minLength": 1,
       "not": { "pattern": "\\$\\{" }
@@ -2518,7 +2535,16 @@
       "additionalProperties": false,
       "required": ["evidence", "interfaces", "separate"],
       "properties": {
-        "evidence": { "type": "string", "minLength": 1 },
+        "evidence": {
+          "description": "The unit test that pins both lists to the product's code: its file in the checkout the kit sits in and the name of the test that fails when a route that ends grants is in neither list. The run reads the file and refuses the inventory unless it holds that name and every route and source the lists give.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["test", "name"],
+          "properties": {
+            "test": { "type": "string", "minLength": 1 },
+            "name": { "type": "string", "minLength": 1 }
+          }
+        },
         "interfaces": {
           "type": "array",
           "items": {
@@ -2528,8 +2554,9 @@
             "properties": {
               "id": { "type": "string", "minLength": 1 },
               "kind": { "enum": ["interactive", "programmatic"] },
-              "route": { "type": "string" },
-              "source": { "type": "string" },
+              "route": { "type": "string", "minLength": 1 },
+              "source": { "type": "string", "minLength": 1 },
+              "component": { "description": "The pinned component (`subject.pins.components`) whose repository holds `source`, when it is not the checkout the kit sits in.", "type": "string", "minLength": 1 },
               "use": { "enum": ["builtin-programmatic", "builtin-interactive", "revoke", "decommission", "account"] }
             }
           }
@@ -2540,7 +2567,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["route", "source", "why"],
-            "properties": { "route": { "type": "string" }, "source": { "type": "string" }, "why": { "type": "string" } }
+            "properties": { "route": { "type": "string", "minLength": 1 }, "source": { "type": "string", "minLength": 1 }, "why": { "type": "string", "minLength": 1 } }
           }
         }
       }

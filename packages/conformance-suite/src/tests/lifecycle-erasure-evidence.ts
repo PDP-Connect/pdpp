@@ -38,6 +38,9 @@ function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, gran
   );
 }
 
+/** A launcher moves a clock by whole seconds and the Date header counts them: the product's clock is known to within this. */
+const CLOCK_MOVE_SLACK_MS = 2000;
+
 const isBetween = (value: unknown, low: number, high: number): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= low && value <= high;
 
@@ -84,14 +87,15 @@ const recordedStages = lifecycleCase(
     const acceptedAt = recorded.acceptedAt;
     await fixture.advanceTo(Math.max(clock.T0, acceptedAt) + clock.HOUR);
     const beforeFirst = Date.now();
+    // The product's own clock as the run keeps it (real time plus each move the run made): the window its answer's time must fall in.
+    const productBeforeFirst = fixture.now?.() ?? beforeFirst;
     const firstReply = await decidingRun(() => query(grant));
+    const productAfterFirst = fixture.now?.() ?? Date.now();
     const afterFirst = Date.now();
     if (!hasLifecycleAnswer(firstReply, grant)) {
       return inconclusive("The first lifecycle response did not contain a decoded answer.");
     }
     const first = entry(firstReply, grant);
-    const firstAnsweredAt = time(first.assessed_at);
-    process.stderr.write(`[first-return] first answer assessed_at ${JSON.stringify(first.assessed_at)} window ${beforeFirst}-${afterFirst}\n`);
     const instructionId = object(first.erasure).instruction_id;
     if (
       !matches(first, "revoked", "erase", time(first.ended_at)) ||
@@ -150,13 +154,12 @@ const recordedStages = lifecycleCase(
       return inconclusive("Completion report returned no decoded lifecycle answer.");
     }
     const after = await decidingRun(() => evidence.instruction(grant.grantId));
-    process.stderr.write(`[erasure-instruction] expected accepted ${acceptedAt} receipt ${receiptAt} completed ${completedAt} exception ${exceptionAt}; first return between ${beforeFirst} and ${afterFirst}; read ${JSON.stringify(after)}; owner stage ${JSON.stringify((await ownerRow())?.stage)}\n`);
     return complete.status === 200 &&
       (await ownerRow())?.stage === "completed" &&
       after?.acceptedAt === acceptedAt &&
-      // The first return is the instant the AS answered, which its own answer states (the product clock may sit ahead of real time after the move above).
-      firstAnsweredAt !== undefined &&
-      after.firstReturnedAt === firstAnsweredAt &&
+      // The first return is the instant the AS answered: inside the window the run observed on the product's clock around the
+      // query (a clock move is made in whole seconds, so the window is widened by two).
+      isBetween(after.firstReturnedAt, productBeforeFirst - CLOCK_MOVE_SLACK_MS, productAfterFirst + CLOCK_MOVE_SLACK_MS) &&
       after.firstReturnedAt > acceptedAt &&
       after.receiptAt === receiptAt &&
       after.completedAt === completedAt &&

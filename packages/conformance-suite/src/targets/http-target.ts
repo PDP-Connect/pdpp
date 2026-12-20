@@ -375,6 +375,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           { ...fixture, now: fixture.now },
           {
             run: kit,
+            ...(this.config.readRepoFile && { readRepoFile: this.config.readRepoFile }),
             metadataUrl,
             queryBase,
             ...(clients && { clients }),

@@ -136,18 +136,33 @@ const errorCodeOf = (body: unknown): string | undefined => {
  * refusal, with its error code.
  */
 export async function openIdentityRequest(
-  owner: Pick<PushedOwner, "openReview" | "shownRefusal" | "decideOpenReview">,
+  owner: Pick<PushedOwner, "openReview" | "shownRefusal" | "decideOpenReview" | "lastArrival">,
   start: string
-): Promise<{ readonly admitted: boolean; readonly refusal?: Record<string, unknown>; readonly errorCode?: string }> {
+): Promise<IdentityOpening> {
   const opened = await owner.openReview(start);
   if (opened.outcome.kind === "awaiting-decision") {
     await owner.decideOpenReview("deny", opened).catch(() => undefined);
     return { admitted: true };
   }
+  // A refusal is something the product showed: its error page on the owner's browser, or its redirect to the client that
+  // carries an error. A page the browser could not read, or a redirect with no error, is no answer to the identity.
   const refusal = await owner.shownRefusal();
-  const errorCode = typeof refusal?.error === "string" ? refusal.error : undefined;
-  return { admitted: false, ...(refusal && { refusal }), ...(errorCode && { errorCode }) };
+  if (refusal !== undefined) {
+    const errorCode = typeof refusal.error === "string" ? refusal.error : undefined;
+    return { admitted: false, refusal, ...(errorCode && { errorCode }) };
+  }
+  const returned = opened.outcome.kind === "returned" ? owner.lastArrival()?.get("error") : undefined;
+  if (returned) return { admitted: false, refusal: { error: returned }, errorCode: returned };
+  return {
+    undecided: `the owner's page ended as "${opened.outcome.kind}" with no review and no refusal shown${opened.outcome.kind === "stuck" && opened.outcome.reason ? ` (${opened.outcome.reason})` : ""}`,
+  };
 }
+
+/** The product's answer to the owner's opening of a pushed request that names a hosted identity. */
+export type IdentityOpening =
+  | { readonly admitted: true }
+  | { readonly admitted: false; readonly refusal: Record<string, unknown>; readonly errorCode?: string }
+  | { readonly undecided: string };
 
 /**
  * The two hosted-identity members, or none when the run was given no document host or the kit declares no
@@ -203,14 +218,19 @@ export function hostedClientMembers(parts: HostedMemberParts): Pick<TargetAdapte
     const requestUri = pushedOk ? object(reply.json).request_uri : undefined;
     if (typeof requestUri === "string" && entry !== undefined && parts.owner !== undefined) {
       const opening = await openIdentityRequest(await parts.owner(), declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address"));
+      if ("undecided" in opening) {
+        throw stop.fixture("identity-decision-shown", `A review or a refusal the product showed for the hosted identity; none was: ${opening.undecided}`);
+      }
+      // The product's answer is a page or a redirect, not a status of its own: an admitted identity keeps the push's status, a
+      // refused one has none.
       return {
         accepted: opening.admitted,
-        body: opening.refusal ?? reply.json,
+        body: opening.admitted ? reply.json : opening.refusal,
         documentFetched: host.fetches(path) > before,
-        ...(opening.errorCode === "unauthorized_client" && { policyDenied: true }),
-        ...(opening.errorCode && { errorCode: opening.errorCode }),
+        ...(!opening.admitted && opening.errorCode === "unauthorized_client" && { policyDenied: true }),
+        ...(!opening.admitted && opening.errorCode && { errorCode: opening.errorCode }),
         request: reply.evidence.request,
-        status: opening.admitted ? reply.status : 400,
+        ...(opening.admitted && { status: reply.status }),
       };
     }
     const accepted = pushedOk;

@@ -37,7 +37,6 @@ import { arrivalFromRoute, decideOnRoute, grantOfToken, pageOfferedNoDecision, r
 import { ownerGrantsListing } from "../seed/consent-readback.ts";
 import { sessionOfPage } from "./flip-auth-pushed-approval.ts";
 import { serialized } from "../serialized.ts";
-import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
 import { narrowingFromKit } from "./flip-owner-evidence.ts";
 import { retainedTermsOf } from "./retained-terms.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
@@ -169,7 +168,6 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     const route = kit?.parameters.routes?.grantConsent;
     if (kit === undefined || route === undefined) return null;
     const { reply } = await callRoute(route, { ...baseValues(kit), grantId, ...(source !== undefined && { sourceAlias: source }) }, routeContext(kit, await journey.signedInOwner()));
-    if (reply.status !== 200) process.stderr.write(`[retained-grant] the consent route answered HTTP ${reply.status} for ${grantId.slice(0, 12)} (source ${source ?? "default"}): ${reply.text.slice(0, 160)}\n`);
     return reply.status === 200 ? plainObject(reply.json) : null;
   };
   /** The grant an approval issued when the client never exchanged its code: the owner's grant listing holds the one whose retained record names this review's digest. */
@@ -178,20 +176,16 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     if (known) return known;
     const kit = parts.run;
     if (code === undefined || !revision || kit === undefined) {
-      process.stderr.write(`[retained-grant] not looked up: ${code === undefined ? "no approval code" : !revision ? "no review digest" : "no kit"}\n`);
       return undefined;
     }
     const listing = await ownerGrantsListing(kit, await journey.signedInOwner()).catch(() => undefined);
     const listed = plainObject(listing === undefined ? undefined : (() => { try { return JSON.parse(listing.body); } catch { return undefined; } })()).grants;
     const ids = (Array.isArray(listed) ? listed : []).flatMap((row) => { const id = text(plainObject(row).grant_id); return id ? [id] : []; });
-    const seen: string[] = [];
     for (const id of ids.slice(-40).reverse()) {
       const record = await retainedRecord(id, source).catch(() => null);
       const digest = plainObject(plainObject(record).evidence).review_digest;
       if (digest === revision) return id;
-      if (seen.length < 3) seen.push(`${id.slice(0, 12)}:${record === null ? "unread" : typeof digest === "string" ? digest.slice(0, 10) : "no digest"}`);
     }
-    process.stderr.write(`[retained-grant] no listed grant of ${ids.length} names review ${revision.slice(0, 10)}; newest: ${seen.join(", ") || "none"}\n`);
     return undefined;
   };
   const request = async (outbound: Request): Promise<Response> => {
@@ -288,8 +282,6 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     if (opened.outcome.kind === "stuck") {
       const refusal = await journey.shownRefusal();
       if (refusal !== undefined) {
-        // The page shows only that the request was not approved; the review route says why. Kept for a reader of the run's log.
-        if (kit !== undefined) process.stderr.write(`[owner-review] the page refused the request; the review route says ${(await refusedReviewNote(kit, journey, opened.outcome.url).catch(() => "")) || "nothing"}\n`);
         throw new ProductAnswer("authorization.review", {
           status: 400,
           body: refusal,
@@ -354,18 +346,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         retainedBindingAfterRestart: async () => {
           const channel = caseChannelFromEnv();
           if (channel === undefined) {
-            process.stderr.write("[restart-readback] no case channel\n");
             return null;
           }
           try {
             await channel.stopProduct();
             await channel.startAgain();
           } catch (error) {
-            process.stderr.write(`[restart-readback] restart refused: ${String(error instanceof Error ? error.message : error).slice(0, 300)}\n`);
             return null;
           }
           const again = await retainedBinding();
-          process.stderr.write(`[restart-readback] after restart ${again === null ? "no record" : "record read"}\n`);
           return again;
         },
         retainedDisplay: async () => {
@@ -574,15 +563,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }),
     // A client's token and the owner's source-wide credential each read the fixture stream's records on the product's resource
     // address, so the review's connection and the grant's client handle for it can be compared by what they read.
-    ...(parts.run?.bases.rs !== undefined && parts.run.parameters.routes?.ownerTokenMint !== undefined && {
+    ...(parts.run?.parameters.addresses?.streamRecords !== undefined && parts.run.parameters.routes?.ownerTokenMint !== undefined && {
       instanceRecords: {
         client: (token: string, stream: string) =>
-          fetch(`${(parts.run as KitRun).bases.rs?.replace(/\/$/u, "")}/v1/streams/${encodeURIComponent(stream)}/records`, { headers: { authorization: `Bearer ${token}` } }),
+          fetch(streamRecordsUrl(parts.run as KitRun, stream), { headers: { authorization: `Bearer ${token}` } }),
         owner: async (stream: string) => {
           const run = parts.run as KitRun;
           const alias = productSourceId(run, SELECTION_FIXTURE.source);
           const token = await mintedOwner(run, routeContext(run, await journey.signedInOwner()), { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: alias })?.reader();
-          return fetch(`${run.bases.rs?.replace(/\/$/u, "")}/v1/streams/${encodeURIComponent(stream)}/records`, { headers: { authorization: `Bearer ${token ?? ""}` } });
+          return fetch(streamRecordsUrl(run, stream), { headers: { authorization: `Bearer ${token ?? ""}` } });
         },
       },
     }),
@@ -634,4 +623,10 @@ export function clientViewIdOf(views: readonly unknown[], declared?: string): st
     .map((entry) => plainObjectOf(entry))
     .find((entry) => typeof entry.id === "string" && Array.isArray(entry.fields) && entry.fields.length > 0)?.id;
   return typeof named === "string" ? named : declared;
+}
+
+/** The kit's `addresses.streamRecords` for one stream, its bases filled in. Offered only when the kit declares it. */
+export function streamRecordsUrl(run: KitRun, stream: string): string {
+  const template = run.parameters.addresses?.streamRecords ?? "";
+  return template.replace("{stream}", encodeURIComponent(stream)).replace(/\{(\w+)\}/gu, (whole, name: string) => run.bases[name] ?? whole);
 }

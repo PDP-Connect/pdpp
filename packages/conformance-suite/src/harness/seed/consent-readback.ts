@@ -99,9 +99,6 @@ export async function ownerGrantsListing(
   // The owner's credential is minted for one source: the listing shows the grants of the source the owner is read for.
   const { reply } = await callRoute(route, { ...baseValues(run), ...(sourceAlias !== undefined && { sourceAlias }) }, routeContext(run, session));
   const url = requestUrlOnWire(reply.evidence);
-  if (!(reply.status === 200 && url !== undefined)) {
-    process.stderr.write(`[owner-grants] the owner's grant listing answered HTTP ${reply.status}${url === undefined ? " and was not found among the recorded exchanges" : ""}\n`);
-  }
   return reply.status === 200 && url !== undefined ? { url, body: reply.text } : undefined;
 }
 

@@ -19,8 +19,6 @@ import {
   body,
   decodedAnswer,
   decodedOwner,
-  decodeProblemsOf,
-  captureFacts,
   hasChoices,
   immediateClocks,
   instruction,
@@ -565,7 +563,6 @@ const afterEnding = ownerCase(
       )
     );
     const [a, b] = await decidingRun(() => Promise.all([query(kept), query(deleted)]));
-    process.stderr.write(`[disconnect] ending answered ${action.status} ${JSON.stringify(action.json ?? action.text ?? null).slice(0, 500)}; kept ${JSON.stringify(status(a, kept.grantId, "revoked", "permitted"))} ${JSON.stringify(answer(a, kept.grantId))}; deleted ${JSON.stringify(status(b, deleted.grantId, "revoked", "erase"))} ${JSON.stringify(answer(b, deleted.grantId))}\n`);
     const sentAt = fixture.now();
     await decidingRun(() => fixture.ownerErase(kept.grantId, "now"));
     const erasureWindow = { sentAt, receivedAt: fixture.now() };
@@ -699,7 +696,6 @@ const unrequestedEnding = ownerCase(
     const review = await fixture.ownerHistory.view("offer", grant.grantId);
     const shown = ownerRow(display, grant.grantId);
     const offered = ownerRow(review, grant.grantId);
-    process.stderr.write(`[unrequested-ending] ended ${ended.status} shown ${JSON.stringify(shown)} offered ${JSON.stringify(offered)} display decoded ${decodedOwner(display)} review decoded ${decodedOwner(review)} available ${available(ended)} problems ${JSON.stringify([decodeProblemsOf(display), decodeProblemsOf(review)])} statuses ${display.status} ${review.status} facts ${JSON.stringify([captureFacts(ended), captureFacts(display), captureFacts(review)])}\n`);
     return {
       "7.15-4b": observed(
         ended.status === 200 &&
