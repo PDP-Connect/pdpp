@@ -24,7 +24,7 @@ import type { ResourceGrant, ResourceStreamSelection } from "../families/resourc
 import { request } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
-import { ProductAnswer } from "../product-answer.ts";
+import { ProductAnswer, registeredCode } from "../product-answer.ts";
 import { approveByApi } from "./api-approval.ts";
 import { reviewRefusalAfterPage, sessionOfRequestUrl } from "./review-refusal.ts";
 import { pushedStartUrl } from "./pushed-request.ts";
@@ -697,12 +697,19 @@ export class AuthorizationJourney {
       // A product that refuses the request itself answers with an OAuth error, not a page the owner can act on.
       // That is the product's answer to the request, which the suite judges; it is not a failure of the owner's pages.
       const refusal = await this.refusalShown();
-      if (refusal !== undefined) {
+      if (
+        refusal !== undefined &&
+        (registeredCode(refusal) !== "invalid_request" ||
+          !selection.some(({ instanceIds }) => instanceIds.length > 1))
+      ) {
         throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
       }
       // A request the product refused by name that its page could only show generically is read back through the kit's review route.
       const named = await reviewRefusalAfterPage({ run, selection, pagePath: outcome.finalPath, observedSessions, session: await this.ownerSession() });
       if (named !== undefined) throw named;
+      if (refusal !== undefined) {
+        throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
+      }
       // Otherwise the kit's page tasks did not take the decision on the product's own pages: an arrangement fault.
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
       throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason} (browser ended on ${outcome.finalOrigin}${outcome.finalPath ?? ""}).`);
@@ -733,7 +740,7 @@ export class AuthorizationJourney {
     const token = text(body.access_token);
     const grantId = text(body.grant_id);
     if (issued.status !== 200 || !(token && grantId)) {
-      throw new ProductAnswer("issueGrant", { status: issued.status, body: issued.json });
+      throw new ProductAnswer("issueGrant", { status: issued.status, body: issued.json, ...(issued.evidence && { exchange: issued.evidence }) });
     }
     // Core returns the complete grant as the `grant` member of an authorization detail. A product that returns
     // something else leaves no issued grant, and the cases that read it say so.

@@ -61,16 +61,23 @@ export async function reviewRefusalAfterPage(options: {
   if (!(route && sessionId && listsSeveralAccounts(selection))) return undefined;
   try {
     const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, session));
-    if (read.reply.status === 400) {
-      const body = read.reply.json;
-      const code = registeredCode(body);
-      const described = code === "invalid_request" && JSON.stringify(body).includes(FAN_IN_DESCRIPTION);
-      if (code === FAN_IN_REFUSAL || described) {
-        return new ProductAnswer("issueGrant", { status: read.reply.status, body: described ? { error: FAN_IN_REFUSAL } : body });
-      }
-    }
+    return namedFanInAnswer(read.reply);
   } catch {
     // The route could not be read: the page failure stands.
   }
   return undefined;
+}
+
+/** Classify only an observed, named 400, retaining the safe evidence from the original exchange. */
+export function namedFanInAnswer(reply: { readonly status: number; readonly json: unknown; readonly evidence?: ProductAnswer["exchange"] }): ProductAnswer | undefined {
+  if (reply.status !== 400) return undefined;
+  const body = reply.json;
+  const code = registeredCode(body);
+  const described = code === "invalid_request" && JSON.stringify(body).includes(FAN_IN_DESCRIPTION);
+  if (code !== FAN_IN_REFUSAL && !described) return undefined;
+  return new ProductAnswer("issueGrant", {
+    status: reply.status,
+    body: described ? { error: FAN_IN_REFUSAL } : body,
+    ...(reply.evidence !== undefined && { exchange: reply.evidence }),
+  });
 }
