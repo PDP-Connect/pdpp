@@ -5,7 +5,13 @@
   "description": "How the suite reaches and drives a product: pins, instance kind, listeners and addresses, the suite peers it needs, actors and credentials by reference, client registrations, routes, page tasks, the launcher and drivers, published subjects. Modelled on the ISO/IEC 9646 PIXIT and the OpenID Foundation test-plan configuration. It holds no secret, and no value in it can move an address after intake. See docs/adapter-contract.md sections 3 to 9.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["contract", "kind", "schemaVersion", "subject", "instance"],
+  "required": [
+    "contract",
+    "kind",
+    "schemaVersion",
+    "subject",
+    "instance"
+  ],
   "properties": {
     "contract": {
       "const": "pdpp-conformance-controls/3"
@@ -19,7 +25,9 @@
     "subject": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "properties": {
         "id": {
           "type": "string",
@@ -28,7 +36,10 @@
         "pins": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["suite", "product"],
+          "required": [
+            "suite",
+            "product"
+          ],
           "properties": {
             "suite": {
               "$ref": "#/$defs/pin"
@@ -55,7 +66,11 @@
                   {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["kind", "repository", "tag"],
+                    "required": [
+                      "kind",
+                      "repository",
+                      "tag"
+                    ],
                     "properties": {
                       "kind": {
                         "const": "git-tag"
@@ -73,7 +88,11 @@
                   {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["kind", "reference", "component"],
+                    "required": [
+                      "kind",
+                      "reference",
+                      "component"
+                    ],
                     "properties": {
                       "kind": {
                         "const": "oci"
@@ -104,24 +123,37 @@
             "const": true
           }
         },
-        "required": ["selfTest"]
+        "required": [
+          "selfTest"
+        ]
       },
       "then": {
         "not": {
-          "required": ["pins"]
+          "required": [
+            "pins"
+          ]
         }
       },
       "else": {
-        "required": ["pins"]
+        "required": [
+          "pins"
+        ]
       }
     },
     "instance": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind"],
+      "required": [
+        "kind"
+      ],
       "properties": {
         "kind": {
-          "enum": ["throwaway", "staging", "production-test-tenant", "none"]
+          "enum": [
+            "throwaway",
+            "staging",
+            "production-test-tenant",
+            "none"
+          ]
         }
       }
     },
@@ -133,7 +165,10 @@
       "description": "The executable the suite runs for the deployment, clock and collect slots. command may carry fixed arguments (a twin's fault switch). An unlisted verb is absent.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["command", "verbs"],
+      "required": [
+        "command",
+        "verbs"
+      ],
       "properties": {
         "command": {
           "$ref": "#/$defs/kitArgv"
@@ -143,7 +178,15 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {
-            "enum": ["prepare", "up", "down", "release", "clock", "collect", "fault"]
+            "enum": [
+              "prepare",
+              "up",
+              "down",
+              "release",
+              "clock",
+              "collect",
+              "fault"
+            ]
           }
         },
         "envNames": {
@@ -237,7 +280,9 @@
       "description": "Suite stand-in peers the product talks to. The suite starts them and passes PDPP_PEER_<KIND>_URL (and _2_URL when a case needs a second of a kind) to every launcher verb.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["needs"],
+      "required": [
+        "needs"
+      ],
       "properties": {
         "needs": {
           "type": "array",
@@ -269,7 +314,10 @@
             ],
             "properties": {
               "name": {
-                "enum": ["client", "client2"]
+                "enum": [
+                  "client",
+                  "client2"
+                ]
               },
               "clientId": {
                 "type": "string",
@@ -304,12 +352,17 @@
                 "if": {
                   "properties": {
                     "tokenEndpointAuthMethod": {
-                      "enum": ["client_secret_basic", "client_secret_post"]
+                      "enum": [
+                        "client_secret_basic",
+                        "client_secret_post"
+                      ]
                     }
                   }
                 },
                 "then": {
-                  "required": ["secret"]
+                  "required": [
+                    "secret"
+                  ]
                 }
               },
               {
@@ -321,7 +374,9 @@
                   }
                 },
                 "then": {
-                  "required": ["jwksUri"]
+                  "required": [
+                    "jwksUri"
+                  ]
                 }
               }
             ]
@@ -404,16 +459,32 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "type", "registration"],
+        "required": [
+          "name",
+          "type",
+          "registration"
+        ],
         "properties": {
           "name": {
-            "enum": ["client", "client2", "confidential", "expiry"]
+            "enum": [
+              "client",
+              "client2",
+              "confidential",
+              "expiry"
+            ]
           },
           "type": {
-            "enum": ["public", "confidential"]
+            "enum": [
+              "public",
+              "confidential"
+            ]
           },
           "registration": {
-            "enum": ["preregistered", "route", "metadata-document"]
+            "enum": [
+              "preregistered",
+              "route",
+              "metadata-document"
+            ]
           },
           "clientId": {
             "type": "string",
@@ -433,7 +504,9 @@
               }
             },
             "then": {
-              "required": ["clientId"]
+              "required": [
+                "clientId"
+              ]
             }
           },
           {
@@ -448,7 +521,9 @@
               }
             },
             "then": {
-              "required": ["secret"]
+              "required": [
+                "secret"
+              ]
             }
           }
         ]
@@ -494,35 +569,86 @@
       "description": "The restore paths the product's own mechanism detects (Core 1814), named as the `restart` control's `restoreFrom`: `backup`, `stale-replica`, `history-loss`, `database-only`. A restore case judges a path listed here and ends not-applicable on one left out; with no list the case ends not-run naming this input. Declare only what the product's published durability statement says it detects.",
       "type": "array",
       "uniqueItems": true,
-      "items": { "enum": ["backup", "stale-replica", "history-loss", "database-only"] }
+      "items": {
+        "enum": [
+          "backup",
+          "stale-replica",
+          "history-loss",
+          "database-only"
+        ]
+      }
     },
     "persistedGrantVersions": {
       "description": "The grant-document versions the product's authorization reader supports, as the product publishes them. The persisted-reader cases (AS-21) damage the stored record of one of two grants (a version outside this list, no client binding, no required-fields list) and judge what the reader decides for each.",
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "type": "string", "minLength": 1 }
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "privacyRecord": {
       "description": "The product's own published record of its authorization-privacy tests (Core 9, AS item 55): the authorization entry points the deployment supports (as a client reaches them) and, per entry point, the protected-state variants the record says were exercised, its timing method and its observation limits. The suite checks this record against the matched comparisons it observed itself: a row that claims a variant the suite did not observe fails, and a row that says `unverified` for an entry point the suite did not observe passes. Copy the rows from the product's record; do not improve them.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["supportedEntryPoints", "published"],
+      "required": [
+        "supportedEntryPoints",
+        "published"
+      ],
       "properties": {
-        "supportedEntryPoints": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "supportedEntryPoints": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "published": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["entryPoint", "timingMethod", "observationLimits", "variants", "status"],
+            "required": [
+              "entryPoint",
+              "timingMethod",
+              "observationLimits",
+              "variants",
+              "status"
+            ],
             "properties": {
-              "entryPoint": { "type": "string", "minLength": 1 },
-              "timingMethod": { "type": "string", "minLength": 1 },
-              "observationLimits": { "type": "string", "minLength": 1 },
-              "variants": { "type": "array", "uniqueItems": true, "items": { "enum": ["declaration-acceptance", "temporal-capability", "view-availability"] } },
-              "status": { "enum": ["exercised", "unverified"] }
+              "entryPoint": {
+                "type": "string",
+                "minLength": 1
+              },
+              "timingMethod": {
+                "type": "string",
+                "minLength": 1
+              },
+              "observationLimits": {
+                "type": "string",
+                "minLength": 1
+              },
+              "variants": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "declaration-acceptance",
+                    "temporal-capability",
+                    "view-availability"
+                  ]
+                }
+              },
+              "status": {
+                "enum": [
+                  "exercised",
+                  "unverified"
+                ]
+              }
             }
           }
         }
@@ -533,18 +659,33 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "disposition": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" },
-        "reportedAt": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" }
+        "disposition": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+        },
+        "reportedAt": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+        }
       }
     },
     "revocationEndpoint": {
       "description": "The product's RFC 7009 revocation endpoint, as the kit states it independently of the discovery document: `url` may use the run's `{as}` base. The cases that judge the authorization server's advertised revocation endpoint (AS-25) compare the discovery document with it. `source` is the product's own statement of where the address comes from.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["url", "source"],
+      "required": [
+        "url",
+        "source"
+      ],
       "properties": {
-        "url": {"type": "string", "minLength": 1},
-        "source": {"type": "string", "minLength": 1}
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "absentCapabilities": {
@@ -552,22 +693,41 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "packages": { "$ref": "#/$defs/absentCapability" },
-        "device-code": { "$ref": "#/$defs/absentCapability" },
-        "token-redelivery": { "$ref": "#/$defs/absentCapability" },
-        "introspection-cache": { "$ref": "#/$defs/absentCapability" },
-        "signed-blobs": { "$ref": "#/$defs/absentCapability" },
-        "lifecycle-replica": { "$ref": "#/$defs/absentCapability" },
-        "lifecycle-compaction": { "$ref": "#/$defs/absentCapability" }
+        "packages": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "device-code": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "token-redelivery": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "introspection-cache": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "signed-blobs": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "lifecycle-replica": {
+          "$ref": "#/$defs/absentCapability"
+        },
+        "lifecycle-compaction": {
+          "$ref": "#/$defs/absentCapability"
+        }
       }
     },
     "instanceRemoval": {
       "description": "What removing a connection through `instanceDisconnect` does to its handle: `restorable` (default) means registering the same handle again puts it back; `retires-handle` means the product never accepts that handle again, so the suite registers a new connection to put the owner's state back and does not offer a flow that can only restore the same handle.",
-      "enum": ["restorable", "retires-handle"]
+      "enum": [
+        "restorable",
+        "retires-handle"
+      ]
     },
     "syncRetention": {
       "description": "How long the product keeps the history a sync checkpoint names: `unbounded` means no clock ever prunes it, so the suite never advances a horizon, and the only history loss it arranges is the operator's whole-store restore (Core 315, 2599). A product with a finite window declares none and gives the suite a clock instead.",
-      "enum": ["unbounded"]
+      "enum": [
+        "unbounded"
+      ]
     },
     "internalSubject": {
       "description": "A `${NAME}` launcher value holding the subject the product keeps the owner under (an address, for a product that keys the owner by one). The launcher computes it outside the product. The suite compares what the product's introspection answers say of a client token, and of an owner token, with it; it is not taken from those answers.",
@@ -577,48 +737,93 @@
       "description": "The id the product names the recipient terms with when no standing terms apply and the request's own terms stand (Core 1274, case AS-45). The suite reads the version from the declaration revision it sent and compares both with the terms the product's retained consent record names. `source` is the product's own statement of where that id comes from.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "source"],
+      "required": [
+        "id",
+        "source"
+      ],
       "properties": {
-        "id": {"type": "string", "minLength": 1},
-        "source": {"type": "string", "minLength": 1}
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "clientOffersDeletion": {
       "description": "Whether the synthetic client offers deletion inside the client, as the operator states it independently of any review (Core 6.16 held-data statements). The final review must carry the offered-deletion instruction only when this is true; without it the held-data case stops naming selectionFixture.clientOffersDeletion. `source` is how the operator established it.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["offers", "source"],
+      "required": [
+        "offers",
+        "source"
+      ],
       "properties": {
-        "offers": { "type": "boolean" },
-        "source": { "type": "string", "minLength": 1 }
+        "offers": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "declarationAcceptance": {
       "description": "Whose state the acceptance of a source's declaration is on this product (Core 1214, 1220, 1222, 2543): `public` (accepted for every owner, so a request that only the declaration makes invalid is refused before the owner's review) or `owner` (accepted privately, per owner, so the check is deferred to the owner's review). Without it the suite cannot tell a deferral from an accepted invalid request, and the records that depend on it are not run. `source` is the product's own statement of why.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["scope", "source"],
+      "required": [
+        "scope",
+        "source"
+      ],
       "properties": {
-        "scope": { "enum": ["public", "owner"] },
-        "source": { "type": "string", "minLength": 1 }
+        "scope": {
+          "enum": [
+            "public",
+            "owner"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "privacyStatusChannels": {
       "description": "The product's own inventory of the places a client can read the status of an authorization transaction (a status route, a polling route, a front-channel page), established from its route registry and not from any sample (Core privacy of owner decisions). An empty `channels` list states there is none. `source` is how the inventory was established. Without it the matched-refusal case cannot say it saw every channel, and is not run.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "channels"],
+      "required": [
+        "source",
+        "channels"
+      ],
       "properties": {
-        "source": { "type": "string", "minLength": 1 },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
         "channels": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "missingObservationOwner"],
+            "required": [
+              "name",
+              "missingObservationOwner"
+            ],
             "properties": {
-              "name": { "type": "string", "minLength": 1 },
-              "missingObservationOwner": { "enum": ["target", "suite"] }
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "missingObservationOwner": {
+                "enum": [
+                  "target",
+                  "suite"
+                ]
+              }
             }
           }
         }
@@ -630,27 +835,59 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["clientId", "sources", "trusted"],
+        "required": [
+          "clientId",
+          "sources",
+          "trusted"
+        ],
         "properties": {
-          "clientId": { "type": "string", "minLength": 1 },
+          "clientId": {
+            "type": "string",
+            "minLength": 1
+          },
           "sources": {
             "type": "array",
             "uniqueItems": true,
-            "items": { "enum": ["binding", "registration", "statement"] }
+            "items": {
+              "enum": [
+                "binding",
+                "registration",
+                "statement"
+              ]
+            }
           },
-          "trusted": { "type": "boolean" },
+          "trusted": {
+            "type": "boolean"
+          },
           "names": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "binding": { "type": "string" },
-              "registration": { "type": "string" },
-              "statement": { "type": "string" }
+              "binding": {
+                "type": "string"
+              },
+              "registration": {
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              }
             }
           },
-          "redirectUri": { "type": "string", "minLength": 1 },
-          "logoUri": { "type": "string", "minLength": 1, "description": "The logo address the product registered for this client (logo_uri), when it holds one; the consent-page logo case (AS-7) reads the rendered images and the logo host against it." },
-          "proxiedLogoOrigin": { "type": "string", "minLength": 1, "description": "The origin of the approved local copy the product serves this client's logo from, when it has one." }
+          "redirectUri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "logoUri": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The logo address the product registered for this client (logo_uri), when it holds one; the consent-page logo case (AS-7) reads the rendered images and the logo host against it."
+          },
+          "proxiedLogoOrigin": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The origin of the approved local copy the product serves this client's logo from, when it has one."
+          }
         }
       }
     },
@@ -662,7 +899,10 @@
         "offer": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["purposeCode", "stream"],
+          "required": [
+            "purposeCode",
+            "stream"
+          ],
           "properties": {
             "purposeCode": {
               "type": "string",
@@ -671,7 +911,10 @@
             "stream": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["name", "fields"],
+              "required": [
+                "name",
+                "fields"
+              ],
               "properties": {
                 "name": {
                   "type": "string",
@@ -699,21 +942,57 @@
         "pattern": "^[a-z][a-z0-9_]*$"
       },
       "additionalProperties": {
-        "enum": ["{source}", "{sourceAlias}"]
+        "enum": [
+          "{source}",
+          "{sourceAlias}"
+        ]
       }
     },
     "envelopeConsent": {
       "description": "What the owner's review says about the identifying envelope (Core 4.3-5, 4.3-6), as the product words it. The kit's show task captures `envelopeIdentifiers` (the restricted stream's identifier line) and `envelopeStatement`; each pattern is a regular expression the captured text must match. The suite asks for controlStream (always granted, with controlField) and restrictedStream with only restrictedField.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["controlStream", "controlField", "restrictedStream", "restrictedField", "identifierPatterns", "statementPatterns"],
+      "required": [
+        "controlStream",
+        "controlField",
+        "restrictedStream",
+        "restrictedField",
+        "identifierPatterns",
+        "statementPatterns"
+      ],
       "properties": {
-        "controlStream": { "type": "string", "minLength": 1 },
-        "controlField": { "type": "string", "minLength": 1 },
-        "restrictedStream": { "type": "string", "minLength": 1 },
-        "restrictedField": { "type": "string", "minLength": 1 },
-        "identifierPatterns": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
-        "statementPatterns": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        "controlStream": {
+          "type": "string",
+          "minLength": 1
+        },
+        "controlField": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restrictedStream": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restrictedField": {
+          "type": "string",
+          "minLength": 1
+        },
+        "identifierPatterns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "statementPatterns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       }
     },
     "clientView": {
@@ -725,19 +1004,25 @@
       "description": "A CSS selector for the notice the product's own page shows when its server refused to open the owner's request (a page that does not carry the server's error code). A page that shows no review and shows this notice is read as the product's refusal of the request, with no error code.",
       "type": "string",
       "minLength": 1,
-      "not": { "pattern": "\\$\\{" }
+      "not": {
+        "pattern": "\\$\\{"
+      }
     },
     "ownerTermRefusal": {
       "description": "A regular expression for the words of the error description of the product's 409 stale_review when that answer refuses the owner's proposed term (the product has no error code of its own for the refusal). With none declared, no stale_review is read as a refusal of a term.",
       "type": "string",
       "minLength": 1,
-      "not": { "pattern": "\\$\\{" }
+      "not": {
+        "pattern": "\\$\\{"
+      }
     },
     "refusalCodeAttribute": {
       "description": "The attribute of the refusal notice element that holds the OAuth error code the product refused with. A notice that carries it is read as the product's refusal with that error.",
       "type": "string",
       "minLength": 1,
-      "not": { "pattern": "\\$\\{" }
+      "not": {
+        "pattern": "\\$\\{"
+      }
     },
     "sourceLevelViews": {
       "description": "True when the product publishes owner views from a source-level list. The suite then sends each declaration document it submits for the fixture source with the views its streams declare also listed at source level (one list, no view added).",
@@ -757,14 +1042,26 @@
       "maxProperties": 8,
       "additionalProperties": {
         "oneOf": [
-          { "type": "string", "minLength": 1 },
+          {
+            "type": "string",
+            "minLength": 1
+          },
           {
             "type": "object",
-            "required": ["first", "second"],
+            "required": [
+              "first",
+              "second"
+            ],
             "additionalProperties": false,
             "properties": {
-              "first": { "type": "string", "minLength": 1 },
-              "second": { "type": "string", "minLength": 1 }
+              "first": {
+                "type": "string",
+                "minLength": 1
+              },
+              "second": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         ]
@@ -772,13 +1069,18 @@
     },
     "connectionSetup": {
       "description": "Declared order for seeding a connection credential (contract section 6.3): register-first registers the connection under the owner credential, then mints; mint-first mints, then registers under the minted token. Default register-first. No fallback between orders.",
-      "enum": ["register-first", "mint-first"]
+      "enum": [
+        "register-first",
+        "mint-first"
+      ]
     },
     "authorizationEntry": {
       "description": "Server products: how a client starts an authorization request.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["flow"],
+      "required": [
+        "flow"
+      ],
       "properties": {
         "flow": {
           "enum": [
@@ -828,10 +1130,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["none"]
+                  "enum": [
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST"]
+                  "enum": [
+                    "POST"
+                  ]
                 }
               }
             }
@@ -854,7 +1160,10 @@
                   ]
                 },
                 "method": {
-                  "enum": ["GET", "POST"]
+                  "enum": [
+                    "GET",
+                    "POST"
+                  ]
                 }
               }
             }
@@ -868,10 +1177,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["none", "operator"]
+                  "enum": [
+                    "none",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST"]
+                  "enum": [
+                    "POST"
+                  ]
                 }
               }
             }
@@ -885,10 +1199,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["operator"]
+                  "enum": [
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT", "PATCH"]
+                  "enum": [
+                    "POST",
+                    "PUT",
+                    "PATCH"
+                  ]
                 }
               }
             }
@@ -902,16 +1222,24 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner", "operator"]
+                  "enum": [
+                    "owner",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT"]
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
                 },
                 "body": {
                   "const": "{document}"
                 }
               },
-              "required": ["body"]
+              "required": [
+                "body"
+              ]
             }
           ]
         },
@@ -923,10 +1251,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner", "operator"]
+                  "enum": [
+                    "owner",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT"]
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
                 }
               }
             }
@@ -940,10 +1274,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["operator"]
+                  "enum": [
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT", "PATCH"]
+                  "enum": [
+                    "POST",
+                    "PUT",
+                    "PATCH"
+                  ]
                 }
               }
             }
@@ -957,10 +1297,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner", "operator"]
+                  "enum": [
+                    "owner",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT"]
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
                 }
               }
             }
@@ -974,10 +1320,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner", "operator"]
+                  "enum": [
+                    "owner",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -991,10 +1343,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner", "operator"]
+                  "enum": [
+                    "owner",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT"]
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
                 }
               }
             }
@@ -1008,10 +1366,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             }
@@ -1026,10 +1388,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             },
@@ -1050,10 +1416,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1067,10 +1438,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1084,10 +1460,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PATCH", "PUT"]
+                  "enum": [
+                    "POST",
+                    "PATCH",
+                    "PUT"
+                  ]
                 }
               }
             }
@@ -1101,10 +1483,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1118,10 +1505,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE", "PATCH"]
+                  "enum": [
+                    "POST",
+                    "DELETE",
+                    "PATCH"
+                  ]
                 }
               }
             }
@@ -1135,10 +1528,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1152,10 +1550,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["operator"]
+                  "enum": [
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1169,10 +1572,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["operator"]
+                  "enum": [
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1187,10 +1595,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1205,10 +1618,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             }
@@ -1223,10 +1640,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             }
@@ -1241,10 +1662,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["none", "owner", "operator"]
+                  "enum": [
+                    "none",
+                    "owner",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             }
@@ -1259,10 +1686,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             }
@@ -1277,10 +1708,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             }
@@ -1295,10 +1730,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             }
@@ -1307,43 +1746,133 @@
         "ownerRevoke": {
           "description": "The owner's ending of one grant on the revoke route, with the owner's keep or delete choice as the request's form carries it.",
           "allOf": [
-            { "$ref": "#/$defs/route" },
-            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST"
+                  ]
+                }
+              }
+            }
           ]
         },
         "ownerRevokeNoChoice": {
           "description": "The same revoke route with no choice sent, which the suite uses to ask whether the product refuses an ending with no choice.",
           "allOf": [
-            { "$ref": "#/$defs/route" },
-            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST"
+                  ]
+                }
+              }
+            }
           ]
         },
         "decommissionConfirm": {
           "description": "The owner's confirmation of a decommission, which ends every active grant of the server and takes the owner's choice for each (`dispositions`).",
           "allOf": [
-            { "$ref": "#/$defs/route" },
-            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST"
+                  ]
+                }
+              }
+            }
           ]
         },
         "accountEnd": {
           "description": "The owner app's own ending route: it forwards the owner's per-grant choices to the server. The body names `action` (revoke or disconnect_client), `grantIds` or `client.id`, an `actionId` of the suite's own and `dispositions`.",
           "allOf": [
-            { "$ref": "#/$defs/route" },
-            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST"
+                  ]
+                }
+              }
+            }
           ]
         },
         "lifecycleHistory": {
           "description": "The owner's read of the authorization history's currency, as the product answers it now (Core 1814 to 1828). The suite reads `current` and `reason` from the body.",
           "allOf": [
-            { "$ref": "#/$defs/route" },
-            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["GET"] } } }
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "GET"
+                  ]
+                }
+              }
+            }
           ]
         },
         "lifecycleReestablish": {
           "description": "The owner's declared recovery of a history the product found not current (the product's re-establish route). Offered only on a throwaway instance: the product ends the grants that were active.",
           "allOf": [
-            { "$ref": "#/$defs/route" },
-            { "properties": { "as": { "enum": ["owner"] }, "method": { "enum": ["POST"] } } }
+            {
+              "$ref": "#/$defs/route"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST"
+                  ]
+                }
+              }
+            }
           ]
         },
         "lookupTrace": {
@@ -1355,10 +1884,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["operator"]
+                  "enum": [
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET"]
+                  "enum": [
+                    "GET"
+                  ]
                 }
               }
             }
@@ -1373,10 +1906,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST"]
+                  "enum": [
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1390,10 +1927,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["operator"]
+                  "enum": [
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1407,10 +1949,17 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST", "DELETE"]
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1424,10 +1973,17 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST", "DELETE"]
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1441,10 +1997,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST"]
+                  "enum": [
+                    "GET",
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1458,10 +2020,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST"]
+                  "enum": [
+                    "GET",
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1475,10 +2043,17 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST", "DELETE"]
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1492,10 +2067,17 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST", "DELETE"]
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1509,10 +2091,17 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST", "DELETE"]
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1526,10 +2115,17 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST", "DELETE"]
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1543,10 +2139,17 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["appUser", "none"]
+                  "enum": [
+                    "appUser",
+                    "none"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST", "DELETE"]
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1560,10 +2163,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner", "operator"]
+                  "enum": [
+                    "owner",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1577,10 +2186,16 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["none", "appUser"]
+                  "enum": [
+                    "none",
+                    "appUser"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST"]
+                  "enum": [
+                    "GET",
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1594,10 +2209,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["none", "appUser"]
+                  "enum": [
+                    "none",
+                    "appUser"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST"]
+                  "enum": [
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1611,10 +2231,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST"]
+                  "enum": [
+                    "GET",
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1628,10 +2253,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT"]
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
                 }
               }
             }
@@ -1645,10 +2275,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["none", "appUser"]
+                  "enum": [
+                    "none",
+                    "appUser"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST"]
+                  "enum": [
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1662,10 +2297,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["GET", "POST"]
+                  "enum": [
+                    "GET",
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1679,10 +2319,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT"]
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
                 }
               }
             }
@@ -1696,10 +2341,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["none", "appUser"]
+                  "enum": [
+                    "none",
+                    "appUser"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST"]
+                  "enum": [
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1713,10 +2363,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT"]
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
                 }
               }
             }
@@ -1730,10 +2385,14 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST"]
+                  "enum": [
+                    "POST"
+                  ]
                 }
               }
             }
@@ -1747,10 +2406,17 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner", "operator"]
+                  "enum": [
+                    "owner",
+                    "operator"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "PUT", "PATCH"]
+                  "enum": [
+                    "POST",
+                    "PUT",
+                    "PATCH"
+                  ]
                 }
               }
             }
@@ -1764,10 +2430,15 @@
             {
               "properties": {
                 "as": {
-                  "enum": ["owner"]
+                  "enum": [
+                    "owner"
+                  ]
                 },
                 "method": {
-                  "enum": ["POST", "DELETE"]
+                  "enum": [
+                    "POST",
+                    "DELETE"
+                  ]
                 }
               }
             }
@@ -1781,7 +2452,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["task", "match", "commands"],
+        "required": [
+          "task",
+          "match",
+          "commands"
+        ],
         "properties": {
           "task": {
             "enum": [
@@ -2088,16 +2763,24 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["url"],
+        "required": [
+          "url"
+        ],
         "anyOf": [
           {
-            "required": ["top"]
+            "required": [
+              "top"
+            ]
           },
           {
-            "required": ["grants"]
+            "required": [
+              "grants"
+            ]
           },
           {
-            "required": ["reports"]
+            "required": [
+              "reports"
+            ]
           }
         ],
         "properties": {
@@ -2128,7 +2811,10 @@
       "description": "A command driver for app-driver actions of a product with no route or page (command-line and agent-tool clients), after WPT testdriver. Its output is judged:maker.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["driver", "actions"],
+      "required": [
+        "driver",
+        "actions"
+      ],
       "properties": {
         "driver": {
           "$ref": "#/$defs/kitArgv"
@@ -2157,7 +2843,9 @@
       "description": "Collection runtime: the runs the suite starts with `launcher collect`. Each runs one published source declaration against inputs the suite's upstream peer serves.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["runs"],
+      "required": [
+        "runs"
+      ],
       "properties": {
         "runs": {
           "type": "array",
@@ -2165,7 +2853,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "declaration", "inputs"],
+            "required": [
+              "name",
+              "declaration",
+              "inputs"
+            ],
             "properties": {
               "name": {
                 "type": "string",
@@ -2192,7 +2884,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["subject", "runtime", "operations"],
+        "required": [
+          "subject",
+          "runtime",
+          "operations"
+        ],
         "properties": {
           "subject": {
             "description": "The name of a subjects[] entry of kind evidence-profile or processing-profile.",
@@ -2200,14 +2896,24 @@
             "minLength": 1
           },
           "runtime": {
-            "enum": ["node", "python3", "wasm", "executable"]
+            "enum": [
+              "node",
+              "python3",
+              "wasm",
+              "executable"
+            ]
           },
           "operations": {
             "type": "array",
             "minItems": 1,
             "uniqueItems": true,
             "items": {
-              "enum": ["attest", "verify", "acquire", "cease"]
+              "enum": [
+                "attest",
+                "verify",
+                "acquire",
+                "cease"
+              ]
             }
           }
         }
@@ -2231,7 +2937,14 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["kind", "name", "url", "digest", "about", "origin"],
+        "required": [
+          "kind",
+          "name",
+          "url",
+          "digest",
+          "about",
+          "origin"
+        ],
         "properties": {
           "kind": {
             "enum": [
@@ -2269,7 +2982,10 @@
             "description": "The product the document is about. Intake refuses a subject whose about differs from declaration.product, or whose own stated subject differs from this.",
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "version"],
+            "required": [
+              "name",
+              "version"
+            ],
             "properties": {
               "name": {
                 "type": "string"
@@ -2281,7 +2997,10 @@
           },
           "origin": {
             "description": "published: fetched from its https address; the publisher's word, deciding only records about the document itself. served: fetched this run from an instance the suite started (throwaway only), which shows the running pinned product produced it, not that its content is true.",
-            "enum": ["published", "served"]
+            "enum": [
+              "published",
+              "served"
+            ]
           },
           "inventory": {
             "description": "For a profile: the name of the feature-inventory subject its featureInventorySha256 must equal.",
@@ -2319,7 +3038,10 @@
       "description": "Hosted instance kinds only (contract section 9).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["tenant", "mark"],
+      "required": [
+        "tenant",
+        "mark"
+      ],
       "properties": {
         "tenant": {
           "type": "string",
@@ -2328,10 +3050,17 @@
         "mark": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["where", "name", "value"],
+          "required": [
+            "where",
+            "name",
+            "value"
+          ],
           "properties": {
             "where": {
-              "enum": ["header", "discovery"]
+              "enum": [
+                "header",
+                "discovery"
+              ]
             },
             "name": {
               "type": "string",
@@ -2366,10 +3095,20 @@
       "description": "How the product answers an ingest that conflicts with a stored record. Core defines no ingest wire form, so absent means the suite's reference form (409, code at $.error, key at $.key). The status is 400, 409, 412 or 422; at run time the check is a conjunction with a distinctness probe (contract section 4.5).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "codePath", "code", "keyPath"],
+      "required": [
+        "status",
+        "codePath",
+        "code",
+        "keyPath"
+      ],
       "properties": {
         "status": {
-          "enum": [400, 409, 412, 422]
+          "enum": [
+            400,
+            409,
+            412,
+            422
+          ]
         },
         "codePath": {
           "$ref": "#/$defs/path"
@@ -2387,7 +3126,9 @@
       "description": "The configurations the launcher can build when `up` gets --config (contract section 4.1). A case states what it needs as typed values; the launcher never learns the case. A configuration not listed leaves the cases that need it not-run.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["builds"],
+      "required": [
+        "builds"
+      ],
       "properties": {
         "builds": {
           "type": "array",
@@ -2427,20 +3168,30 @@
     },
     "approvalArtifactFormat": {
       "description": "The format of the review the review route's `artifact` return holds, as the product states it: `consent-review-model-v1` (the product's consent review model: requester, data, policy, client claims, review digest), `reference-approval-review-v1` or `synthetic-approval-review`. The suite checks the artifact against that format; it does not infer the format from the artifact.",
-      "enum": ["consent-review-model-v1", "reference-approval-review-v1", "synthetic-approval-review"]
+      "enum": [
+        "consent-review-model-v1",
+        "reference-approval-review-v1",
+        "synthetic-approval-review"
+      ]
     },
     "disclosure": {
       "description": "Where the owner's final review states what happens to held data and what the app may do with it onward (Core 6.16), and which wording states which facet. The `show` page task captures each named region as text; the suite splits it into sentences and tags a sentence with the first facet whose pattern it matches. A sentence no pattern matches is kept without a facet. The suite judges the wording; this only says where it is and what it is about.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["regions", "facets"],
+      "required": [
+        "regions",
+        "facets"
+      ],
       "properties": {
         "regions": {
           "description": "Names of `capture` regions of the `show` task that hold statements.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "language": {
           "description": "The language the review is written in, as a BCP 47 tag.",
@@ -2456,9 +3207,32 @@
           "description": "For each facet, case-insensitive regular expressions (Unicode mode) that match the sentences stating it.",
           "type": "object",
           "additionalProperties": false,
-          "propertyNames": { "enum": ["independent-recipient-restriction", "processor-acting-for-client", "keep-use-for-purpose", "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited", "deletion-any-time", "learns-on-answer", "attempt-not-answer", "not-running-does-not-check", "outage-keeps-indefinitely", "erasure-scope", "offered-deletion-instruction"] },
+          "propertyNames": {
+            "enum": [
+              "independent-recipient-restriction",
+              "processor-acting-for-client",
+              "keep-use-for-purpose",
+              "retention-limit-bounds",
+              "no-retention-limit",
+              "owner-can-decline-unlimited",
+              "deletion-any-time",
+              "learns-on-answer",
+              "attempt-not-answer",
+              "not-running-does-not-check",
+              "outage-keeps-indefinitely",
+              "erasure-scope",
+              "offered-deletion-instruction"
+            ]
+          },
           "patternProperties": {
-            "^.+$": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+            "^.+$": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       }
@@ -2467,50 +3241,148 @@
       "description": "The exact wording the product's final review uses for each held-data and onward-disclosure facet (Core 6.16), as the product's team tested it, in one language. The suite compares what the review shows with these statements word for word; a sentence that matches none is left for review, never judged. `preventionClaims` lists exact wordings that equate the client's duty with technical prevention of onward disclosure (empty when the product has none). `retention` lists the exact sentence for each retention limit and expiry action the product offers.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["language", "accepted", "contradicting", "preventionClaims"],
+      "required": [
+        "language",
+        "accepted",
+        "contradicting",
+        "preventionClaims"
+      ],
       "$defs": {
-        "wordings": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 2000 }, "maxItems": 32, "uniqueItems": true }
+        "wordings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "maxItems": 32,
+          "uniqueItems": true
+        }
       },
       "properties": {
-        "language": { "description": "The language of the wording, as a BCP 47 tag.", "type": "string", "minLength": 2 },
+        "language": {
+          "description": "The language of the wording, as a BCP 47 tag.",
+          "type": "string",
+          "minLength": 2
+        },
         "accepted": {
           "type": "object",
           "additionalProperties": false,
-          "propertyNames": { "enum": ["independent-recipient-restriction", "processor-acting-for-client", "keep-use-for-purpose", "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited", "deletion-any-time", "learns-on-answer", "attempt-not-answer", "not-running-does-not-check", "outage-keeps-indefinitely", "erasure-scope", "offered-deletion-instruction"] },
-          "patternProperties": { "^.+$": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" } }
+          "propertyNames": {
+            "enum": [
+              "independent-recipient-restriction",
+              "processor-acting-for-client",
+              "keep-use-for-purpose",
+              "retention-limit-bounds",
+              "no-retention-limit",
+              "owner-can-decline-unlimited",
+              "deletion-any-time",
+              "learns-on-answer",
+              "attempt-not-answer",
+              "not-running-does-not-check",
+              "outage-keeps-indefinitely",
+              "erasure-scope",
+              "offered-deletion-instruction"
+            ]
+          },
+          "patternProperties": {
+            "^.+$": {
+              "$ref": "#/properties/disclosureTemplate/$defs/wordings"
+            }
+          }
         },
         "contradicting": {
           "type": "object",
           "additionalProperties": false,
-          "propertyNames": { "enum": ["independent-recipient-restriction", "processor-acting-for-client", "keep-use-for-purpose", "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited", "deletion-any-time", "learns-on-answer", "attempt-not-answer", "not-running-does-not-check", "outage-keeps-indefinitely", "erasure-scope", "offered-deletion-instruction"] },
-          "patternProperties": { "^.+$": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" } }
+          "propertyNames": {
+            "enum": [
+              "independent-recipient-restriction",
+              "processor-acting-for-client",
+              "keep-use-for-purpose",
+              "retention-limit-bounds",
+              "no-retention-limit",
+              "owner-can-decline-unlimited",
+              "deletion-any-time",
+              "learns-on-answer",
+              "attempt-not-answer",
+              "not-running-does-not-check",
+              "outage-keeps-indefinitely",
+              "erasure-scope",
+              "offered-deletion-instruction"
+            ]
+          },
+          "patternProperties": {
+            "^.+$": {
+              "$ref": "#/properties/disclosureTemplate/$defs/wordings"
+            }
+          }
         },
         "omissionSafe": {
           "type": "object",
           "additionalProperties": false,
-          "propertyNames": { "enum": ["independent-recipient-restriction", "processor-acting-for-client", "keep-use-for-purpose", "retention-limit-bounds", "no-retention-limit", "owner-can-decline-unlimited", "deletion-any-time", "learns-on-answer", "attempt-not-answer", "not-running-does-not-check", "outage-keeps-indefinitely", "erasure-scope", "offered-deletion-instruction"] },
-          "patternProperties": { "^.+$": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" } }
+          "propertyNames": {
+            "enum": [
+              "independent-recipient-restriction",
+              "processor-acting-for-client",
+              "keep-use-for-purpose",
+              "retention-limit-bounds",
+              "no-retention-limit",
+              "owner-can-decline-unlimited",
+              "deletion-any-time",
+              "learns-on-answer",
+              "attempt-not-answer",
+              "not-running-does-not-check",
+              "outage-keeps-indefinitely",
+              "erasure-scope",
+              "offered-deletion-instruction"
+            ]
+          },
+          "patternProperties": {
+            "^.+$": {
+              "$ref": "#/properties/disclosureTemplate/$defs/wordings"
+            }
+          }
         },
-        "preventionClaims": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" },
-        "nonPreventionClaims": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" },
+        "preventionClaims": {
+          "$ref": "#/properties/disclosureTemplate/$defs/wordings"
+        },
+        "nonPreventionClaims": {
+          "$ref": "#/properties/disclosureTemplate/$defs/wordings"
+        },
         "retention": {
           "type": "array",
           "maxItems": 64,
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["terms", "wording"],
+            "required": [
+              "terms",
+              "wording"
+            ],
             "properties": {
               "terms": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["max_duration", "on_expiry"],
+                "required": [
+                  "max_duration",
+                  "on_expiry"
+                ],
                 "properties": {
-                  "max_duration": { "type": "string", "pattern": "^P[0-9]+D$" },
-                  "on_expiry": { "enum": ["delete", "anonymize"] }
+                  "max_duration": {
+                    "type": "string",
+                    "pattern": "^P[0-9]+D$"
+                  },
+                  "on_expiry": {
+                    "enum": [
+                      "delete",
+                      "anonymize"
+                    ]
+                  }
                 }
               },
-              "wording": { "$ref": "#/properties/disclosureTemplate/$defs/wordings" }
+              "wording": {
+                "$ref": "#/properties/disclosureTemplate/$defs/wordings"
+              }
             }
           }
         }
@@ -2520,29 +3392,63 @@
       "description": "Where the product's reply to one submitted record (the `ingest` route) says what the producer decided, so the suite can tell an accepted record from a duplicate, a conflicting re-delivery and a refusal. `outcome` and `flag` are plain paths into the reply; `accepted` and `duplicate` are the `outcome` values for a stored record and for a re-delivery that changed nothing; `conflict` is the value of `flag` (else of `outcome`) that marks a re-delivery with different data. Whether a record was stored is read back through Core, never taken from this reply.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["outcome", "accepted", "duplicate", "conflict"],
+      "required": [
+        "outcome",
+        "accepted",
+        "duplicate",
+        "conflict"
+      ],
       "properties": {
-        "outcome": { "$ref": "#/$defs/path" },
-        "flag": { "$ref": "#/$defs/path" },
-        "accepted": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "duplicate": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "conflict": { "type": "string", "minLength": 1, "maxLength": 128 }
+        "outcome": {
+          "$ref": "#/$defs/path"
+        },
+        "flag": {
+          "$ref": "#/$defs/path"
+        },
+        "accepted": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "duplicate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "conflict": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
       }
     },
     "ownerEndings": {
       "description": "The deployment's owner-ending interfaces (Core 1576). `interfaces` lists every interface the owner ends a grant through and says which of the kit's routes drive it (`use`); `separate` lists the routes that end grants where no owner chooses, each with why; `evidence` names the check that pins both lists to the product's code. The suite serves this list as the deployment's inventory and judges every listed interface.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["evidence", "interfaces", "separate"],
+      "required": [
+        "evidence",
+        "interfaces",
+        "separate"
+      ],
       "properties": {
         "evidence": {
           "description": "The unit test that pins both lists to the product's code: its file in the checkout the kit sits in and the name of the test that fails when a route that ends grants is in neither list. The run reads the file and refuses the inventory unless it holds that name and every route and source the lists give.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["test", "name"],
+          "required": [
+            "test",
+            "name"
+          ],
           "properties": {
-            "test": { "type": "string", "minLength": 1 },
-            "name": { "type": "string", "minLength": 1 }
+            "test": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         "interfaces": {
@@ -2550,14 +3456,46 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "kind", "route", "source", "use"],
+            "required": [
+              "id",
+              "kind",
+              "route",
+              "source",
+              "use"
+            ],
             "properties": {
-              "id": { "type": "string", "minLength": 1 },
-              "kind": { "enum": ["interactive", "programmatic"] },
-              "route": { "type": "string", "minLength": 1 },
-              "source": { "type": "string", "minLength": 1 },
-              "component": { "description": "The pinned component (`subject.pins.components`) whose repository holds `source`, when it is not the checkout the kit sits in.", "type": "string", "minLength": 1 },
-              "use": { "enum": ["builtin-programmatic", "builtin-interactive", "revoke", "decommission", "account"] }
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "enum": [
+                  "interactive",
+                  "programmatic"
+                ]
+              },
+              "route": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "component": {
+                "description": "The pinned component (`subject.pins.components`) whose repository holds `source`, when it is not the checkout the kit sits in.",
+                "type": "string",
+                "minLength": 1
+              },
+              "use": {
+                "enum": [
+                  "builtin-programmatic",
+                  "builtin-interactive",
+                  "revoke",
+                  "decommission",
+                  "account"
+                ]
+              }
             }
           }
         },
@@ -2566,8 +3504,25 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["route", "source", "why"],
-            "properties": { "route": { "type": "string", "minLength": 1 }, "source": { "type": "string", "minLength": 1 }, "why": { "type": "string", "minLength": 1 } }
+            "required": [
+              "route",
+              "source",
+              "why"
+            ],
+            "properties": {
+              "route": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       }
@@ -2580,10 +3535,17 @@
         "browser": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["credentialed", "policyAllowsAnyOrigin"],
+          "required": [
+            "credentialed",
+            "policyAllowsAnyOrigin"
+          ],
           "properties": {
-            "credentialed": { "type": "boolean" },
-            "policyAllowsAnyOrigin": { "type": "boolean" }
+            "credentialed": {
+              "type": "boolean"
+            },
+            "policyAllowsAnyOrigin": {
+              "type": "boolean"
+            }
           }
         },
         "retainedRevision": {
@@ -2612,7 +3574,10 @@
         "extra": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["streams", "rows"],
+          "required": [
+            "streams",
+            "rows"
+          ],
           "properties": {
             "streams": {
               "type": "array",
@@ -2620,7 +3585,10 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "fields"],
+                "required": [
+                  "name",
+                  "fields"
+                ],
                 "properties": {
                   "name": {
                     "type": "string",
@@ -2654,7 +3622,12 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["stream", "id", "instance", "data"],
+                "required": [
+                  "stream",
+                  "id",
+                  "instance",
+                  "data"
+                ],
                 "properties": {
                   "stream": {
                     "type": "string",
@@ -2669,7 +3642,10 @@
                     }
                   },
                   "instance": {
-                    "enum": ["first", "second"]
+                    "enum": [
+                      "first",
+                      "second"
+                    ]
                   },
                   "data": {
                     "type": "object",
@@ -2686,7 +3662,41 @@
           "description": "One record of a second source the product serves, for the owner credential limited to another source (`identities.ownerForeign`) and the cross-source reference. The suite names that source `https://fixture.invalid/owner-alternate-source`; `sourceAliases` must map it to the product's own second source. The suite writes the record through `ingest` under a credential minted for that source, reads it back, and never lets it decide a verdict. `stream` must be a stream the product's second source already declares.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["stream", "id", "data"],
+          "required": [
+            "stream",
+            "id",
+            "data"
+          ],
+          "properties": {
+            "stream": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "not": {
+                "pattern": "\\$\\{"
+              }
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/seedValue"
+              }
+            }
+          }
+        },
+        "foreignExpansion": {
+          "description": "One record of a second source the product serves, for the owner credential limited to another source (`identities.ownerForeign`) and the cross-source reference. The suite names that source `https://fixture.invalid/owner-alternate-source`; `sourceAliases` must map it to the product's own second source. The suite writes the record through `ingest` under a credential minted for that source, reads it back, and never lets it decide a verdict. `stream` must be a stream the product's second source already declares.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stream",
+            "id",
+            "data"
+          ],
           "properties": {
             "stream": {
               "type": "string",
@@ -2725,7 +3735,9 @@
         }
       },
       "then": {
-        "required": ["launcher"],
+        "required": [
+          "launcher"
+        ],
         "properties": {
           "launcher": {
             "properties": {
@@ -2757,16 +3769,24 @@
           "instance": {
             "properties": {
               "kind": {
-                "enum": ["staging", "production-test-tenant"]
+                "enum": [
+                  "staging",
+                  "production-test-tenant"
+                ]
               }
             }
           }
         }
       },
       "then": {
-        "required": ["hosted", "addresses"],
+        "required": [
+          "hosted",
+          "addresses"
+        ],
         "not": {
-          "required": ["launcher"]
+          "required": [
+            "launcher"
+          ]
         },
         "properties": {
           "addresses": {
@@ -2788,16 +3808,22 @@
         }
       },
       "then": {
-        "required": ["subjects"],
+        "required": [
+          "subjects"
+        ],
         "allOf": [
           {
             "not": {
-              "required": ["launcher"]
+              "required": [
+                "launcher"
+              ]
             }
           },
           {
             "not": {
-              "required": ["addresses"]
+              "required": [
+                "addresses"
+              ]
             }
           },
           {
@@ -2818,10 +3844,14 @@
     },
     {
       "if": {
-        "required": ["collect"]
+        "required": [
+          "collect"
+        ]
       },
       "then": {
-        "required": ["launcher"],
+        "required": [
+          "launcher"
+        ],
         "properties": {
           "launcher": {
             "properties": {
@@ -2837,7 +3867,9 @@
     },
     {
       "if": {
-        "required": ["launcher"],
+        "required": [
+          "launcher"
+        ],
         "properties": {
           "launcher": {
             "properties": {
@@ -2851,7 +3883,10 @@
         }
       },
       "then": {
-        "required": ["listeners", "addresses"]
+        "required": [
+          "listeners",
+          "addresses"
+        ]
       }
     },
     {
@@ -2887,8 +3922,16 @@
     "absentCapability": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source"],
-      "properties": { "source": { "type": "string", "minLength": 1, "description": "The product's own statement that it does not offer the feature." } }
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The product's own statement that it does not offer the feature."
+        }
+      }
     },
     "pin": {
       "description": "A 40-hex commit or a sha256 digest.",
@@ -2973,13 +4016,20 @@
           "$ref": "#/$defs/reference"
         },
         "signIn": {
-          "enum": ["route", "page", "signer"]
+          "enum": [
+            "route",
+            "page",
+            "signer"
+          ]
         },
         "pageSession": {
           "description": "The owner's session on the product's own pages, as a cookie the product's bring-up issued. The suite sets it host-only on the origin of `at` (default {app}) in its browser, and takes it only if the product then shows the owner a page that is not its sign-in page. It may be given with signerKey: a product may keep the session in a cookie and still ask the owner's wallet to sign.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["name", "credential"],
+          "required": [
+            "name",
+            "credential"
+          ],
           "properties": {
             "name": {
               "type": "string",
@@ -3001,10 +4051,16 @@
           "description": "How the suite sends this actor's credential or session on later requests.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind"],
+          "required": [
+            "kind"
+          ],
           "properties": {
             "kind": {
-              "enum": ["bearer", "cookie", "header"]
+              "enum": [
+                "bearer",
+                "cookie",
+                "header"
+              ]
             },
             "name": {
               "type": "string",
@@ -3018,26 +4074,39 @@
           "if": {
             "properties": {
               "kind": {
-                "enum": ["cookie", "header"]
+                "enum": [
+                  "cookie",
+                  "header"
+                ]
               }
             }
           },
           "then": {
-            "required": ["name"]
+            "required": [
+              "name"
+            ]
           },
           "else": {
             "not": {
-              "required": ["name"]
+              "required": [
+                "name"
+              ]
             }
           }
         }
       },
       "anyOf": [
         {
-          "required": ["credential"]
+          "required": [
+            "credential"
+          ]
         },
         {
-          "required": ["signIn", "login", "secret"]
+          "required": [
+            "signIn",
+            "login",
+            "secret"
+          ]
         },
         {
           "properties": {
@@ -3045,7 +4114,9 @@
               "const": "signer"
             }
           },
-          "required": ["signIn"]
+          "required": [
+            "signIn"
+          ]
         }
       ],
       "description": "An actor: a credential reference, a login with a secret reference and a sign-in binding, or both (a product may need an API credential and a browser session). An owner may instead sign in on the product's page with a signer the launcher injects (signIn: signer), with no login or secret.",
@@ -3054,28 +4125,44 @@
           "if": {
             "properties": {
               "signIn": {
-                "enum": ["route", "page"]
+                "enum": [
+                  "route",
+                  "page"
+                ]
               }
             },
-            "required": ["signIn"]
+            "required": [
+              "signIn"
+            ]
           },
           "then": {
-            "required": ["login", "secret"]
+            "required": [
+              "login",
+              "secret"
+            ]
           }
         },
         {
           "if": {
             "anyOf": [
               {
-                "required": ["login"]
+                "required": [
+                  "login"
+                ]
               },
               {
-                "required": ["secret"]
+                "required": [
+                  "secret"
+                ]
               }
             ]
           },
           "then": {
-            "required": ["signIn", "login", "secret"]
+            "required": [
+              "signIn",
+              "login",
+              "secret"
+            ]
           }
         }
       ]
@@ -3083,10 +4170,20 @@
     "route": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["method", "url", "as"],
+      "required": [
+        "method",
+        "url",
+        "as"
+      ],
       "properties": {
         "method": {
-          "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
         },
         "url": {
           "$ref": "#/$defs/url"
@@ -3187,9 +4284,23 @@
       "minItems": 3,
       "maxItems": 3,
       "prefixItems": [
-        { "const": "offered" },
-        { "enum": ["id", "css", "xpath"] },
-        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
+        {
+          "const": "offered"
+        },
+        {
+          "enum": [
+            "id",
+            "css",
+            "xpath"
+          ]
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "\\$\\{"
+          }
+        }
       ]
     },
     "openCommand": {
@@ -3198,10 +4309,30 @@
       "minItems": 4,
       "maxItems": 4,
       "prefixItems": [
-        { "const": "open" },
-        { "enum": ["id", "css", "xpath"] },
-        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } },
-        { "type": "string", "minLength": 1, "not": { "pattern": "\\$\\{" } }
+        {
+          "const": "open"
+        },
+        {
+          "enum": [
+            "id",
+            "css",
+            "xpath"
+          ]
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "\\$\\{"
+          }
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "\\$\\{"
+          }
+        }
       ]
     },
     "jsonTemplate": {
@@ -3210,7 +4341,11 @@
           "$ref": "#/$defs/valueTemplate"
         },
         {
-          "type": ["number", "boolean", "null"]
+          "type": [
+            "number",
+            "boolean",
+            "null"
+          ]
         },
         {
           "type": "array",
@@ -3221,13 +4356,25 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["$each", "as", "body"],
+          "required": [
+            "$each",
+            "as",
+            "body"
+          ],
           "properties": {
             "$each": {
-              "enum": ["records", "streams", "blobs"]
+              "enum": [
+                "records",
+                "streams",
+                "blobs"
+              ]
             },
             "as": {
-              "enum": ["record", "stream", "blob"]
+              "enum": [
+                "record",
+                "stream",
+                "blob"
+              ]
             },
             "body": {
               "$ref": "#/$defs/jsonTemplate"
@@ -3237,10 +4384,16 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["$lines", "as", "body"],
+          "required": [
+            "$lines",
+            "as",
+            "body"
+          ],
           "properties": {
             "$lines": {
-              "enum": ["records"]
+              "enum": [
+                "records"
+              ]
             },
             "as": {
               "const": "record"
@@ -3275,7 +4428,11 @@
           "const": "text"
         },
         {
-          "enum": ["id", "css", "xpath"]
+          "enum": [
+            "id",
+            "css",
+            "xpath"
+          ]
         },
         {
           "type": "string",
@@ -3297,10 +4454,17 @@
       "maxItems": 4,
       "prefixItems": [
         {
-          "enum": ["check", "uncheck"]
+          "enum": [
+            "check",
+            "uncheck"
+          ]
         },
         {
-          "enum": ["id", "css", "xpath"]
+          "enum": [
+            "id",
+            "css",
+            "xpath"
+          ]
         },
         {
           "type": "string",
@@ -3324,7 +4488,14 @@
           "const": "each"
         },
         {
-          "enum": ["decision.dropStreams", "decision.keepFields", "decision.dropFields", "decision.timeBounds", "decision.pickInstances", "decision.afterPicks"]
+          "enum": [
+            "decision.dropStreams",
+            "decision.keepFields",
+            "decision.dropFields",
+            "decision.timeBounds",
+            "decision.pickInstances",
+            "decision.afterPicks"
+          ]
         },
         {
           "type": "string",
@@ -3362,7 +4533,11 @@
           "const": "click"
         },
         {
-          "enum": ["id", "css", "xpath"]
+          "enum": [
+            "id",
+            "css",
+            "xpath"
+          ]
         },
         {
           "type": "string",
@@ -3385,7 +4560,11 @@
           "const": "wait"
         },
         {
-          "enum": ["id", "css", "xpath"]
+          "enum": [
+            "id",
+            "css",
+            "xpath"
+          ]
         },
         {
           "type": "string",
@@ -3427,10 +4606,20 @@
     "flowRoute": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["method", "url", "as"],
+      "required": [
+        "method",
+        "url",
+        "as"
+      ],
       "properties": {
         "method": {
-          "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
         },
         "url": {
           "$ref": "#/$defs/url"
@@ -3516,7 +4705,9 @@
       "description": "An owner-scope actor whose credential the suite mints through route ownerTokenMint and probes before use (rule K-e).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["credential"],
+      "required": [
+        "credential"
+      ],
       "properties": {
         "credential": {
           "const": "mint"
@@ -3525,10 +4716,16 @@
           "description": "How the suite sends this actor's credential or session on later requests.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind"],
+          "required": [
+            "kind"
+          ],
           "properties": {
             "kind": {
-              "enum": ["bearer", "cookie", "header"]
+              "enum": [
+                "bearer",
+                "cookie",
+                "header"
+              ]
             },
             "name": {
               "type": "string",
@@ -3542,16 +4739,23 @@
           "if": {
             "properties": {
               "kind": {
-                "enum": ["cookie", "header"]
+                "enum": [
+                  "cookie",
+                  "header"
+                ]
               }
             }
           },
           "then": {
-            "required": ["name"]
+            "required": [
+              "name"
+            ]
           },
           "else": {
             "not": {
-              "required": ["name"]
+              "required": [
+                "name"
+              ]
             }
           }
         }
@@ -3580,122 +4784,127 @@
           }
         },
         {
-          "enum": ["text", "render", "content", "lines"]
+          "enum": [
+            "text",
+            "render",
+            "content",
+            "lines"
+          ]
         }
       ],
       "items": false
     },
     "captureRenderCommand": {
-          "description": "[\"capture-render\", name, config]: read the whole display page as authored values render in it. The kit declares where each sink, the images and the monogram are; the suite reads them from the page's own DOM and judges nothing from the declaration itself.",
-          "type": "array",
-          "minItems": 3,
-          "maxItems": 3,
-          "prefixItems": [
-                {
-                      "const": "capture-render"
-                },
-                {
-                      "type": "string",
-                      "maxLength": 80,
-                      "pattern": "^[a-z][A-Za-z0-9-]*$"
-                },
-                {
+      "description": "[\"capture-render\", name, config]: read the whole display page as authored values render in it. The kit declares where each sink, the images and the monogram are; the suite reads them from the page's own DOM and judges nothing from the declaration itself.",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        {
+          "const": "capture-render"
+        },
+        {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-z][A-Za-z0-9-]*$"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "images",
+            "monogram",
+            "sinks"
+          ],
+          "properties": {
+            "images": {
+              "type": "string",
+              "minLength": 1,
+              "not": {
+                "pattern": "\\$\\{"
+              }
+            },
+            "monogram": {
+              "type": "string",
+              "minLength": 1,
+              "not": {
+                "pattern": "\\$\\{"
+              }
+            },
+            "sinks": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "selector"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[a-z][a-z0-9-]*$"
+                  },
+                  "selector": {
+                    "type": "string",
+                    "minLength": 1,
+                    "not": {
+                      "pattern": "\\$\\{"
+                    }
+                  },
+                  "each": {
+                    "type": "boolean"
+                  },
+                  "suffixFrom": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "attribute"
+                    ],
+                    "properties": {
+                      "attribute": {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      "dropPrefix": {
+                        "type": "string",
+                        "maxLength": 120
+                      }
+                    }
+                  },
+                  "without": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": {
                       "type": "object",
                       "additionalProperties": false,
                       "required": [
-                            "images",
-                            "monogram",
-                            "sinks"
+                        "selector"
                       ],
                       "properties": {
-                            "images": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "not": {
-                                        "pattern": "\\$\\{"
-                                  }
-                            },
-                            "monogram": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "not": {
-                                        "pattern": "\\$\\{"
-                                  }
-                            },
-                            "sinks": {
-                                  "type": "array",
-                                  "minItems": 1,
-                                  "maxItems": 32,
-                                  "items": {
-                                        "type": "object",
-                                        "additionalProperties": false,
-                                        "required": [
-                                              "name",
-                                              "selector"
-                                        ],
-                                        "properties": {
-                                              "name": {
-                                                    "type": "string",
-                                                    "maxLength": 80,
-                                                    "pattern": "^[a-z][a-z0-9-]*$"
-                                              },
-                                              "selector": {
-                                                    "type": "string",
-                                                    "minLength": 1,
-                                                    "not": {
-                                                          "pattern": "\\$\\{"
-                                                    }
-                                              },
-                                              "each": {
-                                                    "type": "boolean"
-                                              },
-                                              "suffixFrom": {
-                                                    "type": "object",
-                                                    "additionalProperties": false,
-                                                    "required": [
-                                                          "attribute"
-                                                    ],
-                                                    "properties": {
-                                                          "attribute": {
-                                                                "type": "string",
-                                                                "maxLength": 80
-                                                          },
-                                                          "dropPrefix": {
-                                                                "type": "string",
-                                                                "maxLength": 120
-                                                          }
-                                                    }
-                                              },
-                                              "without": {
-                                                    "type": "array",
-                                                    "maxItems": 8,
-                                                    "items": {
-                                                          "type": "object",
-                                                          "additionalProperties": false,
-                                                          "required": [
-                                                                "selector"
-                                                          ],
-                                                          "properties": {
-                                                                "selector": {
-                                                                      "type": "string",
-                                                                      "minLength": 1,
-                                                                      "not": {
-                                                                            "pattern": "\\$\\{"
-                                                                      }
-                                                                },
-                                                                "wrapper": {
-                                                                      "type": "boolean"
-                                                                }
-                                                          }
-                                                    }
-                                              }
-                                        }
-                                  }
-                            }
+                        "selector": {
+                          "type": "string",
+                          "minLength": 1,
+                          "not": {
+                            "pattern": "\\$\\{"
+                          }
+                        },
+                        "wrapper": {
+                          "type": "boolean"
+                        }
                       }
+                    }
+                  }
                 }
-          ],
-          "items": false
+              }
+            }
+          }
+        }
+      ],
+      "items": false
     },
     "seedValue": {
       "description": "A JSON value with no ${NAME} anywhere in it.",
@@ -3707,7 +4916,11 @@
           }
         },
         {
-          "type": ["number", "boolean", "null"]
+          "type": [
+            "number",
+            "boolean",
+            "null"
+          ]
         },
         {
           "type": "array",
@@ -3737,7 +4950,9 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["path"],
+          "required": [
+            "path"
+          ],
           "properties": {
             "path": {
               "$ref": "#/$defs/viewPath"
@@ -3777,7 +4992,10 @@
     "viewCollection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "facts"],
+      "required": [
+        "path",
+        "facts"
+      ],
       "properties": {
         "path": {
           "$ref": "#/$defs/viewPath"
@@ -3789,11 +5007,21 @@
           "description": "Requests the product lists beside the grants: the answer's list at `path` holds entries, each with an array `members` of objects whose `id` is a grant id. A grant named there has the stage `pending`.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["path", "members", "id"],
+          "required": [
+            "path",
+            "members",
+            "id"
+          ],
           "properties": {
-            "path": { "$ref": "#/$defs/viewPath" },
-            "members": { "$ref": "#/$defs/viewPath" },
-            "id": { "$ref": "#/$defs/viewPath" }
+            "path": {
+              "$ref": "#/$defs/viewPath"
+            },
+            "members": {
+              "$ref": "#/$defs/viewPath"
+            },
+            "id": {
+              "$ref": "#/$defs/viewPath"
+            }
           }
         }
       }
