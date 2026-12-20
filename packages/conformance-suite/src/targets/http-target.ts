@@ -1677,7 +1677,8 @@ const CONTENT_DIGEST = /^sha256:[0-9a-f]{64}$/u;
  * The health address a server answers its build on (the kit's `addresses.health`, bases filled in) and the build the kit's
  * `subject.pins` name for the product: a pinned commit is a build whose tracked files the run did not change. Either is
  * left out when the kit gives none, and a case that needs the comparison then says which input is missing.
- * An omitted value or a content-digest pin declares no build; any other malformed product pin is a setup error.
+ * A content digest is not a Git commit. For that pin type, only the generic build observation from the launched checkout
+ * can supply the declared commit; the product still has to report its independently measured build.
  */
 export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; readonly declaredBuild?: { readonly commit: string; readonly dirty: boolean } } {
   const template = (kit.parameters as { readonly addresses?: { readonly health?: unknown } }).addresses?.health;
@@ -1685,8 +1686,12 @@ export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; read
   if (pinned !== undefined && (typeof pinned !== "string" || !(BUILD_COMMIT.test(pinned) || CONTENT_DIGEST.test(pinned)))) {
     throw new Error("subject.pins.product must be a full commit (40 or 64 lowercase hexadecimal characters) or a sha256: content digest");
   }
+  const launchCommit = kit.secrets.PRODUCT_BUILD_COMMIT;
+  const commit = typeof pinned === "string" && BUILD_COMMIT.test(pinned) ? pinned
+    : typeof pinned === "string" && CONTENT_DIGEST.test(pinned) && typeof launchCommit === "string" && BUILD_COMMIT.test(launchCommit)
+      ? launchCommit : undefined;
   return {
     ...(typeof template === "string" && { healthUrl: template.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole) }),
-    ...(typeof pinned === "string" && BUILD_COMMIT.test(pinned) && { declaredBuild: { commit: pinned, dirty: false } }),
+    ...(commit && { declaredBuild: { commit, dirty: false } }),
   };
 }
