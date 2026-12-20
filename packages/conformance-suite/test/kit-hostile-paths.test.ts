@@ -604,7 +604,11 @@ describe("the owner's decision, and what the suite kept of it", () => {
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
       const denied = await journey.decide(select, { sourceId: SOURCE, decision: "deny" });
-      assert.deepEqual(denied, { kind: "refused", error: "access_denied" });
+      assert.ok(denied.kind === "refused", "a deny is a refusal");
+      const { ran, ...refusal } = denied;
+      assert.deepEqual(refusal, { kind: "refused", error: "access_denied" });
+      assert.ok(ran, "a completed owner denial keeps the tasks that actually ran");
+      assert.deepEqual(ran.map(({ task }) => task), ["sign-in", "deny"]);
       await assert.rejects(
         journey.grant(select, { sourceId: SOURCE }),
         (error: unknown) => error instanceof ProductAnswer && error.member === "issueGrant"

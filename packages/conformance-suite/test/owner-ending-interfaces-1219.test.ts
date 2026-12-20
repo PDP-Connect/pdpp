@@ -36,6 +36,8 @@ async function product(options: { readonly postStatus?: number; readonly offerSt
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const base = runFor(origin);
+  const revision = "a".repeat(40);
+  const evidence = { test: "t.test.ts", name: "the pinned test" } as const;
   const declared = [
     { id: "ps-owner-grants-end", kind: "programmatic", route: "POST /pdpp/v1/owner/grants/end", source: "s", use: "builtin-programmatic" },
     { id: "ps-revoke", kind: "programmatic", route: "POST /pdpp/v1/revoke", source: "s", use: "revoke" },
@@ -43,23 +45,26 @@ async function product(options: { readonly postStatus?: number; readonly offerSt
     { id: "ps-owner-review", kind: "interactive", route: "GET /pdpp/v1/owner/grants/affected", source: "s", use: "builtin-interactive" },
     { id: "account-end-grants", kind: "programmatic", route: "POST /api/pdpp-grants/end", source: "s", use: "account" },
   ] as const;
+  const parameters = {
+    ...base.parameters,
+    subject: { pins: { product: revision } },
+    ownerEndings: { evidence, interfaces: declared, separate: [{ route: "POST /pdpp/v1/token/revoke", source: "s", why: "The client revokes its own token with no owner present." }] },
+    routes: {
+      ...base.parameters.routes,
+      grantEnd: { method: "POST", url: "{as}/revoke", as: "owner" },
+      ownerClientEnd: { method: "POST", url: "{as}/owner/grants/end", as: "owner", body: { client_id: "{client.id}", dispositions: "{dispositions}" } },
+      ownerClientOffer: { method: "GET", url: "{as}/owner/grants/affected?client_id={client.id}", as: "owner" },
+      ownerDecommission: { method: "GET", url: "{as}/owner/decommission", as: "owner" },
+      ownerRevoke: { method: "POST", url: "{as}/revoke", as: "owner", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "grant_id={grantId}&disposition={disposition}" },
+      ownerRevokeNoChoice: { method: "POST", url: "{as}/revoke", as: "owner", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "grant_id={grantId}" },
+      decommissionConfirm: { method: "POST", url: "{as}/owner/decommission/confirm", as: "owner", body: { dispositions: "{dispositions}" } },
+      accountEnd: { method: "POST", url: "{as}/api/pdpp-grants/end", as: "owner", body: { action: "{action}", grant_ids: "{grantIds?}", client_id: "{client.id?}", action_id: "{actionId}", dispositions: "{dispositions}" } },
+    },
+  } satisfies KitRun["parameters"] & { readonly subject: { readonly pins: { readonly product: string } } };
   const run: KitRun = {
     ...base,
-    parameters: {
-      ...base.parameters,
-      ownerEndings: { evidence: { test: "t.test.ts", name: "the pinned test" }, interfaces: declared, separate: [{ route: "POST /pdpp/v1/token/revoke", source: "s", why: "The client revokes its own token with no owner present." }] },
-      routes: {
-        ...base.parameters.routes,
-        grantEnd: { method: "POST", url: "{as}/revoke", as: "owner" },
-        ownerClientEnd: { method: "POST", url: "{as}/owner/grants/end", as: "owner", body: { client_id: "{client.id}", dispositions: "{dispositions}" } },
-        ownerClientOffer: { method: "GET", url: "{as}/owner/grants/affected?client_id={client.id}", as: "owner" },
-        ownerDecommission: { method: "GET", url: "{as}/owner/decommission", as: "owner" },
-        ownerRevoke: { method: "POST", url: "{as}/revoke", as: "owner", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "grant_id={grantId}&disposition={disposition}" },
-        ownerRevokeNoChoice: { method: "POST", url: "{as}/revoke", as: "owner", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "grant_id={grantId}" },
-        decommissionConfirm: { method: "POST", url: "{as}/owner/decommission/confirm", as: "owner", body: { dispositions: "{dispositions}" } },
-        accountEnd: { method: "POST", url: "{as}/api/pdpp-grants/end", as: "owner", body: { action: "{action}", grant_ids: "{grantIds?}", client_id: "{client.id?}", action_id: "{actionId}", dispositions: "{dispositions}" } },
-      },
-    },
+    parameters,
+    endingInventoryTest: { ...evidence, product: revision, status: "pass", outputSha256: "b".repeat(64) },
   };
   const parts = { run, readRepoFile: (path: string) => (path === "t.test.ts" ? 'test("the pinned test"' : path === "s" ? "x" : undefined), metadataUrl: `${origin}/.well-known/oauth-authorization-server`, queryBase: origin };
   return { parts, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
@@ -86,7 +91,8 @@ describe("the owner-ending interfaces a kit declares", () => {
       assert.equal(addressOf("account-end-grants"), `${p.parts.run.bases.as}/api/pdpp-grants/end`);
       const inventory = await history.captures?.endingInventory?.();
       assert.equal(inventory?.status, 200);
-      const body = inventory?.json as { interfaces: { id: string }[]; separate: unknown[] };
+      const body = inventory?.json as { interfaces: { id: string }[]; separate: unknown[]; test_run: unknown };
+      assert.deepEqual(body.test_run, p.parts.run.endingInventoryTest);
       assert.equal(body.interfaces.length, 5);
       assert.equal(body.separate.length, 1);
     } finally {
@@ -106,6 +112,9 @@ describe("the owner-ending interfaces a kit declares", () => {
         const history = without(read);
         assert.throws(() => history.captures?.endingInventory?.(), wanted);
       }
+      const { endingInventoryTest: _unexecuted, ...runWithoutReceipt } = p.parts.run;
+      const noReceipt = ownerHistoryFromKit({ ...p.parts, run: runWithoutReceipt }, {});
+      assert.throws(() => noReceipt.captures?.endingInventory?.(), /no executed inventory test was recorded/u);
       assert.equal((await ownerHistoryFromKit(p.parts, {}).captures?.endingInventory?.())?.status, 200);
     } finally {
       await p.close();
