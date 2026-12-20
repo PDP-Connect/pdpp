@@ -2267,6 +2267,28 @@
             }
           ]
         },
+        "privacyDecision": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/flowRoute"
+            },
+            {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "owner"
+                  ]
+                },
+                "method": {
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
+                }
+              }
+            }
+          ]
+        },
         "recoveryRequest": {
           "allOf": [
             {
