@@ -41,6 +41,11 @@ export const floorOf = (words: string | undefined): string[] | undefined => {
 
 /** Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
  * to look for. An uncaptured field stays unread even when the artifact states it. */
+/** The digest the owner approves with: the narrowed read's when the owner narrows (the product digests the narrowed selection), else the plain read's. */
+export function approvalDigest(plain: Readonly<Record<string, unknown>>, narrowed: Readonly<Record<string, unknown>> | undefined): string | undefined {
+  return text(narrowed?.reviewDigest) ?? text(plain.reviewDigest);
+}
+
 export async function readOpenReview(
   run: KitRun,
   owner: PushedOwner,
@@ -248,7 +253,8 @@ export async function readOpenReview(
     // A kit that names the region holding the link to an explanation: a read page that does not draw it offers none.
     offersNoExplanation: run.parameters.disclosure?.explanation !== undefined && onePage !== undefined && statements !== undefined && absent(run.parameters.disclosure.explanation),
     shown: reviewTermsOf({ ...terms, accessMode }),
-    revision: text(returned.reviewDigest),
+    // The digest the owner approves with is the one of the review as narrowed (a product digests the narrowed selection).
+    revision: approvalDigest(returned, narrowedRead?.reply.status === 200 ? narrowedRead.returned : undefined),
     // The display values the review route says it chose, with their languages: what the approval binds (AS-34).
     ...(Array.isArray(returned.displayValues) && { displayValues: returned.displayValues as readonly Record<string, unknown>[] }),
     sessionId,

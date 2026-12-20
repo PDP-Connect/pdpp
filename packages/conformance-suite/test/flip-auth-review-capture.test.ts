@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnerOutcome } from "../src/harness/browser/owner-pages.ts";
 import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-approval.ts";
-import { readOpenReview } from "../src/harness/families/flip-auth-review-capture.ts";
+import { approvalDigest, readOpenReview } from "../src/harness/families/flip-auth-review-capture.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { parametersFor } from "./fixtures/kit-stand-in.ts";
 
@@ -130,4 +130,10 @@ test("a held-data list is read one statement per item, and a read page without t
   ]);
   assert.equal(page.offersNoExplanation, true);
   assert.equal((await read({ heldData: { found: true, text: "x" }, disclosureExplanation: { found: true, text: "More" } })).offersNoExplanation, false);
+});
+
+test("the owner approves with the digest of the narrowed review, else of the plain read", () => {
+  assert.equal(approvalDigest({ reviewDigest: "plain" }, { reviewDigest: "narrowed" }), "narrowed");
+  assert.equal(approvalDigest({ reviewDigest: "plain" }, undefined), "plain");
+  assert.equal(approvalDigest({ reviewDigest: "plain" }, {}), "plain");
 });
