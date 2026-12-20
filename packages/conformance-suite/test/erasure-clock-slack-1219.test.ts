@@ -25,10 +25,10 @@ test("a refused complete submission is noted with its status and code; an accept
 
 test("the other grants of a client in an ending's scope are counted with their states", async () => {
   const review = async () =>
-    ({ status: 200, json: { grants: [{ grantId: "a" }, { grantId: "x", readState: "active", effect: "end" }, { grantId: "y", readState: "revoked", effect: "record" }] } }) as never;
+    ({ status: 200, json: { grants: [{ grantId: "a" }, { grantId: "x", readState: "active", effect: "end", keep: { purpose: "p1" } }, { grantId: "y", readState: "revoked", effect: "record" }] } }) as never;
   assert.equal(
     await otherGrantsNote(review, { clientId: "c" }, ["a"]),
-    " The client's other 2 grant(s) in scope: active/end, revoked/record."
+    " The client's other 2 grant(s) in scope: active/end/p1, revoked/record/undefined."
   );
   assert.equal(await otherGrantsNote(review, { clientId: "c" }, ["a", "x", "y"]), "");
   assert.equal(await otherGrantsNote(undefined, { clientId: "c" }, []), "");

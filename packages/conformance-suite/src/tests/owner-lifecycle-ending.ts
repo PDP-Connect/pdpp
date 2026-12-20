@@ -410,7 +410,7 @@ export async function otherGrantsNote(
   if (!review) return "";
   const others = list(body(await review(scope)).grants).filter(({ grantId }) => typeof grantId === "string" && !own.includes(grantId));
   if (others.length === 0) return "";
-  return ` The client's other ${others.length} grant(s) in scope: ${others.map(({ readState, effect }) => `${String(readState)}/${String(effect)}`).join(", ")}.`;
+  return ` The client's other ${others.length} grant(s) in scope: ${others.map(({ readState, effect, keep }) => `${String(readState)}/${String(effect)}/${String(object(keep).purpose)}`).join(", ")}.`;
 }
 
 const noDefault = ownerCase(
