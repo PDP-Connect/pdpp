@@ -20,4 +20,5 @@ test("a refused complete submission is noted with its status and code; an accept
   assert.equal(refusalNote(reply(200, {})), "");
   assert.match(refusalNote(reply(400, { error: "disposition_required" })), /HTTP 400 disposition_required/);
   assert.match(refusalNote(reply(409, null)), /HTTP 409\)/);
+  assert.match(refusalNote(reply(400, { error: "invalid_request", error_description: "missing g1" })), /invalid_request: missing g1/);
 });

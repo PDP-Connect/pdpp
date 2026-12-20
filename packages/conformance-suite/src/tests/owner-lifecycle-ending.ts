@@ -392,11 +392,13 @@ const choices = {
   },
 };
 
-/** What the product answered when the complete submission was not accepted: its status and error code, no more. */
+/** What the product answered when the complete submission was not accepted: its status, error code and the reason it gave. */
 export function refusalNote(reply: PdppResponse): string {
   if (reply.status >= 200 && reply.status < 300) return "";
-  const code = body(reply).error ?? body(reply).code;
-  return ` (the complete submission was refused with HTTP ${reply.status}${typeof code === "string" ? ` ${code}` : ""})`;
+  const { error, code, error_description: description } = body(reply);
+  const named = typeof error === "string" ? error : typeof code === "string" ? code : undefined;
+  const said = typeof description === "string" ? `: ${description.slice(0, 240)}` : "";
+  return ` (the complete submission was refused with HTTP ${reply.status}${named ? ` ${named}` : ""}${said})`;
 }
 
 const noDefault = ownerCase(
