@@ -130,7 +130,7 @@ export async function runInstances(options: InstancesOptions): Promise<number> {
     printOut(`slot-${n} exit ${codes.get(n)}\n`);
   }
   const folders = used.map(({ n }) => join(out, `slot-${n}`));
-  const joined = joinFolders(out, folders, ids);
+  const joined = await joinFolders(out, folders, ids);
   const wallSeconds = Math.round((Date.now() - began) / 1000);
   writeMeasure({ folders, ids: options.ids, ...(options.before ? { before: options.before } : {}), out, planned: used.map(({ slot }) => slot), exit: joined.exit, wallSeconds });
   printOut(`wall ${wallSeconds} s with ${used.length} instances\n`);

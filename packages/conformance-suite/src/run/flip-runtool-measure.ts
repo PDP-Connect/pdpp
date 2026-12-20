@@ -8,11 +8,15 @@
 // the run measured (read from `run.json`, which the run command wrote from the contract files), the time it took and the
 // exit it ended with. It decides nothing: the verdicts are the suite's, in `records.json`.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { renderAssessmentMarkdown } from "../report/assessment-markdown.ts";
+import { combineExitCodes } from "../report/result.ts";
+import { joinAssessments } from "./assessment-join.ts";
 import { CATALOGUE_SIZE } from "./catalog-view.ts";
 import { findResults, readResults } from "./flip-runtool-group.ts";
-import { coverage, RECORDS_FORMAT, type RecordRow, recordsDocument } from "./result-folder.ts";
+import { coverage, RECORDS_FORMAT, type RecordRow, recordsDocument, rowsFromAssessment } from "./result-folder.ts";
 import { printOut } from "./output.ts";
 
 export const UNFINISHED = new Set(["not-run", "inconclusive", "error"]);
@@ -144,6 +148,8 @@ export function writeMeasure(options: MeasureOptions): Json {
 
 /** The order a record's rows from different instances are folded in: the worst word wins. */
 const WORST_FIRST = ["fail", "error", "warning", "inconclusive", "not-run", "uncovered", "not-applicable", "pass"];
+// An unknown word never hides a failure.
+const rank = (verdict: string) => (WORST_FIRST.includes(verdict) ? WORST_FIRST.indexOf(verdict) : 0.5);
 
 /** Fold the rows of one record from several instances into one: the worst verdict, every reason and case. */
 export function foldRows(rows: readonly RecordRow[]): RecordRow {
@@ -151,8 +157,6 @@ export function foldRows(rows: readonly RecordRow[]): RecordRow {
   if (rows.length === 1) {
     return first;
   }
-  // A word the fold does not know ranks just after `fail`: it never hides a failure, and is never read as decided.
-  const rank = (verdict: string) => (WORST_FIRST.includes(verdict) ? WORST_FIRST.indexOf(verdict) : 0.5);
   const worst = [...rows].sort((a, b) => rank(a.verdict) - rank(b.verdict))[0] as RecordRow;
   return {
     id: first.id,
@@ -170,18 +174,38 @@ const exitOf = (value: unknown) => (typeof value === "number" ? value : 70);
  * named in `notes`), and a `run.json` that `compare` reads like any other: the manifest of the first instance with the
  * join's status, exit, counts, coverage and cleanup. Each instance's own folder stays under `slot-<n>/`.
  */
-export function joinFolders(out: string, slotDirs: readonly string[], selected: readonly string[]): { readonly exit: number } {
-  const manifests = slotDirs.map((dir) => (existsSync(join(dir, "run.json")) ? readJson(join(dir, "run.json")) : undefined));
-  const rows = new Map<string, RecordRow[]>();
+export async function joinFolders(
+  out: string,
+  slotDirs: readonly string[],
+  planned?: readonly string[]
+): Promise<{ readonly exit: number; readonly status: string }> {
+  const offline = planned === undefined;
   const notes: string[] = [];
+  const publicFile = (dir: string, name: string): Json | undefined => {
+    try {
+      if (!lstatSync(dir).isDirectory() || !lstatSync(join(dir, name)).isFile()) return undefined;
+      return readJson(join(dir, name));
+    } catch {
+      return undefined;
+    }
+  };
+  const manifests = slotDirs.map((dir) => {
+    const manifest = publicFile(dir, "run.json");
+    return manifest?.format === "pdpp-run/1" ? manifest : undefined;
+  });
+  const selected = planned ?? [...new Set(manifests.flatMap((m) =>
+    Array.isArray(m?.select) ? m.select.filter((id: unknown): id is string => typeof id === "string") : []
+  ))];
+  const rows = new Map<string, RecordRow[]>();
   slotDirs.forEach((dir, n) => {
-    const file = join(dir, "records.json");
-    if (!existsSync(file)) {
+    const parsed = publicFile(dir, "records.json");
+    if (!parsed) {
       notes.push(`instance ${n} left no records.json`);
       return;
     }
-    const parsed = readJson(file);
-    if (parsed.format !== RECORDS_FORMAT) {
+    if (parsed.format !== RECORDS_FORMAT || !Array.isArray(parsed.rows) || parsed.rows.some((row) =>
+      !row || typeof row.role !== "string" || typeof row.id !== "string" || typeof row.verdict !== "string" || !Array.isArray(row.reasons)
+    )) {
       notes.push(`instance ${n}: records.json is not ${RECORDS_FORMAT}`);
       return;
     }
@@ -190,26 +214,48 @@ export function joinFolders(out: string, slotDirs: readonly string[], selected: 
       rows.set(key, [...(rows.get(key) ?? []), row]);
     }
   });
-  const split = [...rows.values()].filter((list) => list.length > 1).map((list) => `${(list[0] as RecordRow).role} ${(list[0] as RecordRow).id}`);
+  const split = [...rows.values()].filter((list) => list.filter((row) => (row.cases?.length ?? 0) > 0).length > 1).map((list) => `${(list[0] as RecordRow).role} ${(list[0] as RecordRow).id}`);
   if (split.length > 0) {
     notes.push(`${split.length} record(s) had their tests in more than one instance, so each verdict is the worst of the instances' rows: ${split.join(", ")}. Give --before so tests of one record stay together.`);
   }
-  const folded = [...rows.values()].map(foldRows);
+  let folded = [...rows.values()].map(foldRows);
   const base = manifests.find(Boolean) as Json | undefined;
   const incomplete = manifests.map((m, n) => (m?.status === "complete" ? undefined : `instance ${n} ended ${m?.status ?? "without a run.json"}`)).filter(Boolean) as string[];
   const mismatch = (pick: (m: Json) => unknown, what: string) => {
-    if (new Set(manifests.filter(Boolean).map((m) => JSON.stringify(pick(m as Json)))).size > 1) {
+    if (base && manifests.some((m) => m && !isDeepStrictEqual(pick(base), pick(m)))) {
       notes.push(`the instances ran different ${what}`);
       return true;
     }
     return false;
   };
-  const different = [mismatch((m) => m.digests, "contract files"), mismatch((m) => m.suite, "suite revisions"), mismatch((m) => m.subject, "products")].some(Boolean);
+  const different = [mismatch((m) => m.digests, "contract files"), mismatch((m) => m.suite, "suite revisions"), mismatch((m) => m.subject, "products"), mismatch((m) => m.executor, "executors")].some(Boolean);
   const hard = Math.max(0, ...manifests.map((m) => exitOf(m?.exit)).filter((code) => code >= 64));
-  const derived = folded.some((row) => row.verdict === "fail") ? 1 : folded.some((row) => row.verdict !== "pass") ? 2 : 0;
-  const exit = hard > 0 || different ? Math.max(hard, 70) : Math.max(derived, ...manifests.map((m) => (m?.coverage?.selectedButUnmatched?.length ?? 0) > 0 ? 2 : 0));
-  const status = different ? "failed" : incomplete.length === 0 ? "complete" : (["killed", "interrupted", "failed", "refused"].find((s) => manifests.some((m) => m?.status === s)) ?? "failed");
-  const cleanupOk = manifests.every((m) => m?.cleanup?.ok === true);
+  const cleanupOk = manifests.length > 0 && manifests.every((m) => m?.cleanup?.ok === true);
+  let assessment: Awaited<ReturnType<typeof joinAssessments>>["assessment"];
+  let assessmentRefused = false;
+  if (base?.executor === "suite") {
+    if (different || hard > 0 || incomplete.length > 0 || !cleanupOk) {
+      notes.push("no joined assessment: a part was incompatible or did not finish with confirmed cleanup");
+    } else {
+      const result = await joinAssessments(
+        slotDirs,
+        manifests.map((m) => ({ revision: m?.suite, partial: m?.partial === true })),
+        rank
+      );
+      assessment = result.assessment;
+      assessmentRefused = assessment === undefined;
+      if (result.note) notes.push(result.note);
+      if (assessment) folded = rowsFromAssessment(assessment);
+    }
+  }
+  const unmatchedSelection = manifests.some((m) => (m?.coverage?.selectedButUnmatched?.length ?? 0) > 0);
+  const derived = folded.some((row) => row.verdict === "fail") ? 1 : folded.length === 0 || folded.some((row) => row.verdict !== "pass") ? 2 : 0;
+  const diagnostic = manifests.some((m) => m?.exit === 1) ? 1 : unmatchedSelection ? 2 : derived;
+  const refusal = different || assessmentRefused || incomplete.length > 0;
+  const exit = hard || refusal ? Math.max(hard, refusal ? 70 : 0)
+    : !cleanupOk ? 75
+    : combineExitCodes(diagnostic, assessment?.exitCode ?? derived);
+  const status = different || assessmentRefused ? "failed" : incomplete.length === 0 ? "complete" : (["killed", "interrupted", "failed", "refused"].find((s) => manifests.some((m) => m?.status === s)) ?? "failed");
   const unoffered = {
     absent: (base?.coverage?.unofferedActions?.absent ?? []) as string[],
     exit3: [...new Set(manifests.flatMap((m) => (m?.coverage?.unofferedActions?.exit3 ?? []) as string[]))],
@@ -218,25 +264,33 @@ export function joinFolders(out: string, slotDirs: readonly string[], selected: 
   const unmatched = [...new Set(manifests.flatMap((m) => (m?.coverage?.selectedButUnmatched ?? []) as string[]))];
   const seen = coverage(folded, new Set([...unoffered.absent, ...unoffered.exit3, ...unoffered.declared]), unmatched, CATALOGUE_SIZE);
   const joined: Json = {
-    ...(base ?? { format: "pdpp-run/1" }),
+    ...(offline
+      ? { format: "pdpp-run/1", suite: base?.suite, subject: base?.subject, digests: base?.digests, executor: base?.executor }
+      : (base ?? { format: "pdpp-run/1" })),
     status,
     select: selected,
-    partial: selected.length > 0,
+    partial: offline ? manifests.every((m) => m?.partial === true) : selected.length > 0,
     started: manifests.map((m) => m?.started as string).filter(Boolean).sort()[0],
     finished: manifests.map((m) => m?.finished as string).filter(Boolean).sort().reverse()[0],
     exit,
     counts: (recordsDocument(folded) as Json).counts,
     coverage: { ...seen, unofferedActions: unoffered },
-    cleanup: { by: "suite", ok: cleanupOk, instances: manifests.map((m) => m?.cleanup ?? null) },
-    fence: cleanupOk ? { removed: true } : { kept: manifests.map((m) => m?.fence ?? null) },
-    parallel: { instances: slotDirs.length, folders: slotDirs.map((_, n) => `slot-${n}`) },
-    notes: [...((base?.notes ?? []) as string[]), ...notes, ...incomplete],
+    cleanup: { by: "suite", ok: cleanupOk, instances: manifests.map((m) => offline ? { ok: m?.cleanup?.ok === true } : (m?.cleanup ?? null)) },
+    ...(!offline && { fence: cleanupOk ? { removed: true } : { kept: manifests.map((m) => m?.fence ?? null) } }),
+    parallel: { instances: slotDirs.length, ...(!offline && { folders: slotDirs.map((_, n) => `slot-${n}`) }) },
+    ...(assessment && { assessment: "assessment.json" }),
+    notes: [...((offline ? [] : base?.notes ?? []) as string[]), ...notes, ...incomplete],
   };
   // Per-instance lists a join cannot give one answer for are left to the instances' own folders.
   delete joined.steps;
   delete joined.instances;
   delete joined.flooredWaits;
+  delete joined.verified;
+  if (assessment) {
+    writeFileSync(join(out, "assessment.json"), `${JSON.stringify(assessment, null, 2)}\n`);
+    writeFileSync(join(out, "assessment.md"), renderAssessmentMarkdown(assessment));
+  }
   writeFileSync(join(out, "records.json"), `${JSON.stringify(recordsDocument(folded), null, 2)}\n`);
   writeFileSync(join(out, "run.json"), `${JSON.stringify(joined, null, 2)}\n`);
-  return { exit: cleanupOk ? exit : 75 };
+  return { exit, status };
 }

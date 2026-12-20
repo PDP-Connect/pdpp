@@ -4,7 +4,7 @@
 // catalogue and name only cases the suite has). Anything else is refused, and a refusal is a failed run, never "not run".
 
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
@@ -13,7 +13,10 @@ import { countRecords, type RecordResult } from "../src/report/result.ts";
 import { checkAssessment } from "../src/run/assessment-check.ts";
 import { CATALOGUE_SIZE } from "../src/run/catalog-view.ts";
 import type { Executor } from "../src/run/executor.ts";
+import { joinFolders } from "../src/run/flip-runtool-measure.ts";
 import { EXIT } from "../src/run/lifecycle.ts";
+import { main } from "../src/run/main.ts";
+import { recordsDocument, rowsFromAssessment } from "../src/run/result-folder.ts";
 import { Root } from "../src/run/safe-remove.ts";
 import { suiteExecutor } from "../src/run/suite-executor.ts";
 import { ALL_CASES } from "../src/suite.ts";
@@ -54,6 +57,96 @@ function valid(edit: (doc: Doc) => void = () => undefined, exitCode = 2): Doc {
   edit(doc);
   return doc;
 }
+function joinPart(
+  select: string,
+  index: number,
+  verdict: "pass" | "fail",
+  screened = false,
+  suite = revision,
+  runExit = verdict === "fail" ? 1 : 2
+): string {
+  const { root } = fixtureProduct();
+  const dir = join(root, "out");
+  mkdirSync(join(dir, "executor"), { recursive: true });
+  const doc = valid((report) => {
+    report.suite = { ...report.suite, ...suite };
+    const observed = {
+      state: "selected", record: CORE_RECORDS[index], caseIds: [KNOWN_CASE], verdict, evidenceMode: "observed",
+      reasons: verdict === "fail" ? [{ code: "violation", text: "fixture failure" }] : [],
+    };
+    report.records[0] = { state: "uncovered", record: CORE_RECORDS[0], caseIds: [], why: "permission", text: "Fixture placeholder." };
+    report.records[index] = observed;
+    if (screened) {
+      const record = CORE_RECORDS[2];
+      assert.ok(record);
+      report.records[2] = {
+        state: "selected", record, caseIds: [], verdict: "not-run", evidenceMode: "attested",
+        reasons: [{ code: "input:statement-list", text: "A screened statement fills this slot." }],
+      };
+      report.slots = [{ requirementId: record.id, caseId: `statement-slot:${record.id}`, label: "Attested — reviewed" }];
+    }
+    report.counts = countRecords(report.records);
+  }, verdict === "fail" ? 1 : 2);
+  writeFileSync(join(dir, "executor", "assessment.json"), JSON.stringify(doc));
+  writeFileSync(join(dir, "executor", "suite.stderr"), "private fixture log");
+  writeFileSync(join(dir, "records.json"), JSON.stringify(recordsDocument(rowsFromAssessment({ records: doc.records }))));
+  writeFileSync(join(dir, "run.json"), JSON.stringify({
+    format: "pdpp-run/1", status: "complete", executor: "suite", suite, partial: true, select: [select],
+    subject: { id: "run-fixture-product" }, digests: { parameters: "p", declaration: "d" }, exit: runExit,
+    cleanup: { ok: true }, fence: { kept: ["private fixture path"] },
+  }));
+  return dir;
+}
+
+test("run join folds disjoint assessments, retains a screened slot and writes only the shared results", async () => {
+  const a = joinPart("left", 0, "pass", true);
+  const b = joinPart("right", 1, "pass");
+  const out = join(fixtureProduct().root, "joined");
+  assert.equal(await main(["run", "join", "--out", out, a, b]), 2);
+  const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
+  assert.deepEqual(run.select, ["left", "right"]);
+  assert.equal(run.fence, undefined);
+  assert.deepEqual(readdirSync(out).sort(), ["assessment.json", "assessment.md", "records.json", "run.json"]);
+  const doc = JSON.parse(readFileSync(join(out, "assessment.json"), "utf8"));
+  assert.ok("rows" in (await checkAssessment(doc, { exit: run.exit, revision })));
+  assert.equal(doc.counts.records, CORE_RECORDS.length);
+  assert.equal(doc.counts.selected.pass, 2);
+  assert.equal(doc.counts.byEvidenceMode.attested, 1);
+  assert.equal(doc.slots.length, 1);
+  assert.equal(await main(["run", "join", "--out", out, b]), EXIT.usage);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, "run.json"), "utf8")).select, ["left", "right"]);
+});
+
+test("joined assessment keeps the worst verdict; a diagnostic failure alone still exits 1", async () => {
+  const a = joinPart("left", 0, "pass");
+  const b = joinPart("right", 0, "fail");
+  const out = join(fixtureProduct().root, "joined");
+  mkdirSync(out);
+  assert.equal((await joinFolders(out, [a, b], ["left", "right"])).exit, 1);
+  const doc = JSON.parse(readFileSync(join(out, "assessment.json"), "utf8"));
+  assert.ok("rows" in (await checkAssessment(doc, { exit: 1, revision })));
+  assert.equal(doc.counts.selected.fail, 1);
+  assert.equal(doc.counts.selected.pass, 0);
+  const diagnostic = joinPart("diagnostic", 1, "pass", false, revision, 1);
+  const other = join(fixtureProduct().root, "joined");
+  mkdirSync(other);
+  assert.equal((await joinFolders(other, [a, diagnostic])).exit, 1);
+  assert.equal(JSON.parse(readFileSync(join(other, "assessment.json"), "utf8")).exitCode, 0);
+});
+
+test("run join refuses differing suite revisions without publishing an assessment", async () => {
+  const a = joinPart("left", 0, "pass");
+  const changed = { ...revision, revision: revision.revision === "1".repeat(40) ? "2".repeat(40) : "1".repeat(40) };
+  const b = joinPart("right", 1, "pass", false, changed);
+  const out = join(fixtureProduct().root, "joined");
+  assert.equal(await main(["run", "join", "--out", out, a, b]), 70);
+  assert.equal(existsSync(join(out, "assessment.json")), false);
+  assert.equal(existsSync(join(out, "assessment.md")), false);
+  const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
+  assert.equal(run.status, "failed");
+  assert.match(run.notes.join("\n"), /different suite revisions/u);
+});
+
 const check = (doc: Doc, exit = 2) => checkAssessment(doc, { exit, revision });
 const refusedFor = async (doc: Doc, pattern: RegExp, exit = 2) => {
   const result = await check(doc, exit);
