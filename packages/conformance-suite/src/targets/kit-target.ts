@@ -23,6 +23,11 @@ import { erasureEvidenceFromKit } from "../harness/families/flip-owner-evidence.
 import { OwnerPages, ownerSignerEntry } from "../harness/browser/flip-pages-owner-browser.ts";
 import { withOwnerPages } from "../harness/families/flip-pages-owner-members.ts";
 import type { ProductLifecycleMembers } from "../harness/run-lifecycle-deployment.ts";
+import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
+import { otherOwnerGrantIssuer } from "../harness/seed/other-owner-server.ts";
+import { seedResourceCast } from "../harness/seed/cast-seed.ts";
+import { kitTargetMembers } from "../harness/kit-target-members.ts";
+import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 
 type Json = Record<string, unknown>;
 const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
@@ -144,6 +149,8 @@ export default function kitTarget(): HttpTargetAdapter {
 class LifecycleKitTarget extends HttpTargetAdapter {
   readonly #kit: KitRun | undefined;
   readonly #pages: OwnerPages | undefined;
+  #otherOwner: ReturnType<typeof otherOwnerGrantIssuer> | undefined;
+  #otherOwnerJourney: AuthorizationJourney | undefined;
 
   constructor(config: HttpTargetConfig) {
     super(config);
@@ -163,11 +170,13 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     // The owner's browser is the run's one authorization journey, opened on first use.
     const journey = run && (run.parameters.routes?.recoveryReview ? (this.journey ??= AuthorizationJourney.open(run)) : undefined);
     const probe = run && journey && recoveryProbeFromKit({ run, owner: () => journey });
+    const otherOwner = run ? await this.otherOwnerIssuer(run) : undefined;
     const product: ProductLifecycleMembers = run
       ? {
           ...lifecycleMembersFromRoutes({
             run,
             issueGrant: (wanted) => this.issueGrant(wanted),
+            ...(otherOwner && { issueOtherOwnerGrant: otherOwner.issueOtherOwnerGrant }),
             ...(this.confidentialClient && { confidentialClient: this.confidentialClient }),
             ...this.protocolWhere(run),
             ...(introspection && { introspect: introspection as NonNullable<LifecycleRouteParts["introspect"]> }),
@@ -191,6 +200,53 @@ class LifecycleKitTarget extends HttpTargetAdapter {
     return withOwnerPages(product, { pages: this.#pages, scope });
   }
 
+  /**
+   * One owner per server (`ownerSubjects: "single"`, no `identities.secondOwner`): a second distinct owner label
+   * issues on a second instance of the kit's launcher, seeded with the same cast and read through that run's own
+   * journey/members/source — never the primary run's seeded source. Absent (no channel, or the channel cannot
+   * start a second instance) the hook is left out, so the lifecycle fixture keeps its existing control stop.
+   */
+  private async otherOwnerIssuer(run: KitRun): Promise<ReturnType<typeof otherOwnerGrantIssuer> | undefined> {
+    if (run.parameters.ownerSubjects !== "single" || run.parameters.identities?.secondOwner !== undefined) return undefined;
+    if (this.#otherOwner) return this.#otherOwner;
+    const channel = caseChannelFromEnv();
+    if (channel === undefined || !(await channel.abilities().catch(() => undefined))?.secondInstance) return undefined;
+    this.#otherOwner = otherOwnerGrantIssuer({
+      channel,
+      run,
+      prepare: async (secondRun) => {
+        if (this.queryBase === undefined) throw new Error("the product's query base is not known yet, so the second owner's server cannot be seeded");
+        const root = secondRun.bases.rs ?? secondRun.bases.as;
+        if (root === undefined) throw new Error("the second instance gave no authorization or resource server address");
+        const path = new URL(this.queryBase, this.baseUrl).pathname.replace(/\/+$/u, "");
+        const queryBase = `${root.replace(/\/+$/u, "")}${path}`;
+        const journey = await AuthorizationJourney.open(secondRun);
+        try {
+          const cast = await seedResourceCast({ queryBase, run: secondRun, session: await journey.ownerSession() });
+          const sourceId = cast.fixture.sourceId;
+          const members = kitTargetMembers({
+            run: secondRun,
+            client: async (name) => clientByName(journey, name, secondRun),
+            session: async () => journey.ownerSession(),
+            pushedOwner: async () => journey,
+            envelopeOwner: async () => journey,
+            sourceId: async () => sourceId,
+            // The selection source is seeded on the primary server only; this run issues lifecycle grants.
+            selectionSource: async () => undefined,
+            grant: async (selection, options) => journey.grant(selection, options),
+            queryBase: () => queryBase,
+          });
+          this.#otherOwnerJourney = journey;
+          return async (wanted) => (members.issueGrant ? members.issueGrant(wanted) : null);
+        } catch (error) {
+          await journey.close().catch(() => undefined);
+          throw error;
+        }
+      },
+    });
+    return this.#otherOwner;
+  }
+
   /** The authorization server's discovery document and the records base, once the product's query base is known. */
   private protocolWhere(run: KitRun): { readonly protocol?: { readonly metadataUrl: string; readonly queryBase: string } } {
     if (this.queryBase === undefined || run.bases.as === undefined) return {};
@@ -206,6 +262,8 @@ class LifecycleKitTarget extends HttpTargetAdapter {
 
   // flip:pages
   override async teardown(): Promise<void> {
+    await this.#otherOwner?.close();
+    await this.#otherOwnerJourney?.close().catch(() => undefined);
     await this.#pages?.close();
     await super.teardown();
   }

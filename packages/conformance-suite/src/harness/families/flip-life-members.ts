@@ -28,6 +28,13 @@ import { DEFAULT_NAMES, resourceData } from "../standins/resources-data.ts";
 export interface LifecycleRouteParts {
   /** The target's own grant issuance (the kit's routes answer it): the owner's approval of the request, as the product ran it. */
   readonly issueGrant: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
+  /**
+   * Issue a grant for a second distinct owner label when the product serves one owner per server
+   * (`ownerSubjects: "single"`) and declares no `identities.secondOwner`: the target supplies this from a
+   * second instance/run (its own owner), so the grant is that owner's, never the primary owner's relabelled.
+   * Left out, a second owner label stops naming `parameters.identities.secondOwner`, as before.
+   */
+  readonly issueOtherOwnerGrant?: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
   readonly run: KitRun;
   /**
    * Where the ordinary protocol steps go: the records read on the resource server (`queryBase`) and the authorization
@@ -178,25 +185,30 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
       throw stop.control("lifecycleDeployment.issue.identity", "A second separately provisioned client in this fixture (parameters.clients)");
     }
     let owner: "owner" | "secondOwner" | undefined;
+    let otherOwner = false;
     if (options.ownerId !== undefined) {
       // The first label is the run's owner; a second distinct label is the kit's second separately provisioned
       // owner (`parameters.identities.secondOwner`), whose own session decides. Without that identity, or for a
       // third label, this fixture cannot issue the grant the case asked for.
       const before = owners.size;
       owners.add(options.ownerId);
-      if (owners.size > 2 || (owners.size > 1 && run.parameters.identities?.secondOwner === undefined)) {
+      const secondLabel = owners.size > 1 && [...owners][1] === options.ownerId;
+      // One owner per server and no secondOwner identity: a second distinct label is the other owner's
+      // server, when the target supplied a way to issue there. Without it, the control stop is unchanged.
+      otherOwner = secondLabel && run.parameters.identities?.secondOwner === undefined && run.parameters.ownerSubjects === "single" && parts.issueOtherOwnerGrant !== undefined;
+      if (owners.size > 2 || (owners.size > 1 && run.parameters.identities?.secondOwner === undefined && !otherOwner)) {
         throw stop.control("lifecycleDeployment.issue.identity", "A second separately provisioned owner in this fixture (parameters.identities.secondOwner)");
       }
-      owner = owners.size > 1 && before === 1 ? "secondOwner" : undefined;
-      // A repeat of the second label stays the second owner.
-      if (owner === undefined && owners.size > 1 && [...owners][1] === options.ownerId) owner = "secondOwner";
+      owner = owners.size > 1 && before === 1 && !otherOwner ? "secondOwner" : undefined;
+      // A repeat of the second label stays the second owner (or the other owner's server).
+      if (owner === undefined && secondLabel && !otherOwner) owner = "secondOwner";
     }
     if (options.refresh === false && options.accessMode !== "single_use") {
       throw stop.control("lifecycleDeployment.issue.refresh", "A continuous client configuration that does not issue refresh tokens");
     }
     const stream = castStream();
     const asked = Date.now();
-    const issued = await parts.issueGrant({
+    const issued = await (otherOwner && parts.issueOtherOwnerGrant ? parts.issueOtherOwnerGrant : parts.issueGrant)({
       streams: [{ name: stream.name, fields: options.fields ?? stream.fields }],
       ...(asking !== "client" && { client: asking }),
       ...(owner !== undefined && { owner }),
@@ -205,7 +217,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     }).catch(async (error: unknown) => {
       // A product that has not made its restored history current issues nothing: the owner's own pages are refused,
       // which is the product's answer, not a fault of the pages. Only the owner's history read says so.
-      if (error instanceof CaseStop && (await historyNotCurrent(run))) {
+      if (!otherOwner && error instanceof CaseStop && (await historyNotCurrent(run))) {
         return null;
       }
       throw error;

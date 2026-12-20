@@ -8,6 +8,7 @@
 
 import type { SecondInstance } from "../case-channel-client.ts";
 import type { OtherOwnerServer } from "../families/resources.ts";
+import type { GrantRequest, IssuedGrant } from "../adapter.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { secondRunOf } from "../families/flip-auth-privacy.ts";
 
@@ -49,5 +50,48 @@ export function otherOwnerServerOpener(options: {
       await second.stop().catch(() => undefined);
       throw error;
     }
+  };
+}
+
+/**
+ * The `issueOtherOwnerGrant` hook for lifecycle members (flip-life-members.ts), for a product that serves one
+ * owner per server: the first issue starts one second instance, `prepare` builds that run's own grant issuance
+ * (its journey, seeded cast and source), and later issues reuse it. Null when the run's channel cannot start a
+ * second instance, so the caller keeps its existing missing-input stop. `close` stops the second instance once;
+ * a failed `prepare` stops it and clears the cache, so a later issue may retry from a fresh instance.
+ */
+export function otherOwnerGrantIssuer(options: {
+  readonly channel: OtherOwnerChannel | undefined;
+  readonly run: KitRun;
+  readonly prepare: (secondRun: KitRun) => Promise<(wanted: GrantRequest) => Promise<IssuedGrant | null>>;
+}): {
+  readonly issueOtherOwnerGrant: (wanted: GrantRequest) => Promise<IssuedGrant | null>;
+  readonly close: () => Promise<void>;
+} {
+  let cached: Promise<{ readonly second: SecondInstance; readonly issue: (wanted: GrantRequest) => Promise<IssuedGrant | null> } | null> | undefined;
+  const open = async () => {
+    if (options.channel === undefined || !(await options.channel.abilities()).secondInstance) return null;
+    const second = await options.channel.secondInstance();
+    try {
+      return { second, issue: await options.prepare(secondRunOf(options.run, second)) };
+    } catch (error) {
+      await second.stop().catch(() => undefined);
+      throw error;
+    }
+  };
+  return {
+    issueOtherOwnerGrant: async (wanted) => {
+      cached ??= open().catch((error: unknown) => {
+        cached = undefined;
+        throw error;
+      });
+      const opened = await cached;
+      return opened === null ? null : opened.issue(wanted);
+    },
+    close: async () => {
+      const opened = await cached?.catch(() => null);
+      cached = undefined;
+      if (opened) await opened.second.stop();
+    },
   };
 }

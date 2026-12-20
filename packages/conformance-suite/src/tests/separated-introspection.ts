@@ -1124,10 +1124,18 @@ function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
     );
   }
   if (!(client && repeatedClient && otherClient && otherSource)) {
+    // Name exactly which capture the kit could not arrange, so the next live round shows whether the second
+    // client, the second source, or a grant's own handle/issuance capture is the missing input.
+    const missing = [
+      ...(!client ? ["client"] : []),
+      ...(!repeatedClient ? ["repeatedClient"] : []),
+      ...(!otherClient ? ["otherClient"] : []),
+      ...(!otherSource ? ["otherSource"] : []),
+    ].join(", ");
     return notRun(
       reason.fixture(
         "separated-client-source-grants",
-        "Requires ordinary grants for repeated consent, another client sector and a different source."
+        `Requires ordinary grants for repeated consent, another client sector and a different source; missing capture(s): ${missing}.`
       )
     );
   }
@@ -1136,16 +1144,19 @@ function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
       capture.approved.sourceId === client.approved.sourceId &&
       isDeepStrictEqual(storedBindings(capture, false), storedBindings(client, false))
   );
-  if (
-    !sameSource ||
-    otherSource.approved.sourceId === client.approved.sourceId ||
-    otherClient.approved.clientId === client.approved.clientId ||
-    [repeatedClient, otherSource].some(({ approved }) => approved.clientId !== client.approved.clientId)
-  ) {
+  const undistinguished = [
+    ...(!sameSource ? ["repeated/other-client source or stored bindings differ from the client's"] : []),
+    ...(otherSource.approved.sourceId === client.approved.sourceId ? ["other-source sourceId equals the client's"] : []),
+    ...(otherClient.approved.clientId === client.approved.clientId ? ["other-client clientId equals the client's"] : []),
+    ...([repeatedClient, otherSource].some(({ approved }) => approved.clientId !== client.approved.clientId)
+      ? ["repeated/other-source clientId differs from the client's"]
+      : []),
+  ];
+  if (undistinguished.length) {
     return notRun(
       reason.fixture(
         "distinguishable-source-and-pairwise-scopes",
-        "The independent fixture did not distinguish the stated source, instance and pairwise scopes."
+        `The independent fixture did not distinguish the stated source, instance and pairwise scopes: ${undistinguished.join("; ")}.`
       )
     );
   }
