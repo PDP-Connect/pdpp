@@ -255,7 +255,14 @@ export class AuthorizationJourney {
    * the kit's page session (`identities.owner.pageSession`). Undefined when the product's owner routes take the bearer alone.
    */
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
-    // Once per run: a second sign-in finds the browser already signed in and its sign-in page with nothing left to ask.
+    if (this.signedIn) return this.signedIn;
+    const next = this.queue.then(() => this.ownerSessionInTurn());
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /** The current browser turn owns the page; never enqueue a child turn that this turn would then await. */
+  private ownerSessionInTurn(): Promise<{ readonly cookie: string; readonly origin: string } | undefined> {
     this.signedIn ??= this.signInOwnerPage();
     return this.signedIn;
   }
@@ -273,28 +280,24 @@ export class AuthorizationJourney {
     const signInAddress = entry === undefined ? undefined : declaredAddress(fill(entry), origins, "owner sign-in address");
     // A cookie session is presented on the app's own origin; a page or signer sign-in starts at the sign-in address.
     const address = cookie ? (run.bases.app ?? run.bases.as ?? "") : (signInAddress ?? "");
-    const signIn = this.queue.then(async () => {
-      const page = await this.page();
-      const result = await signOwnerIn({
-        address,
-        identity: owner,
-        origins,
-        page,
-        script: run.parameters.pages ?? [],
-        secrets: run.secrets,
-        signInAddress,
-        ...(run.signer && { signer: run.signer }),
-        values: { ...run.bases, "actor.login": owner?.login ?? "", "actor.secret": secretOf(owner?.secret, run.secrets) ?? "" },
-      });
-      if (result.kind === "refused") {
-        throw result.method === "page"
-          ? kitFault("pages", `sign-in task did not sign the owner in on the product's own page: ${result.reason}`)
-          : kitFault("identities", result.reason);
-      }
-      return result.kind === "signed-in" ? result.session : undefined;
+    const page = await this.page();
+    const result = await signOwnerIn({
+      address,
+      identity: owner,
+      origins,
+      page,
+      script: run.parameters.pages ?? [],
+      secrets: run.secrets,
+      signInAddress,
+      ...(run.signer && { signer: run.signer }),
+      values: { ...run.bases, "actor.login": owner?.login ?? "", "actor.secret": secretOf(owner?.secret, run.secrets) ?? "" },
     });
-    this.queue = signIn.catch(() => undefined);
-    return signIn;
+    if (result.kind === "refused") {
+      throw result.method === "page"
+        ? kitFault("pages", `sign-in task did not sign the owner in on the product's own page: ${result.reason}`)
+        : kitFault("identities", result.reason);
+    }
+    return result.kind === "signed-in" ? result.session : undefined;
   }
 
   /** Where the product's authorization server publishes its RFC 8414 metadata, as the product's parameters name it. */
@@ -502,7 +505,7 @@ export class AuthorizationJourney {
         decision: "approve",
         redirectUri: `${origin}/callback`,
         run: this.run,
-        session: await this.ownerSession(),
+        session: await this.ownerSessionInTurn(),
         sourceId: options.sourceId,
         handlesOf: grantedHandles,
         proveVerifier: true,
@@ -598,7 +601,7 @@ export class AuthorizationJourney {
         decision: options.decision ?? "approve",
         redirectUri,
         run,
-        session: await this.ownerSession(),
+        session: await this.ownerSessionInTurn(),
         sourceId: options.sourceId,
         handlesOf: grantedHandles,
       });
@@ -694,6 +697,10 @@ export class AuthorizationJourney {
       recordProductExchange({ method: "GET", url: `${origin}/callback?${arrival.toString()}`, status: 200 });
     }
     if (outcome.kind !== "returned" || arrival === undefined) {
+      if (!declaredOrigins(run).has(outcome.finalOrigin)) {
+        // An origin refusal is final. Do not start another page action or a review read from that page.
+        throw kitFault("pages", "The browser ended on an origin that is not one of the origins the product declared.");
+      }
       // A product that refuses the request itself answers with an OAuth error, not a page the owner can act on.
       // That is the product's answer to the request, which the suite judges; it is not a failure of the owner's pages.
       const refusal = await this.refusalShown();
@@ -705,7 +712,9 @@ export class AuthorizationJourney {
         throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
       }
       // A request the product refused by name that its page could only show generically is read back through the kit's review route.
-      const named = await reviewRefusalAfterPage({ run, selection, pagePath: outcome.finalPath, observedSessions, session: await this.ownerSession() });
+      const named = await reviewRefusalAfterPage({
+        run, selection, pagePath: outcome.finalPath, observedSessions, session: () => this.ownerSessionInTurn(),
+      });
       if (named !== undefined) throw named;
       if (refusal !== undefined) {
         throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
@@ -822,11 +831,19 @@ export class AuthorizationJourney {
   }
 
   async close(): Promise<void> {
-    await this.browser?.close();
-    this.browser = undefined;
-    await this.hosted?.close();
-    this.listener.closeAllConnections();
-    await new Promise<void>((resolve) => this.listener.close(() => resolve()));
+    try {
+      await this.browser?.close();
+    } finally {
+      this.browser = undefined;
+      try {
+        await this.hosted?.close();
+      } finally {
+        await new Promise<void>((resolve) => {
+          this.listener.close(() => resolve());
+          this.listener.closeAllConnections();
+        });
+      }
+    }
   }
 }
 

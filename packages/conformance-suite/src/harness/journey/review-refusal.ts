@@ -53,14 +53,15 @@ export async function reviewRefusalAfterPage(options: {
   readonly pagePath: string | undefined;
   /** Sessions the owner's browser itself asked the review of, in order; the last one is the request the page stopped on. */
   readonly observedSessions?: readonly string[];
-  readonly session: Parameters<typeof routeContext>[1];
+  readonly session: Parameters<typeof routeContext>[1] | (() => Promise<Parameters<typeof routeContext>[1]>);
 }): Promise<ProductAnswer | undefined> {
   const { run, selection, pagePath, session } = options;
   const route = run.parameters.routes?.reviewRead;
   const sessionId = options.observedSessions?.at(-1) ?? sessionIdOfPage(pagePath);
   if (!(route && sessionId && listsSeveralAccounts(selection))) return undefined;
   try {
-    const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, session));
+    const ownerSession = typeof session === "function" ? await session() : session;
+    const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, ownerSession));
     return namedFanInAnswer(read.reply);
   } catch {
     // The route could not be read: the page failure stands.

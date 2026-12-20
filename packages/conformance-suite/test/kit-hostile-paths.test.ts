@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { AuthorizationJourney, namesWord, visibleText } from "../src/harness/journey/authorization-journey.ts";
+import { reviewRefusalAfterPage } from "../src/harness/journey/review-refusal.ts";
 import { type KitRun, ownerLifecycleViewsOf, validateKit } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
@@ -231,20 +232,30 @@ describe("where the suite sends a credential, and where it types a secret", () =
     assert.throws(() => declaredAddress("http://user:secret@127.0.0.1:9/x", origins, "route"), (error: unknown) => kitFault(error, "origin", /user name or password/u));
   });
 
-  it("types nothing, and clicks nothing, on a page of another origin", { skip: !browserInstalled }, async () => {
+  it("types nothing, and clicks nothing, on a page of another origin", { skip: !browserInstalled }, async (t) => {
     const product = await standIn();
+    t.after(() => product.close());
     const other = await lookalike();
+    t.after(() => other.close());
     product.flags.consentOn = other.origin;
     const journey = await AuthorizationJourney.open(runFor(product.origin));
-    try {
-      await assert.rejects(journey.grant(select, { sourceId: SOURCE }), (error: unknown) => kitFault(error, "pages", /not one of the origins the product declared/u));
-      assert.deepEqual(other.posted, [], "nothing was submitted to the other origin");
-      assert.equal(product.redirects.length, 0);
-    } finally {
-      await journey.close();
-      await product.close();
-      await other.close();
-    }
+    t.after(() => journey.close());
+    await assert.rejects(journey.grant(select, { sourceId: SOURCE }), (error: unknown) => kitFault(error, "pages", /not one of the origins the product declared/u));
+    assert.deepEqual(other.posted, [], "nothing was submitted to the other origin");
+    assert.equal(product.redirects.length, 0);
+  });
+
+  it("does not acquire an owner session for a refusal review that cannot apply", async () => {
+    const kit = withParameters(runFor("http://127.0.0.1:9"), (parameters) => {
+      parameters.routes.reviewRead = { method: "GET", as: "owner", url: "{as}/review/{sessionId}" };
+    });
+    const session = async () => assert.fail("The irrelevant review must not acquire an owner session");
+    const common = { run: kit, session };
+    assert.equal(await reviewRefusalAfterPage({ ...common, selection: select, pagePath: "/review/fixture-session" }), undefined);
+    const [stream] = select;
+    assert.ok(stream);
+    const multiple = [{ ...stream, instanceIds: ["fixture-a", "fixture-b"] }];
+    assert.equal(await reviewRefusalAfterPage({ ...common, selection: multiple, pagePath: undefined }), undefined);
   });
 
   it("does not take a sign-in for done because the sign-in page lost its field", { skip: !browserInstalled }, async () => {
