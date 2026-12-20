@@ -41,6 +41,8 @@ import {
   undeclaredView,
 } from "./owner-lifecycle-kit.ts";
 import { deleteNotice, deleteNoticeReviewed, outageWarning } from "./owner-notice-observation.ts";
+import { extraGrantsSetupError, freshEndingClientLabel } from "./owner-ending-scope.ts";
+import { issuingStepOfGrant } from "../harness/families/flip-life-members.ts";
 import { joinWithReadings, withoutReading } from "./reading-statement.ts";
 import {
   absentProcessingArm,
@@ -421,8 +423,12 @@ const noDefault = ownerCase(
     // Every surface is judged on grants of its own: a surface that confirms ends them, so a later surface judged on the
     // same grants would be confirmed on grants already ended and its positive control would show nothing.
     const pair = async () => {
-      const first = await issue(fixture, { client: APP_ENDING_CLIENT });
-      const second = await issue(fixture, { client: APP_ENDING_CLIENT, accessMode: "single_use" });
+      // A fresh private client per run of this case (per scope-id iteration and per surface, serial inside the
+      // case), never the fixture's shared dedicated client: grants an earlier case or run left on that client
+      // are in this ending's scope and would be confirmed over.
+      const client = freshEndingClientLabel();
+      const first = await issue(fixture, { client });
+      const second = await issue(fixture, { client, accessMode: "single_use" });
       needOwnerEvidence(
         successfulRead(await fixture.ownerHistory.read(second)),
         reason.fixture(
@@ -485,6 +491,14 @@ const noDefault = ownerCase(
             );
           })
       );
+      // Before confirming, the scope must hold exactly the grants this case issued. An extra grant (left by an
+      // earlier case on a client this run could not make private) is a setup error naming it and its issuing
+      // step, never a silent confirm over it and never a product failure.
+      const review = surface.review ?? entryPoints.find((entry) => entry.review)?.review;
+      if (review) {
+        const setupError = extraGrantsSetupError(list(body(await review(scope)).grants), [first.grantId, second.grantId], issuingStepOfGrant);
+        needOwnerEvidence(!setupError, reason.fixture("owner-ending-scope-only-own-grants", setupError ?? ""));
+      }
       // The submission that fills every choice uses the same scope and entry point as the rejection.
       const confirmed = await surface.submit(scope, complete);
       const ended = await Promise.all([query(first), query(second)]);

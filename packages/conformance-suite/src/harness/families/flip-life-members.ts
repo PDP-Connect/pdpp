@@ -93,6 +93,12 @@ export const DEDICATED_CLIENT_PREFIX = "dedicated-";
 /** Each fixture a run opens takes the next number, so a client of a case's own is never handed to another case. */
 let fixtureSerial = 0;
 
+/** Which fixture issue step issued each grant this run, so a case can name the step behind a grant it did not issue. */
+const issuedGrantSteps = new Map<string, string>();
+export function issuingStepOfGrant(grantId: string): string | undefined {
+  return issuedGrantSteps.get(grantId);
+}
+
 export function clientRoster(run: KitRun, fixtureSerial = 0) {
   const declared = run.parameters.clients ?? [];
   const taken = new Map<string, string>();
@@ -144,7 +150,8 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
   const { run } = parts;
   const { grantEnd, grantErase } = run.parameters.routes ?? {};
   const owners = new Set<string>();
-  const roster = clientRoster(run, ++fixtureSerial);
+  const serial = ++fixtureSerial;
+  const roster = clientRoster(run, serial);
   /** The client each credential the fixture issued belongs to: a revocation names its own client. */
   const clientOfToken = new Map<string, string>();
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) => {
@@ -250,6 +257,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
     if (options.refresh === true && options.accessMode !== "single_use" && refreshToken === undefined) {
       throw stop.fixture("disposable-lifecycle-refresh", "The observed response did not issue a refresh token for this fixture");
     }
+    issuedGrantSteps.set(issued.grantId, `fixture issue (client label ${options.client ?? "client"}, as ${asking}, fixture ${serial})`);
     roster.bind(asking, clientId);
     clientOfToken.set(issued.accessToken, clientId);
     grantOfToken.set(issued.accessToken, issued.grantId);
