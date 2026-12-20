@@ -5,6 +5,8 @@
 // that tells a correct verdict from a wrong one.
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { TargetAdapter } from "../../src/harness/adapter.ts";
 import { recordProductExchange } from "../../src/harness/case-exchanges.ts";
 import type { LifecycleFixture } from "../../src/harness/lifecycle-deployment.ts";
@@ -13,6 +15,44 @@ import { makeContext, runCase } from "../../src/harness/runner.ts";
 import type { LifecycleDefect } from "../../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../../src/harness/standins/lifecycle-deployment.ts";
 import type { CaseResult } from "../../src/report/result.ts";
+
+/**
+ * A server that answers only its health route with `health`, as the deciding server would. The target declares
+ * `declared` as the run's build and names this route as the answering server's, so the case compares the two.
+ */
+export const DECLARED = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false } as const;
+export async function withBuild<T>(
+  target: TargetAdapter,
+  health: unknown,
+  use: (adapter: TargetAdapter) => Promise<T>,
+  declared: typeof DECLARED | undefined = DECLARED
+): Promise<T> {
+  const server = createServer((req, res) => {
+    res.writeHead(req.url === "/health" ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(health));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  try {
+    return await use({
+      ...target,
+      lifecycleDeployment: {
+        ...deployment,
+        ...(declared ? { declaredBuild: declared } : {}),
+        async open(time, lifetimes) {
+          const fixture = await deployment.open(time, lifetimes);
+          return fixture && { ...fixture, healthUrl: `http://127.0.0.1:${port}/health` };
+        },
+      },
+    });
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+}
+export const reports = (build: unknown) => ({ status: "healthy", version: "0.0.1", ...(build ? { build } : {}) });
+export const SAME = reports({ ...DECLARED, source: "git" });
 
 export const lifecycleTarget = (
   arrange: (fixture: LifecycleFixture) => Partial<LifecycleFixture> = () => ({}),

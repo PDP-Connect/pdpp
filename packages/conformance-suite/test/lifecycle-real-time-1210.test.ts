@@ -16,7 +16,7 @@ import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "../src/tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
-import { json, lifecycleTarget, recordedOwnerReview, runWithWireEdit, unchanged } from "./fixtures/lifecycle-target.ts";
+import { json, lifecycleTarget, recordedOwnerReview, runWithWireEdit, SAME, unchanged, withBuild } from "./fixtures/lifecycle-target.ts";
 
 const ALL = [
   ...LIFECYCLE_ORDERING_CASES,
@@ -88,7 +88,11 @@ for (const suffix of [
   "P4-revocation-completes-after-durable-request-crash",
 ]) {
   it(`${suffix} decides on the product's real clock`, async () => {
-    const result = await runWithWireEdit(find(suffix), realClockTarget(), unchanged);
+    const target = realClockTarget();
+    const run = (bound: TargetAdapter) => runWithWireEdit(find(suffix), bound, unchanged);
+    const result = await (suffix === "P4-revocation-completes-after-durable-request-crash"
+      ? withBuild(target, SAME, run)
+      : run(target));
     assert.equal(result.outcome, "pass", result.detail ?? "");
   });
 }
