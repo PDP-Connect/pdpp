@@ -196,6 +196,18 @@ export async function joinFolders(
   const selected = planned ?? [...new Set(manifests.flatMap((m) =>
     Array.isArray(m?.select) ? m.select.filter((id: unknown): id is string => typeof id === "string") : []
   ))];
+  // Offline, the parts' own flags cannot say whether the join is whole: two of three partial parts each say "partial",
+  // and so does the full set. The join is partial when the parts together leave out a test of the catalogue. Its
+  // assessment is still checked as slices are: a record no part's cases touch has no row in any part.
+  let partial = !offline && selected.length > 0;
+  if (offline && manifests.length > 0 && manifests.every((m) => m?.partial === true)) {
+    const chosen = new Set(selected);
+    // Imported here: flip-runtool-parallel imports this module.
+    const { everyTestId } = await import("./flip-runtool-parallel.ts");
+    const missing = (await everyTestId()).filter((id) => !chosen.has(id));
+    partial = missing.length > 0;
+    if (partial) notes.push(`partial result: the parts did not run ${missing.length} test(s) of the catalogue, so records of those tests are absent or not run`);
+  }
   const rows = new Map<string, RecordRow[]>();
   slotDirs.forEach((dir, n) => {
     const parsed = publicFile(dir, "records.json");
@@ -269,7 +281,7 @@ export async function joinFolders(
       : (base ?? { format: "pdpp-run/1" })),
     status,
     select: selected,
-    partial: offline ? manifests.every((m) => m?.partial === true) : selected.length > 0,
+    partial,
     started: manifests.map((m) => m?.started as string).filter(Boolean).sort()[0],
     finished: manifests.map((m) => m?.finished as string).filter(Boolean).sort().reverse()[0],
     exit,
