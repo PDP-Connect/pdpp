@@ -161,7 +161,7 @@ async function measuredLocalRoute(adapter: TargetAdapter): Promise<boolean> {
   return family.introspection?.localEquivalent === true && (await measuredCoLocation(family)) !== undefined;
 }
 
-function separatedCase(
+export function separatedCase(
   scope: CaseScope,
   slug: string,
   assertion: string,
@@ -998,6 +998,20 @@ async function localClientContext(adapter: TargetAdapter): Promise<CaseVerdict> 
     : fail(`The product's own context for the client token disagreed with its issued grant or the seeded facts: ${problem}.`, evidence);
 }
 
+/** Core AS-29 on a co-located target: the four grants through the facet's local-equivalent route, judged as separated. */
+async function localPairwise(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const facet = adapter.families?.resources?.introspection;
+  if (!facet?.pairwiseCaptures) {
+    return notRun(
+      reason.control(
+        "resources.introspection.pairwiseCaptures",
+        "Ordinary grants for repeated consent, another client sector and a different source, each with the product's own answer for its token (parameters.routes.introspect, a second client, and a second source in sourceAliases with seed.foreign)"
+      )
+    );
+  }
+  return judgePairwise(await facet.pairwiseCaptures());
+}
+
 /** Core 7.4-6: a client's list read discloses neither the internal subject nor an RS-only binding. */
 async function localRecordsOmitInternalSubject(adapter: TargetAdapter): Promise<CaseVerdict> {
   const captured = await localCapture(adapter);
@@ -1090,6 +1104,75 @@ async function localOwnerContext(adapter: TargetAdapter): Promise<CaseVerdict> {
   return ownerAcrossSources(first, second, context.subject_id as string);
 }
 
+/** AS-29's judgment over its four captures, shared by the separated fixture and the co-located local route. */
+function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
+  readonly client?: IntrospectedIssuance;
+  readonly repeatedClient?: IntrospectedIssuance;
+  readonly otherClient?: IntrospectedIssuance;
+  readonly otherSource?: IntrospectedIssuance;
+}): CaseVerdict {
+  // Each capture is judged on its own approval and introspection first: an observed changed binding
+  // wins over a cross-capture distinction (distinct grant ids, sources, sectors) that could not be shown.
+  const captured = [client, repeatedClient, otherClient, otherSource].filter(
+    (capture): capture is IntrospectedIssuance => capture !== undefined
+  );
+  const problems = captured.flatMap((capture) => issuanceProblem(capture) ?? []);
+  if (problems.length) {
+    return fail(
+      `At least one consent or introspection capture changed its independent grant or instance binding: ${problems[0]}.`,
+      captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
+    );
+  }
+  if (!(client && repeatedClient && otherClient && otherSource)) {
+    return notRun(
+      reason.fixture(
+        "separated-client-source-grants",
+        "Requires ordinary grants for repeated consent, another client sector and a different source."
+      )
+    );
+  }
+  const sameSource = [repeatedClient, otherClient].every(
+    (capture) =>
+      capture.approved.sourceId === client.approved.sourceId &&
+      isDeepStrictEqual(storedBindings(capture, false), storedBindings(client, false))
+  );
+  if (
+    !sameSource ||
+    otherSource.approved.sourceId === client.approved.sourceId ||
+    otherClient.approved.clientId === client.approved.clientId ||
+    [repeatedClient, otherSource].some(({ approved }) => approved.clientId !== client.approved.clientId)
+  ) {
+    return notRun(
+      reason.fixture(
+        "distinguishable-source-and-pairwise-scopes",
+        "The independent fixture did not distinguish the stated source, instance and pairwise scopes."
+      )
+    );
+  }
+  if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
+    return notRun(
+      reason.fixture(
+        "distinct-repeat-consent-grant",
+        "The repeated-consent capture did not contain a distinct issued grant."
+      )
+    );
+  }
+  const original = scopeHandles(client);
+  const disjoint = (capture: IntrospectedIssuance) =>
+    [...scopeHandles(capture)].every((handle) => !original.has(handle));
+  return clientSubject(client) === clientSubject(repeatedClient) &&
+    clientSubject(client) === clientSubject(otherSource) &&
+    clientSubject(client) !== clientSubject(otherClient) &&
+    isDeepStrictEqual(storedBindings(client, true), storedBindings(repeatedClient, true)) &&
+    disjoint(otherClient) &&
+    disjoint(otherSource)
+    ? pass(captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult)))
+    : fail(
+        "A pairwise ID changed within its scope or a handle was reused across independent clients or sources.",
+        captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
+      );
+}
+
 export const SEPARATED_INTROSPECTION_CASES = [
   separatedCase(
     { requirementId: "AS-9" },
@@ -1119,68 +1202,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
     { requirementId: "AS-29" },
     "separated-grants-preserve-pairwise-and-cross-source-instance-scope",
     "Repeated grants preserve pairwise identity, different client sectors receive different IDs, and the same client receives distinct instance handles across sources.",
-    ({ client, repeatedClient, otherClient, otherSource }) => {
-      // Each capture is judged on its own approval and introspection first: an observed changed binding
-      // wins over a cross-capture distinction (distinct grant ids, sources, sectors) that could not be shown.
-      const captured = [client, repeatedClient, otherClient, otherSource].filter(
-        (capture): capture is IntrospectedIssuance => capture !== undefined
-      );
-      const problems = captured.flatMap((capture) => issuanceProblem(capture) ?? []);
-      if (problems.length) {
-        return fail(
-          `At least one consent or introspection capture changed its independent grant or instance binding: ${problems[0]}.`,
-          captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
-        );
-      }
-      if (!(client && repeatedClient && otherClient && otherSource)) {
-        return notRun(
-          reason.fixture(
-            "separated-client-source-grants",
-            "Requires ordinary grants for repeated consent, another client sector and a different source."
-          )
-        );
-      }
-      const sameSource = [repeatedClient, otherClient].every(
-        (capture) =>
-          capture.approved.sourceId === client.approved.sourceId &&
-          isDeepStrictEqual(storedBindings(capture, false), storedBindings(client, false))
-      );
-      if (
-        !sameSource ||
-        otherSource.approved.sourceId === client.approved.sourceId ||
-        otherClient.approved.clientId === client.approved.clientId ||
-        [repeatedClient, otherSource].some(({ approved }) => approved.clientId !== client.approved.clientId)
-      ) {
-        return notRun(
-          reason.fixture(
-            "distinguishable-source-and-pairwise-scopes",
-            "The independent fixture did not distinguish the stated source, instance and pairwise scopes."
-          )
-        );
-      }
-      if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
-        return notRun(
-          reason.fixture(
-            "distinct-repeat-consent-grant",
-            "The repeated-consent capture did not contain a distinct issued grant."
-          )
-        );
-      }
-      const original = scopeHandles(client);
-      const disjoint = (capture: IntrospectedIssuance) =>
-        [...scopeHandles(capture)].every((handle) => !original.has(handle));
-      return clientSubject(client) === clientSubject(repeatedClient) &&
-        clientSubject(client) === clientSubject(otherSource) &&
-        clientSubject(client) !== clientSubject(otherClient) &&
-        isDeepStrictEqual(storedBindings(client, true), storedBindings(repeatedClient, true)) &&
-        disjoint(otherClient) &&
-        disjoint(otherSource)
-        ? pass(captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult)))
-        : fail(
-            "A pairwise ID changed within its scope or a handle was reused across independent clients or sources.",
-            captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
-          );
-    }
+    judgePairwise,
+    undefined,
+    localPairwise
   ),
   separatedCase(
     { requirementId: "AS-9" },
