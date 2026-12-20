@@ -221,10 +221,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
       const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
-      // The deny goes on the authorization server's own decision route when the kit declares one, so the recorded
-      // answer that sends the client its callback comes from an authorization endpoint origin (the signed adapter
-      // denied on the server's route, not the owner app's).
-      const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny", {}, run.parameters.routes?.privacyDecision ? "privacyDecision" : "reviewDecision").catch(() => undefined);
+      const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
       if (routed?.arrival !== undefined) {
         events.push({ kind: "owner-interaction-completed" });
         const callback = await callbackOf(routed.arrival, client.redirectUri, state);
@@ -247,7 +244,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       return { events, receipt };
     }
     const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
-    const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny", {}, run.parameters.routes?.privacyDecision ? "privacyDecision" : "reviewDecision").catch(() => undefined);
+    const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
     if (routed?.arrival === undefined) {
       return { events, receipt };
     }
