@@ -16,9 +16,16 @@ function fixture(port: number, subject?: string): KitRun {
   const base = `https://example.invalid:${port}`;
   return {
     bases: { as: base, rs: base },
-    parameters: { identities: { owner: { subject: "${FIXTURE_OWNER_SUBJECT}" } } },
+    parameters: {
+      identities: {
+        owner: {
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
+          subject: "${FIXTURE_OWNER_SUBJECT}",
+        },
+      },
+    },
     secrets: subject ? { FIXTURE_OWNER_SUBJECT: subject } : {},
-  } as KitRun;
+  } as unknown as KitRun;
 }
 
 test("an isolated run with a declared subject cannot reuse the same origin or owner", () => {

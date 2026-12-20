@@ -70,6 +70,7 @@ export async function atOtherOwnerPageStage<T>(stage: "sign-in" | "review", oper
     const typed = stop.control(`lifecycleDeployment.issue.secondOwner.pages-${stage}`,
       stage === "sign-in" ? "The second owner's declared sign-in did not complete on the isolated instance"
         : "The second owner's ordinary consent review did not complete on the isolated instance");
+    // biome-ignore lint/style/useErrorCause: the page stop's own text must not travel with the retyped stop.
     throw new CaseStop(typed.outcome, error.exchange ? { exchange: error.exchange } : undefined);
   }
 }

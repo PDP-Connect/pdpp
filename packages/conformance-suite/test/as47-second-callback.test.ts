@@ -10,7 +10,7 @@ test("the ordinary second-owner journey receives only its own allocated callback
     bases: { as: "http://127.0.0.1:31001", rs: "http://127.0.0.1:31001", callback: "http://127.0.0.1:31210" },
     parameters: { clients: [{ name: "client", type: "public", registration: "preregistered" }] },
     secrets: {},
-  } as KitRun;
+  } as unknown as KitRun;
   const fixture = {
     id: "fixture-child", health: "http://127.0.0.1:31002/health", instance: 2,
     values: { as: "http://127.0.0.1:31002", rs: "http://127.0.0.1:31002", callback: "http://127.0.0.1:31211" },
@@ -19,9 +19,9 @@ test("the ordinary second-owner journey receives only its own allocated callback
   const child = secondRunOf(run, fixture);
   assert.equal(child.bases.callback, fixture.values.callback);
   assert.equal(otherOwnerSetupProblem(run, child), undefined);
-  assert.equal(matchesPreregisteredCallback(child, fixture.values.callback + "/callback"), true);
+  assert.equal(matchesPreregisteredCallback(child, `${String(fixture.values.callback)}/callback`), true);
   assert.equal(matchesPreregisteredCallback(child, run.bases.callback + "/callback"), false);
-  assert.equal(otherOwnerSetupProblem(run, { ...child, bases: { ...child.bases, callback: run.bases.callback } }), "callback");
+  assert.equal(otherOwnerSetupProblem(run, { ...child, bases: { ...child.bases, callback: String(run.bases.callback) } }), "callback");
   const noChildCallback = secondRunOf(run, { ...fixture, values: { as: fixture.values.as, rs: fixture.values.rs } });
   assert.equal(noChildCallback.bases.callback, undefined);
   assert.equal(otherOwnerSetupProblem(run, noChildCallback), "callback");

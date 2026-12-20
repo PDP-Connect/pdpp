@@ -9,12 +9,15 @@ import { missingRecoveryOwnershipEvidence } from "../src/tests/lifecycle-recover
 test("the ordinary multi-instance picker is given the isolated owner's observed connection", async () => {
   const isolated = secondOwnerInstancePicker({ multiInstance: true }, "synthetic-second-owner-connection");
   assert.equal(await isolated.ownerInstance?.(), "synthetic-second-owner-connection");
-  assert.deepEqual(secondOwnerInstancePicker({}, undefined), {});
+  assert.deepEqual(secondOwnerInstancePicker({ multiInstance: false }, undefined), {});
   assert.throws(() => secondOwnerInstancePicker({ multiInstance: true }, undefined), /first seeded connection/u);
 });
 
 test("only existing sanitized push evidence survives an ordinary owner review stop", async () => {
-  const evidence: Evidence = { source: "synthetic redacted push", observation: "HTTP 201; no payload" };
+  const evidence: Evidence = {
+    request: { method: "POST", url: "https://example.invalid/par", headers: {} },
+    response: { status: 201, headers: {}, body: "" },
+  };
   const pageStop = stop.control("kit.pages", "inert text that must not reach the report");
   await assert.rejects(atOtherOwnerPageStage("review", async () => {
     throw withObservedPush(pageStop, evidence);
