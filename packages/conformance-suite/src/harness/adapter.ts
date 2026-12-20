@@ -1172,6 +1172,12 @@ export interface GrantRequest {
    * kit's `client`. A target that cannot ask as the named client says so and issues no grant.
    */
   readonly client?: string;
+  /**
+   * The kit identity that approves (`parameters.identities`): absent or `owner` is the run's owner; `secondOwner` is a
+   * second separately provisioned owner, for a case that needs a different-owner grant beside a different-client one.
+   * A target that cannot approve as the named owner says so and issues no grant.
+   */
+  readonly owner?: "owner" | "secondOwner";
   readonly accessMode?: "single_use" | "continuous" | "recurring";
   /**
    * Client-authored, non-enforceable statements about THIS authorization

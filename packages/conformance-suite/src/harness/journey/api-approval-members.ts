@@ -139,6 +139,8 @@ export interface StageInput {
   readonly terms: ApiRequestTerms;
   readonly values?: Readonly<Record<string, unknown>>;
   readonly client: Awaited<ReturnType<ApiApprovalMemberParts["client"]>>;
+  /** The kit identity that approves, when the case named one (`GrantRequest.owner`). */
+  readonly owner?: GrantRequest["owner"];
 }
 
 /**
@@ -166,7 +168,7 @@ export function approvalMembersOver(parts: {
   const stage = async (wanted: GrantRequest, values?: Readonly<Record<string, unknown>>): Promise<{ readonly staged: ApiStage; readonly clientId: string } | null> => {
     const asked = requestOf(wanted);
     const client = await parts.client(wanted.client);
-    const staged = await parts.stage({ selection: asked.selection, terms: asked.terms, client, ...(values && { values }) });
+    const staged = await parts.stage({ selection: asked.selection, terms: asked.terms, client, ...(values && { values }), ...(wanted.owner !== undefined && { owner: wanted.owner }) });
     reviews.set(staged.sessionId, staged.read);
     return { staged, clientId: client.id };
   };

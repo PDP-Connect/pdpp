@@ -1403,12 +1403,31 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       // shape. Admission is shown only by the owner-interaction handoff of this same transaction.
       // The valid identity is accepted only when its request is finished with the owner approving it and a code correlated to
       // it is issued: a push receipt or a redirect on its own shows no admission (Core 1218).
-      const admitted = await acceptanceOutcome(
-        family,
-        await Promise.all(entryPointsOf(valid).map((entry) => sendOn(valid, entry, [selection()]))),
-        "Client ID metadata document, PAR and direct policy decisions",
-        "a request from the valid hosted identity"
-      );
+      // Entry points are judged one at a time. Sending every entry first and finishing them in parallel lets two
+      // pending transactions for the same hosted identity race the single owner approval, so one final can come
+      // back unanswered (a rerun) even though another entry issued a correlated code. Serial send-and-finish
+      // judges the same entries to the same standard, deterministically.
+      const admittedOutcomes: AssertionOutcome[] = [];
+      for (const entry of entryPointsOf(valid)) {
+        const sent = await sendOn(valid, entry, [selection()]);
+        const judged = await acceptanceOutcome(
+          family,
+          [sent],
+          "Client ID metadata document, PAR and direct policy decisions",
+          "a request from the valid hosted identity"
+        );
+        admittedOutcomes.push(judged.outcome);
+      }
+      const admitted = {
+        outcome:
+          admittedOutcomes.find((outcome) => outcome.outcome === "fail") ??
+          admittedOutcomes.find((outcome) => outcome.outcome === "inconclusive") ??
+          admittedOutcomes[0] ??
+          ({
+            outcome: "inconclusive",
+            reason: reason.rerun("A valid hosted-identity request on at least one entry point."),
+          } as AssertionOutcome),
+      };
       const mismatched = await mismatch.stage([selection()]);
       const invalid = mismatched.response;
       const policy = await denied.direct([selection()]);

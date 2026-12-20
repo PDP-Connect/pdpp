@@ -157,7 +157,23 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const opened = await openRecovering(run, () => owner.openReview(entryOf(run, values, requestUri)));
   // The pushed receipt is already the product's answer: an ineligible page that explains/returns instead of
   // awaiting a decision still leaves the paired receipts to judge (AS-52 capability:par must not mask them).
+  // It may also be the only place the owner-facing explanation appears (the signed adapter read it from the
+  // refused review, vana-ps-privacy.ts refusedFlow, then denied the same session for the client's answer):
+  // capture that explanation here and end the session on the decision route, instead of dropping both.
   if (opened.outcome.kind !== "awaiting-decision") {
+    const explainedEarly = explanationOf(opened.outcome);
+    if (explainedEarly !== undefined) {
+      events.push({ kind: "owner-authenticated" });
+      events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
+      const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
+      const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
+      if (routed?.arrival !== undefined) {
+        events.push({ kind: "owner-interaction-completed" });
+        const callback = callbackOf(routed.arrival, client.redirectUri, state);
+        events.push({ kind: "client", transcript: callback });
+        return { events, receipt, callback };
+      }
+    }
     return { events, receipt };
   }
   events.push({ kind: "owner-authenticated" });
