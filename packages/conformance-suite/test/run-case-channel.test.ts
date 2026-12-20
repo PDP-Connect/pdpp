@@ -207,30 +207,38 @@ test("the fault action: a stored-state fault needs the instance stopped, a live 
         return offered ? { outcome: "done" as const, stdout: `out:${name}` } : { outcome: "not-offered" as const, stdout: "" };
       },
     }) as unknown as ChannelContext;
-  const dir = await import("node:fs").then(({ mkdtempSync }) => mkdtempSync(`${process.env.HOME}/.tmp/fc-`));
-  const asked = async (health: string, offered: boolean, name: string, argument?: string) => {
-    const channel = await openCaseChannel(context(health, offered), dir);
-    try {
-      return await caseChannelClient(channel.address, "t").fault(name, argument).then((out) => out, (error: Error) => error.message);
-    } finally {
-      await channel.close();
-    }
-  };
-  assert.equal(await asked(downUrl, true, "database-copy", "main-1"), "out:database-copy");
-  assert.match(await asked(upUrl, true, "history-loss"), /still answers/u);
-  assert.match(await asked(downUrl, true, "child-write-arm", "g"), /does not answer/u);
-  assert.equal(await asked(upUrl, true, "history-devices"), "out:history-devices");
-  assert.match(await asked(upUrl, true, "drop-everything"), /closed list/u);
-  assert.match(await asked(downUrl, false, "database-copy", "x"), /offers no fault/u);
-  // The stored-state faults of the authorization store are made on a stopped instance, like history loss.
-  assert.match(await asked(upUrl, true, "store-emptied"), /still answers/u);
-  assert.equal(await asked(downUrl, true, "store-version-unsupported"), "out:store-version-unsupported");
-  assert.equal(await asked(downUrl, true, "store-shape-malformed"), "out:store-shape-malformed");
-  // The product's clock for its next start is set on a stopped instance.
-  assert.equal(await asked(downUrl, true, "wall-clock-offset", "-150"), "out:wall-clock-offset");
-  assert.match(await asked(upUrl, true, "wall-clock-offset", "0"), /still answers/u);
-  assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x", "store-version-unsupported", "store-shape-malformed", "wall-clock-offset -150"]);
-  await new Promise<void>((resolve) => up.close(() => resolve()));
+  // The socket folder is made the way the run makes its private folders, under the temp folder: it does not depend on
+  // the user's home having a `.tmp`. The `up` server is closed on every exit, because a listening server keeps this
+  // file's process alive and the runner waits on it: a failure here used to hold the whole shard until it was cancelled.
+  const { Root } = await import("../src/run/safe-remove.ts");
+  const dir = Root.make("pdpp-test-");
+  try {
+    const asked = async (health: string, offered: boolean, name: string, argument?: string) => {
+      const channel = await openCaseChannel(context(health, offered), dir.path);
+      try {
+        return await caseChannelClient(channel.address, "t").fault(name, argument).then((out) => out, (error: Error) => error.message);
+      } finally {
+        await channel.close();
+      }
+    };
+    assert.equal(await asked(downUrl, true, "database-copy", "main-1"), "out:database-copy");
+    assert.match(await asked(upUrl, true, "history-loss"), /still answers/u);
+    assert.match(await asked(downUrl, true, "child-write-arm", "g"), /does not answer/u);
+    assert.equal(await asked(upUrl, true, "history-devices"), "out:history-devices");
+    assert.match(await asked(upUrl, true, "drop-everything"), /closed list/u);
+    assert.match(await asked(downUrl, false, "database-copy", "x"), /offers no fault/u);
+    // The stored-state faults of the authorization store are made on a stopped instance, like history loss.
+    assert.match(await asked(upUrl, true, "store-emptied"), /still answers/u);
+    assert.equal(await asked(downUrl, true, "store-version-unsupported"), "out:store-version-unsupported");
+    assert.equal(await asked(downUrl, true, "store-shape-malformed"), "out:store-shape-malformed");
+    // The product's clock for its next start is set on a stopped instance.
+    assert.equal(await asked(downUrl, true, "wall-clock-offset", "-150"), "out:wall-clock-offset");
+    assert.match(await asked(upUrl, true, "wall-clock-offset", "0"), /still answers/u);
+    assert.deepEqual(ran, ["database-copy main-1", "history-devices", "database-copy x", "store-version-unsupported", "store-shape-malformed", "wall-clock-offset -150"]);
+  } finally {
+    await new Promise<void>((resolve) => up.close(() => resolve()));
+    dir.dispose();
+  }
 });
 
 test("a fault that brings the product back with a credential made again leaves the run's context holding the new one", async () => {
