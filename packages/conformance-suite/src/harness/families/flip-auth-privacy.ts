@@ -222,7 +222,7 @@ async function reviewExplanation(run: KitRun, owner: PushedOwner, url: string): 
     ? { as: "owner" as const, method: "GET", url: serverReview }
     : run.parameters.routes?.reviewRead;
   if (route === undefined) return undefined;
-  const read = await callRoute(route, values, routeContext(run, await owner.ownerSession())).catch(() => undefined);
+  const read = await callRoute(route, values, { ...routeContext(run, await owner.ownerSession()), scopedOwnerFirst: true }).catch(() => undefined);
   if (read === undefined || (read.reply.status !== 403 && read.reply.status !== 400)) return undefined;
   const body = plainObject(read.reply.json);
   const value = text(body.error_description) ?? text(body.message);
@@ -259,7 +259,7 @@ async function denyOnOwnerDecision(
   const reply = await callRoute(
     { as: "owner", method: "POST", url, headers: { "content-type": "application/json" }, body: {}, returns: { redirectUri: "$.redirect_uri" } },
     values,
-    routeContext(run, await owner.ownerSession())
+    { ...routeContext(run, await owner.ownerSession()), scopedOwnerFirst: true }
   );
   const redirect = text(reply.returned.redirectUri);
   return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };

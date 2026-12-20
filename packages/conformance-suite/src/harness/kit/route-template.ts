@@ -46,6 +46,8 @@ export interface RouteContext {
   /** The origins the product declared (`as`, `rs`, `app`, `peer.*`). A route to any other origin is never sent. */
   readonly origins: ReadonlySet<string>;
   readonly secrets: Readonly<Record<string, string>>;
+  /** Mint the source-scoped owner credential before the first send, for an owner route that names `sourceAlias`. */
+  readonly scopedOwnerFirst?: boolean;
   /**
    * Get the actor a fresh credential, when the kit says how (an identity that signs in by route). True when it did.
    * The suite calls it when it holds no credential for the actor, and once when the product answers 401 to one it sent.
@@ -368,11 +370,11 @@ export async function callRoute(
   // A product whose owner credential only mints scoped ones answers 401 to it on its owner routes: the route is asked once
   // more under the credential minted for the case's source (`ownerTokenMint`), the way `introspect` is (contract 6.2).
   let scoped: string | undefined;
-  // An owner route that names its source (`sourceAlias`) but places no `{ownerToken}` header is answered 401
-  // to the bootstrap credential and only then retried under the source-scoped mint below, recording a refused
-  // exchange before the real one (AS-52 deny/review). Mint the scoped credential first for such a route, so
-  // one exchange is recorded; a failed mint leaves the bootstrap credential and the 401 retry as they were.
+  // A caller that records the owner's exchange as evidence (AS-52 deny/review) asks for the source-scoped credential
+  // first (`scopedOwnerFirst`), so one exchange is recorded instead of a 401 to the bootstrap credential and then the
+  // real one. Other routes, the seed's among them, keep the bootstrap credential and the 401 retry below.
   if (
+    context.scopedOwnerFirst === true &&
     route.as === "owner" &&
     context.mintOwnerToken &&
     typeof values.sourceAlias === "string" &&
