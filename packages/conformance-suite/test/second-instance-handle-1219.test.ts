@@ -25,3 +25,14 @@ test("a control that fails names no handle, and the case keeps its not-run reaso
   } as unknown as AuthorizationFamily;
   assert.equal(await secondInstanceHandle(family, "s", ["id"], "own"), undefined);
 });
+
+test("the health address and the pinned product commit become the build the run declares", async () => {
+  const { healthAndBuild } = await import("../src/targets/http-target.ts");
+  const commit = "a".repeat(40);
+  const kit = (parameters: unknown) => ({ parameters, bases: { rs: "http://127.0.0.1:9" } }) as never;
+  assert.deepEqual(healthAndBuild(kit({ addresses: { health: "{rs}/health" }, subject: { pins: { product: commit } } })), {
+    healthUrl: "http://127.0.0.1:9/health",
+    declaredBuild: { commit, dirty: false },
+  });
+  assert.deepEqual(healthAndBuild(kit({ subject: { pins: { product: "sha256:xyz" } } })), {});
+});

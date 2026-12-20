@@ -36,6 +36,8 @@ export interface RunLifecycleOptions {
   readonly channel: CaseChannelClient;
   /** The health route that reports the product's build; left out when the target does not know it. */
   readonly healthUrl?: string;
+  /** The build the run declares it measured (the kit's pinned product commit). */
+  readonly declaredBuild?: LifecycleDeployment["declaredBuild"];
   /** The RFC 7009 endpoint the kit states independently of the discovery document. */
   readonly revocationUrl?: string;
   readonly metadataUrl: string;
@@ -147,6 +149,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
   return {
     ...(options.detectedRestorePaths && { detectedRestorePaths: options.detectedRestorePaths }),
     ...(options.proseReadings && { proseReadings: options.proseReadings }),
+    ...(options.declaredBuild && { declaredBuild: options.declaredBuild }),
     ...(options.absentCapabilities && {
       capabilities: Object.fromEntries(
         Object.entries(options.absentCapabilities).map(([name, claim]) => [name, { supported: false, source: claim.source }])
@@ -185,6 +188,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       // `crashAfterRetainingRevocation`: a kill once the product acknowledged it, the answer dropped) and whether it happened.
       let revocationCrash: { readonly afterMs?: number } | undefined;
       let revocationCrashed = false;
+      // The product was started again for a clock move while it was killed (see advanceTo).
+      let restartedForClock = false;
       const restart = async () => await channelAction("start-again", () => channel.startAgain(configuration));
       const product = (await options.product?.(time)) ?? {};
       const fixture: RunLifecycleFixture = {
@@ -231,6 +236,12 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
           }
           if (abilities.clock) {
             const move = Math.ceil(ahead / 1000);
+            // The launcher moves the clock of a running product: one the suite killed is started first, and the restart the
+            // case then asks for is already done.
+            if (revocationCrashed && !restartedForClock) {
+              await restart();
+              restartedForClock = true;
+            }
             await channelAction("clock", () => channel.moveClock({ advance: move }));
             offsetMs += move * 1000;
             return;
@@ -379,7 +390,8 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
               throw stop.control("lifecycleDeployment.open.crashDuringRevocation", "A revocation request the suite sent after the crash was armed: none was, so the product was not killed");
             }
             revocationCrashed = false;
-            await restart();
+            if (restartedForClock) restartedForClock = false;
+            else await restart();
           },
         }),
         wholeStore: {

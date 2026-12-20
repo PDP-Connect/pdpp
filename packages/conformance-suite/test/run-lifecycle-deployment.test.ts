@@ -424,3 +424,25 @@ test("an answer that reaches the suite after the in-request kill began is not de
   assert.equal(await fixture.revokeToken("t", "refresh_token", { disposition: "delete", reportedAt: 1 }), null, "the kill began first: the late answer is dropped");
   assert.deepEqual(calls, ["crash"]);
 });
+
+test("a clock move asked while the product is killed starts it first, and the restart the case asks for next is not made twice", async () => {
+  const { calls, channel } = recordingChannel();
+  const fixture = await runLifecycleDeployment({
+    abilities: ALL,
+    adapterId: "t",
+    channel,
+    metadataUrl: "http://as/m",
+    product: async () => ({ revokeToken: async () => 200 }),
+  }).open(Date.now());
+  assert.ok(fixture?.revokeToken && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash);
+  calls.length = 0;
+  await fixture.crashAfterRetainingRevocation();
+  assert.equal(await fixture.revokeToken("t", "refresh_token"), null);
+  await fixture.advanceTo(Date.now() + 90 * 60_000);
+  await fixture.restartAfterRevocationCrash();
+  assert.deepEqual(
+    calls.map((call) => call.split(" ")[0]),
+    ["crash", "start", "clock"],
+    "killed, started for the clock move, then moved; the case's own restart adds none"
+  );
+});
