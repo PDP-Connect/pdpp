@@ -72,6 +72,10 @@ test("A: a `control:` reason is an unoffered action only when the run can show t
   const absent = await runCaptured(fixtureProduct(), absentGap, { acceptUnoffered: true });
   assert.equal(absent.exit, 0);
   assert.equal(absent.manifest.coverage.notRunForUnofferedAction, 1);
+  // A child that failed (exit 1, a diagnostic case outside every record) is never made a pass, even when every row only lacks an unoffered action.
+  const failedGap: Executor = { ...absentGap, run: async (...args) => ({ ...(await absentGap.run(...args)), exit: 1 }) };
+  const failed = await runCaptured(fixtureProduct(), failedGap, { acceptUnoffered: true });
+  assert.notEqual(failed.exit, 0, "--accept-unoffered does not turn a failed child into a pass");
   // A declaration that says the action is not provided shows it too.
   const declared = fixtureProduct({ verbs: ["prepare", "up", "env", "down", "release", "backup"] });
   const declaration = JSON.parse(readFileSync(declared.declarationFile, "utf8")) as Record<string, unknown>;

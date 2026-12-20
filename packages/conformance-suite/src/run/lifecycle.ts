@@ -1006,6 +1006,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   // here is a failed run. It is never turned into "not run" rows.
   let rows: readonly RecordRow[] = [];
   let unmatched: string[] = [];
+  // A failure the child reported or a row records: --accept-unoffered never turns such a run into a pass.
+  let failureSeen = false;
   if (result) {
     const empty = result.rows.length === 0 && !result.controls?.length;
     const rowProblem = empty ? undefined : (rowsProblem(result.rows) ?? catalogueProblem(result.rows));
@@ -1024,6 +1026,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       // A failed control is a failure (1), but it must not mask incompleteness: an unmatched --select
       // or no decided rows still makes the run incomplete (2), and a worse executor exit still stands.
       exit = decidedExit(result.exit, derived, failedControl ?? false, unmatched.length > 0 || rows.length === 0);
+      failureSeen = result.exit === 1 || derived === 1;
       if (unmatched.length > 0) {
         notes.push(`--select named ${unmatched.join(", ")}, which no record or case matched: the run is incomplete`);
       }
@@ -1082,7 +1085,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     if (seen.decidedRecords < CATALOGUE_SIZE) {
       notes.push(`this run decided ${seen.decidedRecords} of the ${CATALOGUE_SIZE} records of the suite's catalogue: it is a slice, and says nothing about the rest`);
     }
-    if (options.acceptUnoffered && exit === 2 && seen.everyOfferedRecordRan && status === "complete" && !result.controls?.some((control) => control.outcome !== "pass")) {
+    if (options.acceptUnoffered && exit === 2 && !failureSeen && seen.everyOfferedRecordRan && status === "complete" && !result.controls?.some((control) => control.outcome !== "pass")) {
       exit = 0;
       manifest.exit = 0;
       notes.push("exit 0 because --accept-unoffered: every record that was not run needs an action the kit does not offer");
