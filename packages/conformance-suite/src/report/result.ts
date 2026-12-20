@@ -2146,6 +2146,17 @@ export function exitCodeFor(
     : 2;
 }
 
+/**
+ * The command line's exit from the diagnostic report's exit and the assessment's: a failure in either fails the run (1);
+ * otherwise anything short of a clean pass in either leaves it incomplete (2).
+ */
+export function combineExitCodes(legacy: number, assessed: number): 0 | 1 | 2 {
+  if (legacy === 1 || assessed === 1) {
+    return 1;
+  }
+  return legacy === 0 && assessed === 0 ? 0 : 2;
+}
+
 /** Validate untyped JSON and JavaScript adapters before selecting or running any cases. */
 export function validateTargetRoles(roles: readonly Role[]): readonly Role[] {
   if (!Array.isArray(roles) || roles.length === 0 || roles.some((role) => !isCoreRole(role))) {

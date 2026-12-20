@@ -37,7 +37,9 @@ case "$verb" in
     if [ -n "$built" ]; then printf '{"built":{"product":"%s"}}\n' "$built"; fi
     exit 0
     ;;
-  release|down) exit 0 ;;
+  release) exit 0 ;;
+  # A product that parks on SIGTERM keeps what a later start reuses; only `down` ends it, so the fixture notes each call.
+  down) if [ -d "${PDPP_STATE_DIR:-}" ]; then : > "$PDPP_STATE_DIR/down-ran"; fi; exit 0 ;;
   clock)
     # Like a real launcher's `clock`, which writes the instance's tokens back into the env file: it must be told where that is.
     : "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"

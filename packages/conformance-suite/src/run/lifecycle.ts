@@ -943,7 +943,14 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         const entry = ledger.instances.find((one) => one.n === view.n);
         const stopped = await stopForeground(view.n);
         if (entry) {
-          entry.downDone = true;
+          // SIGTERM is a stop the product may treat as a pause (it keeps what a later start reuses); ending the instance is
+          // `down`, as for any other instance, so nothing it started outlives it until the cleanup has to sweep it.
+          const result = await verb("down", entry.env, DEFAULT_VERB_MS, [], entry.n);
+          if (result && result.status !== "done" && result.status !== "not-offered") {
+            notes.push(`down of instance ${entry.n} was ${result.status}; cleanup will try it again`);
+          } else {
+            entry.downDone = true;
+          }
           persist();
           await closePeers(entry.n);
         }
