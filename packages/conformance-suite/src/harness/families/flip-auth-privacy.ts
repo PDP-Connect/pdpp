@@ -18,6 +18,7 @@
 // carries no correlation labels.
 
 import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 import type { AuthorizationPrivacyFixture, AuthorizationPrivacyTranscript, AuthorizationReviewEvent } from "../adapter.ts";
 import type { OwnerOutcome } from "../browser/owner-pages.ts";
 import { caseChannelFromEnv, type SecondInstance } from "../case-channel-client.ts";
@@ -64,16 +65,52 @@ const transcriptOf = (sent: RouteReply, requestState: string): AuthorizationPriv
   };
 };
 
-/** The callback the client's listener received, as the transcript shape. The listener's own request is the exchange. */
-const callbackOf = (arrival: URLSearchParams, redirectUri: string, requestState: string): AuthorizationPrivacyTranscript => ({
-  status: 200,
-  body: null,
-  headers: {},
-  callback: Object.fromEntries(arrival),
-  requestState,
-  transactionStates: [],
-  recorded: { method: "GET", url: `${redirectUri}?${arrival}` },
-});
+/**
+ * The user agent's delivery of the server's callback to the client: a GET of the callback's path and query on a
+ * loopback listener that stands in for the client's registered callback host. The request is made through the
+ * process's fetch, so the suite's recorder keeps it whole; the listener only answers 204. Returns the URL
+ * requested, or undefined when the delivery did not complete. (Ported from the signed adapter's deliverCallback:
+ * an arrival parsed out of a decision reply or a page was never itself a recorded request, so naming it left the
+ * recorded-client-answers gate with no exchange to find.)
+ */
+export async function deliverCallback(callback: string, http: typeof fetch = fetch): Promise<string | undefined> {
+  const parsed = URL.parse(callback);
+  if (!parsed) {
+    return;
+  }
+  const server = createServer((request, response) => {
+    request.resume();
+    response.writeHead(204).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      return;
+    }
+    const url = `http://127.0.0.1:${address.port}${parsed.pathname}${parsed.search}`;
+    const delivered = await http(url, { redirect: "manual" });
+    await delivered.arrayBuffer().catch(() => undefined);
+    return delivered.status === 204 ? url : undefined;
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+/** The callback delivered to the client's listener, as the transcript shape, naming the recorded delivery. */
+const callbackOf = async (arrival: URLSearchParams, redirectUri: string, requestState: string): Promise<AuthorizationPrivacyTranscript> => {
+  const callback = `${redirectUri}?${arrival}`;
+  const delivered = await deliverCallback(callback).catch(() => undefined);
+  return {
+    status: 200,
+    body: null,
+    headers: {},
+    callback: Object.fromEntries(arrival),
+    requestState,
+    transactionStates: [],
+    recorded: { method: "GET", url: delivered ?? callback },
+  };
+};
 
 /** The kit's run for the second instance: the same parameters, that instance's addresses and launcher values. */
 export function secondRunOf(run: KitRun, second: SecondInstance): KitRun {
@@ -187,7 +224,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
       if (routed?.arrival !== undefined) {
         events.push({ kind: "owner-interaction-completed" });
-        const callback = callbackOf(routed.arrival, client.redirectUri, state);
+        const callback = await callbackOf(routed.arrival, client.redirectUri, state);
         events.push({ kind: "client", transcript: callback });
         return { events, receipt, callback };
       }
@@ -211,11 +248,11 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
     if (routed?.arrival === undefined) {
       return { events, receipt };
     }
-    const callback = callbackOf(routed.arrival, client.redirectUri, state);
+    const callback = await callbackOf(routed.arrival, client.redirectUri, state);
     events.push({ kind: "client", transcript: callback });
     return { events, receipt, callback };
   }
-  const callback = callbackOf(ended.arrival, client.redirectUri, state);
+  const callback = await callbackOf(ended.arrival, client.redirectUri, state);
   events.push({ kind: "client", transcript: callback });
   return { events, receipt, callback };
 }
