@@ -10,7 +10,8 @@
 // makes fails at once. Work a case starts outside `fetch` (a child process, a browser, a bare timer) is not reached
 // here; it keeps running until it ends on its own.
 
-import { resetProductClock } from "./browser/product-clock.ts";
+import { resetProductClock, restoreProductClock } from "./browser/product-clock.ts";
+import { caseChannelFromEnv } from "./case-channel-client.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync } from "node:fs";
 import { stop } from "./stop.ts";
@@ -155,7 +156,19 @@ export function startCaseTimeLimit(
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
       resetProductClock();
-      return Promise.race([caseSignals.run({ signal, deadlineAt: startedAt + limitMs }, run), timedOut]);
+      const finished = Promise.race([caseSignals.run({ signal, deadlineAt: startedAt + limitMs }, run), timedOut]);
+      // Whatever the case did to the product's clock is undone when it ends, so a case that shares the instance after it is not judged on a moved clock.
+      const restore = async () => await restoreProductClock(caseChannelFromEnv());
+      return finished.then(
+        async (value) => {
+          await restore();
+          return value;
+        },
+        async (error: unknown) => {
+          await restore().catch(() => undefined);
+          throw error;
+        }
+      );
     },
     end() {
       clearTimeout(timer);
