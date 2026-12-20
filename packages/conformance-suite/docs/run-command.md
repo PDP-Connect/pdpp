@@ -10,6 +10,7 @@ pdpp-conformance run --product DIR --out OUT [--executor suite [--target T] | --
                      [--select a,b] [--skip a,b] [--case-timeout S] [--run-timeout S] [--accept-unoffered]
                      [--pass-env NAME]...
                      [--group FILE] [--before DIR] [--instances K]
+pdpp-conformance run join --out OUT PART...                # join result folders without running the product again
 pdpp-conformance compare A B [--json] [--regressions-only] [--allow-suite-change] [--allow-product-change]
 pdpp-conformance check-kit DIR                              # the kit's own typecheck (DIR/tsconfig.json) and *.test.* files; 0 passed, 1 failed, 2 nothing to check
 pdpp-conformance run cleanup --ledger FENCE/ledger.json     # the `fence.ledger` path in OUT/run.json, present only when cleanup was not confirmed
@@ -19,6 +20,20 @@ pdpp-conformance run cleanup --ledger FENCE/ledger.json     # the `fence.ledger`
 complete pass, 1 a record failed, 2 evidence incomplete, 64 contract or usage refused, 70 the launcher or the product did
 not start or a result was refused as not measured (below), 75 cleanup could not be confirmed, 128+n a signal. Exit status of `compare`: 0 no difference, 1 a difference,
 2 not comparable.
+
+## Joining result folders
+
+Use `pdpp-conformance run join --out OUT PART...` to combine result folders from separate runs, including disjoint
+`--select` slices run on different machines. OUT must be new or empty. The parts must agree on the suite revision,
+product and contract files. For suite results the executor's assessments must also agree on Core and assessment
+subject identity. The join uses the union of the selections and folds overlapping assessments by their worst
+contributing verdict. Missing rows do not become passes. The joined record retains its evidence mode; screened
+statement slots are carried as historical annotations, not re-screened by this command.
+
+OUT holds `run.json`, `records.json`, and, for compatible suite parts, the public `assessment.json` and
+`assessment.md`. `run --instances` writes these same joined result files beside its original slot folders.
+An incompatible assessment is refused (exit 70); no joined assessment is written. A failure outside the Core rows
+still fails the joined run. The offline join does not copy logs, private evidence packs, launcher state or credentials.
 
 ## What the command does not take on trust
 

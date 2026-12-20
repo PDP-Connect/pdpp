@@ -50,8 +50,8 @@ export function recordsDocument(rows: readonly RecordRow[], controls: readonly C
 }
 
 interface AssessmentRecord {
-  caseIds?: string[];
-  reasons?: { code?: string }[];
+  caseIds?: readonly string[];
+  reasons?: readonly { code?: string }[];
   record: { id: string; role: string };
   state?: string;
   verdict?: string;
@@ -61,11 +61,13 @@ interface AssessmentRecord {
  * The rows of a suite assessment (`assessment.json`): the verdict, or the state when no case decided it. A record with
  * neither, or an assessment with no records, is an error: nothing here guesses a verdict.
  */
-export function rowsFromAssessment(assessment: { records?: AssessmentRecord[] }): RecordRow[] {
-  if (!Array.isArray(assessment.records)) {
+export function rowsFromAssessment(assessment: { records?: readonly AssessmentRecord[] }): RecordRow[] {
+  const records = assessment.records;
+  // Array.isArray narrows a readonly array to any[], so the checked list keeps its declared type here.
+  if (!Array.isArray(records)) {
     throw new Error("the assessment has no `records` list");
   }
-  return assessment.records.map((entry, index) => {
+  return (records as readonly AssessmentRecord[]).map((entry, index) => {
     const verdict = entry.verdict ?? entry.state;
     if (!(entry.record?.id && entry.record.role && verdict)) {
       throw new Error(`assessment record ${index} has no id, role and verdict or state`);

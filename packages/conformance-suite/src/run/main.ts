@@ -6,7 +6,7 @@
 //   pdpp-conformance run cleanup --ledger FILE   (the ledger.json named in run.json under `fence`)
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { runSubjectPins } from "./subject-pins.ts";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -15,7 +15,7 @@ import type { Executor } from "./executor.ts";
 import { cleanup, redactorFor } from "./fence.ts";
 import { collectExecutorFor } from "./flip-collect-executor.ts";
 import { readGroupFile, hintsFrom, NO_HINTS } from "./flip-runtool-group.ts";
-import { writeMeasure } from "./flip-runtool-measure.ts";
+import { joinFolders, writeMeasure } from "./flip-runtool-measure.ts";
 import { runInstances } from "./flip-runtool-parallel.ts";
 import { assembleParameters, parametersForRun, writeAssembled } from "./flip-zero-assemble.ts";
 import { EXIT, run } from "./lifecycle.ts";
@@ -23,6 +23,7 @@ import { checkKit } from "./check-kit.ts";
 import { runAtKitRef, wantsKitRef } from "./kit-ref.ts";
 import { kitTest } from "./kit-test.ts";
 import { printErr, printOut, writePinsOutput } from "./output.ts";
+import { isEmptyDirectory } from "./result-folder.ts";
 import { sessionExecutor } from "./session-executor.ts";
 import { suiteExecutor } from "./suite-executor.ts";
 
@@ -94,7 +95,30 @@ const seconds = (value: string | undefined) => {
   return parsed;
 };
 
+const JOIN_USAGE = "pdpp-conformance run join --out DIR FOLDER... — combine result folders without rerunning cases.\n";
+
+async function joinCommand(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { help: { type: "boolean", short: "h" }, out: { type: "string" } },
+  });
+  if (values.help || !values.out || positionals.length === 0) {
+    printOut(JOIN_USAGE);
+    return values.help ? 0 : EXIT.usage;
+  }
+  const out = resolve(values.out);
+  if (!isEmptyDirectory(out)) {
+    throw new Error(`the result folder ${out} is not new or empty`);
+  }
+  mkdirSync(out, { recursive: true });
+  const result = await joinFolders(out, positionals.map((dir) => resolve(dir)));
+  printOut(`join: ${result.status}; exit ${result.exit}\n`);
+  return result.exit;
+}
+
 async function runCommand(argv: string[]): Promise<number> {
+  if (argv[0] === "join") return await joinCommand(argv.slice(1));
   // --kit-ref: the same run, at one commit of the kit's repository, in a scratch worktree (src/run/kit-ref.ts).
   if (wantsKitRef(argv)) {
     return await runAtKitRef(argv, runCommand);
@@ -347,7 +371,7 @@ export async function main(argv: string[]): Promise<number> {
     printErr(`${(error as Error).message}\n`);
     return EXIT.usage;
   }
-  printOut(`${RUN_USAGE}\n${COMPARE_USAGE}`);
+  printOut(`${RUN_USAGE}\n${JOIN_USAGE}\n${COMPARE_USAGE}`);
   return command === undefined || command === "--help" || command === "-h" ? 0 : EXIT.usage;
 }
 
