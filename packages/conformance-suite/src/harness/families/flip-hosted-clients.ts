@@ -34,8 +34,13 @@ const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
 const object = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {});
 
 /** The document a hosted client publishes: its id is its own address, and it lists the redirect addresses it uses. */
-export function clientMetadataDocument(clientId: string, redirectUris: readonly string[], name?: string): string {
-  return JSON.stringify({ client_id: clientId, redirect_uris: [...redirectUris], ...(name === undefined ? {} : { client_name: name }) });
+export function clientMetadataDocument(clientId: string, redirectUris: readonly string[], name?: string, sectorIdentifierUri?: string): string {
+  return JSON.stringify({
+    client_id: clientId,
+    redirect_uris: [...redirectUris],
+    ...(name === undefined ? {} : { client_name: name }),
+    ...(sectorIdentifierUri === undefined ? {} : { sector_identifier_uri: sectorIdentifierUri }),
+  });
 }
 
 /** The clients a run registered by document, keyed by their contract name, and the means to remove their documents. */
@@ -86,9 +91,21 @@ export async function registerMetadataClients(run: KitRun, redirectUri: string):
   const byName = new Map<string, { readonly clientId: string; readonly redirectUri: string }>();
   for (const client of wanted) {
     const document = host.publish("");
-    // The second client sits in another sector, so identifiers the product gives each client can be told apart.
+    // The second client sits in another sector, so identifiers the product gives each client can be told apart. Its
+    // redirect host alone (localhost against the first client's 127.0.0.1) is two names for one loopback listener,
+    // which a product may canonicalize into one sector; the signed run's second client sat on a genuinely
+    // different host. So the second client also names a sector identifier: a document on the shared host listing
+    // its redirect addresses, whose host is its sector (Core 1429).
     const redirect = client.name === "client2" ? otherSectorRedirect(redirectUri) : redirectUri;
-    document.set(clientMetadataDocument(document.url, [redirect], client.name === "client2" ? "Conformance second client" : undefined));
+    let sectorIdentifierUri: string | undefined;
+    if (client.name === "client2") {
+      const sector = host.publish("");
+      sector.set(JSON.stringify([redirect]));
+      sectorIdentifierUri = sector.url;
+    }
+    document.set(
+      clientMetadataDocument(document.url, [redirect], client.name === "client2" ? "Conformance second client" : undefined, sectorIdentifierUri)
+    );
     byName.set(client.name, { clientId: document.url, redirectUri: redirect });
   }
   const valid = host.publish("");
@@ -103,7 +120,9 @@ export async function registerMetadataClients(run: KitRun, redirectUri: string):
   const fresh = () => {
     const document = host.publish("");
     const redirect = otherSectorRedirect(redirectUri);
-    document.set(clientMetadataDocument(document.url, [redirect], "Conformance case-private client"));
+    const sector = host.publish("");
+    sector.set(JSON.stringify([redirect]));
+    document.set(clientMetadataDocument(document.url, [redirect], "Conformance case-private client", sector.url));
     return { clientId: document.url, redirectUri: redirect };
   };
   return { byName, identities, fresh, close: () => shared.close() };

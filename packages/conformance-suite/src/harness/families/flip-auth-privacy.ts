@@ -141,6 +141,24 @@ const explanationOf = (outcome: OwnerOutcome): string | undefined =>
   outcome.ran.flatMap((task) => (task.captured?.[ELIGIBILITY_REGION]?.found ? [task.captured[ELIGIBILITY_REGION].text ?? ""] : [])).find((value) => value.trim() !== "");
 
 /**
+ * The explanation on the kit's review route itself, when the page captured none: a refused review answers the
+ * owner's read of it with the reason in its error body (the signed adapter's refusedFlow read that body, then
+ * denied the same session). Only a refusal (403, or 400 on some products) carries an explanation; a readable
+ * review is not one, so an eligible flow gains nothing here.
+ */
+async function reviewExplanation(run: KitRun, owner: PushedOwner, url: string): Promise<string | undefined> {
+  const route = run.parameters.routes?.reviewRead;
+  if (route === undefined) return undefined;
+  const sessionId = await sessionOfPage(run, owner, url).catch(() => undefined);
+  if (sessionId === undefined) return undefined;
+  const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
+  if (read === undefined || (read.reply.status !== 403 && read.reply.status !== 400)) return undefined;
+  const body = plainObject(read.reply.json);
+  const value = text(body.error_description) ?? text(body.message);
+  return value !== undefined && value.trim() !== "" ? value : undefined;
+}
+
+/**
  * One paired flow: push, the owner opens the review, the owner ends it with `deny` (decline on an eligible review; the
  * page's own return control on an ineligible one), and the client's callback. Undefined when the owner's page did not get
  * as far as a decision: the fixture then leaves the pair out and the case keeps its reason.
@@ -161,7 +179,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   // refused review, vana-ps-privacy.ts refusedFlow, then denied the same session for the client's answer):
   // capture that explanation here and end the session on the decision route, instead of dropping both.
   if (opened.outcome.kind !== "awaiting-decision") {
-    const explainedEarly = explanationOf(opened.outcome);
+    const explainedEarly = explanationOf(opened.outcome) ?? (await reviewExplanation(run, owner, opened.outcome.url));
     if (explainedEarly !== undefined) {
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
@@ -177,7 +195,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
     return { events, receipt };
   }
   events.push({ kind: "owner-authenticated" });
-  const explained = explanationOf(opened.outcome);
+  const explained = explanationOf(opened.outcome) ?? (await reviewExplanation(run, owner, opened.outcome.url));
   if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
   const ended = await owner.decideOpenReview("deny", opened);
   events.push({ kind: "owner-interaction-completed" });
