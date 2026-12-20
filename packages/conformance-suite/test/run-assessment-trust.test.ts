@@ -117,6 +117,15 @@ test("run join folds disjoint assessments, retains a screened slot and writes on
   assert.deepEqual(JSON.parse(readFileSync(join(out, "run.json"), "utf8")).select, ["left", "right"]);
 });
 
+test("a join of partial parts that leave out catalogue tests says partial, so an omitted part cannot look whole", async () => {
+  const a = joinPart("left", 0, "pass");
+  const out = join(fixtureProduct().root, "joined");
+  await main(["run", "join", "--out", out, a]);
+  const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
+  assert.equal(run.partial, true);
+  assert.match(run.notes.join("\n"), /partial result: the parts did not run \d+ test/u);
+});
+
 test("joined assessment keeps the worst verdict; a diagnostic failure alone still exits 1", async () => {
   const a = joinPart("left", 0, "pass");
   const b = joinPart("right", 0, "fail");
