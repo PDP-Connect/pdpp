@@ -339,7 +339,7 @@ const crashAndRetry = lifecycleCase(
       if (decision === "fail") dispositionOrder = fail("The independent log showed a mismatched or post-revocation disposition.", bound.evidence);
     }
     return {
-      ...verdict,
+      ...boundToBuild(verdict, build),
       byRecord: crashRecords(
         // P4-7 (Core 2670 variant): retention durable before effects is what the in-request kills read; the final reply
         // and receipt alone cannot show it.
@@ -392,7 +392,7 @@ function onRecordedReplies(
  * keeps the pass and records the comparison on it; different, absent or only declared by the launcher leaves the record
  * not run with the comparison as the reason. A failure stands whatever the build: the binding only withholds a pass.
  */
-function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVerdict {
+export function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVerdict {
   if (verdict.outcome !== "pass") {
     return verdict;
   }

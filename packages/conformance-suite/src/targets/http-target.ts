@@ -1587,12 +1587,16 @@ const BUILD_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
  * The health address a server answers its build on (the kit's `addresses.health`, bases filled in) and the build the kit's
  * `subject.pins` name for the product: a pinned commit is a build whose tracked files the run did not change. Either is
  * left out when the kit gives none, and a case that needs the comparison then says which input is missing.
+ * An omitted value remains absent; a present invalid product pin is a setup error, not an omitted build.
  */
 export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; readonly declaredBuild?: { readonly commit: string; readonly dirty: boolean } } {
   const template = (kit.parameters as { readonly addresses?: { readonly health?: unknown } }).addresses?.health;
   const pinned = (kit.parameters as { readonly subject?: { readonly pins?: { readonly product?: unknown } } }).subject?.pins?.product;
+  if (pinned !== undefined && (typeof pinned !== "string" || !BUILD_COMMIT.test(pinned))) {
+    throw new Error("subject.pins.product must be a full commit of 40 or 64 lowercase hexadecimal characters");
+  }
   return {
     ...(typeof template === "string" && { healthUrl: template.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole) }),
-    ...(typeof pinned === "string" && BUILD_COMMIT.test(pinned) && { declaredBuild: { commit: pinned, dirty: false } }),
+    ...(typeof pinned === "string" && { declaredBuild: { commit: pinned, dirty: false } }),
   };
 }
