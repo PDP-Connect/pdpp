@@ -197,14 +197,15 @@ export async function joinFolders(
     Array.isArray(m?.select) ? m.select.filter((id: unknown): id is string => typeof id === "string") : []
   ))];
   // Offline, the parts' own flags cannot say whether the join is whole: two of three partial parts each say "partial",
-  // and so does the full set. The join is partial when the parts together leave out a test of the catalogue. Its
-  // assessment is still checked as slices are: a record no part's cases touch has no row in any part.
+  // and so does the full set. The join is partial when the parts together leave out a test an ordinary run takes (a
+  // confirmation-only case is not one). Its assessment is still checked as slices are: a record no part's cases touch
+  // has no row in any part.
   let partial = !offline && selected.length > 0;
   if (offline && manifests.length > 0 && manifests.every((m) => m?.partial === true)) {
     const chosen = new Set(selected);
     // Imported here: flip-runtool-parallel imports this module.
-    const { everyTestId } = await import("./flip-runtool-parallel.ts");
-    const missing = (await everyTestId()).filter((id) => !chosen.has(id));
+    const [{ everyTestId }, { CONFIRMATION_ONLY_CASES }] = await Promise.all([import("./flip-runtool-parallel.ts"), import("../tests/family-registry.ts")]);
+    const missing = (await everyTestId()).filter((id) => !chosen.has(id) && !CONFIRMATION_ONLY_CASES.has(id.replace(/^family:/u, "")));
     partial = missing.length > 0;
     if (partial) notes.push(`partial result: the parts did not run ${missing.length} test(s) of the catalogue, so records of those tests are absent or not run`);
   }
