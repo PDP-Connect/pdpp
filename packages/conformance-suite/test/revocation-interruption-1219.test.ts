@@ -44,3 +44,9 @@ test("the clock moves by the launcher, once for what is still ahead, and not pas
   assert.deepEqual(run.calls, ["clock 60"]);
   await assert.rejects(interruption.advanceTo(1_000_000 + 400_000), /short move/);
 });
+
+test("the consumed-grant sweep issues a grant for every coarse kill point and every refined one, and no more than the case time allows", async () => {
+  const { CONSUMED_GRANTS, IN_REQUEST_KILL_MS, REFINED_POINTS_ROOM } = await import("../src/tests/lifecycle-revocation.ts");
+  assert.ok(CONSUMED_GRANTS >= IN_REQUEST_KILL_MS.length + REFINED_POINTS_ROOM);
+  assert.ok(CONSUMED_GRANTS <= 16);
+});

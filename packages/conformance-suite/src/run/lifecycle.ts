@@ -432,6 +432,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   };
 
   /** The product's clock as its `Date` header says, with the local time the answer came back. */
+  // The product's clock less the host's at its last answer: the baseline of a move made while the product is down.
+  let lastClockOffset = 0;
   const productClock = async (view: InstanceView): Promise<{ readonly product: number; readonly local: number }> => {
     const allowed = Object.values(ledger.instances.find((entry) => entry.n === view.n)?.ports ?? {}).map((port) => `http://127.0.0.1:${port}`);
     const answer = await guardedFetch(view.health, {}, allowed, 5000).catch((error: unknown) => {
@@ -443,7 +445,9 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     if (!Number.isFinite(product)) {
       throw new Refusal("The product's answer carries no HTTP Date header, so a clock move cannot be checked (section 4.8)");
     }
-    return { product, local: Date.now() };
+    const local = Date.now();
+    lastClockOffset = product - local;
+    return { product, local };
   };
 
   const ready = async (url: string, allowed: readonly string[], until: number): Promise<void> => {
@@ -881,7 +885,14 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
           throw new Error("a clock move is a whole number of seconds, at least 1");
         }
         const { view, entry } = live();
-        const before = await productClock(view);
+        // A product that is down cannot be read first (a case that stopped it asks for the move): the baseline is its clock at the last answer.
+        const before = await productClock(view).catch((error: unknown) => {
+          if (error instanceof Refusal && /gave no answer/u.test(error.message)) {
+            const local = Date.now();
+            return { product: local + lastClockOffset, local };
+          }
+          throw error;
+        });
         const moved = await verb("clock", { ...entry.env, PDPP_INSTANCE: "1", ...(entry.envFile && { PDPP_ENV_FILE: entry.envFile }) }, DEFAULT_VERB_MS, [`--${move}`, String(seconds)], entry.n);
         refuseUnless(moved, "clock", DEFAULT_VERB_MS);
         if (moved?.status === "not-offered") {

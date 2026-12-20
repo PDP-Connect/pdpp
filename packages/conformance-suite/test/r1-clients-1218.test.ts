@@ -135,6 +135,10 @@ test("eligibility is the owner's connection: removed for no-instance, registered
   const listed = await setSecondInstance();
   assert.equal(p.held.size, 2);
   assert.deepEqual([...(listed ?? [])].sort(), [...p.held].sort(), "the owner's two connections are listed for the owner to pick together");
+  await eligibility.controls.dropSecondInstance?.();
+  assert.deepEqual([...p.held], [fresh], "the second connection is ended on its own, leaving the owner's one connection");
+  await setSecondInstance();
+  assert.equal(p.held.size, 2);
   await eligibility.restore();
   assert.deepEqual([...p.held], [fresh], "a second connection a case registered is removed before the next case");
 

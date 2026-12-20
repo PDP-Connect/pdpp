@@ -113,6 +113,19 @@ test("a version 3 clock move is read back from the product's Date header", async
   assert.equal(moved, "moved");
 });
 
+test("a version 3 clock move is made, and read back, after the product was killed", async () => {
+  let moved: string | undefined;
+  const result = await runCaptured(
+    fixtureProduct3({ verbs: ["prepare", "up", "down", "release", "clock"] }),
+    acting(async (context) => {
+      await context.crash();
+      moved = await context.clock("advance", 3600);
+    }),
+  );
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(moved, "moved");
+});
+
 test("a version 3 clock that moves by another amount than asked refuses the run", async () => {
   const result = await runCaptured(
     fixtureProduct3({ flags: ["--clock-wrong"], verbs: ["prepare", "up", "down", "release", "clock"] }),

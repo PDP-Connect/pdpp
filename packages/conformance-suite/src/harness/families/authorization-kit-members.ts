@@ -29,7 +29,7 @@ export interface EligibilityParts {
 }
 
 export interface EligibilityMembers {
-  readonly controls: Pick<AuthorizationControls, "setEligibility" | "setSecondInstance">;
+  readonly controls: Pick<AuthorizationControls, "setEligibility" | "setSecondInstance" | "dropSecondInstance">;
   /** Put the owner's connection back, with the cast's records, and remove a second one a case registered. */
   readonly restore: () => Promise<void>;
 }
@@ -98,16 +98,20 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
     return [...present];
   };
 
-  const restore = async (): Promise<void> => {
+  const dropSecondInstance = async (): Promise<void> => {
     if (second !== undefined) {
       const handle = second;
       second = undefined;
       if (present.has(handle)) await disconnect(handle);
     }
+  };
+
+  const restore = async (): Promise<void> => {
+    await dropSecondInstance();
     if (present.size === 0) await connect(false);
   };
 
-  return { controls: { setEligibility, setSecondInstance }, restore };
+  return { controls: { setEligibility, setSecondInstance, dropSecondInstance }, restore };
 }
 
 /** The owner states that only a different declaration of the fixture source makes (what the owner privately accepted). */

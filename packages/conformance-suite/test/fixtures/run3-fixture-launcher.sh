@@ -46,6 +46,15 @@ case "$verb" in
     if [ "$clock_wrong" = 1 ]; then seconds=$((seconds + 10)); fi
     if [ "$move" = "--advance" ]; then offset=$((offset + seconds)); else offset=$((offset - seconds)); fi
     echo "$offset" > "$PDPP_STATE_DIR/clock-offset"
+    # A real launcher's move boots the product again: one that is down is started on the state folder.
+    if [ -n "${PDPP_LISTEN_APP:-}" ] && ! curl -s -o /dev/null "http://127.0.0.1:$PDPP_LISTEN_APP/health"; then
+      cd "$PDPP_STATE_DIR" || exit 1
+      PORT="$PDPP_LISTEN_APP" IGNORE_TERM=0 "$(command -v node)" "$here/run3-fixture-server.mjs" >server.log 2>&1 < /dev/null &
+      for _ in $(seq 1 100); do
+        if grep -q listening server.log 2>/dev/null; then break; fi
+        sleep 0.05
+      done
+    fi
     ;;
   up)
     if [ "$exit_early" = 1 ]; then echo "fixture: cannot start, the data folder is read-only" >&2; exit 1; fi

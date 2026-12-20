@@ -3181,6 +3181,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       const otherHandle =
         (await family.controls?.otherSourceInstance?.(family.client.id)) ??
         (await secondInstanceHandle(family, name, fields, ownHandle));
+      const releaseSecond = async () => family.controls?.dropSecondInstance?.().catch(() => undefined);
       const twoHandles =
         ownHandle !== undefined && otherHandle && otherHandle !== ownHandle
           ? await sendEach([
@@ -3189,6 +3190,8 @@ export const AUTHORIZATION_GRANT_CASES = [
               }),
             ])
           : undefined;
+      // The owner's one connection is the only choice again for every review that follows.
+      await releaseSecond();
       const TWO_HANDLES_PROBE = badKeys.length;
       // Core 1190 and 1222: a check against the declaration's primary_key is declaration-dependent only for a declaration
       // that is accepted for the owner alone. One request with no credential settles whether the declaration can be had.

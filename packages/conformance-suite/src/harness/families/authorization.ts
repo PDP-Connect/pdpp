@@ -222,6 +222,8 @@ export interface AuthorizationControls extends FamilyControls {
    * handles as the owner's own routes list them (not the consent review), which the suite reads as the independent count.
    */
   readonly setSecondInstance: () => Promise<void | readonly string[]>;
+  /** End the second connection `setSecondInstance` made, so the owner's one connection is the only choice again. */
+  readonly dropSecondInstance?: () => Promise<void>;
 }
 
 export interface AuthorizationPrivacyFinding {
