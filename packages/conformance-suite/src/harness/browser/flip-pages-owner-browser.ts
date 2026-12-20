@@ -163,33 +163,65 @@ export async function presentOwnerSession(page: BrowserPage, run: KitRun): Promi
   return result.kind === "signed-in" ? { signedIn: true } : { signedIn: false, reason: result.reason };
 }
 
-/** Every write a page sends to a declared origin while `watch` is on, with the product's status and body. */
-function watchWrites(page: BrowserPage, origins: ReadonlySet<string>) {
+/**
+ * One page write as both shapes its readers need: the parsed answer for the task that ran, and the exchange kept
+ * whole for the case record (raw answer text and response headers, so a redirect the page followed is named).
+ */
+export function pageWriteExchange(
+  request: { readonly method: string; readonly url: string; readonly body?: string },
+  status: number,
+  headers: Readonly<Record<string, string>>,
+  text: string
+) {
+  let body: unknown = text;
+  try {
+    body = text === "" ? undefined : JSON.parse(text);
+  } catch {
+    // Not JSON: kept as the text the product sent.
+  }
+  return {
+    write: { method: request.method, url: withoutQuery(request.url), status, body } as PageWrite,
+    exchange: { method: request.method, url: request.url, status, body: text, headers, ...(request.body !== undefined && { requestBody: request.body }) },
+  };
+}
+
+/** Every write a page sends to a declared origin while the watch is on, with the product's answer kept whole. */
+export function watchWrites(page: BrowserPage, origins: ReadonlySet<string>) {
   const record = bindExchangeRecorder();
   const sent = new Map<string, { method: string; url: string; body?: string }>();
-  const statuses = new Map<string, number>();
+  const answers = new Map<string, { status: number; headers: Record<string, string> }>();
   const pending = new Set<string>();
   const done: Promise<void>[] = [];
   const writes: PageWrite[] = [];
   let last = Date.now();
   const finish = async (id: string) => {
     const request = sent.get(id);
-    const status = statuses.get(id);
-    if (request === undefined || status === undefined) return;
+    const answer = answers.get(id);
+    if (request === undefined || answer === undefined) return;
+    sent.delete(id);
+    answers.delete(id);
     const reply = (await page.send("Network.getResponseBody", { requestId: id }).catch(() => undefined)) as { body?: string; base64Encoded?: boolean } | undefined;
     const text = reply?.body === undefined ? "" : reply.base64Encoded ? Buffer.from(reply.body, "base64").toString("utf8") : reply.body;
-    let body: unknown = text;
-    try {
-      body = text === "" ? undefined : JSON.parse(text);
-    } catch {
-      // Not JSON: kept as the text the product sent.
-    }
-    writes.push({ method: request.method, url: withoutQuery(request.url), status, body });
-    record({ method: request.method, url: request.url, status, body, ...(request.body !== undefined && { requestBody: request.body }) });
+    const { write, exchange } = pageWriteExchange(request, answer.status, answer.headers, text);
+    writes.push(write);
+    record(exchange);
   };
   const stop = page.onEvent((method, params) => {
     const id = String(params.requestId ?? "");
     if (method === "Network.requestWillBeSent") {
+      // A redirect answer arrives as the next request's redirectResponse: keep it (its Location sent the page on)
+      // before the followed request replaces the entry.
+      const redirect = params.redirectResponse as { status?: number; headers?: Record<string, string> } | undefined;
+      const prior = sent.get(id);
+      if (redirect !== undefined && prior !== undefined) {
+        const { write, exchange } = pageWriteExchange(prior, Number(redirect.status ?? 0), redirect.headers ?? {}, "");
+        writes.push(write);
+        record(exchange);
+        sent.delete(id);
+        answers.delete(id);
+        pending.delete(id);
+        last = Date.now();
+      }
       const request = (params.request ?? {}) as { method?: string; url?: string; postData?: string };
       let origin = "";
       try {
@@ -202,7 +234,8 @@ function watchWrites(page: BrowserPage, origins: ReadonlySet<string>) {
       pending.add(id);
       last = Date.now();
     } else if (method === "Network.responseReceived" && sent.has(id)) {
-      statuses.set(id, Number((params.response as { status?: number } | undefined)?.status ?? 0));
+      const response = params.response as { status?: number; headers?: Record<string, string> } | undefined;
+      answers.set(id, { status: Number(response?.status ?? 0), headers: response?.headers ?? {} });
     } else if ((method === "Network.loadingFinished" || method === "Network.loadingFailed") && sent.has(id)) {
       pending.delete(id);
       last = Date.now();

@@ -809,6 +809,8 @@ export interface AuthorizationPrivacyFixture {
      * correlation labels. The case treats a member as per-transaction correlation only if it differs between these two.
      */
     readonly control?: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+    /** Issuer-bound authorization endpoint origins of every instance the paired flows ran on (the ineligible flow may run on a second instance whose origin the first instance's metadata never names), gathered by the suite fixture from each instance's own metadata. */
+    readonly authorizationOrigins?: readonly string[];
   };
   /** A successful token response for one approved grant sharing this synthetic source. */
   readonly successful?: {

@@ -570,7 +570,20 @@ async function said(page: BrowserPage): Promise<string> {
  * client's address (`returned()` becomes true) or the pages stop making progress. The suite runs a task only on a page
  * of a declared origin, and records which tasks ran, with which commands, and where the browser ended.
  */
-export async function playOwner(options: {
+export async function playOwner(options: Parameters<typeof playOwnerInner>[0]): Promise<OwnerOutcome> {
+  // Loaded here, not at the top: that module imports this one. The watch keeps every write the page sends to a
+  // declared origin whole, settled before returning so the answer that sent the browser on is recorded first.
+  const { watchWrites } = await import("./flip-pages-owner-browser.ts");
+  const watch = watchWrites(options.page, options.origins);
+  try {
+    return await playOwnerInner(options);
+  } finally {
+    await watch.settle().catch(() => undefined);
+    watch.stop();
+  }
+}
+
+async function playOwnerInner(options: {
   /** `none`: sign in and open the review, then stop before the decision. */
   readonly decision: PageDecision | "none";
   /** The origins the product declared. A page on any other origin gets no command and no secret. */

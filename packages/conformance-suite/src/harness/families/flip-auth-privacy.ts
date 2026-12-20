@@ -41,8 +41,10 @@ import { openRecovering } from "../kit/history-recovery.ts";
 import { ownerSignerEntry } from "../browser/flip-pages-owner-browser.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { decideOnRoute, pageCannotCarryChoice } from "./flip-auth-review-capture.ts";
+import { endPairedReview, type PageEnding } from "./paired-review-ending.ts";
 import { clientHandleOf, successfulOf } from "./privacy-successful.ts";
 import { kitIntrospect } from "../seed/token-introspect.ts";
+import { authorizationOriginsOf } from "../authorization-origins.ts";
 
 /** The region of the kit's `show` task that holds the page's explanation of an ineligible request. */
 export const ELIGIBILITY_REGION = "eligibility";
@@ -266,11 +268,28 @@ async function denyOnOwnerDecision(
   return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };
 }
 
-/** Deny through the kit-declared owner-decision address when present, else the declared decision route. */
+/**
+ * Deny through the kit-declared owner-decision address when present, else the declared decision route. This is
+ * only the fallback for a page with no decision or return control (paired-review-ending.ts): the server's own
+ * deny answers a redirect carrying the error without the client's state or iss, so a flow ended here cannot
+ * match the recorded callback to the request the way the page's ending does.
+ */
 async function denyReview(run: KitRun, owner: PushedOwner, sessionId: string) {
   const routed = await denyOnOwnerDecision(run, owner, sessionId).catch(() => undefined);
   return routed?.arrival !== undefined ? routed : decideOnRoute(run, owner, { sessionId, revision: undefined, sourceAlias: selectionSourceAlias(run) }, "deny");
 }
+
+/** A page decision as the paired ending reads it: its arrival, or that the page offered no usable control. */
+const pageEndingOf = (ended: { readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams } | undefined): PageEnding =>
+  ended === undefined
+    ? { pageHasNoControl: true }
+    : { ...(ended.arrival !== undefined && { arrival: ended.arrival }), pageHasNoControl: ended.arrival === undefined && pageCannotCarryChoice(ended.outcome) };
+
+/** The server-deny fallback for the session the page at `url` opened, when that session can be named. */
+const serverDenyOf = (run: KitRun, owner: PushedOwner, url: string | undefined) => async () => {
+  const sessionId = url === undefined ? undefined : await sessionOfPage(run, owner, url).catch(() => undefined);
+  return sessionId === undefined ? undefined : denyReview(run, owner, sessionId).catch(() => undefined);
+};
 
 /**
  * One paired flow: push, the owner opens the review, the owner ends it with `deny` (decline on an eligible review; the
@@ -300,50 +319,44 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
     if (explainedEarly !== undefined) {
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
-      const sessionId = reviewUrl === undefined ? undefined : await sessionOfPage(run, owner, reviewUrl).catch(() => undefined);
-      const routed = sessionId === undefined ? undefined : await denyReview(run, owner, sessionId).catch(() => undefined);
-      if (routed?.arrival !== undefined) {
-        events.push({ kind: "owner-interaction-completed" });
-        const callback = await callbackOf(routed.arrival, client.redirectUri, state);
-        events.push({ kind: "client", transcript: callback });
-        return { events, receipt, callback };
-      }
+    }
+    // End through the owner's page first (the signed run's refused flow kept the page's "Return to the app"
+    // callback): a page that already returned the owner left that callback as the last arrival, and a refused
+    // page still showing its return control is ended with the kit's `deny` task on it. Either arrival carries
+    // the client's state; the server deny route, whose redirect does not, is only for a page with no control.
+    const endedEarly = await endPairedReview(
+      async (): Promise<PageEnding> => {
+        if (opened.outcome.kind !== "returned") {
+          return pageEndingOf(await owner.decideOpenReview("deny", opened).catch(() => undefined));
+        }
+        const arrival = owner.lastArrival();
+        return arrival === undefined ? { pageHasNoControl: true } : { arrival, pageHasNoControl: false };
+      },
+      serverDenyOf(run, owner, reviewUrl)
+    );
+    if (endedEarly !== undefined) {
+      if (explainedEarly === undefined) events.push({ kind: "owner-authenticated" });
+      events.push({ kind: "owner-interaction-completed" });
+      const callback = await callbackOf(endedEarly.arrival, client.redirectUri, state);
+      events.push({ kind: "client", transcript: callback });
+      return { events, receipt, callback };
     }
     return { events, receipt };
   }
   events.push({ kind: "owner-authenticated" });
   const explained = (await reviewExplanation(run, owner, opened.outcome.url)) ?? explanationOf(opened.outcome);
   if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
-  // The denial goes on the kit's decision route first, through the suite's recorder (the signed adapter denied
-  // on the product's route, the resource server's denial flow): a page return control navigates the browser straight
-  // to the callback, leaving no recorded answer that sent the client there (fixture:recorded-client-answers).
-  // The page's own deny task is the fallback when the route names no callback.
-  const routedSession = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
-  const routed = routedSession === undefined ? undefined : await denyReview(run, owner, routedSession).catch(() => undefined);
-  if (routed?.arrival !== undefined) {
-    events.push({ kind: "owner-interaction-completed" });
-    const callback = await callbackOf(routed.arrival, client.redirectUri, state);
-    events.push({ kind: "client", transcript: callback });
-    return { events, receipt, callback };
+  // End through the owner's page first: the page's decline is what sends the client its callback carrying the
+  // request's state (and iss), as in the signed run. The server deny route answers a redirect with the error
+  // alone, so it is only the fallback for a page that offers no decision control.
+  const ended = await endPairedReview(
+    async () => pageEndingOf(await owner.decideOpenReview("deny", opened).catch(() => undefined)),
+    serverDenyOf(run, owner, opened.outcome.url)
+  );
+  if (ended === undefined) {
+    return { events, receipt };
   }
-  const ended = await owner.decideOpenReview("deny", opened);
   events.push({ kind: "owner-interaction-completed" });
-  if (ended.arrival === undefined) {
-    // A page that explains ineligibility may offer no control that returns the owner to the client (the signed
-    // adapter ended such a session on the product's own deny route). The owner's denial then goes to the kit's
-    // decision route for the same session, and the callback it answers is the client's answer.
-    if (!pageCannotCarryChoice(ended.outcome)) {
-      return { events, receipt };
-    }
-    const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
-    const routed = sessionId === undefined ? undefined : await denyReview(run, owner, sessionId).catch(() => undefined);
-    if (routed?.arrival === undefined) {
-      return { events, receipt };
-    }
-    const callback = await callbackOf(routed.arrival, client.redirectUri, state);
-    events.push({ kind: "client", transcript: callback });
-    return { events, receipt, callback };
-  }
   const callback = await callbackOf(ended.arrival, client.redirectUri, state);
   events.push({ kind: "client", transcript: callback });
   return { events, receipt, callback };
@@ -476,13 +489,15 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       const eligible = await reviewFlow(run, owner, state, details);
       const ineligible = await reviewFlow(ineligibleRun, journey, state, ineligibleRequest());
       const control = eligible?.callback && ineligible?.callback ? await controlPair(run, owner, state, details).catch(() => undefined) : undefined;
+      // Both instances, before the second stops: the ineligible flow's redirect comes from the second instance's origin.
+      const authorizationOrigins = [...new Set([...await authorizationOriginsOf(run.bases), ...await authorizationOriginsOf(ineligibleRun.bases)])];
       const successful = await approvedFlow(run, owner, state, details, seeded.instanceId).catch(() => undefined);
       return {
         ...(archive && { archive }),
         ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt } }),
         ...(eligible?.callback && { declined: eligible.callback }),
         ...(ineligible?.callback && { ineligible: ineligible.callback }),
-        ...(eligible?.callback && ineligible?.callback && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events, ...(control && { control }) } }),
+        ...(eligible?.callback && ineligible?.callback && { reviewBoundary: { declined: eligible.events, ineligible: ineligible.events, authorizationOrigins, ...(control && { control }) } }),
         ...(successful && { successful }),
       };
     } finally {
