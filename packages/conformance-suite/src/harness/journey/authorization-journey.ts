@@ -473,7 +473,7 @@ export class AuthorizationJourney {
    */
   async grant(
     selection: readonly ResourceStreamSelection[],
-    options: { readonly sourceId: string; readonly preset?: string; readonly instancePicks?: readonly InstancePick[]; readonly client?: AuthorizeOptions["client"] }
+    options: Pick<AuthorizeOptions, "sourceId" | "preset" | "instancePicks" | "client">
   ): Promise<ResourceGrant> {
     const decided = await this.decide(selection, { ...options, decision: "approve" });
     if (decided.kind === "refused") {

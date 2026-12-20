@@ -251,11 +251,14 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   // refused review, vana-ps-privacy.ts refusedFlow, then denied the same session for the client's answer):
   // capture that explanation here and end the session on the decision route, instead of dropping both.
   if (opened.outcome.kind !== "awaiting-decision") {
-    const explainedEarly = explanationOf(opened.outcome) ?? (await reviewExplanation(run, owner, opened.outcome.url));
+    // An already-returned outcome has captured page observations, but no current review URL.
+    const reviewUrl = opened.outcome.kind === "stuck" ? opened.outcome.url : undefined;
+    const explainedEarly = explanationOf(opened.outcome) ??
+      (reviewUrl === undefined ? undefined : await reviewExplanation(run, owner, reviewUrl));
     if (explainedEarly !== undefined) {
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
-      const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
+      const sessionId = reviewUrl === undefined ? undefined : await sessionOfPage(run, owner, reviewUrl).catch(() => undefined);
       const routed = sessionId === undefined ? undefined : await denyReview(run, owner, sessionId).catch(() => undefined);
       if (routed?.arrival !== undefined) {
         events.push({ kind: "owner-interaction-completed" });

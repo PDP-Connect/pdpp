@@ -363,13 +363,12 @@ export function withRevocationStageOutcomes(
   stages: { readonly retry: CaseVerdict; readonly sweep: CaseVerdict }
 ): CaseVerdict {
   if (verdict.outcome !== "not-run") return verdict;
-  return {
-    ...verdict,
-    reason: {
-      ...verdict.reason,
-      text: `${verdict.reason.text} Stage outcomes: retry=${stages.retry.outcome}; sweep=${stages.sweep.outcome}.`,
-    },
-  };
+  const text = `${verdict.reason.text} Stage outcomes: retry=${stages.retry.outcome}; sweep=${stages.sweep.outcome}.`;
+  // Blocked verdicts carry a violation and a distinct reason code; preserve that pairing.
+  if ("violation" in verdict) {
+    return { ...verdict, reason: { ...verdict.reason, text } };
+  }
+  return { ...verdict, reason: { ...verdict.reason, text } };
 }
 
 /**

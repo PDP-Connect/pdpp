@@ -30,6 +30,7 @@ export function endingInventoryRunProblem(
     return "the executed inventory test does not match the declaration or lacks an output digest";
   }
   if (run.status !== "pass") return "the inventory test did not pass";
+  return undefined;
 }
 
 /** Why the declared inventory is not pinned to the product's code, or undefined when its evidence resolves. */
