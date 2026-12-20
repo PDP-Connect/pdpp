@@ -600,7 +600,6 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     appliesWhen: (adapter) => adapter.capabilities.refreshTokens === true,
     assertion:
       "A refresh token rotates on use, and replaying the superseded token returns invalid_grant and revokes the family's access tokens.",
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one rotation, replay and family-revocation sequence judges each observed leg in order.
     async run({ adapter, streams, path }) {
       const [seeded] = streams;
       if (!seeded) {

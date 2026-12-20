@@ -78,7 +78,6 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
     }
     if (eligibility === "no-instance") {
       for (const handle of [...present]) {
-        // biome-ignore lint/performance/noAwaitInLoops: one removal at a time keeps the product's order stable
         await disconnect(handle);
       }
       second = undefined;

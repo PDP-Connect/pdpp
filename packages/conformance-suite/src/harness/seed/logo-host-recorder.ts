@@ -79,7 +79,7 @@ export function startLogoHostRecorder(): LogoHostRecorder {
         socket.once("close", () => resolve());
       });
       // The control's time is when the listener heard it, not when the fetch was sent.
-      const heard = hits > before ? log[log.length - 1]?.at : undefined;
+      const heard = hits > before ? log.at(-1)?.at : undefined;
       return { at: heard ?? sent, hits: hits - before };
     },
     writeArtifact(directory, record) {

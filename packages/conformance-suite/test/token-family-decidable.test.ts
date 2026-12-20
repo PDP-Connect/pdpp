@@ -81,7 +81,6 @@ test("a disposition that moves an ended grant's ending fails the first-ending re
   try {
     for (const fault of ["S10-revocation-12a", "7-1731-0"] as const) {
       fixture.tokenLifecycle.fault(fault);
-      // biome-ignore lint/performance/noAwaitInLoops: the two faults share one fixture and run in order.
       const moved = await run(LIFECYCLE, fixture.tokenLifecycle);
       assert.equal(moved["7-1720-0"], "pass", fault);
       assert.equal(moved["7-1731-0"], "fail", fault);

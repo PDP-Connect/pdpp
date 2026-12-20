@@ -82,7 +82,6 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
       for (const [index, view] of VIEW_IDENTIFIERS.entries()) {
         const before = client.fixture.requestLog().length;
         const issued = client.fixture.issuedAuthorizations().length;
-        // biome-ignore lint/performance/noAwaitInLoops: each selection must complete before the next capture window opens.
         const authorized = await client
           .authorize({ ...structuredClone(FIXTURE_SELECTION), streams: [{ name: STREAM, view }] })
           .catch(() => ({ ok: false, status: 0 }));

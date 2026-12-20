@@ -649,7 +649,6 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       for (const version of [null, "0.1.0", ["0.1", "0.1"]]) {
         client.fixture.configure({ kind: "page", version, records: [INITIAL_RECORD] });
         const offset = client.fixture.requestLog().length;
-        // biome-ignore lint/performance/noAwaitInLoops: each observation configures the same loopback fixture.
         const result = await client.readPage(STREAM).catch(() => null);
         const reads = recordReadsAfter(client, offset);
         if (!reads.length) {
@@ -695,7 +694,6 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       for (const version of ["0.10", "00.1", "0.1 beta", "^0.1", ">=0.1", "0.x", "2026-01-01"]) {
         client.fixture.configure({ kind: "page", version, records: [INITIAL_RECORD] });
         const offset = client.fixture.requestLog().length;
-        // biome-ignore lint/performance/noAwaitInLoops: each observation configures the same loopback fixture.
         const result = await client.readPage(STREAM).catch(() => null);
         const reads = recordReadsAfter(client, offset);
         if (!reads.length) {
@@ -835,7 +833,6 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       for (const version of [null, "9.0", ["0.1", "0.1"]]) {
         client.fixture.configure({ kind: "page", records: [changed], nextChangesSince: "unconfirmed", version });
         const before = client.fixture.requestLog().length;
-        // biome-ignore lint/performance/noAwaitInLoops: each control tests the same client with the same established baseline.
         const result = await client.syncAgain(STREAM).catch(() => null);
         const requests = recordReadsAfter(client, before);
         const held = await client.storedCopy(STREAM);
@@ -1294,7 +1291,6 @@ async function unconfirmedVersionThroughPassThrough(client: ClientUnderTest): Pr
   for (const version of [null, "9.0", ["0.1", "0.1"]]) {
     client.fixture.configure({ kind: "page", records: [changed], version });
     const before = client.fixture.requestLog().length;
-    // biome-ignore lint/performance/noAwaitInLoops: each control tests the same client against the same fixture.
     const result = await client.readPage(STREAM).catch(() => null);
     const requests = recordReadsAfter(client, before);
     if (!(requests.length && requests.every(pinnedVersion) && rejectedVersionData(result))) {

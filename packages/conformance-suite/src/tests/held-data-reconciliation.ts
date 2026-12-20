@@ -596,7 +596,6 @@ const assessmentAssociationStored = heldDataCase(
     const assessedAt = T0 + HOUR;
     await fixture.advanceTo(assessedAt);
     for (const requestId of [requestB, requestA]) {
-      // biome-ignore lint/performance/noAwaitInLoops: answers arrive one at a time, later request first.
       await fixture.answerQuery(requestId, "positive");
     }
     const recorded = (await fixture.observe()).assessments ?? [];

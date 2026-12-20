@@ -710,7 +710,6 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     refusal(403, "permission_error", "field_not_granted", "Fields outside the grant: body.", {}, "fields");
 
   /** Enforce a changed answer from the answer alone. Undefined lets the store serve the request. */
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one ordered list of Core checks; each fault turns off exactly one of them.
   function enforce(exchange: Exchange, answer: Json): Reply | undefined {
     const fault = options.active();
     if (answer.active !== true) {

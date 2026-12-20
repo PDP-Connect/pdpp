@@ -74,7 +74,6 @@ const floorTo = (seconds: number, granularity: number) => Math.floor(seconds / g
 const instant = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
 
 function bodyOf(reply: Reply): Record<string, unknown> | undefined {
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: an HTTP response can omit this header.
   if (!(reply.headers["content-type"] ?? "").includes("json")) {
     return undefined;
   }
@@ -231,7 +230,6 @@ export function freshnessFront(now = Date.now(), history?: ReturnType<typeof col
     return withBody(reply, { ...body, freshness });
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the dispatch keeps the response shape and freshness scope for each route together.
   function attach(inputs: FreshnessInputs, reply: Reply): Reply {
     const { active, exchange } = inputs;
     if (exchange.method !== "GET" || reply.status !== 200) {

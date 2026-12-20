@@ -98,7 +98,6 @@ async function probeOwnerFilterOffer(family: ResourcesFamily, owner: string): Pr
   }
   const metadata: PdppResponse[] = [];
   for (const { name } of family.fixture.streams) {
-    // biome-ignore lint/performance/noAwaitInLoops: one owner metadata document per stream, in order.
     const reply = await seen.get(family, `/streams/${encodeURIComponent(name)}`, { token: owner });
     // An unreadable document leaves the capability undecided: the absence cannot rest on a reply that was not read.
     if (reply.status !== 200 || object(reply.json).name !== name || declaresRangeFilter(reply)) {

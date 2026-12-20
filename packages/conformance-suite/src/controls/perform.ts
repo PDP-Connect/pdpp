@@ -94,7 +94,6 @@ async function legacyObservation<K extends ControlNameV1>(
       target: TargetAdapter,
       value: ControlRequestsV1[K]
     ) => Promise<ControlObservationsV1[K] | undefined>;
-    // biome-ignore lint/performance/noAwaitInLoops: invokers are tried in registration order, and the first that performs the request wins.
     const observation = await invoke(target, request);
     if (observation !== undefined) {
       return observation;

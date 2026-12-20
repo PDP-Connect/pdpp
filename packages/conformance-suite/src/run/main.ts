@@ -6,7 +6,7 @@
 //   pdpp-conformance run cleanup --ledger FILE   (the ledger.json named in run.json under `fence`)
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { runSubjectPins } from "./subject-pins.ts";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -22,7 +22,7 @@ import { EXIT, run } from "./lifecycle.ts";
 import { checkKit } from "./check-kit.ts";
 import { runAtKitRef, wantsKitRef } from "./kit-ref.ts";
 import { kitTest } from "./kit-test.ts";
-import { printErr, printOut } from "./output.ts";
+import { printErr, printOut, writePinsOutput } from "./output.ts";
 import { sessionExecutor } from "./session-executor.ts";
 import { suiteExecutor } from "./suite-executor.ts";
 
@@ -240,7 +240,7 @@ function pinsCommand(argv: string[]): number {
       return EXIT.usage;
     }
     const text = `${JSON.stringify(pins, null, 2)}\n`;
-    if (values.out) writeFileSync(resolve(values.out), text);
+    if (values.out) writePinsOutput(resolve(values.out), text);
     else printOut(text);
     return 0;
   } finally {

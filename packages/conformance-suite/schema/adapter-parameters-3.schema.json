@@ -3722,36 +3722,6 @@
               }
             }
           }
-        },
-        "foreignExpansion": {
-          "description": "One record of a second source the product serves, for the owner credential limited to another source (`identities.ownerForeign`) and the cross-source reference. The suite names that source `https://fixture.invalid/owner-alternate-source`; `sourceAliases` must map it to the product's own second source. The suite writes the record through `ingest` under a credential minted for that source, reads it back, and never lets it decide a verdict. `stream` must be a stream the product's second source already declares.",
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "stream",
-            "id",
-            "data"
-          ],
-          "properties": {
-            "stream": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,63}$"
-            },
-            "id": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200,
-              "not": {
-                "pattern": "\\$\\{"
-              }
-            },
-            "data": {
-              "type": "object",
-              "additionalProperties": {
-                "$ref": "#/$defs/seedValue"
-              }
-            }
-          }
         }
       }
     }

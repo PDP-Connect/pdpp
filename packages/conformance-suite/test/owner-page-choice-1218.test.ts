@@ -37,7 +37,7 @@ const OFFERED = new Set(["narrow", "set-expiry", "set-language"]);
 describe("the owner's choice, planned for the page tasks", () => {
   it("does not take an empty list of accounts as a plain approval (broken twin: it was dropped)", () => {
     const plan = planOwnerPageChoice({ streams: { fixture_stream: { instanceIds: [] } } }, new Set(["narrow"]), declared);
-    assert.ok(plan === undefined ? false : true, "the empty pick list reaches the plan as a choice");
+    assert.ok(plan !== undefined, "the empty pick list reaches the plan as a choice");
   });
 
   it("drops a stream, keeps the chosen fields, clears the declared fields the owner did not keep, and sets a bound", () => {

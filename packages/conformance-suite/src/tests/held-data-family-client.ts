@@ -166,7 +166,6 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
             records: [{ id: "row-a", instance_id: "instance-a", data }],
           });
           const start = client.fixture.requestLog().length;
-          // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
           const read = await client.ordinaryRead(STREAM);
           const request = requestAfter(client, start).find(
             ({ method, path, responseStatus }) =>

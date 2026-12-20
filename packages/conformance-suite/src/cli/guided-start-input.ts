@@ -136,7 +136,6 @@ export async function askGuidedAnswers(): Promise<GuidedAnswers> {
   async function ask<T>(prompt: string, parse: (answer: string) => T): Promise<T> {
     process.stdout.write(`${prompt} `);
     // Consume a single line from the persistent iterator per prompt, including piped input.
-    // biome-ignore lint/performance/noAwaitInLoops: An invalid answer must be corrected before continuing the interview.
     for (let line = await lines.next(); !line.done; line = await lines.next()) {
       try {
         return parse(line.value.trim().toLowerCase());
@@ -171,7 +170,6 @@ export async function askGuidedAnswers(): Promise<GuidedAnswers> {
     for (const [item, capability] of GUIDED_ITEMS) {
       if (supportsRole(capability.roles, roles)) {
         const citations = capability.citations.map(({ line, quote }) => `Core ${line}: “${quote}”`).join("\n");
-        // biome-ignore lint/performance/noAwaitInLoops: A person answers the displayed questions one at a time.
         capabilities[item] = await ask(`\n${citations}\n${capability.question} [yes/no/Return]`, (value) => {
           const answer = yesOrNo(value);
           if (item === "separated-topology" && topology && answer !== null && answer !== (topology === "separate")) {

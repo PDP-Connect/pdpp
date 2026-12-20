@@ -15,6 +15,7 @@ test("the second instance's run signs for that instance's owner, not the first i
     ...base,
     secrets: { OWNER_SIGNER_KEY: KEY_A },
     signer: keySigner(KEY_A),
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     parameters: { ...base.parameters, launcher: { envNames: ["OWNER_SIGNER_KEY"] }, identities: { owner: { signerKey: "${OWNER_SIGNER_KEY}" } } },
   } as unknown as KitRun;
   const second = secondRunOf(run, { values: { as: "http://127.0.0.1:2", rs: "http://127.0.0.1:2", OWNER_SIGNER_KEY: KEY_B } } as never);

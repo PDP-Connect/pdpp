@@ -114,7 +114,6 @@ async function judgeScenarios(
   const exchanges: ClientRequest[] = [];
   let unresolved: CaseVerdict | undefined;
   for (const scenario of scenarios) {
-    // biome-ignore lint/performance/noAwaitInLoops: each scenario configures the same loopback fixture.
     const observed = await observe(client, scenario.response);
     if (observed.reads.length === 0) {
       unresolved ??= inconclusive(UNREACHED);

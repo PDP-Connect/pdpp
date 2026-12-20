@@ -66,7 +66,6 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         ["allowed", owner.allowed, resolved],
         ["excluded", owner.restricted, redacted],
       ] as const) {
-        // biome-ignore lint/performance/noAwaitInLoops: separate owner scopes supply distinct recorded readbacks.
         const response = await read(scope.accessToken, refPath, scope.referringInstanceId);
         evidence.push(response.evidence);
         recorded[kind] = response.headers.get("request-id");

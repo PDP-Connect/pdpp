@@ -433,7 +433,6 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
       throw new Error(`client_id document exceeds ${maxBytes} bytes`);
     }
     chunks.push(value);
-    // biome-ignore lint/performance/noAwaitInLoops: Streaming reads enforce the byte cap before retaining the next chunk.
     result = await reader.read();
   }
   return new TextDecoder().decode(Buffer.concat(chunks));

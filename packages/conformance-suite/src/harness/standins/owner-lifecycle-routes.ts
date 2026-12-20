@@ -253,7 +253,6 @@ export function ownerLifecycleRoutes(
     ownerAnswer(response, complete || hasFault("accept-pending-write") ? 200 : 503, { complete, grants: outcomes });
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Dispatch owner observations and authenticated commands at the HTTP boundary.
   return (method: string, url: URL, body: unknown, response: ServerResponse, authorization?: string) => {
     const route = url.pathname.slice(OWNER_HISTORY_PREFIX.length);
     if (!url.pathname.startsWith(OWNER_HISTORY_PREFIX)) {

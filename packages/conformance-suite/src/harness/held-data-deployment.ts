@@ -52,7 +52,6 @@ export interface StoredData {
   readonly surface: string;
 }
 
-// biome-ignore assist/source/useSortedInterfaceMembers: Preserve the existing observation grouping.
 export interface HeldDataState {
   /** Actual source deliveries observed by the fixture RS, keyed by acquisition rather than store label. */
   readonly acquisitions?: readonly { readonly grant: string; readonly id: string }[];

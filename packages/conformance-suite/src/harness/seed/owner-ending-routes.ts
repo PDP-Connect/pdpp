@@ -121,11 +121,10 @@ export function ownerEndingsFromKit(run: KitRun): KitOwnerEndings {
             const replies: PdppResponse[] = [];
             for (const grantId of lacking.length > 0 ? lacking : grantIds) {
               const given = choices[grantId];
-              // biome-ignore lint/performance/noAwaitInLoops: one grant's request at a time, in the scope's order.
               replies.push(await send(given === undefined ? ownerRevokeNoChoice : ownerRevoke, given === undefined ? { grantId } : { grantId, disposition: given }));
             }
             if (lacking.length > 0) return replies.find(({ status }) => status === 200) ?? (replies[0] as PdppResponse);
-            return replies.find(({ status }) => status !== 200) ?? (replies[replies.length - 1] as PdppResponse);
+            return replies.find(({ status }) => status !== 200) ?? (replies.at(-1) as PdppResponse);
           },
         };
       case "decommission":

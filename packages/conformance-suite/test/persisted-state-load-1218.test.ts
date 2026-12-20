@@ -13,9 +13,9 @@ function channel(start: { started: true } | { started: false; diagnostic: string
   const calls: string[] = [];
   const client = {
     abilities: async () => ({ fault: true }),
-    stopProduct: async () => (calls.push("stop"), { clean: true }),
-    fault: async (name: string) => (calls.push(`fault ${name}`), ""),
-    startAgainMayRefuse: async () => (calls.push("start"), start),
+    stopProduct: async () => { calls.push("stop"); return { clean: true }; },
+    fault: async (name: string) => { calls.push(`fault ${name}`); return ""; },
+    startAgainMayRefuse: async () => { calls.push("start"); return start; },
   } as unknown as CaseChannelClient;
   return { calls, load: persistedStateLoader(() => client) };
 }

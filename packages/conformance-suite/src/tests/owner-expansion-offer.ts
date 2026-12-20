@@ -64,7 +64,6 @@ async function probeOwnerExpansionOffer(family: ResourcesFamily, owner: string):
   const metadata: PdppResponse[] = [];
   let relation = UNDECLARED_RELATION;
   for (const stream of inspected) {
-    // biome-ignore lint/performance/noAwaitInLoops: one metadata document per stream, in order.
     const reply = await seen.get(family, streamPath(stream), { token: owner });
     const document = object(reply.json);
     if (reply.status !== 200 || document.name !== stream) {

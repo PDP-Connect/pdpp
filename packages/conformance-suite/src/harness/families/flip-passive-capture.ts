@@ -126,7 +126,6 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
   const stamp = async (): Promise<number> => {
     let now = Date.now();
     while (now <= last) {
-      // biome-ignore lint/performance/noAwaitInLoops: waits one millisecond at a time for a later reading
       await sleep(1);
       now = Date.now();
     }
@@ -462,7 +461,6 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
       let cursor: string | undefined;
       let token: string | undefined;
       for (let index = 0; index < 4; index += 1) {
-        // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the previous page
         const next = await readPage(checkpoint, cursor, decides);
         pages.push(next.page);
         token = next.token;
@@ -471,7 +469,6 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
         }
         cursor = next.cursor;
         if (index === 0 && between) {
-          // biome-ignore lint/performance/noAwaitInLoops: the change lands between two pages
           await between();
         }
       }

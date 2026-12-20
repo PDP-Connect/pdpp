@@ -104,6 +104,7 @@ test("eligibility is the owner's connection: removed for no-instance, registered
     multiInstance: true,
     parameters: {
       ...parametersFor(),
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
       identities: { owner: { credential: "${OWNER}" } },
       sourceAliases: { "https://pdpp-conformance.invalid/source/selection": "https://pdpp-conformance.invalid/source/selection" },
       connectionAliases: { "https://pdpp-conformance.invalid/source/selection": "selection:owner" },
@@ -166,6 +167,7 @@ test("the second instance's declaration goes the way the seed's went: as the doc
   t.after(() => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())); });
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const kit = (routes: NonNullable<KitRun["parameters"]["routes"]>) =>
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     ({ bases: { rs: origin }, multiInstance: false, parameters: { ...parametersFor(), identities: { operator: { credential: "${OP}" } }, routes }, secrets: { OP: "operator" } }) as unknown as KitRun;
   const thin = { method: "POST", url: "{rs}/d", as: "operator", body: { source: "{sourceAlias}" } } as const;
   const document = { method: "POST", url: "{rs}/d", as: "operator", body: "{document}" } as const;
@@ -194,7 +196,7 @@ test("a product that retires removed handles is offered the connection ending wh
     const routes = { instanceDisconnect: route, instanceRegister: route, ingest: route };
     const kit = { bases: { rs: origin }, multiInstance: true, parameters: { ...parametersFor(), routes, instanceRemoval: "retires-handle" }, secrets: {} } as unknown as KitRun;
     const calls: string[] = [];
-    const wholeStore = { capture: async () => (calls.push("capture"), "copy-1"), restore: async (handle: string) => void calls.push(`restore ${handle}`) };
+    const wholeStore = { capture: async () => { calls.push("capture"); return "copy-1"; }, restore: async (handle: string) => void calls.push(`restore ${handle}`) };
     const control = ownerInstanceControl({ originals: new Map(), run: kit, sourceAlias: "a", sourceId: "b", wholeStore: () => wholeStore });
     assert.ok(control);
     await control.disconnectOwnerInstance("i1");

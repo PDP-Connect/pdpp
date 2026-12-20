@@ -365,7 +365,6 @@ export function createLifecycleDeployment(
           readState(grant) === "active"
         );
       };
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
       const erase = (grant: Grant, timing: "now" | "at-end") => {
         const early = defect === "early-advance-election";
         const effective = timing === "now" || early ? now : grant.expiresAt;
@@ -524,7 +523,6 @@ export function createLifecycleDeployment(
         return { status: 401, decision: "refused" };
       }
 
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One fixture endpoint keeps the authentication decision adjacent to the wire response it controls.
       const server = createServer(async (req, res) => {
         const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => {
           res.writeHead(status, {
@@ -785,7 +783,6 @@ export function createLifecycleDeployment(
             return { wallTimeMs: rsWallTime(), elapsedMs: elapsedTime() };
           },
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
         async issue(options) {
           nextId += 1;
           const n = nextId;
@@ -861,7 +858,6 @@ export function createLifecycleDeployment(
         },
         async ownerReview(action, ids) {
           return {
-            // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One projected row joins the recorded instruction stage and its receipt display.
             grants: ids.flatMap<LifecycleOwnerView["grants"][number]>((grantId) => {
               if (pendingEnds.has(grantId) || ((authoritativeHistory || !current()) && pending.has(grantId))) {
                 return [{ grantId, stage: "pending" as const, choices: [] }];
@@ -1019,7 +1015,6 @@ export function createLifecycleDeployment(
             };
           },
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One owner command applies all normalized disposition effects against the same fixture store.
         async ownerEnd(ids, disposition) {
           if (ids.some((id) => !disposition[id])) {
             if (defect === "default-omitted-disposition") {
@@ -1305,7 +1300,6 @@ export function createLifecycleDeployment(
               },
             };
           },
-          // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
           async read(token, surface) {
             const hit = positiveCache.get(token);
             const serve = { status: surface === "signed-blob" ? 302 : 200, authorized: true };
@@ -1364,7 +1358,6 @@ export function createLifecycleDeployment(
             grant.securityReason = reason;
           }
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the supported RFC 7009 mutations at the fixture's credential boundary.
         async revokeToken(token, hint, options) {
           const grant = grantWithToken(token);
           if (grant) {
@@ -1636,7 +1629,6 @@ export function createLifecycleDeployment(
           snapshotRedemptions = structuredClone(redeemed);
           return "fixture-snapshot";
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
         async restoreMain() {
           history = new Map([...snapshot].map(([id, grant]) => [id, copyGrant(grant)]));
           if (defect === "lose-advance-election-on-restore") {

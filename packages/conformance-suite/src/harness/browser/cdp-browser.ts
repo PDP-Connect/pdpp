@@ -290,7 +290,6 @@ export class HeadlessBrowser {
     const portFile = join(profile, "DevToolsActivePort");
     const deadline = Date.now() + START_MS;
     let endpoint: string | undefined;
-    // biome-ignore lint/performance/noAwaitInLoops: waiting for a file the browser writes once, until it is whole.
     while (!(endpoint = existsSync(portFile) ? devToolsEndpoint(readFileSync(portFile, "utf8")) : undefined)) {
       if (Date.now() > deadline || child.exitCode !== null) {
         await stopAndRemove(child, profile);

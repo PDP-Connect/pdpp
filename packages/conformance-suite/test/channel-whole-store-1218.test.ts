@@ -16,10 +16,10 @@ const abilities = (over: Partial<CaseChannelAbilities> = {}): CaseChannelAbiliti
 
 function channel(log: string[]): CaseChannelClient {
   return {
-    stopProduct: async () => (log.push("stop"), { clean: true }),
-    crash: async () => (log.push("crash"), { killed: 1 }),
+    stopProduct: async () => { log.push("stop"); return { clean: true }; },
+    crash: async () => { log.push("crash"); return { killed: 1 }; },
     startAgain: async () => void log.push("start"),
-    saveState: async () => (log.push("save"), "copy-1"),
+    saveState: async () => { log.push("save"); return "copy-1"; },
     restoreState: async (handle: string) => void log.push(`restore:${handle}`),
   } as unknown as CaseChannelClient;
 }

@@ -53,7 +53,6 @@ const recordedStages = lifecycleCase(
   "D5-owner-stage-and-recorded-event-clocks",
   "The owner sees each recorded erasure stage and the persisted acceptance, first return, receipt, exception and completion times remain distinct.",
   "adapter-observed",
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This single protocol narrative keeps each staged write beside its independent answer and owner-record check.
   async (fixture, query) => {
     const { erasureEvidence: evidence, ownerReview: review, recover } = fixture;
     if (!(evidence && review && recover)) {

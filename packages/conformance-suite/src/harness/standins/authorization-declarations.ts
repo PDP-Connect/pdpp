@@ -144,7 +144,6 @@ export function createDeclarationRegistry(
   return {
     admit: (document, resource) => Promise.resolve(admit(document, resource)),
     read: (source, revision) => Promise.resolve(structuredClone(admitted.get(keyFor(source, revision)))),
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The two observed retrieval hops each validate the URL and the connected address.
     fetch(scenario): Promise<DeclarationFetchTrace> {
       const pointer = new URL("https://declarations.conformance.invalid/source");
       const destination = new URL(

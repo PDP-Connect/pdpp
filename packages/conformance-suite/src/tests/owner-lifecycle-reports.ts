@@ -144,7 +144,6 @@ function recordedTimes(response: Parameters<typeof answer>[0], kind: string) {
 const reports = ownerCase(
   "owner-history-separates-acceptance-return-receipt-and-completion",
   ["7-1652-0", "7-1748-1", "7-1748-2", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4"],
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: display and storage observations share an ordered clock, and each returns its own verdict.
   async (fixture, query) => {
     const ctx = await arrangeReports(fixture, query);
     const { grant, id, acceptance, delivery, recorded, ownerRecorded, sent, sentAt, firstReturned, ownerSent } = ctx;

@@ -1860,7 +1860,6 @@ const validTrace = new Ajv({ allErrors: true, ownProperties: true, strictNumbers
   traceShape
 );
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This is the case evaluator; the depth guard is one fail-closed input precondition.
 export function evaluateWire(trace: unknown, expected: WireExpectations, group: WireGroup): WireEvaluation {
   const problems: string[] = [];
   if (exceedsEvidenceDepth(trace)) {

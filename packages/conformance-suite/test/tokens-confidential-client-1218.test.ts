@@ -15,6 +15,7 @@ const declared = (secret: boolean): KitRun => {
   const base = runFor("http://127.0.0.1:1");
   return {
     ...base,
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     parameters: { ...base.parameters, clients: [{ name: "client", registration: "route" }, { name: "confidential", type: "confidential", registration: "preregistered", clientId: "confidential_probe", secret: "${CONFIDENTIAL_CLIENT_SECRET}" }] },
     secrets: { ...base.secrets, ...(secret && { CONFIDENTIAL_CLIENT_SECRET: "s3cret" }) },
   } as KitRun;
@@ -22,7 +23,7 @@ const declared = (secret: boolean): KitRun => {
 
 const family = (run: KitRun, hold?: () => Promise<void>) =>
   tokensFamilyFromKit({
-    journey: { client: () => ({ id: "client_1", redirectUri: "http://127.0.0.1/callback" }) } as never,
+    journey: { client: () => ({ id: "client_1", redirectUri: "http://127.0.0.1/callback" }), otherClient: () => undefined } as never,
     metadataUrl: "http://127.0.0.1:1/.well-known/oauth-authorization-server",
     queryBase: "http://127.0.0.1:1/v1",
     fixture: { fields: ["id"], sourceId: "https://fixture.invalid/source", stream: "items" },

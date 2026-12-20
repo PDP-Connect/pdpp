@@ -108,7 +108,6 @@ export async function pollResourceServerRefusal(
     const sentAt = Date.now();
     // Polling is the point: the case measures how long revocation takes to
     // become visible, which requires sequential reads of a changing state.
-    // biome-ignore lint/performance/noAwaitInLoops: sequential polling measures revocation visibility latency.
     const after = await requestCore(baseUrl, recordsPath, { token });
     if (after.status !== 200 && !isTransientStatus(after.status)) {
       decision = { refused: after };

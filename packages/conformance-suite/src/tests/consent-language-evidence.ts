@@ -120,7 +120,6 @@ function safeRenderCase(
     }
     const verdicts: CaseVerdict[] = [];
     for (const field of fields) {
-      // biome-ignore lint/performance/noAwaitInLoops: each field uses a fresh synthetic value on the same fixture.
       const entries = await arrange(`render ${field}`, () => render(field, INERT_VALUES));
       verdicts.push(
         entries

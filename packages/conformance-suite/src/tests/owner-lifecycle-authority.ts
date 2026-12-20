@@ -153,7 +153,6 @@ async function quotaWithoutControl(input: {
   const aAdmitted: PdppResponse[] = [];
   let aLimited: PdppResponse | undefined;
   for (let sent = 0; sent < QUOTA_PROBE_LIMIT && !aLimited; sent++) {
-    // biome-ignore lint/performance/noAwaitInLoops: each query is sent after the previous answer.
     const reply = await decidingRun(() => query(a));
     if (reply.status === 429) {
       aLimited = reply;

@@ -29,6 +29,7 @@ const withConfidential = (run: KitRun, secrets: Readonly<Record<string, string>>
     ...run.parameters,
     clients: [
       { name: "client", type: "public", registration: "metadata-document" },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
       { name: "confidential", type: "confidential", registration: "preregistered", clientId: "confidential_probe", secret: "${CONFIDENTIAL_CLIENT_SECRET}" },
     ],
   },

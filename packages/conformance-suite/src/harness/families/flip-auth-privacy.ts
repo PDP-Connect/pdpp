@@ -8,7 +8,7 @@
 // the run's instance the suite has seeded its selection source and the owner holds one instance of it (eligible), and
 // the request names a stream its declaration declares. On a second instance the run starts for the case, the suite
 // declares the same source, and the request names a stream that declaration does not declare (ineligible): the signed
-// adapter's private ineligibility (vana-ps-privacy.ts `UNDECLARED_STREAM`/`refusedFlow`), which the product opens
+// adapter's private ineligibility (the resource server's undeclared-stream refusal), which the product opens
 // exactly as an eligible request and explains only in the owner's review. A second instance with no connection is not
 // ineligible on a product whose launch provisions the owner's connection on every boot: its review is an ordinary
 // reviewable request and no explanation exists to capture. How the product ends that review is its
@@ -314,7 +314,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const explained = (await reviewExplanation(run, owner, opened.outcome.url)) ?? explanationOf(opened.outcome);
   if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
   // The denial goes on the kit's decision route first, through the suite's recorder (the signed adapter denied
-  // on the product's route, vana-ps-privacy.ts Flow.deny): a page return control navigates the browser straight
+  // on the product's route, the resource server's denial flow): a page return control navigates the browser straight
   // to the callback, leaving no recorded answer that sent the client there (fixture:recorded-client-answers).
   // The page's own deny task is the fallback when the route names no callback.
   const routedSession = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);

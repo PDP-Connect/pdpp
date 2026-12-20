@@ -338,7 +338,6 @@ export const CLIENT_AUTHORIZATION_RESULT_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       for (const variant of ["valid", "missing", "malformed"] as const) {
-        // biome-ignore lint/performance/noAwaitInLoops: every refresh starts in an independent reader and requires the valid control first.
         const outcome = await refreshAndRead(client, variant);
         if (outcome.outcome !== "pass") {
           return outcome;
@@ -363,7 +362,6 @@ export const CLIENT_AUTHORIZATION_RESULT_CASES: readonly ConformanceCase[] = [
         return refusal.outcome === "pass" ? readSeparateSources(client, false) : refusal;
       }
       for (const variant of ["valid", "omitted", "malformed"] as const) {
-        // biome-ignore lint/performance/noAwaitInLoops: each comparison needs an empty credential cache and the two-grant control first.
         const outcome = await readMultiGrantResult(companion, variant);
         if (outcome.outcome !== "pass") {
           return outcome;

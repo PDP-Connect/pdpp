@@ -440,7 +440,6 @@ export async function assessFamiliesObserved(
       continue;
     }
     if (!testCase.receiptOnly) {
-      // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
       await adapter.beginFamilyCase?.(testCase.family, {
         ...(testCase.realTime && { realTime: true }),
         ...(testCase.confidentialClient && { confidentialClient: true }),

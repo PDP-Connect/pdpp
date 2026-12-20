@@ -476,7 +476,6 @@ export const HOSTED_CLIENT_PROTOCOL_CASES: readonly FamilyCase<"heldData">[] = [
     verdict: "every-record",
     async run(family) {
       for (const choice of ["keep", "delete"] as const) {
-        // biome-ignore lint/performance/noAwaitInLoops: each explicit choice requires an independent grant.
         const client = await family.openClient({ caseId: disconnectId, requirementId: disconnectRequirements[0].id });
         const verdict = await observeDisconnect(client, choice);
         if (verdict.outcome !== "pass") {

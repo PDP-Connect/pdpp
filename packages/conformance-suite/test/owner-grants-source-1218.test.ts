@@ -22,6 +22,7 @@ it("reads the owner's grant listing for the source the owner is read for", async
     multiInstance: false,
     parameters: {
       addresses: { authorizationServer: origin, resourceServer: origin },
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
       identities: { owner: { credential: "${OWNER_TOKEN}" } },
       routes: { ownerGrants: { method: "GET", url: "{as}/grants?source={sourceAlias}", as: "owner" } },
     },

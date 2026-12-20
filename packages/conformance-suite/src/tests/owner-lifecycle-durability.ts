@@ -184,7 +184,6 @@ export function judgeShownPending(
 async function firstAnswer(query: Query, grant: OwnerLifecycleGrant) {
   const deadline = Date.now() + 30_000;
   for (;;) {
-    // biome-ignore lint/performance/noAwaitInLoops: Each read waits on the product's own recovery; the next read follows the previous answer.
     const reply = await decidingRun(() => query(grant));
     if (!(reply.status === 503 && object(reply.json).error === "temporarily_unavailable") || Date.now() >= deadline) {
       return { reply, answer: entry(reply, grant) };

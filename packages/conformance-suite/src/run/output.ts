@@ -285,3 +285,8 @@ function exists(path: string): boolean {
     return false;
   }
 }
+
+/** Writes only the separately requested `pins --out` JSON, outside the run result-folder protocol. */
+export function writePinsOutput(path: string, text: string): void {
+  writeFileSync(path, text);
+}

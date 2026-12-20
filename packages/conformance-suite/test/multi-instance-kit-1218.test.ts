@@ -17,7 +17,7 @@ import { kitMultiInstance } from "../src/harness/seed/multi-instance.ts";
 import { OPERATOR_SOURCE } from "../src/harness/seed/operator-fixture.ts";
 
 async function product() {
-  let grants = ["g0"];
+  const grants = ["g0"];
   const mints: unknown[] = [];
   const server = createServer((request, response) => {
     let body = "";

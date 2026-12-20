@@ -497,7 +497,6 @@ export async function authorizationEndpointOrigins(
     const at = URL.parse(issuer);
     if (!at) continue;
     // RFC 8414 §3: the well-known segment goes between the host and the issuer's path.
-    // biome-ignore lint/performance/noAwaitInLoops: one issuer at a time, each read as the server answers it
     const metadata = await request(at.origin, `${FIXTURE_AS_PATHS.metadata}${at.pathname.replace(/\/$/u, "")}`).catch(
       () => undefined
     );

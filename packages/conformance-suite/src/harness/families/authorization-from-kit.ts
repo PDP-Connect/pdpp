@@ -352,7 +352,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           try {
             await channel.stopProduct();
             await channel.startAgain();
-          } catch (error) {
+          } catch {
             return null;
           }
           const again = await retainedBinding();

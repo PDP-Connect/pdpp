@@ -287,7 +287,6 @@ export function ownerReviewFromKit(parts: Pick<OwnerLifecycleParts, "run">): Non
     if (!(action === "ending" || action === "disconnect") || !run.parameters.routes?.ownerOffer) return { grants: listed };
     const grants: ReviewRow[] = [];
     for (const row of listed) {
-      // biome-ignore lint/performance/noAwaitInLoops: one grant's offer after another.
       const offered = (await read("offer", row.grantId)).map((raw) => reviewRowOf(raw)).find((offer) => offer?.grantId === row.grantId);
       grants.push(offered ? { ...row, choices: offered.choices.length > 0 ? offered.choices : row.choices, ...(offered.selected !== undefined && { selected: offered.selected }), ...(offered.effect && { effect: offered.effect }) } : row);
     }

@@ -67,7 +67,6 @@ export async function exerciseProfileAssertion(
     const challenge = randomUUID();
     let receipt: Awaited<ReturnType<ProcessingProfileProbe["receive"]>>;
     try {
-      // biome-ignore lint/performance/noAwaitInLoops: The isolated fixture must finish one trial before it resets for the next.
       receipt = await probe.receive({
         caseId,
         trial: step.name,
@@ -320,7 +319,6 @@ async function assessAdvertisedProfiles(
   for (const entry of applicable) {
     let probe: ProcessingProfileProbe | null | undefined;
     try {
-      // biome-ignore lint/performance/noAwaitInLoops: The fixture is isolated for one profile at a time.
       probe = await fixture.processingProfile?.({ id: entry.id, version: entry.version, sha256: entry.sha256 });
     } catch {
       missing.push(`The ${entry.id} profile probe did not return an observation.`);

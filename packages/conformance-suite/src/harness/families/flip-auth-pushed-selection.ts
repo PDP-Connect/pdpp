@@ -482,7 +482,6 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const renderInert: NonNullable<SelectionFixture["renderInert"]> = async (field, values) => {
     const entries: ReturnType<typeof renderedFieldsOf> = [];
     for (const value of values) {
-      // biome-ignore lint/performance/noAwaitInLoops: each value is its own revision and its own page
       const review = await (async () => {
         if (field === "declaration-label") {
           const hooks = revisions();

@@ -1931,7 +1931,6 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
 /** What an actual response shows; a redirect can lead to sign-in, consent or a refusal. */
 type Hop = "accepted" | "ambiguous-code" | "issued" | "other" | "redirect" | "refused" | "unanswered";
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one ordered classification of a single answer: transient, callback, code bound to this attempt, redirect, or body.
 async function hopOf(response: Response, client: AuthorizationFamily["client"], state: string): Promise<Hop> {
   if (nonDecision(response)) {
     return "unanswered";
@@ -2200,7 +2199,6 @@ async function capabilityUnsettled(
   const gap = `Independent evidence that the ${entry} publicly supports ${capability.name}, so a client-visible refusal of ${label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222)`;
   const responses: Response[] = [];
   for (const witness of witnesses) {
-    // biome-ignore lint/performance/noAwaitInLoops: Each witness is its own request on the same entry point.
     const seen = await earlyOf(family, witness);
     responses.push(...seen.responses);
     if (seen.hop === "review") {
@@ -2414,7 +2412,6 @@ export async function observeDeferral(
   const pairs: PairResult[] = [];
   for (const probe of probes) {
     const control = controls.find(({ entry }) => entry.name === probe.entry.name);
-    // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
     pairs.push(await judgePair(family, probe, control, label, capability));
   }
   const failed = pairs.flatMap((each) => (each.state.kind === "fail" ? [{ ...each, detail: each.state.detail }] : []));
@@ -2716,8 +2713,7 @@ export function shapeCase(
       dependent.set(
         probe,
         acceptance?.scope === "owner" && reviewed(probe)
-          ? // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
-            await observeDeferral(
+            ? await observeDeferral(
               family,
               sentInvalid[probe] ?? [],
               sentControls[control] ?? [],
@@ -2755,7 +2751,6 @@ export function shapeCase(
         if (accepted[probe]) {
           dependent.set(
             probe,
-            // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
             await observeDeferral(
               family,
               sentInvalid[probe] ?? [],

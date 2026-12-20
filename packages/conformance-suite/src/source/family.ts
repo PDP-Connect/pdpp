@@ -66,7 +66,6 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
       caseId: `${definition.id}/${definition.slug}`,
       family: "sourceArtifacts",
       requirements: [requirement],
-      // biome-ignore lint/suspicious/useAwait: the family case interface types `run` as returning a Promise.
       async run(family) {
         // Current direct family callers still consume the legacy label. The reason
         // constructor chooses the owner and action before the sanctioned projection.

@@ -82,7 +82,6 @@ function inRange(comparison: number, operator: string): boolean {
 }
 
 // Core 2221, 2234–2237, 2241 and 2257. Request predicates never supply authority.
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: field and operator validation precede typed predicate construction.
 function predicates(query: URLSearchParams, stream: OwnerStream, fault: ResourceFault | undefined): Predicate[] {
   const filters: Predicate[] = [];
   for (const [key, value] of query) {
@@ -388,7 +387,6 @@ export function ownerReads(
   }
 
   // Core 2245, 2247, 2251 and 2253–2255. Store projections at the selected horizon, keyed by the owner handle.
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: paging commits one snapshot, its exact query context and its checkpoint together.
   function list(
     exchange: Exchange,
     stream: OwnerStream,
@@ -535,7 +533,6 @@ export function ownerReads(
       return binding ? [binding] : [];
     });
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the route switch keeps each operation's scope and protocol refusal together.
   function read(exchange: Exchange, scope: OwnerScope, origin: string, fault?: ResourceFault): Reply | undefined {
     const requestId = `stand-in-${randomBytes(4).toString("hex")}`;
     try {

@@ -174,7 +174,6 @@ async function observeBrokerVariant(
 async function observeBrokerGate(client: ClientUnderTest, broker: AuthorizationBroker): Promise<CaseVerdict> {
   const verdicts: CaseVerdict[] = [];
   for (const variant of UNSUPPORTED_METADATA) {
-    // biome-ignore lint/performance/noAwaitInLoops: each variant has its own broker step and source exchanges.
     verdicts.push(await observeBrokerVariant(client, broker, variant, false));
   }
   verdicts.push(await observeBrokerVariant(client, broker, ["advertises the Core data-access detail", {}], true));
@@ -584,11 +583,9 @@ async function observeBothIssuers(
         let unresolved: CaseVerdict | undefined;
         for (const round of rounds) {
           if (round === 1) {
-            // biome-ignore lint/performance/noAwaitInLoops: the second round must observe the restarted application.
             await app.restart?.();
           }
           for (const target of targets) {
-            // biome-ignore lint/performance/noAwaitInLoops: attribute each application action to exactly one grant.
             const verdict = await observe(app, target);
             if (verdict?.outcome === "fail") {
               return verdict;
@@ -721,7 +718,6 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       let unfetched: string | undefined;
       const evidence: Evidence[] = [];
       for (const [label, metadata] of UNSUPPORTED_METADATA) {
-        // biome-ignore lint/performance/noAwaitInLoops: each metadata variant is one ordinary client action against the same fixture.
         const observed = await authorizeUnder(client, metadata);
         if (observed.submitted) {
           const shape = unsupportedAuthorizationShape(observed.submitted, observed.requests, label);
@@ -780,7 +776,6 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       const evidence: Evidence[] = [];
       for (const metadataVersion of ["0.1", null, "9.9"]) {
         const base = metadataVersion === "0.1" ? CORE_BASE : `/published/${randomUUID()}`;
-        // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: base, metadataVersion }, async (session) => {
           const observed = await readThroughDiscovery(session, base);
           return discoveryWithoutNegotiation(observed, metadataVersion);
@@ -819,7 +814,6 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       let unresolved: CaseVerdict | undefined;
       const evidence: Evidence[] = [...(control.evidence ?? [])];
       for (const base of ["/api/v7", "/pdpp/v0.9", "/v2/data/v3.4"]) {
-        // biome-ignore lint/performance/noAwaitInLoops: each base needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: base }, async (session) => {
           const observed = await readThroughDiscovery(session, base);
           return (
@@ -911,7 +905,6 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       let unresolved: CaseVerdict | undefined = controlProof.outcome === "pass" ? undefined : controlProof;
       const evidence = [...(controlProof.evidence ?? [])];
       for (const [label, metadata] of UNKNOWN_CAPABILITIES) {
-        // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadata }, async (s) => {
           const readStart = s.fixture.requestLog().length;
           const observed = await readThroughDiscovery(s, CORE_BASE);

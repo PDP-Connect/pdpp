@@ -230,7 +230,6 @@ function checkReferenceClaimBinding(
       return value;
     }
     const object = value as Record<string, unknown>;
-    // biome-ignore lint/suspicious/useArraySortCompare: The wire digest uses UTF-16 key order.
     const keys = Object.keys(object).sort();
     return Object.fromEntries(keys.map((key) => [key, object[key]]));
   });
@@ -961,7 +960,6 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
       ];
       for (const scenario of scenarios) {
-        // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
         const review = await decidingRun(() => renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences }));
         // Core 5 (Display language): the owner's own preference leads the list "when one exists". When the adapter
         // says it keeps none, there is no owner-preference vector to judge, so that scenario is dropped (the same rule

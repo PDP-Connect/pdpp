@@ -3,7 +3,7 @@
 //
 // On the kit path the operator names no streams: the suite loads its own cast through the kit's routes. The cases then
 // read the streams that seed loaded (TargetAdapter.setup), each fact one the suite declared or read back, and nothing the
-// suite did not declare (no stream semantics: the kit's declaration route decides how the product holds a stream).
+// suite did not declare (semantics come from the captured declaration rather than the projection inventing them).
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -51,13 +51,20 @@ const contextWith = (streams: readonly SeededStream[]) => ({
 });
 const unauthenticated = RESOURCE_SERVER_CASES.find(({ caseId }) => caseId === "RS-16/unauthenticated-request-refused");
 
-test("setup returns the streams the seed loaded: the primary first, the records read back, no semantics invented", () => {
+test("setup returns the streams the seed loaded: the primary first, the records read back, and semantics from the declaration", () => {
   assert.ok(seeded.length > 1, "the cast's streams");
   const [primary] = seeded;
   assert.equal(primary?.name, "notes");
   assert.deepEqual(primary?.primaryKey, ["id"]);
   assert.ok((primary?.recordCount ?? 0) > 0, "records the suite read back");
-  assert.ok(seeded.every((stream) => !("semantics" in stream)), "the suite did not declare semantics");
+  const declaration = product.declarations.at(-1);
+  assert.ok(declaration?.streams);
+  for (const stream of seeded) {
+    const declared: { readonly name: string; readonly semantics?: unknown } | undefined = declaration.streams.find(({ name }) => name === stream.name);
+    assert.ok(declared, stream.name);
+    assert.equal(stream.semantics, declared.semantics, stream.name);
+  }
+  assert.equal(primary?.semantics, "mutable_state");
 });
 
 test("a legacy resource-server case decides on the seeded streams", async () => {

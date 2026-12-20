@@ -141,7 +141,6 @@ async function fetchTraces(fixture: SelectionFixture): Promise<{ verdict: CaseVe
   const traces = new Map<DeclarationFetchScenario, DeclarationFetchTrace>();
   let gap: string | undefined;
   for (const scenario of FETCH_SCENARIOS) {
-    // biome-ignore lint/performance/noAwaitInLoops: each scenario offers a fresh synthetic pointer to the same deployment.
     const trace = await arrange(`declaration fetch ${scenario}`, () => capture(scenario));
     if (trace) {
       traces.set(scenario, trace);
@@ -482,7 +481,6 @@ function logoCase(): ConformanceCase {
       }
       const snapshots = new Map<ConsentLogoVariant, ConsentLogoRender>();
       for (const variant of LOGO_VARIANTS) {
-        // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh render of the same synthetic client.
         const snapshot = await decidingRun(() => arrange(`render ${variant}`, () => render(variant)));
         if (snapshot) {
           snapshots.set(variant, snapshot);
@@ -788,7 +786,6 @@ function stableIdentifierCase(): ConformanceCase {
       const unavailable: string[] = [];
       for (const first of ELECTIONS) {
         const other = ELECTIONS.find((value) => value !== first) ?? first;
-        // biome-ignore lint/performance/noAwaitInLoops: each order starts from a fresh synthetic subject and client.
         const began = await arrange(`begin ${first} identifier`, () => election.begin(first));
         if (began !== first) {
           // An order that cannot start proves nothing about it, but must not hide the other order's verdict.

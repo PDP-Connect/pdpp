@@ -133,7 +133,6 @@ export const PROCESSING_REFUSAL = deploymentCase(
     const decisions = new Set<ReturnType<typeof classifyProcessingRefusal>>();
     const refusals = [positive];
     for (const value of MALFORMED_PERMISSIONS) {
-      // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
       const reply = await decidingRun(() =>
         authorizeDetails([{ ...ordinaryDetail, processing_permissions: value }])
       );

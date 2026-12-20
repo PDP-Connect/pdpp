@@ -119,12 +119,12 @@ it("opens the owner's page once more after the recovery only when the page showe
     assert.equal(state.value, true);
     // History now current: a stuck page is the first opening as it came.
     opens = 0;
-    assert.equal(await openRecovering(p.run, async () => (opens++, stuck)), stuck);
+    assert.equal(await openRecovering(p.run, async () => { opens++; return stuck; }), stuck);
     assert.equal(opens, 1);
     // A page that showed a review is never reopened.
     state.value = false;
     opens = 0;
-    assert.equal(await openRecovering(p.run, async () => (opens++, shown)), shown);
+    assert.equal(await openRecovering(p.run, async () => { opens++; return shown; }), shown);
     assert.equal(opens, 1);
     assert.equal(state.value, false);
   } finally {

@@ -402,7 +402,6 @@ export function createFixtureResources(
     response.end(blob.bytes);
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: query, continuation and terminal cursors share one snapshot.
   function servePage(
     url: URL,
     grant: FixtureGrant,

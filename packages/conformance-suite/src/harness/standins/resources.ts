@@ -399,7 +399,6 @@ export async function startResourceStandIn(
     return cached;
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one linear request rewrite (headers, body, authorization-server pointer); splitting it would scatter a single exchange across helpers.
   async function forward(exchange: Exchange): Promise<Reply> {
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(exchange.headers)) {
@@ -495,7 +494,6 @@ export async function startResourceStandIn(
     return { status: 204, headers: common, body: undefined };
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: HTTP admission, forwarding and reply-side faults share the same exchange.
   const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const url = new URL(request.url ?? "/", frontUrl);
     if (signBlobs && signed.serve(url, request.method ?? "GET", introspection.now(), response)) {
@@ -879,7 +877,6 @@ export async function startResourceStandIn(
   frontUrl = `http://127.0.0.1:${address.port}`;
   void FIXTURE_AS_PATHS;
 
-  // biome-ignore lint/suspicious/useAwait: the stand-in interface types `write` as returning a Promise.
   async function write(change: ResourceWrite): Promise<void> {
     const same = (row: ClientFixtureRecord) =>
       row.stream === change.stream && row.instance_id === change.instanceId && row.id === change.id;

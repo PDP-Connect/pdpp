@@ -292,6 +292,7 @@ describe("intake reads the contract round a kit names", () => {
       ...parameters,
       identities: { ...(parameters.identities as Record<string, unknown>), owner: { ...((parameters.identities as { owner?: Record<string, unknown> })?.owner ?? {}), subject } },
     });
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the contract writes a credential reference as ${NAME}.
     const accepted = kit(withSubject("${OWNER_TOKEN}"), declaration);
     const refused = kit(withSubject("0xabc"), declaration);
     try {

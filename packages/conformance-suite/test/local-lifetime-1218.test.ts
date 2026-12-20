@@ -52,7 +52,7 @@ describe("the co-located lifetime observation", () => {
       assert.equal(seen?.lifetime?.use, "refused-expired-result");
       assert.equal(seen?.lifetime?.withinWindowControl, true);
       assert.equal(seen?.lifetime?.expiresAt, 1_100_000);
-      assert.ok((seen?.lifetime?.decisionAt ?? 0) > (seen?.lifetime?.expiresAt ?? Infinity));
+      assert.ok((seen?.lifetime?.decisionAt ?? 0) > (seen?.lifetime?.expiresAt ?? Number.POSITIVE_INFINITY));
     } finally {
       await refused.close();
     }

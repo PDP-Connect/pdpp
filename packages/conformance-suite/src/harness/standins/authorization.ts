@@ -706,7 +706,6 @@ export function createAuthorizationStandIn(
   const defersToOwner = (entry: PendingReview["entryPoint"]) =>
     options.declarationAcceptance === "owner" && !faultOn(entry, "leaks-error");
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Binding envelope and selection checks return one public validity decision.
   function prepareDetails(
     params: URLSearchParams,
     declaration = currentDeclaration,
@@ -833,7 +832,6 @@ export function createAuthorizationStandIn(
     return response;
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Each binding refusal precedes creation of the owner transaction.
   function authorize(incoming: URLSearchParams): Response {
     if (new Set(incoming.keys()).size !== [...incoming].length) {
       return json(400, { error: "invalid_request" });
@@ -1188,7 +1186,6 @@ export function createAuthorizationStandIn(
         };
       });
     },
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The captured review binds recipient, eligibility, render and revision in one transaction.
     async review(location, requestedChoice = {}) {
       // A target that ignores the ceiling (grantsOverCeilingFields) takes the owner's added field and lists it in the grant.
       const askedOutside =
@@ -1452,7 +1449,6 @@ export function createAuthorizationStandIn(
         artifact: structuredClone(artifact),
         earlierSteps,
         revision,
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Issue a code only after each independent approval guard succeeds.
         async finish(decision, approvedRevision) {
           if (!(running && stateReadable)) {
             return json(503, { error: "temporarily_unavailable" });

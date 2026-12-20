@@ -200,7 +200,6 @@ function rejectsDeclaration(
         );
       }
       for (const [description, change] of Object.entries({ "the baseline fixture": declaration, ...valid })) {
-        // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
         const response = await adapter.submitDeclarationDocument(change(randomUUID()));
         const verdict = controlFailure(response, description);
         if (verdict) {
@@ -212,7 +211,6 @@ function rejectsDeclaration(
       const refusals: Evidence[] = [];
       for (const [description, change] of Object.entries(invalid)) {
         const revision = randomUUID();
-        // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
         const response = await adapter.submitDeclarationDocument(change(revision));
         if (!hasDecision(response)) {
           return inconclusive(`Could not observe a declaration admission decision for ${description}.`);

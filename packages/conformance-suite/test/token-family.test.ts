@@ -399,7 +399,6 @@ test("a retry the server never answered, or answered 5xx, is not a pass", async 
     },
     () => new Response("{}", { status: 503, headers: { "Content-Type": "application/json" } }),
   ]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own fixture.
     const result = await confidentialRetry({ answersRetryWith });
     assert.notEqual(result.outcome, "pass");
     assert.notEqual(result.outcome, "fail");
@@ -415,7 +414,6 @@ test("a wrong-secret retry answered 200 or another error with the record unchang
     [400, '{"error":"invalid_grant"}'],
     [400, '{"error":"invalid_request"}'],
   ] as const) {
-    // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own fixture.
     const result = await confidentialRetry({
       answersRetryWith: () => new Response(body, { status, headers: { "Content-Type": "application/json" } }),
     });
@@ -432,7 +430,6 @@ const invalidClient = (status: number) =>
 // the same table, so the same answer cannot pass in one arm and not the other.
 test("a retry with no authentication may be answered 400 or 401 invalid_client", async () => {
   for (const noAuthentication of [() => invalidClient(400), () => invalidClient(401)]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each twin runs its own fixture.
     const result = await confidentialRetry({
       answersRetryWith: (request) => (request.headers.has("Authorization") ? invalidClient(401) : noAuthentication()),
     });
@@ -2107,7 +2104,6 @@ test("a server error on the refresh path of an ended grant is not a refusal", as
     "AS-44c/token-family-owner-ending-yields-no-token",
     "AS-44c/token-family-expiry-yields-no-token",
   ]) {
-    // biome-ignore lint/performance/noAwaitInLoops: Each run swaps the shared fetch and must finish first.
     const result = await runWithTokenEndpoint(caseId, refreshRefusal(503, { error: "temporarily_unavailable" }));
     assert.equal(result.outcome, "not-verified", `${caseId}: ${JSON.stringify(result)}`);
     assert.match(result.outcome === "not-verified" ? result.missingInput : "", UNEXPECTED_503, caseId);
@@ -2162,7 +2158,6 @@ test("a single-use token whose grant shows no expiry is Not verified, not a pass
     }
     for (const detail of details) {
       if (detail.grant) {
-        // biome-ignore lint/performance/noDelete: The record must lack the member, not carry an undefined one.
         delete detail.grant.expires_at;
       }
     }
@@ -2192,7 +2187,6 @@ test("an introspection expiry that is not later than issuance does not show a fi
     if (!(body && "expires_in" in body)) {
       return response;
     }
-    // biome-ignore lint/performance/noDelete: The response must lack the member, not carry an undefined one.
     delete body.expires_in;
     return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
   };

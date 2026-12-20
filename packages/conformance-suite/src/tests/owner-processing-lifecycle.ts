@@ -75,7 +75,6 @@ async function assessProfiles(
   for (const permission of permissions) {
     let result: AssertionOutcome;
     try {
-      // biome-ignore lint/performance/noAwaitInLoops: Finish one profile's lifecycle before advancing the shared fixture clock.
       const profile = await openOwnerProcessing(fixture, permission);
       result = scoped(await exercise(profile), profile);
     } catch (error) {

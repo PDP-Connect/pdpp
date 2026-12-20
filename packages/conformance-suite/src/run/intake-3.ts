@@ -312,7 +312,7 @@ function contextRefusals(parameters: Json): string[] {
     for (const [facet, sources] of Object.entries(obj(disclosure.facets))) {
       for (const source of list(sources).map(str)) {
         try {
-          new RegExp(source, "iu");
+          new RegExp(source, "iu").test("");
         } catch {
           bad.push(`disclosure facet ${facet} has a pattern that is not a regular expression: ${source}`);
         }
