@@ -401,6 +401,18 @@ export function refusalNote(reply: PdppResponse): string {
   return ` (the complete submission was refused with HTTP ${reply.status}${named ? ` ${named}` : ""}${said})`;
 }
 
+/** The grants in a client-wide ending's scope that the case did not issue, as the owner's own review shows them: how many, and in which read state. */
+export async function otherGrantsNote(
+  review: OwnerEndingSurface["review"],
+  scope: { readonly clientId: string },
+  own: readonly string[]
+): Promise<string> {
+  if (!review) return "";
+  const others = list(body(await review(scope)).grants).filter(({ grantId }) => typeof grantId === "string" && !own.includes(grantId));
+  if (others.length === 0) return "";
+  return ` The client's other ${others.length} grant(s) in scope: ${others.map(({ readState, effect }) => `${String(readState)}/${String(effect)}`).join(", ")}.`;
+}
+
 const noDefault = ownerCase(
   "owner-ending-requires-per-grant-choices",
   ["7.15-9b", "AS-41a", "P1-2"],
@@ -475,13 +487,15 @@ const noDefault = ownerCase(
       // The submission that fills every choice uses the same scope and entry point as the rejection.
       const confirmed = await surface.submit(scope, complete);
       const ended = await Promise.all([query(first), query(second)]);
+      const confirmedOk = confirmed.status >= 200 && confirmed.status < 300;
+      const others = confirmedOk ? "" : await otherGrantsNote(surface.review, scope, [first.grantId, second.grantId]);
       const decided = observed(
         rejected &&
           confirmed.status >= 200 &&
           confirmed.status < 300 &&
           status(ended[0], first.grantId, "revoked", "permitted") &&
           status(ended[1], second.grantId, "revoked", "permitted"),
-        `The ${surface.kind} ending rejects empty, incomplete and invalid choices and accepts complete choices for the same grants${refusalNote(confirmed)}`,
+        `The ${surface.kind} ending rejects empty, incomplete and invalid choices and accepts complete choices for the same grants${refusalNote(confirmed)}${others}`,
         [...baseline, ...attempts.flatMap(({ refusal, after }) => [refusal, ...after]), confirmed, ...ended]
       );
       decisions.push({ kind: surface.kind, decided });

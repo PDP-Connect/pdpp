@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CLOCK_MOVE_SLACK_MS, isWithinProductClock } from "../src/tests/lifecycle-erasure-evidence.ts";
-import { refusalNote } from "../src/tests/owner-lifecycle-ending.ts";
+import { otherGrantsNote, refusalNote } from "../src/tests/owner-lifecycle-ending.ts";
 
 // The launcher moves a product's clock by whole seconds, so a time the product stamps can sit up to that far from real time.
 test("a product time up to the whole-second step outside the real window still counts as inside", () => {
@@ -21,4 +21,15 @@ test("a refused complete submission is noted with its status and code; an accept
   assert.match(refusalNote(reply(400, { error: "disposition_required" })), /HTTP 400 disposition_required/);
   assert.match(refusalNote(reply(409, null)), /HTTP 409\)/);
   assert.match(refusalNote(reply(400, { error: "invalid_request", error_description: "missing g1" })), /invalid_request: missing g1/);
+});
+
+test("the other grants of a client in an ending's scope are counted with their states", async () => {
+  const review = async () =>
+    ({ status: 200, json: { grants: [{ grantId: "a" }, { grantId: "x", readState: "active", effect: "end" }, { grantId: "y", readState: "revoked", effect: "record" }] } }) as never;
+  assert.equal(
+    await otherGrantsNote(review, { clientId: "c" }, ["a"]),
+    " The client's other 2 grant(s) in scope: active/end, revoked/record."
+  );
+  assert.equal(await otherGrantsNote(review, { clientId: "c" }, ["a", "x", "y"]), "");
+  assert.equal(await otherGrantsNote(undefined, { clientId: "c" }, []), "");
 });
