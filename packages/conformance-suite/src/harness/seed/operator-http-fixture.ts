@@ -269,10 +269,10 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
   // The sort stream is added to the kit's declared operator revision, so the kit declares nothing more. The cursor field moves
   // from prior_at to current_at between two revisions; one grant per connection is approved under the first, so each keeps the
   // prior sort field, and the owner's lists are read after the second. The product may restart after each admitted revision.
-  const ownerListSort = async (): Promise<OperatorHttpFixture["ownerListSort"] | undefined> => {
+  const ownerListSort = async (): Promise<NonNullable<OperatorHttpFixture["ownerListSort"]> | { readonly missing: string }> => {
     const revision = run.parameters.operatorHttp?.retainedRevision;
     const streams = Array.isArray(revision?.streams) ? (revision.streams as unknown[]) : undefined;
-    if (!(revision && streams && parts.publish && parts.ownerReader)) return undefined;
+    if (!(revision && streams && parts.publish && parts.ownerReader)) return { missing: "a retained stream declaration, publish route and owner read credential" };
     const publish = async (cursor: "prior_at" | "current_at") => {
       const version = `sort-${cursor}-${randomUUID()}`;
       const published = await parts.publish?.({ ...revision, declaration_version: version, streams: [...streams, ownerSortStream(cursor)] });
@@ -280,15 +280,15 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
       return published?.accepted && body.version === version && typeof body.digest === "string" ? version : undefined;
     };
     const priorVersion = await publish("prior_at");
-    if (!priorVersion) return undefined;
+    if (!priorVersion) return { missing: "an accepted prior declaration for the sort witness stream" };
     const opened = [await parts.open("mutable_state"), await parts.open("mutable_state")];
-    if (!(opened[0] && opened[1])) return undefined;
+    if (!(opened[0] && opened[1])) return { missing: "two writable fixture instances" };
     // Instances are ordered by their instance id, the order the case expects its two witnesses in.
     const pair: readonly [RecordOperatorFixture, RecordOperatorFixture] = opened[0].instanceId < opened[1].instanceId ? [opened[0], opened[1]] : [opened[1], opened[0]];
     for (const id of Object.keys(OWNER_LIST_SORT_WITNESSES) as (keyof typeof OWNER_LIST_SORT_WITNESSES)[]) {
       const row = sortRow(id);
       const decision = await pair[OWNER_LIST_SORT_WITNESSES[id].instance]?.write({ stream: OWNER_SORT_STREAM, key: id, emitted_at: "2026-01-01T00:00:00Z", data: row });
-      if (decision !== "accepted") return undefined;
+      if (decision !== "accepted") return { missing: "accepted seeds for each independently chosen row" };
     }
     // One grant per connection: a deployment need not issue one over more than one instance of a stream (Core 1184, 1398).
     const fields = ["id", "prior_at", "current_at"];
@@ -296,18 +296,18 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
     for (const fixture of pair) {
       const held: Opened = { fixture, stream: OWNER_SORT_STREAM };
       const { given, handle } = await granted(parts, held, fields);
-      if (given.issuedGrant === undefined) return undefined;
+      if (given.issuedGrant === undefined) return { missing: "one historical approved grant for each instance" };
       clients.push({ given, handle, opened: held });
     }
     const currentVersion = await publish("current_at");
     const ownerToken = currentVersion ? await parts.ownerReader() : undefined;
-    if (!(currentVersion && ownerToken && clients[0] && clients[1])) return undefined;
+    if (!(currentVersion && ownerToken && clients[0] && clients[1])) return { missing: "the accepted current declaration, owner credential and both historical grants" };
     const ownerOf = (order: "asc" | "desc") =>
       captureList(base, listPath(OWNER_SORT_STREAM), ownerToken, undefined, { limit: OWNER_SORT_LIMIT, order }, CORE_HTTP_VERSION);
     const clientAsc = async ({ given, opened: held }: (typeof clients)[number]) => read(held, given)({ limit: OWNER_SORT_LIMIT, order: "asc" }, CORE_HTTP_VERSION);
     const reads = [await clientAsc(clients[0]), await clientAsc(clients[1])];
     const [ascending, descending] = [await ownerOf("asc"), await ownerOf("desc")];
-    if (!(reads[0] && reads[1] && ascending && descending)) return undefined;
+    if (!(reads[0] && reads[1] && ascending && descending)) return { missing: "both retained client lists and both ordered owner lists" };
     const stamp = (captured: OperatorRead) => ({ ...captured, stream: OWNER_SORT_STREAM });
     return {
       client: {
@@ -331,15 +331,16 @@ export function kitOperatorHttpFixture(parts: OperatorHttpParts): (() => Promise
     };
   };
 
-  let captures: Promise<Pick<OperatorHttpFixture, "oneContract" | "ownerListSort" | "projection" | "recordListTimeWindow" | "retainedGrant">> | undefined;
+  let captures: Promise<Pick<OperatorHttpFixture, "oneContract" | "ownerListSort" | "ownerListSortMissing" | "projection" | "recordListTimeWindow" | "retainedGrant">> | undefined;
   const capture = async () => {
     // One owner browser, so the grants are approved one at a time.
     const first = await none(projection());
     const second = await none(oneContract());
     const third = await none(timeWindow());
     const fourth = await none(retainedGrant());
-    const fifth = await none(ownerListSort());
-    return { ...(fifth && { ownerListSort: fifth }), ...(first && { projection: first }), ...(second && { oneContract: second }), ...(third && { recordListTimeWindow: third }), ...(fourth && { retainedGrant: fourth }) };
+    const fifth = await ownerListSort().catch(() => ({ missing: "the ordered capture did not complete" } as const));
+    const sort = "missing" in fifth ? { ownerListSortMissing: fifth.missing } : { ownerListSort: fifth };
+    return { ...sort, ...(first && { projection: first }), ...(second && { oneContract: second }), ...(third && { recordListTimeWindow: third }), ...(fourth && { retainedGrant: fourth }) };
   };
   return async () => {
     captures ??= capture();

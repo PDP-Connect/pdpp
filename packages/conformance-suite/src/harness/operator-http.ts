@@ -205,6 +205,7 @@ export interface OperatorHttpFixture {
   };
   /** Three passive Core list captures of the same six synthetic records after the declaration changed, with no intervening writes. */
   readonly ownerListSort?: OwnerListSortCapture;
+  readonly ownerListSortMissing?: string;
   /** Both reads use the same ordinary grant and projection. Expected rows are from independent seed and approval records. */
   readonly projection?: {
     readonly explicit: OperatorRead;

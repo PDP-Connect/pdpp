@@ -245,14 +245,14 @@ function historicalOrder(instance?: number): string[] {
     .map(([id]) => id);
 }
 
-function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVerdict {
+export function ownerListSort({ ownerListSort: fixture, ownerListSortMissing }: OperatorHttpFixture): CaseVerdict {
   if (
     !(fixture && sortScopeConfirmed(fixture) && isDeepStrictEqual(fixture.seededRecords, OWNER_LIST_SORT_WITNESSES))
   ) {
     return notRun(
       reason.fixture(
         "seeded-streams",
-        "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
+        ownerListSortMissing ? `The owner sort fixture is missing ${ownerListSortMissing}.` : "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
       )
     );
   }
