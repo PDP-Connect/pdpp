@@ -173,6 +173,9 @@ function entryOf(run: KitRun, values: Readonly<Record<string, unknown>>, request
   return declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address");
 }
 
+/** The selection source as the product knows it: the source the owner credential for its review/decision routes is minted for. */
+const selectionSourceAlias = (run: KitRun): string => run.parameters.sourceAliases?.[SELECTION_SOURCE.id] ?? SELECTION_SOURCE.id;
+
 /** The page's explanation, from the region the kit's `show` task captured. */
 const explanationOf = (outcome: OwnerOutcome): string | undefined =>
   outcome.ran.flatMap((task) => (task.captured?.[ELIGIBILITY_REGION]?.found ? [task.captured[ELIGIBILITY_REGION].text ?? ""] : [])).find((value) => value.trim() !== "");
@@ -188,7 +191,7 @@ async function reviewExplanation(run: KitRun, owner: PushedOwner, url: string): 
   if (route === undefined) return undefined;
   const sessionId = await sessionOfPage(run, owner, url).catch(() => undefined);
   if (sessionId === undefined) return undefined;
-  const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
+  const read = await callRoute(route, { ...baseValues(run), sessionId, sourceAlias: selectionSourceAlias(run) }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
   if (read === undefined || (read.reply.status !== 403 && read.reply.status !== 400)) return undefined;
   const body = plainObject(read.reply.json);
   const value = text(body.error_description) ?? text(body.message);
@@ -213,11 +216,12 @@ async function denyOnOwnerDecision(
   owner: Pick<PushedOwner, "ownerSession">,
   sessionId: string
 ): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
-  const url = ownerDecisionDenyUrl(run.parameters.addresses?.ownerDecision, baseValues(run), sessionId);
+  const values = { ...baseValues(run), sourceAlias: selectionSourceAlias(run) };
+  const url = ownerDecisionDenyUrl(run.parameters.addresses?.ownerDecision, values, sessionId);
   if (url === undefined) return undefined;
   const reply = await callRoute(
     { as: "owner", method: "POST", url, headers: { "content-type": "application/json" }, body: {}, returns: { redirectUri: "$.redirect_uri" } },
-    baseValues(run),
+    values,
     routeContext(run, await owner.ownerSession())
   );
   const redirect = text(reply.returned.redirectUri);
@@ -227,7 +231,7 @@ async function denyOnOwnerDecision(
 /** Deny through the kit-declared owner-decision address when present, else the declared decision route. */
 async function denyReview(run: KitRun, owner: PushedOwner, sessionId: string) {
   const routed = await denyOnOwnerDecision(run, owner, sessionId).catch(() => undefined);
-  return routed?.arrival !== undefined ? routed : decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny");
+  return routed?.arrival !== undefined ? routed : decideOnRoute(run, owner, { sessionId, revision: undefined, sourceAlias: selectionSourceAlias(run) }, "deny");
 }
 
 /**
@@ -272,6 +276,18 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   events.push({ kind: "owner-authenticated" });
   const explained = explanationOf(opened.outcome) ?? (await reviewExplanation(run, owner, opened.outcome.url));
   if (explained !== undefined) events.push({ kind: "owner-eligibility-explained", text: explained });
+  // The denial goes on the kit's decision route first, through the suite's recorder (the signed adapter denied
+  // on the product's route, vana-ps-privacy.ts Flow.deny): a page return control navigates the browser straight
+  // to the callback, leaving no recorded answer that sent the client there (fixture:recorded-client-answers).
+  // The page's own deny task is the fallback when the route names no callback.
+  const routedSession = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
+  const routed = routedSession === undefined ? undefined : await denyReview(run, owner, routedSession).catch(() => undefined);
+  if (routed?.arrival !== undefined) {
+    events.push({ kind: "owner-interaction-completed" });
+    const callback = await callbackOf(routed.arrival, client.redirectUri, state);
+    events.push({ kind: "client", transcript: callback });
+    return { events, receipt, callback };
+  }
   const ended = await owner.decideOpenReview("deny", opened);
   events.push({ kind: "owner-interaction-completed" });
   if (ended.arrival === undefined) {
@@ -313,7 +329,7 @@ async function approvedFlow(run: KitRun, owner: PushedOwner, state: string, deta
   const reviewRoute = run.parameters.routes?.reviewRead;
   const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
   if (reviewRoute !== undefined && sessionId !== undefined) {
-    const read = await callRoute(reviewRoute, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
+    const read = await callRoute(reviewRoute, { ...baseValues(run), sessionId, sourceAlias: selectionSourceAlias(run) }, routeContext(run, await owner.ownerSession())).catch(() => undefined);
     const streams = read?.reply.status === 200 && Array.isArray(read.returned.streams) ? read.returned.streams : [];
     const shown = streams.map(plainObject).find((stream) => text(stream.name) !== undefined);
     const instances = Array.isArray(shown?.instance_ids) ? shown.instance_ids : [];
