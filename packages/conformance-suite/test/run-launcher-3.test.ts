@@ -155,6 +155,7 @@ test("a version 3 second instance starts from a saved state with PDPP_INSTANCE=2
   let role = "";
   let restored = "";
   let ended: { readonly clean: boolean } | undefined;
+  let downRan = false;
   const result = await runCaptured(
     fixtureProduct3(),
     acting(async (context, instance) => {
@@ -166,6 +167,7 @@ test("a version 3 second instance starts from a saved state with PDPP_INSTANCE=2
       restored = readFileSync(join(second.stateDir, "kept.txt"), "utf8");
       after = context.instance();
       ended = await context.endSecond(second);
+      downRan = existsSync(join(second.stateDir, "down-ran"));
     }),
   );
   assert.equal(result.exit, 0, result.stderr);
@@ -175,5 +177,7 @@ test("a version 3 second instance starts from a saved state with PDPP_INSTANCE=2
   assert.equal(restored, "from the first instance");
   assert.equal(after?.n, first?.n);
   assert.deepEqual(ended, { clean: true });
+  // Ending the second instance is its `down`, not only SIGTERM: what the product keeps across a stop must not outlive it.
+  assert.equal(downRan, true);
   assert.equal(result.manifest.cleanup.ok, true);
 });

@@ -8,7 +8,7 @@
 //   schema   the file validates against schema/assessment-3.schema.json;
 //   digest   the suite identity in it is this checkout's (revision and clean/dirty), the Core text digest in it is the one
 //            this suite pins and the shipped text still hashes to it, its counts equal the counts of its own rows, and its
-//            exit code equals the exit of the command line that wrote it;
+//            exit code is one the command line that wrote it can exit with (its exit also counts the diagnostic report);
 //   origin   the rows are exactly the suite's own record catalogue (each record once, with its own text, level and role),
 //            every case named in a row is a case this suite has, and a row that says Pass, Warning or Fail names one.
 //
@@ -23,7 +23,7 @@ import { requirementRecordKey, suiteCaseIds } from "./catalog-view.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { SPEC_SOURCE } from "../requirements/catalog.ts";
 import { readSpecText } from "../report/requirements.ts";
-import { countRecords, type RecordResult } from "../report/result.ts";
+import { combineExitCodes, countRecords, type RecordResult } from "../report/result.ts";
 import type { SuiteRevision } from "../suite-revision.ts";
 import { type RecordRow, rowsFromAssessment } from "./result-folder.ts";
 
@@ -82,7 +82,9 @@ export async function checkAssessment(raw: unknown, expect: AssessmentExpectatio
   if (assessment.spec?.sha256 !== SPEC_SOURCE.sha256) {
     problems.push("the assessment's Core text digest is not the one this suite pins");
   }
-  if (assessment.exitCode !== expect.exit) {
+  // The command line's exit also counts its diagnostic report (combineExitCodes): a case outside every Core record can fail
+  // it while the assessment says 2. Refused: an exit no diagnostic result could produce from this assessment's.
+  if (![0, 1, 2].some((legacy) => combineExitCodes(legacy, assessment.exitCode) === expect.exit)) {
     problems.push(`the assessment says exit ${assessment.exitCode}, but the command line that wrote it exited ${expect.exit}`);
   }
 
@@ -133,7 +135,7 @@ export async function checkAssessment(raw: unknown, expect: AssessmentExpectatio
     rows: rowsFromAssessment(assessment as never),
     checks: [
       "schema: schema/assessment-3.schema.json",
-      `digest: suite revision ${expect.revision.revision}, Core text ${SPEC_SOURCE.sha256.slice(0, 12)}, counts recomputed from the rows, exit equal to the command line's`,
+      `digest: suite revision ${expect.revision.revision}, Core text ${SPEC_SOURCE.sha256.slice(0, 12)}, counts recomputed from the rows, exit one the command line can produce from it`,
       `origin: ${CORE_RECORDS.length} catalogue records, each once and as worded here; every named case is a case of this suite`,
     ],
   };

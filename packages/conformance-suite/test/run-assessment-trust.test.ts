@@ -151,6 +151,10 @@ test("digest: counts that are not its rows', another suite revision, another Cor
     /Core text digest is not the one this suite pins/u
   );
   await refusedFor(valid(), /says exit 2, but the command line that wrote it exited 0/u, 0);
+  await refusedFor(valid(undefined, 0), /says exit 0, but the command line that wrote it exited 3/u, 3);
+  // A failed case outside every Core record fails the command line (exit 1) while the assessment says 2: one run, not a forgery.
+  const stricter = await check(valid(), 1);
+  assert.ok(!("problems" in stricter), JSON.stringify(stricter));
   await refusedFor(
     valid((doc) => {
       doc.suite.name = "someone-elses-suite";
@@ -208,10 +212,10 @@ test("a file that is not JSON, or an assessment that does not match the exit of 
   const notJson = await viaSuite(fakeSuite("not-json", "this is not json", 0));
   assert.equal(notJson.manifest.status, "failed");
   assert.ok(notJson.exit >= 2);
-  const wrongExit = await viaSuite(fakeSuite("wrong-exit", valid(undefined, 0), 1));
+  const wrongExit = await viaSuite(fakeSuite("wrong-exit", valid(undefined, 2), 0));
   assert.equal(wrongExit.exit, EXIT.refused);
   assert.equal(wrongExit.manifest.status, "failed");
-  assert.match(wrongExit.manifest.notes.join(" "), /says exit 0, but the command line that wrote it exited 1/u);
+  assert.match(wrongExit.manifest.notes.join(" "), /says exit 2, but the command line that wrote it exited 0/u);
 });
 
 test("an assessment the checks accept is reported, with what was checked in the manifest", async () => {

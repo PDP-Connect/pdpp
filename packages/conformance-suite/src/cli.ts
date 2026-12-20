@@ -59,7 +59,7 @@ import { mergeRerunCaseReceipts, rerunIdentityMismatches, selectCasesForRerun } 
 import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
 import {
   assertCaseScope,
-  exitCodeFor,
+  combineExitCodes, exitCodeFor,
   validateTargetRoles,
   withAssessedRecords,
   withStatementAnswers,
@@ -1028,12 +1028,7 @@ function writeAssessmentReports(
 
 /** A failure in either report is a failure; complete means both are complete. */
 function combinedExitCode(report: ReturnType<typeof shareableReport>, assessment: AssessmentReport | undefined) {
-  const legacy = exitCodeFor(report);
-  const assessed = assessment?.exitCode ?? 0;
-  if (legacy === 1 || assessed === 1) {
-    return 1;
-  }
-  return legacy === 0 && assessed === 0 ? 0 : 2;
+  return combineExitCodes(exitCodeFor(report), assessment?.exitCode ?? 0);
 }
 
 /** The pack for this run: public views, private results, and a manifest naming its configuration and parent. */
