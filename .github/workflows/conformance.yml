@@ -37,11 +37,35 @@ on:
       - "scripts/test-scratch/**"
       - "docs/reference/conformance-normative-matrix*.md"
       - "test-accounting.manifest.json"
+  # The only CI path that runs the suite's own tests (test-accounting.manifest.json makes its full-gate profile
+  # optional), so a merge into main runs them too.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/conformance.yml"
+      - "packages/conformance-suite/**"
+      - "packages/reference-contract/src/**"
+      - "packages/list-envelope/src/**"
+      - "GOVERNANCE.md"
+      - "spec-core.md"
+      # Inputs outside the package that still change what this job runs or
+      # judges: the dependency graph and toolchain config, the test runner the
+      # package's own `test` script calls, the generated matrix document its
+      # self-tests compare, and the test-accounting manifest.
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.json"
+      - "biome.jsonc"
+      - "scripts/run-node-tests.mjs"
+      - "scripts/test-scratch/**"
+      - "docs/reference/conformance-normative-matrix*.md"
+      - "test-accounting.manifest.json"
   workflow_dispatch: {}
 
 concurrency:
   group: conformance-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
