@@ -39,6 +39,8 @@ export interface PushedOwner {
   client(): { readonly id: string; readonly redirectUri: string };
   /** The kit's second client (`client2`), when the run registered one that the owner's browser can be sent back to. */
   otherClient?(): { readonly id: string; readonly redirectUri: string } | undefined;
+  /** A client of one case's own (PRIVATE_CLIENT_PREFIX + a key no other case uses), when the run registers clients by document. */
+  privateClient?(key: string): { readonly id: string; readonly redirectUri: string } | undefined;
   /** The endpoint the product's metadata names; read only when the kit declares no `consentEntry`. */
   authorizationEndpoint(): string;
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
@@ -71,6 +73,9 @@ export interface PushStageOptions {
   readonly client?: RequestingClient;
 }
 
+/** A client name that asks for a client no other case holds grants on. */
+export const PRIVATE_CLIENT_PREFIX = "private:";
+
 /** The client that asks. A confidential client also holds the `Authorization` header it presents at the token address. */
 export interface RequestingClient {
   readonly authorization?: string;
@@ -83,11 +88,16 @@ export interface RequestingClient {
  * the run did not register for the owner's browser to return to, stops the case naming the client.
  */
 export function clientByName(
-  owner: Pick<PushedOwner, "client" | "otherClient">,
+  owner: Pick<PushedOwner, "client" | "otherClient" | "privateClient">,
   name: string | undefined,
   run?: KitRun
 ): RequestingClient {
   if (name === undefined || name === "client") return owner.client();
+  if (name.startsWith(PRIVATE_CLIENT_PREFIX)) {
+    const own = owner.privateClient?.(name);
+    if (own === undefined) throw stop.control("clients.client2", "A document host to register a client of the case's own by metadata document");
+    return own;
+  }
   if (name === "confidential") {
     // The kit's confidential client is registered by the product that started with its secret: until then the run holds none.
     const held = run && confidentialClientAuthorization(run);

@@ -44,6 +44,8 @@ export interface HostedClients {
   readonly byName: ReadonlyMap<string, { readonly clientId: string; readonly redirectUri: string }>;
   /** The three hosted identities the hosted-identity cases judge (AS-50a, AS-50b, 6.R1033). */
   readonly identities: HostedIdentities;
+  /** A client registered by a document of its own, in the sector `client2` sits in: a new id on every call, so no other case holds a grant on it. */
+  readonly fresh: () => { readonly clientId: string; readonly redirectUri: string };
   readonly close: () => Promise<void>;
 }
 
@@ -98,7 +100,13 @@ export async function registerMetadataClients(run: KitRun, redirectUri: string):
     invalid: { id: invalid.url, redirectUri },
     policyDenied: { id: POLICY_DENIED_ID, redirectUri },
   };
-  return { byName, identities, close: () => shared.close() };
+  const fresh = () => {
+    const document = host.publish("");
+    const redirect = otherSectorRedirect(redirectUri);
+    document.set(clientMetadataDocument(document.url, [redirect], "Conformance case-private client"));
+    return { clientId: document.url, redirectUri: redirect };
+  };
+  return { byName, identities, fresh, close: () => shared.close() };
 }
 
 /** What the offer needs of the run, from the parameters' `hostedClients` and the suite's seeded source. */

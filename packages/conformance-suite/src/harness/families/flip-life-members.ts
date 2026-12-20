@@ -13,6 +13,7 @@
 
 import { CaseStop, stop } from "../case-stop.ts";
 import { mayReadAs } from "./declared-client.ts";
+import { PRIVATE_CLIENT_PREFIX } from "./flip-auth-pushed-approval.ts";
 import type { GrantRequest, IssuedGrant, TargetAdapter } from "../adapter.ts";
 import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
@@ -89,7 +90,10 @@ function grantDocument(issued: IssuedGrant): Record<string, unknown> {
 /** A client label with this prefix asks for the kit's second client, which cases that leave grants active do not use. */
 export const DEDICATED_CLIENT_PREFIX = "dedicated-";
 
-export function clientRoster(run: KitRun) {
+/** Each fixture a run opens takes the next number, so a client of a case's own is never handed to another case. */
+let fixtureSerial = 0;
+
+export function clientRoster(run: KitRun, fixtureSerial = 0) {
   const declared = run.parameters.clients ?? [];
   const taken = new Map<string, string>();
   const idOf = new Map<string, string>();
@@ -104,6 +108,12 @@ export function clientRoster(run: KitRun) {
         return known;
       }
       if (label.startsWith(DEDICATED_CLIENT_PREFIX)) {
+        // A run that registers its clients by document gives the case a client of its own, so its whole-app ending holds only its own grants.
+        if (declared.some((client) => client.name === "client2" && client.registration === "metadata-document")) {
+          const own = `${PRIVATE_CLIENT_PREFIX}${label}#${fixtureSerial}`;
+          taken.set(label, own);
+          return own;
+        }
         // A case that needs a client no other case has grants on: the kit's second client, never the default one.
         // Never when an ordinary label already holds it: that client has other cases' grants.
         const heldByOrdinary = [...taken.entries()].some(([other, name]) => name === "client2" && !other.startsWith(DEDICATED_CLIENT_PREFIX));
@@ -134,7 +144,7 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
   const { run } = parts;
   const { grantEnd, grantErase } = run.parameters.routes ?? {};
   const owners = new Set<string>();
-  const roster = clientRoster(run);
+  const roster = clientRoster(run, ++fixtureSerial);
   /** The client each credential the fixture issued belongs to: a revocation names its own client. */
   const clientOfToken = new Map<string, string>();
   const send = async (route: RouteTemplate, values: Readonly<Record<string, unknown>>) => {

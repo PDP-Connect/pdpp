@@ -34,18 +34,41 @@ describe("the clients a lifecycle fixture names by label", () => {
     assert.equal(roster.clientFor("fixture-c"), undefined);
   });
 
-  it("gives a dedicated label client2 even when it is the first label asked for", () => {
-    const roster = clientRoster(withClients("client", "client2"));
+  it("gives a dedicated label a client of its own when the kit registers its clients by document, one per fixture", () => {
+    const first = clientRoster(withClients("client", "client2"), 1);
+    const second = clientRoster(withClients("client", "client2"), 2);
+    assert.equal(first.clientFor("dedicated-app-ending"), "private:dedicated-app-ending#1");
+    assert.equal(first.clientFor("dedicated-app-ending"), "private:dedicated-app-ending#1");
+    assert.equal(second.clientFor("dedicated-app-ending"), "private:dedicated-app-ending#2");
+    assert.equal(first.clientFor("fixture-a"), "client");
+    // An ordinary label can still take client2: the private client shares nothing with it.
+    assert.equal(first.clientFor("fixture-b"), "client2");
+  });
+
+  const preregistered = (): KitRun => {
+    const run = runFor("http://127.0.0.1:1");
+    return { ...run, parameters: { ...run.parameters, clients: (["client", "client2"] as const).map((name) => ({ name, type: "public" as const, registration: "preregistered" as const, clientId: `id-${name}` })) } };
+  };
+
+  it("gives a dedicated label client2 when the clients are preregistered, even when it is the first label asked for", () => {
+    const roster = clientRoster(preregistered());
     assert.equal(roster.clientFor("dedicated-app-ending"), "client2");
     assert.equal(roster.clientFor("dedicated-app-ending"), "client2");
     assert.equal(roster.clientFor("fixture-a"), "client");
   });
 
-  it("gives no dedicated client when an ordinary label already holds client2 (broken twin: it would share that client's grants)", () => {
-    const roster = clientRoster(withClients("client", "client2"));
+  it("gives no dedicated client when an ordinary label already holds client2 and the clients are preregistered (broken twin: it would share that client's grants)", () => {
+    const roster = clientRoster(preregistered());
     assert.equal(roster.clientFor("fixture-a"), "client");
     assert.equal(roster.clientFor("fixture-b"), "client2");
     assert.equal(roster.clientFor("dedicated-app-ending"), undefined);
+  });
+
+  it("names a case-private client by the owner's document-registered client, and stops when the run has none", () => {
+    const made = { id: "https://docs.invalid/c-9.json", redirectUri: "http://localhost:1/callback" };
+    const owner = { client: () => ({ id: "c", redirectUri: "r" }), otherClient: () => undefined, privateClient: (key: string) => (key === "private:x#1" ? made : undefined) };
+    assert.deepEqual(clientByName(owner, "private:x#1"), made);
+    assert.throws(() => clientByName({ client: owner.client, otherClient: owner.otherClient }, "private:x#1"), CaseStop);
   });
 
   it("has no client for a dedicated label when the kit declares no client2 (broken twin)", () => {

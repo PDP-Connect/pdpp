@@ -330,9 +330,25 @@ export class AuthorizationJourney {
    * The kit's second client, when it is registered by a metadata document: its id and the redirect address on the suite's
    * own listener under another host name (so it sits in another sector). Undefined for any other registration.
    */
+  private readonly privateClients = new Map<string, { readonly id: string; readonly redirectUri: string }>();
+
   otherClient(): { readonly id: string; readonly redirectUri: string } | undefined {
     const other = this.hosted?.byName.get("client2");
     return other === undefined ? undefined : { id: other.clientId, redirectUri: other.redirectUri };
+  }
+
+  /**
+   * A client of one case's own, registered by a document nobody else uses, under the key the case gives. The same key
+   * answers the same client; a key no case shares answers a client no other case holds grants on. Undefined without a document host.
+   */
+  privateClient(key: string): { readonly id: string; readonly redirectUri: string } | undefined {
+    if (this.hosted === undefined) return undefined;
+    const held = this.privateClients.get(key);
+    if (held) return held;
+    const made = this.hosted.fresh();
+    const client = { id: made.clientId, redirectUri: made.redirectUri };
+    this.privateClients.set(key, client);
+    return client;
   }
 
   /** The valid, malformed and policy-denied hosted client ids, when the run has a document host. */
