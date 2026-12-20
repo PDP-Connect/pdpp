@@ -343,7 +343,10 @@ const crashAndRetry = lifecycleCase(
       byRecord: crashRecords(
         // P4-7 (Core 2670 variant): retention durable before effects is what the in-request kills read; the final reply
         // and receipt alone cannot show it.
-        isolatedControl(boundToBuild(both(verdict, sweep.retention), build)),
+        withRevocationStageOutcomes(isolatedControl(boundToBuild(both(verdict, sweep.retention), build)), {
+          retry: verdict,
+          sweep: sweep.retention,
+        }),
         isolatedControl(boundToBuild(retention, build)),
         // The independent log can still fail the order; a pass rests on the kills inside the request.
         dispositionOrder.outcome === "fail"
@@ -353,6 +356,21 @@ const crashAndRetry = lifecycleCase(
     };
   }
 );
+
+/** Report only the existing stage verdicts, not identifiers, wire messages, or timing. */
+export function withRevocationStageOutcomes(
+  verdict: CaseVerdict,
+  stages: { readonly retry: CaseVerdict; readonly sweep: CaseVerdict }
+): CaseVerdict {
+  if (verdict.outcome !== "not-run") return verdict;
+  return {
+    ...verdict,
+    reason: {
+      ...verdict.reason,
+      text: `${verdict.reason.text} Stage outcomes: retry=${stages.retry.outcome}; sweep=${stages.sweep.outcome}.`,
+    },
+  };
+}
 
 /**
  * S10-revocation-16 and -17 pass only on product provenance for the replies that decide them: the suite holds its own
