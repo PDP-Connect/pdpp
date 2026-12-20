@@ -226,6 +226,11 @@
           "type": "string",
           "pattern": "^(\\{(as|rs|app)\\}|\\{listener\\.[A-Z][A-Z0-9_]*\\}|https://[^\\s${}]+)(/[^\\s${}]*)?$"
         },
+        "ownerDecision": {
+          "type": "string",
+          "pattern": "^(\\{(as|rs|app)\\}|\\{listener\\.[A-Z][A-Z0-9_]*\\}|https://[^\\s${}]+)(/[^\\s${}]*)?$",
+          "description": "The authorization server's owner decision base address; the suite appends its own session path to send an owner's deny from the authorization-server origin."
+        },
         "signIn": {
           "description": "Where the suite's browser starts a page sign-in (identities with signIn: page). On a checked base.",
           "$ref": "#/$defs/url"
