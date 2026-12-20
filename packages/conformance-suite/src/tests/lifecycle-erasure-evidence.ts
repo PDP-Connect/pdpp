@@ -39,10 +39,14 @@ function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, gran
 }
 
 /** A launcher moves a clock by whole seconds and the Date header counts them: the product's clock is known to within this. */
-const CLOCK_MOVE_SLACK_MS = 2000;
+export const CLOCK_MOVE_SLACK_MS = 2000;
 
 const isBetween = (value: unknown, low: number, high: number): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= low && value <= high;
+
+/** A time the product stamped from its own clock, between two real instants: that clock is only known to within a whole-second move. */
+export const isWithinProductClock = (value: unknown, low: number, high: number): value is number =>
+  isBetween(value, low - CLOCK_MOVE_SLACK_MS, high + CLOCK_MOVE_SLACK_MS);
 
 const recordedStages = lifecycleCase(
   "AS-43",
@@ -76,7 +80,7 @@ const recordedStages = lifecycleCase(
     const recorded = await decidingRun(() => evidence.instruction(grant.grantId));
     if (
       !recorded ||
-      !isBetween(recorded.acceptedAt, beforeErase, Math.max(afterErase, Date.now())) ||
+      !isWithinProductClock(recorded.acceptedAt, beforeErase, Math.max(afterErase, Date.now())) ||
       recorded.firstReturnedAt !== undefined ||
       (await ownerRow())?.stage !== "recorded"
     ) {
@@ -99,7 +103,7 @@ const recordedStages = lifecycleCase(
     const instructionId = object(first.erasure).instruction_id;
     if (
       !matches(first, "revoked", "erase", time(first.ended_at)) ||
-      !isBetween(time(first.ended_at), beforeErase, afterErase) ||
+      !isWithinProductClock(time(first.ended_at), beforeErase, afterErase) ||
       typeof instructionId !== "string" ||
       (await ownerRow())?.stage !== "sent"
     ) {

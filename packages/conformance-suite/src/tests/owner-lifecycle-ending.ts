@@ -392,6 +392,13 @@ const choices = {
   },
 };
 
+/** What the product answered when the complete submission was not accepted: its status and error code, no more. */
+export function refusalNote(reply: PdppResponse): string {
+  if (reply.status >= 200 && reply.status < 300) return "";
+  const code = body(reply).error ?? body(reply).code;
+  return ` (the complete submission was refused with HTTP ${reply.status}${typeof code === "string" ? ` ${code}` : ""})`;
+}
+
 const noDefault = ownerCase(
   "owner-ending-requires-per-grant-choices",
   ["7.15-9b", "AS-41a", "P1-2"],
@@ -472,7 +479,7 @@ const noDefault = ownerCase(
           confirmed.status < 300 &&
           status(ended[0], first.grantId, "revoked", "permitted") &&
           status(ended[1], second.grantId, "revoked", "permitted"),
-        `The ${surface.kind} ending rejects empty, incomplete and invalid choices and accepts complete choices for the same grants`,
+        `The ${surface.kind} ending rejects empty, incomplete and invalid choices and accepts complete choices for the same grants${refusalNote(confirmed)}`,
         [...baseline, ...attempts.flatMap(({ refusal, after }) => [refusal, ...after]), confirmed, ...ended]
       );
       decisions.push({ kind: surface.kind, decided });
@@ -573,7 +580,7 @@ const afterEnding = ownerCase(
           status(a, kept.grantId, "revoked", "permitted") &&
           status(b, deleted.grantId, "revoked", "erase"),
         windowObserved
-          ? "A mixed disconnect revokes both grants with each chosen held-data disposition"
+          ? `A mixed disconnect revokes both grants with each chosen held-data disposition${refusalNote(action)}`
           : "A mixed disconnect revokes a continuous grant and a consumed single-use grant with their chosen dispositions. Single-use window: not run (window not waited out).",
         [action, a, b],
         available(action) && decodedAnswer(a) && decodedAnswer(b)
