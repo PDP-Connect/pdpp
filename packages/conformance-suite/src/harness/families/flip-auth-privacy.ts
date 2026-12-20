@@ -221,7 +221,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
       const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
-      const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
+      const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny", {}, "privacyDecision").catch(() => undefined);
       if (routed?.arrival !== undefined) {
         events.push({ kind: "owner-interaction-completed" });
         const callback = await callbackOf(routed.arrival, client.redirectUri, state);
@@ -244,7 +244,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       return { events, receipt };
     }
     const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
-    const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
+    const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny", {}, "privacyDecision").catch(() => undefined);
     if (routed?.arrival === undefined) {
       return { events, receipt };
     }

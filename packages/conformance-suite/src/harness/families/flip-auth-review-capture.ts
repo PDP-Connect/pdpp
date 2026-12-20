@@ -340,9 +340,11 @@ export async function decideOnRoute(
   read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
   decision: "approve" | "deny",
   /** The case values that carry the owner's choice, for a choice the page does not offer a control for (`ownerChoiceValues`). */
-  choice: Readonly<Record<string, unknown>> = {}
+  choice: Readonly<Record<string, unknown>> = {},
+  /** The kit route that ends the session; `privacyDecision` when the client's answer must come from the authorization server's own origin, else the review decision route. */
+  routeName: "reviewDecision" | "privacyDecision" = "reviewDecision"
 ): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
-  const route = run.parameters.routes?.reviewDecision;
+  const route = run.parameters.routes?.[routeName] ?? run.parameters.routes?.reviewDecision;
   if (route === undefined || read.sessionId === undefined) return undefined;
   const revision = await revisionWithChoice(run, owner, read, typeof choice.ownerReviewQuery === "string" ? choice.ownerReviewQuery : undefined);
   const reply = await callRoute(
