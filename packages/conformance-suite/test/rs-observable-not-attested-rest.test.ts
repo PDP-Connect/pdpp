@@ -148,7 +148,9 @@ test("co-location still requires independently observed client grant binding", a
     issuedStatus = issued.issuanceCapture?.status;
     return issued;
   };
-  const adapter = Object.assign(coLocated(), { families: { resources: { ...peer, grant } } });
+  const adapter = coLocated();
+  // Only this fixture instance exposes the ordinary resources family. The class getter stays unchanged.
+  Object.defineProperty(adapter, "families", { value: { resources: { ...peer, grant } } });
   const result = await runCase(probe, makeContext(adapter, []));
   assert.equal(issuedStatus, 200, "the local route must reach successful ordinary issuance");
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", probe.caseId);

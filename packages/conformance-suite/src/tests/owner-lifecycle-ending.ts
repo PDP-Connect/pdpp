@@ -497,7 +497,7 @@ const noDefault = ownerCase(
       const review = surface.review ?? entryPoints.find((entry) => entry.review)?.review;
       if (review) {
         const setupError = extraGrantsSetupError(list(body(await review(scope)).grants), [first.grantId, second.grantId], issuingStepOfGrant);
-        needOwnerEvidence(!setupError, reason.fixture("owner-ending-scope-only-own-grants", setupError ?? ""));
+        if (setupError) needOwnerEvidence(false, reason.fixture("owner-ending-scope-only-own-grants", setupError));
       }
       // The submission that fills every choice uses the same scope and entry point as the rejection.
       const confirmed = await surface.submit(scope, complete);

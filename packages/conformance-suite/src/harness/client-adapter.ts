@@ -336,6 +336,8 @@ export interface CoreClientFixture extends ClientFixture {
   /** Install the session kit's exact registration before any authorization is issued. */
   readonly registerSessionClient: (client: ClientFixtureRegistration) => void;
   readonly registerSessionClients: (clients: readonly ClientFixtureRegistration[]) => void;
+  /** Register an additional test client on the owner-history stand-in, without replacing its grants. */
+  readonly registerOwnerHistoryClient?: (client: ClientFixtureRegistration) => void;
   /** Return an override for a recorded exchange, or leave it to the peer. */
   readonly configureFault: (
     fault?: (request: ClientRequest) => ClientFixtureFault | undefined | Promise<ClientFixtureFault | undefined>
@@ -1071,30 +1073,21 @@ async function startFixture(
   let authorize = makeAuthorization(registration);
   let sessionPool: ReturnType<typeof createFixtureAuthorizationPool> | undefined;
   const { ownerHistory, secondLifecycleClient } = options;
-  const secondAuthorization = secondLifecycleClient
-    ? createFixtureAuthorization(
-        secondLifecycleClient,
-        { ...options, clock, onTokenIssued },
-        {
-          lifecyclePath: FIXTURE_AS_PATHS.lifecycle,
-          sharedGrants: authorize.grants,
-        }
-      )
-    : undefined;
+  const primaryId = registration?.clientId ?? "fixture-client";
+  const lifecycleClients = new Map([[primaryId, authorize]]);
+  const addLifecycleClient = (client: ClientFixtureRegistration) => {
+    if (lifecycleClients.has(client.clientId)) throw new Error("owner history fixture client is already registered");
+    lifecycleClients.set(client.clientId, createFixtureAuthorization(client, { ...options, clock, onTokenIssued }, {
+      lifecyclePath: FIXTURE_AS_PATHS.lifecycle,
+      sharedGrants: authorize.grants,
+    }));
+  };
+  if (secondLifecycleClient) addLifecycleClient(secondLifecycleClient);
 
   const authorizationFor = (target: URL, body?: unknown, authentication?: string) => {
     if (sessionPool) return sessionPool.select(target, body, authentication);
-    if (!secondAuthorization) {
-      return authorize;
-    }
-    return selectRegisteredClient(
-      new Map([
-        [registration?.clientId ?? "fixture-client", authorize],
-        [secondLifecycleClient!.clientId, secondAuthorization],
-      ]),
-      authorize,
-      fixtureRequestClientId(target, body, authentication)
-    );
+    if (lifecycleClients.size === 1) return authorize;
+    return selectRegisteredClient(lifecycleClients, authorize, fixtureRequestClientId(target, body, authentication));
   };
   const handleOwnerHistory =
     ownerHistory && options.ownerHistoryToken
@@ -1554,7 +1547,7 @@ async function startFixture(
   };
 
   function registerSessionClients(clients: readonly ClientFixtureRegistration[]) {
-    if (registration || sessionPool || ownerHistory || secondAuthorization || observedTokenIssuance.size || authorize.issuedAuthorizations().length) {
+    if (registration || sessionPool || ownerHistory || secondLifecycleClient || observedTokenIssuance.size || authorize.issuedAuthorizations().length) {
       throw new Error("session registration requires an unused fixture without other registrations");
     }
     sessionPool = createFixtureAuthorizationPool(clients, { ...options, clock, onTokenIssued });
@@ -1570,6 +1563,7 @@ async function startFixture(
     },
     registerSessionClient: (client) => registerSessionClients([client]),
     registerSessionClients,
+    ...(ownerHistory && { registerOwnerHistoryClient: addLifecycleClient }),
     configureAuthorizationServer: (metadata) => (sessionPool ?? authorize).configureMetadata(metadata),
     configureSourceKind: (kind) => (sessionPool ?? authorize).configureSourceKind(kind),
     configureOwner: (choice) => (sessionPool ?? authorize).configureOwner(choice),

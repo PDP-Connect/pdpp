@@ -99,12 +99,13 @@ export async function openStandInOwnerLifecycle(
   const readEndpoint = new URL("/v1/streams/fixture_stream/records", peer.url).href;
   const ordinaryRead = ({ accessToken }: LifecycleGrantFixture) =>
     requestCore(peer.url, "/v1/streams/fixture_stream/records", { token: accessToken });
+  const endingClientHeaders = new Map<string, Readonly<Record<string, string>>>();
   const credentialsFor = (clientId: string) =>
     clientId === secondLifecycleClient.clientId
       ? {
           Authorization: `Basic ${Buffer.from(`${clientId}:${secondLifecycleClient.clientSecret}`).toString("base64")}`,
         }
-      : family.client.headers;
+      : endingClientHeaders.get(clientId) ?? family.client.headers;
   async function exchange(
     details: Readonly<Record<string, unknown>>,
     clientId: string,
@@ -159,9 +160,18 @@ export async function openStandInOwnerLifecycle(
   ) {
     // The client a target gives a short grant lifetime is, in this stand-in, the fixture client asking for a short ending.
     const client = requested === undefined || requested === REAL_EXPIRY_CLIENT ? family.client.id : requested;
-    if (client !== family.client.id && client !== secondLifecycleClient.clientId) {
-      diagnostic?.({ stage: "fixture-client", status: undefined, error: undefined });
-      return null;
+    if (client !== family.client.id && client !== secondLifecycleClient.clientId && !endingClientHeaders.has(client)) {
+      // The ordinary ending cases reserve these in-process fixture labels. No HTTP request registers a client.
+      const endingClient = client === "dedicated-app-ending" || /^dedicated-app-ending-run-[1-9][0-9]*$/u.test(client);
+      if (!endingClient || !peer.registerOwnerHistoryClient) {
+        diagnostic?.({ stage: "fixture-client", status: undefined, error: undefined });
+        return null;
+      }
+      const password = randomBytes(24).toString("base64url");
+      peer.registerOwnerHistoryClient({ clientId: client, clientSecret: password, redirectUri: family.client.redirectUri });
+      endingClientHeaders.set(client, {
+        Authorization: `Basic ${Buffer.from(`${client}:${password}`).toString("base64")}`,
+      });
     }
     const response = await exchange(
       {

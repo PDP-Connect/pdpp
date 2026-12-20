@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
@@ -36,7 +34,7 @@ import {
 } from "../src/tests/lifecycle-revocation.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
-import { json, lifecycleTarget, recordedOwnerReview, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
+import { DECLARED, json, lifecycleTarget, recordedOwnerReview, reports, runWithWireEdit, SAME, withBuild } from "./fixtures/lifecycle-target.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
@@ -118,12 +116,17 @@ for (const scenario of [
     }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     assert.ok(proof, "missing targeted defect");
-    const normal = await runCase(scenario, makeContext(createTarget(), []));
+    const run = (target: TargetAdapter) => runCase(scenario, makeContext(target, []));
+    const prove = (target: TargetAdapter) =>
+      scenario.caseId === "AS-44/P4-revocation-completes-after-durable-request-crash"
+        ? withBuild(target, SAME, run)
+        : run(target);
+    const normal = await prove(createTarget());
     // After a restore this fixture cannot establish currency and fails closed with 503 temporarily_unavailable and
     // Retry-After: the refusal Core requires (Core 1739, 1820, 1823, 1825), so D1a passes like the others.
     assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
     assert.ok(normal.observation?.deployment?.failureDomains.length);
-    const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
+    const defective = await prove(createTarget(proof[1]));
     const expiryAnswerOmitted =
       scenario.caseId.endsWith("/first-single-use-token-has-bounded-expiry") && proof[1] === "omit-single-use-expiry";
     assert.equal(
@@ -398,44 +401,7 @@ it("held-data lifecycle records cite their own observed answer and isolate each 
   );
 });
 
-/**
- * A server that answers only its health route with `health`, as the deciding server would. The target declares
- * `declared` as the run's build and names this route as the answering server's, so the case compares the two.
- */
-const DECLARED = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false } as const;
-async function withBuild<T>(
-  target: TargetAdapter,
-  health: unknown,
-  use: (adapter: TargetAdapter) => Promise<T>,
-  declared: typeof DECLARED | undefined = DECLARED
-): Promise<T> {
-  const server = createServer((req, res) => {
-    res.writeHead(req.url === "/health" ? 200 : 404, { "content-type": "application/json" });
-    res.end(JSON.stringify(health));
-  });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  const deployment = target.lifecycleDeployment;
-  assert.ok(deployment);
-  try {
-    return await use({
-      ...target,
-      lifecycleDeployment: {
-        ...deployment,
-        ...(declared ? { declaredBuild: declared } : {}),
-        async open(time, lifetimes) {
-          const fixture = await deployment.open(time, lifetimes);
-          return fixture && { ...fixture, healthUrl: `http://127.0.0.1:${port}/health` };
-        },
-      },
-    });
-  } finally {
-    await new Promise((done) => server.close(done));
-  }
-}
-const reports = (build: unknown) => ({ status: "healthy", version: "0.0.1", ...(build ? { build } : {}) });
 const EQUAL_BUILD_NOTE = /equal to the run's declared build/u;
-const SAME = reports({ ...DECLARED, source: "git" });
 
 it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-17 by exchange", async () => {
   const caseId = "AS-44/P4-revocation-completes-after-durable-request-crash";
