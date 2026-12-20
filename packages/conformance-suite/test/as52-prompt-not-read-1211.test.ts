@@ -77,7 +77,7 @@ const run = (promptProbes?: Probes, unrecorded = false, longBody?: { readonly re
   } as unknown as CaseContext);
 
 test("prompt=none answered like an ordinary request, no credential: not applicable under Core 1234 with one row per entry point", async () => {
-  const verdict = await run([probe("account /pdpp/authorize"), probe("account /api/pdpp/par")]);
+  const verdict = await run([probe("broker /pdpp/authorize"), probe("broker /api/pdpp/par")]);
   assert.equal(verdict.outcome, "not-applicable");
   const { applicability } = verdict as unknown as { applicability?: { condition: { coreLine: number }; evidence: readonly unknown[] } };
   assert.equal(applicability?.condition.coreLine, 1234);
@@ -89,29 +89,29 @@ test("prompt=none answered like an ordinary request, no credential: not applicab
 });
 
 test("prompt=none probes the recorder did not keep leave the absence unobserved: not run, never not applicable", async () => {
-  const { value: verdict } = await withExchangeLog(() => run([probe("account /pdpp/authorize")], true));
+  const { value: verdict } = await withExchangeLog(() => run([probe("broker /pdpp/authorize")], true));
   assert.equal(verdict.outcome, "not-run");
   assert.match(JSON.stringify(verdict), /recorded-prompt-probes/u);
 });
 
 test("a credential for prompt=none without an owner session fails", async () => {
-  const verdict = await run([probe("account /pdpp/authorize", { hint: issued })]);
+  const verdict = await run([probe("broker /pdpp/authorize", { hint: issued })]);
   assert.equal(verdict.outcome, "fail");
 });
 
 test("an entry point that answers with a missing-interaction error handles noninteractive requests: inconclusive without the owner control", async () => {
-  const verdict = await run([probe("account /pdpp/authorize", { none: interactionError })]);
+  const verdict = await run([probe("broker /pdpp/authorize", { none: interactionError })]);
   assert.equal(verdict.outcome, "inconclusive");
 });
 
 test("prompt=none answered differently in a member the ordinary pair holds steady is inconclusive, never not applicable", async () => {
   const other = { ...login("c"), status: 200 };
-  const verdict = await run([probe("account /pdpp/authorize", { none: other })]);
+  const verdict = await run([probe("broker /pdpp/authorize", { none: other })]);
   assert.equal(verdict.outcome, "inconclusive");
 });
 
 test("a server error or no response to a probe is inconclusive", async () => {
-  const verdict = await run([probe("account /pdpp/authorize", { none: { ...login("c"), status: 503 } })]);
+  const verdict = await run([probe("broker /pdpp/authorize", { none: { ...login("c"), status: 503 } })]);
   assert.equal(verdict.outcome, "inconclusive");
 });
 
@@ -128,7 +128,7 @@ test("no probes and no captures stays not run", async () => {
 // Core 1232 names every entry point, so 6.12-22 is unconditional: the measured absence of noninteractive requests stands
 // beside it and decides nothing there. Before, the not-applicable verdict was a suite error for that record.
 test("the not-applicable verdict is no suite error for the unconditional record 6.12-22 and still applies under Core 1234", async () => {
-  const verdict = await run([probe("account /pdpp/authorize")]);
+  const verdict = await run([probe("broker /pdpp/authorize")]);
   const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
   const caseId = scenario.caseId;
   const results = legacyAssertionResults(plan, [
@@ -148,13 +148,13 @@ test("the not-applicable verdict is no suite error for the unconditional record 
 const PAGE = `<html>${"x".repeat(20_000)}</html>`;
 
 test("an answer cut at the recorder's limit still counts when the reported body is the digested one", async () => {
-  const verdict = await run([probe("account GET /pdpp/authorize")], false, { recorded: PAGE, reported: PAGE });
+  const verdict = await run([probe("broker GET /pdpp/authorize")], false, { recorded: PAGE, reported: PAGE });
   assert.equal(verdict.outcome, "not-applicable");
 });
 
 test("an answer cut at the recorder's limit does not count when the reported body is not the digested one", async () => {
   const { value: verdict } = await withExchangeLog(() =>
-    run([probe("account GET /pdpp/authorize")], false, { recorded: PAGE, reported: `${PAGE} ` })
+    run([probe("broker GET /pdpp/authorize")], false, { recorded: PAGE, reported: `${PAGE} ` })
   );
   assert.equal(verdict.outcome, "not-run");
   assert.match(JSON.stringify(verdict), /recorded-prompt-probes/u);

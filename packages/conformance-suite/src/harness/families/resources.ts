@@ -13,6 +13,7 @@ import type { ResourceCollectionTimeline } from "../resource-collection.ts";
 import type { ProvenanceClass, ResourceProvenanceProbe } from "../resource-provenance.ts";
 import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
 import type { WholeStoreBackup } from "../whole-store-backup.ts";
+import type { IntrospectedIssuance } from "../separated-introspection.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -63,8 +64,12 @@ export interface ResourceStreamSelection {
   /** Instance handles the owner grants. A grant with `resources` names one. */
   readonly instanceIds: readonly string[];
   readonly name: string;
+  /** Whether the request treats the stream as one the owner may decline (`optional`) or must accept whole (`required`). */
+  readonly necessity?: "optional" | "required";
   readonly resources?: readonly string[];
   readonly timeRange?: { readonly since?: string; readonly until?: string };
+  /** A named view of the stream the AS defines (Core section 5): the request names it instead of listing fields. */
+  readonly view?: string;
 }
 
 export interface ResourceGrant {
@@ -81,6 +86,12 @@ export interface ResourceGrant {
   readonly issuanceCapture?: PdppResponse;
   /** Frozen grant from the target's own issuance response when it exposes one. */
   readonly issuedGrant?: unknown;
+  /** What the suite did on the product's own pages to get this grant: tasks run, the pages as shown, where the browser ended. */
+  readonly ownerPages?: {
+    readonly captures: readonly import("../browser/owner-pages.ts").PageCapture[];
+    readonly finalOrigin: string;
+    readonly ran: readonly import("../browser/owner-pages.ts").RanTask[];
+  };
   /** Bearer for exactly this grant. */
   readonly token: string;
 }
@@ -384,6 +395,29 @@ export interface ResourceIntrospectionFacet {
   readonly bindPeer?: (address: string) => Promise<() => void>;
   calls: () => readonly ResourceIntrospectionCall[];
   /**
+   * The product's own answer to the question "what do you say of this token?", asked with the owner's credential. A
+   * co-located facet offers it so a case can judge the resolved context (Core AS-9, 8.15-10) without a separated capture.
+   */
+  readonly introspect?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /**
+   * The product's own answers for the owner's token of each source the owner holds (one answer per source), asked as
+   * `introspect` asks. Absent when the product serves the owner one source only.
+   */
+  readonly ownerContexts?: () => Promise<readonly { readonly source: string; readonly status: number; readonly body: unknown }[]>;
+  /**
+   * The four ordinary grants AS-29 judges, taken through the local-equivalent route on a co-located target: the
+   * suite's client twice and the kit's second client (another pairwise sector) on the fixture source, and the
+   * suite's client on the kit's second source. Each capture pairs the token response the client received with the
+   * product's own answer for that token (`introspect`) and the approval facts the suite arranged. A member is
+   * absent when the kit gives no second client, no second source, or no issuance capture for that grant.
+   */
+  readonly pairwiseCaptures?: () => Promise<{
+    readonly client?: IntrospectedIssuance;
+    readonly repeatedClient?: IntrospectedIssuance;
+    readonly otherClient?: IntrospectedIssuance;
+    readonly otherSource?: IntrospectedIssuance;
+  }>;
+  /**
    * Declared by a co-located facet whose `answer` changes the stored state the resource server resolves in its own
    * process (Core 1957, 2006: "a local equivalent"), so no RS-to-AS call exists to capture. A case then judges the read
    * from the product's HTTP answer alone and does not require a captured call; the facet's `answer` must itself confirm
@@ -470,7 +504,15 @@ export interface OwnerQueryFixture {
    * it; the case then cites that exchange for a second-subject leg that does not apply.
    */
   readonly ownerSubjectExchange?: () => Promise<unknown>;
+  /** The independently read-back related row in the second connection of this source. */
+  readonly connectionExpansionId?: string;
   readonly blobScope?: OwnerBlobScopeFixture;
+  /**
+   * An owner credential holding one instance of the stream only, and the instance it leaves out: the narrower owner session
+   * the session-comparison observer reads beside the client's grant. A product that mints an owner credential per connection
+   * supplies it; `pageCursor.narrowerScope` is the same thing when the page-cursor matrix is supplied whole.
+   */
+  readonly sessionScope?: { readonly token: string; readonly excludedInstance: string };
   readonly changeView?: (fields: readonly string[]) => Promise<void>;
   readonly crossSourceReference?: {
     readonly ownerToken: string;
@@ -647,15 +689,16 @@ export interface OtherOwnerServer {
   readonly ownerToken: string;
   /** A stream in which the other owner's own read lists records. */
   readonly stream: string;
+  /** Stops the second server. The case that opened it calls this when it is done. */
+  readonly close?: () => Promise<void>;
 }
 
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
   /**
-   * Put the store back to the seeded fixture before a case runs. A target whose store outlives one case supplies
-   * it so each case starts from the fixture. A case that explicitly abandons an expired attempt can use this
-   * boundary before a new attempt, never between the grants, writes and reads of a single attempt.
+   * Restore the seeded fixture and refresh expiring owner credentials before a case runs. A case that abandons
+   * an expired attempt can use this boundary before starting a new one.
    */
   readonly beforeCase?: () => Promise<void>;
   /** Read completed, redacted local-validation observations. It never makes a request or uses a credential. */
@@ -685,6 +728,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     /** The subject the owner bearer's records belong to at this store, which the peer authorization server's owner answers name. */
     readonly ownerSubjectId?: string;
     readonly sourceId: string;
+    /** The product's own name for `sourceId` when the kit maps it (`sourceAliases`); the id the product's own answers carry. */
+    readonly productSourceId?: string;
     readonly ownerQuery?: OwnerQueryFixture;
     /** Independently seeded record keys that the owner bearer may export from each stream. */
     readonly ownerExportRecords?: Readonly<Record<string, readonly string[]>>;
@@ -807,6 +852,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly openSeparatedResources?: (options?: {
     readonly signedBlobRedirect?: true;
   }) => Promise<SignedBlobIntrospectionFacet>;
+  /**
+   * The operator's whole-store backup and restore of a throwaway deployment, from the run's own stop, copy and start. A case
+   * that needs to lose history (an expired checkpoint, Core 315 and 2599) restores a copy taken before the checkpoint when the
+   * target offers no isolated horizon clock (`openSyncHistory`).
+   */
+  readonly wholeStoreBackup?: WholeStoreBackup;
   /** Open independently inventoried resources with an isolated horizon-retention clock and loss control. */
   readonly openSyncHistory?: () => Promise<ResourceSyncHistory>;
   /**
@@ -822,6 +873,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly openOtherOwnerServer?: () => Promise<OtherOwnerServer | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
+  /**
+   * Query members the product needs on every owner-token read, such as the connector the owner's records belong to.
+   * Added to a request that carries the owner token; a member the case sets itself wins.
+   */
+  readonly ownerReadScope?: Readonly<Record<string, string>>;
   /**
    * The owner's own list of the client grants held for this store (the deployment's ordinary owner route), read with
    * `ownerToken`. `idsOf` reads the grant identifiers from that route's JSON body and returns undefined for a body that
@@ -930,6 +986,8 @@ export type ResourceFault =
   | "8.1-4"
   | "8.L1959a"
   | "8.3-19"
+  | "8.L1958a-owner"
+  | "8.L1958a-list"
   | "8.L1961a"
   | "8.L2016e"
   | "8.L2002d"
@@ -1101,6 +1159,8 @@ export const RESOURCE_FAULTS = [
   "8.1-4",
   "8.L1959a",
   "8.3-19",
+  "8.L1958a-owner",
+  "8.L1958a-list",
   "8.L1961a",
   "8.L2016e",
   "8.L2002d",

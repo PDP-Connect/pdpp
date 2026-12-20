@@ -85,6 +85,7 @@ import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
 import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 
 const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
+pdpp-conformance print-selection-fixture
 
 Options:
   --import-legacy <report.json> --subject <subject.json>
@@ -165,7 +166,51 @@ See REVIEW.md for the review manifest format and assessment instructions.
  */
 const ENV_PLACEHOLDER = /^\$\{(?<name>[A-Z0-9_]+)\}$/u;
 
-class CliError extends Error {}
+class CliError extends Error {
+  /** A failure to load the adapter module, whose cause the private diagnostic file may record. */
+  /**
+   * The cause carries text the default output must not print (a path, a configured value, a message the adapter or a
+   * file under test wrote). It goes to the private diagnostic file when the operator asks for one.
+   */
+  readonly privateCause: boolean;
+
+  constructor(message: string, options?: { readonly cause?: unknown; readonly privateCause?: boolean }) {
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    this.privateCause = options?.privateCause ?? false;
+  }
+}
+
+/**
+ * The error classes and codes a failed adapter load may print. The values belong to the suite, not to the adapter: a
+ * product's own error class or code can carry a configured value, so anything not listed prints as "other" and is kept
+ * only in the private diagnostic file.
+ */
+const LOAD_ERROR_CLASSES: ReadonlySet<string> = new Set([
+  "AggregateError",
+  "Error",
+  "EvalError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+]);
+const LOAD_ERROR_CODES: ReadonlySet<string> = new Set([
+  "EACCES",
+  "EISDIR",
+  "ENOENT",
+  "ENOTDIR",
+  "ERR_INVALID_MODULE_SPECIFIER",
+  "ERR_INVALID_PACKAGE_CONFIG",
+  "ERR_MODULE_NOT_FOUND",
+  "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  "ERR_REQUIRE_ASYNC_MODULE",
+  "ERR_REQUIRE_ESM",
+  "ERR_UNKNOWN_FILE_EXTENSION",
+  "ERR_UNSUPPORTED_DIR_IMPORT",
+  "ERR_UNSUPPORTED_ESM_URL_SCHEME",
+  "MODULE_NOT_FOUND",
+]);
 
 /**
  * Resolves `${ENV_VAR}` placeholders in a target config against the environment.
@@ -213,7 +258,8 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   // "reference" is the self-test's former name, still accepted so existing commands keep working.
   if (target === "self-test" || target === "reference") {
     // The bundled self-test also runs every family case, each against the suite's fault-free stand-in.
-    return new SelfTestAdapter(undefined, undefined, { families: true });
+    // Its stand-ins state their own short lifetimes, so the cases wait seconds, not the minute a real product needs.
+    return new SelfTestAdapter(undefined, undefined, { families: true, shortWaits: true });
   }
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.
@@ -226,7 +272,7 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
     if (parsed.kind !== undefined) {
       // A product-specific kind (formerly `reference-as`) now runs as a module from the product's own repository.
       throw new CliError(
-        `Target kind \`${parsed.kind}\` is not a suite target. Run that product's target module from its own repository (docs/targets/README.md).`
+        "This target configuration names a product-specific kind, which is not a suite target. Run that product's target module from its own repository (docs/targets/README.md)."
       );
     }
     const adapter = httpTargetFromConfig(parsed as unknown as HttpTargetConfig);
@@ -249,9 +295,28 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
       return await module.default();
     }
   } catch (cause) {
-    throw new CliError("Could not initialize the target adapter module.", { cause });
+    throw new CliError(
+      `Could not initialize the target adapter module (${loadFailureReason(cause)}). Rerun with --private-diagnostics <new file> for detail.`,
+      { cause, privateCause: true }
+    );
   }
   throw new CliError("Target adapter module must default-export a function returning a TargetAdapter.");
+}
+
+/**
+ * The error class and a reason code of a failed adapter load, each taken from the fixed lists above, and nothing else.
+ * The cause's message can hold a local path or a value from the adapter's own configuration, which the private
+ * diagnostic file exists to keep out of the default output, so it is never printed here. A class or code that the
+ * suite does not list prints as "other"; a cause with no code prints "none".
+ */
+function loadFailureReason(cause: unknown): string {
+  const className = cause instanceof Error && LOAD_ERROR_CLASSES.has(cause.name) ? cause.name : "other";
+  const { code } = (cause ?? {}) as { code?: unknown };
+  let reasonCode = "none";
+  if (typeof code === "string") {
+    reasonCode = LOAD_ERROR_CODES.has(code) ? code : "other";
+  }
+  return `${className}, ${reasonCode}`;
 }
 
 async function loadPreparedTarget(target: string, validate: (adapter: TargetAdapter) => void): Promise<TargetAdapter> {
@@ -315,8 +380,31 @@ async function checkTarget(target: string | undefined, role: string, options: re
   } catch (cause) {
     throw new CliError("The target was loaded but its teardown failed. Check the adapter's local cleanup.", { cause });
   }
-  process.stdout.write(`${JSON.stringify({ roles: adapter.roles, arrangement, casesRun: 0 })}\n`);
+  process.stdout.write(`${JSON.stringify({ roles: adapter.roles.map((role) => (isCoreRole(role) ? role : "other")), arrangement, casesRun: 0 })}\n`);
   return 0;
+}
+
+/** Write the raw cause of a failed run to a new private file, never over an existing one. */
+function recordRunError(privatePath: string, error: unknown): void {
+  // On failure a report may never have validated its input artifacts. Only
+  // create a new file. An existing input, symlink or prior run is preserved.
+  const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  // The class and code as the product wrote them: the default output prints only the suite's own listed values.
+  const { code } = (error ?? {}) as { code?: unknown };
+  const cause = {
+    ...(error instanceof Error && { class: error.name }),
+    ...(typeof code === "string" && { code }),
+  };
+  try {
+    writeFileSync(privatePath, JSON.stringify({ disclosure: "private-diagnostics", status: "run-error", message, cause }), {
+      flag: "wx",
+      mode: 0o600,
+    });
+  } catch (cause) {
+    throw new CliError("The suite failed and could not create the private diagnostic file. Use a new file path.", {
+      cause,
+    });
+  }
 }
 
 function executionFailure(error: unknown, privatePath?: string): never {
@@ -324,19 +412,7 @@ function executionFailure(error: unknown, privatePath?: string): never {
     throw error;
   }
   if (privatePath) {
-    // On failure a report may never have validated its input artifacts. Only
-    // create a new file. An existing input, symlink or prior run is preserved.
-    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
-    try {
-      writeFileSync(privatePath, JSON.stringify({ disclosure: "private-diagnostics", status: "run-error", message }), {
-        flag: "wx",
-        mode: 0o600,
-      });
-    } catch (cause) {
-      throw new CliError("The suite failed and could not create the private diagnostic file. Use a new file path.", {
-        cause,
-      });
-    }
+    recordRunError(privatePath, error);
     throw new CliError("The suite stopped before producing a report. Details are in the private diagnostic file.");
   }
   throw new CliError(
@@ -520,7 +596,14 @@ function verifyRerunTarget(original: unknown, target: ConformanceReport["target"
       process.stderr.write("This client-only rerun did not verify the peer endpoint.\n");
     }
   } catch (cause) {
-    throw new CliError(cause instanceof Error ? cause.message : "The rerun target did not match.", { cause });
+    // The mismatch messages are fixed suite sentences (SuitePublicationIdentityError). Anything else, a message from a
+    // parser or a runtime, goes to the private file.
+    throw new CliError(
+      cause instanceof SuitePublicationIdentityError
+        ? cause.message
+        : "The rerun target did not match the earlier report. Rerun with --private-diagnostics <new file> for detail.",
+      { cause, privateCause: !(cause instanceof SuitePublicationIdentityError) }
+    );
   }
 }
 
@@ -567,6 +650,14 @@ function writeStatementList(args: readonly string[]): number {
 }
 
 async function main(): Promise<number> {
+  if (process.argv[2] === "print-selection-fixture") {
+    if (process.argv.length !== 3) {
+      throw new CliError("Usage: pdpp-conformance print-selection-fixture");
+    }
+    const { selectionDescriptors } = await import("./harness/seed/selection-seed.ts");
+    process.stdout.write(`${JSON.stringify(selectionDescriptors().document, null, 2)}\n`);
+    return 0;
+  }
   if (process.argv[2] === "statement-list") {
     return writeStatementList(process.argv.slice(3));
   }
@@ -575,6 +666,13 @@ async function main(): Promise<number> {
   }
   if (process.argv[2] === "admissions") {
     return runAdmissions(process.argv.slice(3));
+  }
+  // The run command (start a product from its kit, run the suite, stop it) and its result comparison.
+  if (["run", "pins", "compare", "assemble", "check-kit", "kit-test"].includes(process.argv[2] ?? "")) {
+    const { main: runMain } = await import("./run/main.ts");
+    // As src/run/main.ts does: everything the run started is stopped and confirmed by now; a stray handle must not keep
+    // this process waiting.
+    process.exit(await runMain(process.argv.slice(2)));
   }
   const { values } = parseCli();
   if (values.help) {
@@ -673,7 +771,10 @@ function loadRerunSource(directory: string): RerunSource {
   try {
     results = readPackResults(pack.results);
   } catch (cause) {
-    throw new CliError(cause instanceof Error ? cause.message : "The pack results are not readable.", { cause });
+    throw new CliError("The pack results are not readable. Rerun with --private-diagnostics <new file> for detail.", {
+      cause,
+      privateCause: true,
+    });
   }
   if (results.group) {
     throw new CliError("This pack is a partial group run, which a rerun cannot continue. Run the whole suite again.");
@@ -790,6 +891,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   ]);
   const spec = readSpecText();
   const targetPath = values.target;
+  const privatePath = values["private-diagnostics"];
   const adapter = await loadPreparedTarget(targetPath, (candidate) => {
     verifyWorksheetTarget(worksheets, candidate);
     if (answers) {
@@ -804,6 +906,12 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     }
     // Before any case runs: a rerun continues one product, suite release and configuration, or none.
     verifyRerunIdentity(parent, identityOf(candidate));
+  }).catch((error: unknown) => {
+    // The default message names only words the suite owns; the cause itself goes to the private file.
+    if (privatePath && error instanceof CliError && error.privateCause) {
+      recordRunError(privatePath, error.cause);
+    }
+    throw error;
   });
   const identity = identityOf(adapter);
   // The diagnostic alone still compares an empty answer set with what the target's setup observed.
@@ -948,8 +1056,8 @@ function writePack(
       : fresh;
   } catch (cause) {
     throw new CliError(
-      `The rerun did not produce a current result for every selected case, so nothing was written. ${cause instanceof Error ? cause.message : ""}`.trim(),
-      { cause }
+      "The rerun did not produce a current result for every selected case, so nothing was written. Rerun with --private-diagnostics <new file> for detail.",
+      { cause, privateCause: true }
     );
   }
   const exchanges = failureExchanges({ family: observations.family, legacy: observations.legacy, receipts });

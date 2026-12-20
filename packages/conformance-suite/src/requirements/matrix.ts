@@ -441,11 +441,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    // No case: the maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26, Core 2605) holds the test that asked for
-    // this refusal, because Core names no declared channel by which an RS knows a projection's meaning needs a withheld field.
-    caseIds: [],
+    // Core names no channel by which an RS knows a projection's meaning needs a withheld field. The case judges the refusal where
+    // the RS gives it; where it serves the permitted members alone, the case asks the deployment for a state in which the
+    // authorized projection can no longer be served (the `declare` control) and judges the read in that state.
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
     gapNote:
-      "The test asked for a refusal Core does not define: no Core text lets an RS know that one field's meaning depends on another. Waits on the maintainers (lead/maintainers-list-1211.md).",
+      "Observes one staged amount whose unit the grant withholds. A resource server that serves the amount alone gives no refusal to judge, so the case reads again after the deployment's `declare` control withdraws the declaration of a granted member: a refusal is judged by its shape only (403, `disclosure_unavailable`, no `data`): the shape conforms, and the case cannot see that the server was unable. A server that still serves the member conforms (Core 930, 1969, 2772) and shows the condition did not arise. A deployment without the control leaves the record Not run naming it. Other projections whose meaning depends on a withheld member are unobserved.",
   },
   {
     clauseId: "4.3-8",
@@ -456,10 +457,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    // No case: same maintainers' entry as 4.3-7 (legacy:RS-26). The no-nulls, no-fabrication half stays in family RS-26a.
-    caseIds: [],
+    // The same case as 4.3-7. The no-nulls, no-fabrication half stays in family RS-26a.
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
     gapNote:
-      "The test asked for a refusal Core does not define (see 4.3-7). Waits on the maintainers (lead/maintainers-list-1211.md).",
+      "Observes one staged amount whose unit the grant withholds and shows that the reply carries neither the unit member nor its value. Other withheld members of other projections are unobserved.",
   },
   {
     clauseId: "4.4-0",
@@ -7177,12 +7178,15 @@ const SECTION_7: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "sample",
         reason:
-          "An election accepted before a declared restore, applied at natural expiry, is judged; other endings are more instances.",
+          "An election accepted before a declared restore, applied at natural expiry, and one applied at the owner's ordinary ending with deletion (grant revoked, its read refused, erasure effective at the ending) are judged; other endings are more instances.",
       },
     },
-    caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
+    caseIds: [
+      "AS-42/advance-election-survives-declared-restore-until-original-ending",
+      "AS-42/owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",
+    ],
     gapNote:
-      "The case covers an election accepted before a declared restore and applies it at natural expiry. Other grant endings and recovery paths remain unverified.",
+      "One case covers an election accepted before a declared restore and applies it at natural expiry. Another elects on a long-lived grant and applies it at the owner's ordinary ending with deletion: the grant is revoked, its token no longer reads, and erasure is effective at the ending. A changed instruction identifier or acceptance time is Inconclusive, because Core 1576 names the retention only for an immediate erasure request. Other grant endings and recovery paths remain unverified.",
   },
   {
     clauseId: "7.15-14",

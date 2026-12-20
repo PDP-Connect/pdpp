@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pdpp.org/schemas/conformance/adapter-io-2.schema.json",
+  "title": "PDPP adapter contract pdpp-conformance-controls/2: run-time messages",
+  "description": "The messages that pass between the suite and kit executables while a run is in progress: the env file `up` writes, a command-driver request and response, the typed app-driver outputs, and the awaited tester signal. A message that does not validate is an adapter error. No message carries a verdict: app-driver outputs are judged:maker and never count toward a pass. See docs/adapter-contract.md section 7.",
+  "$defs": {
+    "envFile": {
+      "description": "Written once by `up` to $PDPP_ENV_FILE when the instance is ready. Names must be in parameters launcher.envNames. Values fill credential references only.",
+      "type": "object",
+      "propertyNames": { "pattern": "^(?!PDPP_)[A-Z][A-Z0-9_]*$" },
+      "additionalProperties": { "type": "string" }
+    },
+    "commandRequest": {
+      "description": "The JSON the suite writes to the command driver's stdin: `driver <action>`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "input"],
+      "properties": {
+        "action": {
+          "enum": [
+            "appAuthorize",
+            "appSync",
+            "appRead",
+            "appHeld",
+            "appDisconnect",
+            "appLifecycleQuery",
+            "appLifecycleReport",
+            "appRevoke",
+            "appRecover"
+          ]
+        },
+        "input": { "$ref": "#/$defs/actionInput" }
+      }
+    },
+    "actionInput": {
+      "description": "Case values for one app-driver action. The same values fill route templates.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "issuer": { "type": "string" },
+        "source": { "type": "string" },
+        "sourceAlias": { "type": "string" },
+        "streams": { "type": "array", "items": { "type": "string" } },
+        "stream": { "type": "string" },
+        "connectionId": { "type": "string" },
+        "grantId": { "type": "string" },
+        "cursor": { "type": ["string", "null"] }
+      }
+    },
+    "commandResponse": {
+      "description": "The one JSON object the driver prints on stdout. Exit 3 with no output means the action is not offered.",
+      "oneOf": [
+        { "$ref": "#/$defs/authorizeOutput" },
+        { "$ref": "#/$defs/readOutput" },
+        { "$ref": "#/$defs/heldOutput" },
+        { "$ref": "#/$defs/ackOutput" }
+      ]
+    },
+    "authorizeOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "connectionId", "authorizeUrl"],
+      "properties": {
+        "kind": { "const": "authorize" },
+        "connectionId": { "type": "string", "minLength": 1 },
+        "authorizeUrl": {
+          "description": "The URL the suite's user agent follows to the suite authorization server, or null when the product completes the grant without a redirect (the suite's peer then issues it at its token endpoint with no owner step).",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "readOutput": {
+      "description": "What the product says it shows its user for one stream. judged:maker: never counts toward a pass. A pass about what the app shows needs an app-show page capture; a pass about what it did on the wire needs the suite peer's log.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ok", "status", "records"],
+      "properties": {
+        "kind": { "const": "read" },
+        "ok": { "type": "boolean" },
+        "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "records": { "type": "array", "items": { "type": "object" } },
+        "nextCursor": { "type": ["string", "null"] },
+        "sourceClaims": { "type": "array", "items": { "type": "object" } },
+        "jobReady": { "type": "boolean" },
+        "verifiedEvidenceIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "provenanceEvidenceIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "heldOutput": {
+      "description": "What the product says it holds for one connection. judged:maker: never counts toward a pass.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "connectionId", "holdings"],
+      "properties": {
+        "kind": { "const": "held" },
+        "connectionId": { "type": "string" },
+        "holdings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["grantId", "stream", "recordCount"],
+            "properties": {
+              "grantId": { "type": "string" },
+              "stream": { "type": "string" },
+              "recordCount": { "type": "integer", "minimum": 0 },
+              "disposeBy": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
+        }
+      }
+    },
+    "ackOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "sync",
+            "disconnect",
+            "lifecycle-query",
+            "lifecycle-report",
+            "revoke",
+            "recover"
+          ]
+        },
+        "connectionId": { "type": "string" }
+      }
+    },
+    "awaitedSignal": {
+      "description": "A tester's answer to a wait state. Signed with a key in the suite's trust root, used once, bound to the run nonce and the exact request digest. The suite reads the state back after it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runNonce",
+        "requestSha256",
+        "signer",
+        "signedAt",
+        "signature"
+      ],
+      "properties": {
+        "runNonce": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22,}$" },
+        "requestSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "signer": { "type": "string", "minLength": 1 },
+        "signedAt": { "type": "string", "format": "date-time" },
+        "signature": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

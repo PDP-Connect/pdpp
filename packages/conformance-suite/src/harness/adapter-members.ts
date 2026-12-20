@@ -33,6 +33,7 @@ export const ARRANGEMENT_MEMBERS = [
   "selectionFixture",
   "separatedIntrospectionFixture",
   "stageApproval",
+  "stageUnredeemed",
   "sparseProjectionFixture",
   "tokenWithIntrospectedKind",
   "unrecognizedSemanticsFixture",

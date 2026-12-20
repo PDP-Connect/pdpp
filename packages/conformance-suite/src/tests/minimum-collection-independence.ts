@@ -23,9 +23,9 @@ import { finish, grantFrom, INSTANT_MINIMUM_CEILING, object, select, selectionCa
 
 const STREAM = {
   name: FIXTURE.dateTime,
-  fields: [FIXTURE.minimum],
+  fields: [FIXTURE.instantField],
   time_range: INSTANT_MINIMUM_CEILING,
-  minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
+  minimum: { fields: [FIXTURE.instantField], time_range: ORDINARY_INSTANT_RANGE },
   necessity: "required",
 };
 const CHOICE = { streams: [{ name: STREAM.name, fields: STREAM.minimum.fields, timeRange: ORDINARY_INSTANT_RANGE }] };
@@ -69,7 +69,7 @@ function exactMinimum(row: Record<string, unknown> | undefined): boolean {
     Array.isArray(fields) &&
     fields.length === 2 &&
     fields.includes(FIXTURE.floor) &&
-    fields.includes(FIXTURE.minimum) &&
+    fields.includes(FIXTURE.instantField) &&
     window?.field === FIXTURE.instantField &&
     window.type === "date-time" &&
     same(window.since, ORDINARY_INSTANT_RANGE.since) &&
@@ -139,7 +139,7 @@ export async function recordMinimumComparison(fixture: SelectionFixture): Promis
     return missing("selectionFixture.approvalLink", "Requires the product's retained approval link for each issued grant.");
 
   const common = {
-    build: "personal-server-link-1",
+    build: "reference-link-1",
     sourceDigest: sha(FIXTURE.source),
     streamDigest: sha(STREAM.name),
     ownerScopeDigest: sha(fixture.clientId || "owner"),
@@ -154,7 +154,9 @@ export async function recordMinimumComparison(fixture: SelectionFixture): Promis
   const readAndApprove = async (phase: "before" | "after"): Promise<
     { readonly legs: readonly PreliminaryLeg[]; readonly approval: IndependentApproval } | MissingMinimum
   > => {
-    const count = await observed("countRecords", () => countRecords.call(fixture, STREAM.name));
+    const counted = await observed("countRecords", () => countRecords.call(fixture, STREAM.name));
+    // A kit's owner read answers with its count and the exchanges it read; an older member answers the bare count.
+    const count = counted && typeof counted === "object" ? counted.count : counted;
     if (count !== 0) return missing("seed", `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} ${phase} authorization.`);
     const owner = { ...legAt(phase, "owner"), provenance: "owner-list-readback", liveCount: count } as const;
     const state = await observed("readStreamCompleteness", () => readStreamCompleteness.call(fixture, STREAM.name));
@@ -251,17 +253,21 @@ export const MINIMUM_COLLECTION_INDEPENDENCE_CASES = [
           )
         );
       }
-      if ((await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime))) !== 0) {
+      const counted = await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime));
+      const count = counted && typeof counted === "object" ? counted.count : counted;
+      const countEvidence = counted && typeof counted === "object" ? counted.evidence : [];
+      if (count !== 0) {
         return notRun(
           reason.control(
             "seed",
             `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} before authorization.`
-          )
+          ),
+          countEvidence
         );
       }
       const before = await approveMinimum(fixture, "before the stream's collection was recorded complete");
       if ("verdict" in before) {
-        return before.verdict;
+        return { ...before.verdict, evidence: [...countEvidence, ...(before.verdict.evidence ?? [])] };
       }
       const receipt = await arrange("recordStreamComplete", async () => fixture.recordStreamComplete?.(FIXTURE.dateTime));
       if (receipt?.liveCount !== 0) {
@@ -282,9 +288,9 @@ export const MINIMUM_COLLECTION_INDEPENDENCE_CASES = [
       }
       const after = await approveMinimum(fixture, "after the stream's collection was recorded complete");
       if ("verdict" in after) {
-        return after.verdict;
+        return { ...after.verdict, evidence: [...countEvidence, ...before.evidence, ...(receipt.countEvidence ?? []), ...(after.verdict.evidence ?? [])] };
       }
-      const evidence = [...before.evidence, ...after.evidence];
+      const evidence = [...countEvidence, ...before.evidence, ...(receipt.countEvidence ?? []), ...after.evidence];
       // A completeness read made as an isolated control, not through a deployment route, is named on the row with the raw
       // value each read rested on. The verdict still rests only on the two approvals.
       const reads = fixture.streamCompletenessReads?.() ?? [];

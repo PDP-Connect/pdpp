@@ -21,10 +21,12 @@ export const CLIENT_VIEW_CASE = defineAuthorizationCase(
   async (family) => {
     const missing = "A companion Resource Server that trusts the assessed issuer and serves a published current view";
     const open = requiredObservation(family.openClientView, reason.control("openClientView", missing));
-    const peer = requiredObservation(
-      await open().catch(() => undefined),
-      reason.fixture("companion-resource-server", missing)
-    );
+    let why = "";
+    const opened = await open().catch((error: unknown) => {
+      why = error instanceof Error ? error.message : String(error);
+      return undefined;
+    });
+    const peer = requiredObservation(opened, reason.fixture("companion-resource-server", why === "" ? missing : why));
     try {
       const stream = `/streams/${encodeURIComponent(FIXTURE.stream)}`;
       // The three requests the verdict rests on are the deciding exchanges: the owner's metadata that names the view, the

@@ -7,6 +7,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { EVIDENCE_PROFILE_V1 } from "../src/harness/evidence-profile-fixture.ts";
 import type { FamilyAdapters } from "../src/harness/family.ts";
 import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
@@ -16,7 +17,7 @@ import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspect
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyRecord } from "./legacy-record-kit.ts";
 
-const LOCAL_EQUIVALENT = /local-equivalent/u;
+const ISSUED_HANDLE = /Requires a normal issued Core client grant with the handle/u;
 const RESOURCES_FAMILY = /The resources family/u;
 const RECORD_OR_PRODUCER = /record|producer/iu;
 const CONTEXT_OR_REVISION = /contexts|revision/iu;
@@ -134,20 +135,45 @@ function coLocated(): TargetAdapter {
   });
 }
 
-test("co-location does not exempt Core client grant binding or the observable typed window", async () => {
-  // The bindings case has no local route and says why in the local-equivalent wording; the typed-window case takes its
-  // local route and, without a resources family, names the family it needs (`NO_FAMILY` in separated-local.ts).
-  for (const [slug, stop] of [
-    ["/separated-core-client-context-carries-approved-bindings", LOCAL_EQUIVALENT],
-    ["/separated-date-window-uses-introspected-constraint", RESOURCES_FAMILY],
-  ] as const) {
-    const probe = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) => caseId.endsWith(slug));
-    assert.ok(probe);
-    // biome-ignore lint/performance/noAwaitInLoops: each distinct Core claim is read against its own fresh role fixture.
-    const result = await runCase(probe, makeContext(coLocated(), []));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", probe.caseId);
-    assert.match(legacyDetail(result), stop);
-  }
+test("co-location still requires independently observed client grant binding", async (t) => {
+  const probe = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/separated-core-client-context-carries-approved-bindings")
+  );
+  assert.ok(probe);
+  const peer = await startResourceStandIn();
+  t.after(() => peer.close());
+  let issuedStatus: number | undefined;
+  const grant: typeof peer.grant = async (selection) => {
+    const issued = await peer.grant(selection);
+    issuedStatus = issued.issuanceCapture?.status;
+    // Successful issuance alone does not supply an independently observed binding.
+    return { ...issued, handles: {} };
+  };
+  const adapter = coLocated();
+  // Only this fixture instance exposes the ordinary resources family. The class getter stays unchanged.
+  Object.defineProperty(adapter, "families", {
+    value: {
+      resources: {
+        ...peer,
+        grant,
+        introspection: { ...peer.introspection, introspect: async () => ({ status: 200, body: { active: true } }) },
+      },
+    },
+  });
+  const result = await runCase(probe, makeContext(adapter, []));
+  assert.equal(issuedStatus, 200, "the local route must reach successful ordinary issuance");
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", probe.caseId);
+  assert.match(legacyDetail(result), ISSUED_HANDLE);
+});
+
+test("co-location still requires a resources family for the observable typed window", async () => {
+  const probe = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/separated-date-window-uses-introspected-constraint")
+  );
+  assert.ok(probe);
+  const result = await runCase(probe, makeContext(coLocated(), []));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", probe.caseId);
+  assert.match(legacyDetail(result), RESOURCES_FAMILY);
 });
 
 test("an explicitly separated record remains Not applicable under independently verified co-location", async () => {

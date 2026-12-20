@@ -5,6 +5,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { expansionParentData } from "../harness/seed/expansion-parent.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -239,7 +240,7 @@ export const PAGE_CONTEXT_CASE = defineCase(
         stream: expansion.stream,
         instanceId: cast.instances.first,
         id: "cursor-parent-control",
-        data: { id: "cursor-parent-control", label: "Second expansion parent" },
+        data: expansionParentData(family.fixture.streams.find(({ name }) => name === expansion.stream)?.fields),
       });
     }
 

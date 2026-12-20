@@ -238,14 +238,16 @@ async function expiredByProbe(probe: Probe, seen: Observation) {
 // the operator's whole-store copy taken before the checkpoint is put back after it (Core 315, 2599). The cause is the
 // restore, which the case arranges; the read after it is the ordinary one whose envelope Core 2430 states.
 async function expiredByRestore(family: ResourcesFamily) {
-  const open = needed(
-    family.openSyncHistory,
-    reason.control(
-      "resources.openFailureProbe",
-      `Target exposes no openFailureProbe expired-checkpoint control with ${EXPIRED_NEED}, and no whole-store backup to lose history with instead.`
-    )
-  );
-  const { wholeStore } = await open();
+  const open = family.wholeStoreBackup
+    ? undefined
+    : needed(
+        family.openSyncHistory,
+        reason.control(
+          "resources.openFailureProbe",
+          `Target exposes no openFailureProbe expired-checkpoint control with ${EXPIRED_NEED}, and no whole-store backup to lose history with instead.`
+        )
+      );
+  const wholeStore = family.wholeStoreBackup ?? (await open?.())?.wholeStore;
   const copy = needed(
     wholeStore,
     reason.control(
@@ -661,6 +663,11 @@ function refusedClientCondition(
  * Out of the run by the maintainers' decision (Tim, 2026-12-10): Core 288 has no machine-readable channel for a
  * projection whose meaning needs a withheld unit (Core 817 is prose only). See the conformance lead's coverage-gaps.md,
  * section "For the spec owners". The case stays in the source and is not registered.
+ *
+ * Why it stays out: it requires a server to refuse a read that omits an indispensable context field, and Core 288 and 2605
+ * bind the RS to refuse only when it is "unable to serve" the projection; Core 930, 1969 and 2772 let an RS serve the grant it
+ * issued without a current declaration lookup. It should stay out. The refusal envelope (Core 2427) is judged where a server
+ * gives one by the RS-26 case in record-disclosure-meaning.ts.
  */
 export const SKIPPED_STORAGE_DECISION_CASES = [unsafeProjection];
 

@@ -38,15 +38,21 @@ function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, gran
   );
 }
 
+/** A launcher moves a clock by whole seconds and the Date header counts them: the product's clock is known to within this. */
+export const CLOCK_MOVE_SLACK_MS = 2000;
+
 const isBetween = (value: unknown, low: number, high: number): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= low && value <= high;
+
+/** A time the product stamped from its own clock, between two real instants: that clock is only known to within a whole-second move. */
+export const isWithinProductClock = (value: unknown, low: number, high: number): value is number =>
+  isBetween(value, low - CLOCK_MOVE_SLACK_MS, high + CLOCK_MOVE_SLACK_MS);
 
 const recordedStages = lifecycleCase(
   "AS-43",
   "D5-owner-stage-and-recorded-event-clocks",
   "The owner sees each recorded erasure stage and the persisted acceptance, first return, receipt, exception and completion times remain distinct.",
   "adapter-observed",
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This single protocol narrative keeps each staged write beside its independent answer and owner-record check.
   async (fixture, query) => {
     const { erasureEvidence: evidence, ownerReview: review, recover } = fixture;
     if (!(evidence && review && recover)) {
@@ -73,7 +79,7 @@ const recordedStages = lifecycleCase(
     const recorded = await decidingRun(() => evidence.instruction(grant.grantId));
     if (
       !recorded ||
-      !isBetween(recorded.acceptedAt, beforeErase, Math.max(afterErase, Date.now())) ||
+      !isWithinProductClock(recorded.acceptedAt, beforeErase, Math.max(afterErase, Date.now())) ||
       recorded.firstReturnedAt !== undefined ||
       (await ownerRow())?.stage !== "recorded"
     ) {
@@ -84,7 +90,10 @@ const recordedStages = lifecycleCase(
     const acceptedAt = recorded.acceptedAt;
     await fixture.advanceTo(Math.max(clock.T0, acceptedAt) + clock.HOUR);
     const beforeFirst = Date.now();
+    // The product's own clock as the run keeps it (real time plus each move the run made): the window its answer's time must fall in.
+    const productBeforeFirst = fixture.now?.() ?? beforeFirst;
     const firstReply = await decidingRun(() => query(grant));
+    const productAfterFirst = fixture.now?.() ?? Date.now();
     const afterFirst = Date.now();
     if (!hasLifecycleAnswer(firstReply, grant)) {
       return inconclusive("The first lifecycle response did not contain a decoded answer.");
@@ -93,7 +102,7 @@ const recordedStages = lifecycleCase(
     const instructionId = object(first.erasure).instruction_id;
     if (
       !matches(first, "revoked", "erase", time(first.ended_at)) ||
-      !isBetween(time(first.ended_at), beforeErase, afterErase) ||
+      !isWithinProductClock(time(first.ended_at), beforeErase, afterErase) ||
       typeof instructionId !== "string" ||
       (await ownerRow())?.stage !== "sent"
     ) {
@@ -151,7 +160,9 @@ const recordedStages = lifecycleCase(
     return complete.status === 200 &&
       (await ownerRow())?.stage === "completed" &&
       after?.acceptedAt === acceptedAt &&
-      isBetween(after.firstReturnedAt, beforeFirst, afterFirst) &&
+      // The first return is the instant the AS answered: inside the window the run observed on the product's clock around the
+      // query (a clock move is made in whole seconds, so the window is widened by two).
+      isBetween(after.firstReturnedAt, productBeforeFirst - CLOCK_MOVE_SLACK_MS, productAfterFirst + CLOCK_MOVE_SLACK_MS) &&
       after.firstReturnedAt > acceptedAt &&
       after.receiptAt === receiptAt &&
       after.completedAt === completedAt &&

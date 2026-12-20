@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
@@ -16,6 +14,7 @@ import {
   labelHistoryLossVerdict,
   LIFECYCLE_DURABILITY_CASES,
 } from "../src/tests/lifecycle-durability.ts";
+import { REVOCATION_PROPAGATION } from "../src/tests/lifecycle-case.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
@@ -27,6 +26,7 @@ import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retenti
 import {
   type InRequestSample,
   judgeInRequestEndedScope,
+  nextKillPoints,
   refineKillPoints,
   judgeInRequestOrdering,
   judgeInRequestRetention,
@@ -34,13 +34,15 @@ import {
 } from "../src/tests/lifecycle-revocation.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
-import { json, lifecycleTarget, recordedOwnerReview, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
+import { DECLARED, json, lifecycleTarget, recordedOwnerReview, reports, runWithWireEdit, SAME, withBuild } from "./fixtures/lifecycle-target.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
 // The short grants these cases watch end on the real clock; the stand-in has no latency, so the waits stay short.
 realExpiry.lifetimeMs = 3200;
 realExpiry.marginMs = 600;
+// A read that is still served after an ending waits out the 60-second propagation bound (Core 2785); the stand-in has no latency.
+REVOCATION_PROPAGATION.waitMs = 20;
 
 const CASE_THREW = /Case threw/u;
 const NO_ALLOCATION = /no new grant and instruction ID were measured/u;
@@ -114,12 +116,17 @@ for (const scenario of [
     }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     assert.ok(proof, "missing targeted defect");
-    const normal = await runCase(scenario, makeContext(createTarget(), []));
+    const run = (target: TargetAdapter) => runCase(scenario, makeContext(target, []));
+    const prove = (target: TargetAdapter) =>
+      scenario.caseId === "AS-44/P4-revocation-completes-after-durable-request-crash"
+        ? withBuild(target, SAME, run)
+        : run(target);
+    const normal = await prove(createTarget());
     // After a restore this fixture cannot establish currency and fails closed with 503 temporarily_unavailable and
     // Retry-After: the refusal Core requires (Core 1739, 1820, 1823, 1825), so D1a passes like the others.
     assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
     assert.ok(normal.observation?.deployment?.failureDomains.length);
-    const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
+    const defective = await prove(createTarget(proof[1]));
     const expiryAnswerOmitted =
       scenario.caseId.endsWith("/first-single-use-token-has-bounded-expiry") && proof[1] === "omit-single-use-expiry";
     assert.equal(
@@ -140,6 +147,49 @@ for (const scenario of TOKEN_LIFECYCLE_CASES) {
       assert.doesNotMatch(legacyDetail(result), CASE_THREW);
     });
   }
+}
+
+// The owner's ending with deletion after an advance election (Core 1576, 1612, 2785, 2789). The loop above proves the first
+// listed defect (reads keep being served). Each of the others is its own observation.
+const OWNER_ENDING_CASE = "/owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant";
+const ownerEnding = () => {
+  const scenario = LIFECYCLE_ELECTION_CASES.find(({ caseId }) => caseId.endsWith(OWNER_ENDING_CASE));
+  assert.ok(scenario);
+  return scenario;
+};
+
+it("the owner's ending fails a product whose introspection still reports the ended grant active", async () => {
+  const result = await runCase(ownerEnding(), makeContext(createTarget("owner-ending-keeps-introspection"), []));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.match(legacyDetail(result), /2785.*inactive at once/su);
+});
+
+it("the owner's ending fails a product that echoes the election and keeps serving the ended grant's reads", async () => {
+  const result = await runCase(ownerEnding(), makeContext(createTarget("owner-ending-keeps-reads"), []));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.match(legacyDetail(result), /Revocation ends future reads/u);
+});
+
+it("the owner's ending with a new instruction identity, every effect held, is Inconclusive naming the text gap, not a failure", async () => {
+  const result = await runCase(ownerEnding(), makeContext(createTarget("owner-ending-drops-advance-election"), []));
+  assert.equal(result.outcome, "inconclusive", legacyDetail(result));
+  assert.match(legacyDetail(result), /Core text to settle/u);
+  assert.match(legacyDetail(result), /immediate erasure request for the same grant/u);
+});
+
+// What the case counts as a refusal after the ending, and what it leaves open (Core 2785: HTTP 401, Bearer error `invalid_token`).
+for (const [defect, reasonPattern] of [
+  ["owner-ending-read-answers-500", /read after the ending answered status 500 without a decoded decision/u],
+  ["owner-ending-read-answers-404", /read after the ending answered status 404, not the refusal Core 2785 gives/u],
+  ["owner-ending-introspection-answers-without-active", /introspection did not answer `active: false` explicitly/u],
+  ["owner-ending-recorded-five-seconds-early", /outside the ending request's window.*CLOCK_SLACK_MS/su],
+] as const) {
+  it(`the owner's ending is Inconclusive, not a pass, for a product with ${defect}`, async () => {
+    const result = await runCase(ownerEnding(), makeContext(createTarget(defect), []));
+    assert.equal(result.outcome, "inconclusive", legacyDetail(result));
+    assert.match(legacyDetail(result), reasonPattern);
+    assert.match(legacyDetail(result), /the record of the deletion .*not the deletion itself/u);
+  });
 }
 
 const D4_VARIANT_WORDS = "restored a backup taken before the grant ended; newest part of the history lost";
@@ -351,44 +401,7 @@ it("held-data lifecycle records cite their own observed answer and isolate each 
   );
 });
 
-/**
- * A server that answers only its health route with `health`, as the deciding server would. The target declares
- * `declared` as the run's build and names this route as the answering server's, so the case compares the two.
- */
-const DECLARED = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false } as const;
-async function withBuild<T>(
-  target: TargetAdapter,
-  health: unknown,
-  use: (adapter: TargetAdapter) => Promise<T>,
-  declared: typeof DECLARED | undefined = DECLARED
-): Promise<T> {
-  const server = createServer((req, res) => {
-    res.writeHead(req.url === "/health" ? 200 : 404, { "content-type": "application/json" });
-    res.end(JSON.stringify(health));
-  });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  const deployment = target.lifecycleDeployment;
-  assert.ok(deployment);
-  try {
-    return await use({
-      ...target,
-      lifecycleDeployment: {
-        ...deployment,
-        ...(declared ? { declaredBuild: declared } : {}),
-        async open(time, lifetimes) {
-          const fixture = await deployment.open(time, lifetimes);
-          return fixture && { ...fixture, healthUrl: `http://127.0.0.1:${port}/health` };
-        },
-      },
-    });
-  } finally {
-    await new Promise((done) => server.close(done));
-  }
-}
-const reports = (build: unknown) => ({ status: "healthy", version: "0.0.1", ...(build ? { build } : {}) });
 const EQUAL_BUILD_NOTE = /equal to the run's declared build/u;
-const SAME = reports({ ...DECLARED, source: "git" });
 
 it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-17 by exchange", async () => {
   const caseId = "AS-44/P4-revocation-completes-after-durable-request-crash";
@@ -1020,6 +1033,15 @@ function recoverable(options: {
   });
 }
 
+it("identifier allocation is measured after the owner's recovery when the kit cannot observe the refused issuance", async () => {
+  const withoutAttempt = (fixture: LifecycleFixture): Partial<LifecycleFixture> => {
+    const { issueAttempt: _unused, ...rest } = { ...recoverable({ recovers: true })(fixture) };
+    return rest;
+  };
+  const result = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(withControl(undefined, withoutAttempt), []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
 it("after the owner's recovery makes history current, a new grant keeps the pair's handle and no earlier identifier", async () => {
   const pairwise = recorded("D1-pairwise-identifier-survives-restore");
   const same = await runCase(pairwise, makeContext(withControl(undefined, recoverable({ recovers: true })), []));
@@ -1158,6 +1180,26 @@ it("the consumed-grant sweep adds kills between the last untouched kill and the 
   // An unanswered kill already found the delete, or no kill on one side: nothing to add.
   assert.deepEqual(refineKillPoints([...coarse, killAt(7, false, "complete")], 8), []);
   assert.deepEqual(refineKillPoints(coarse.slice(0, 3), 8), []);
+});
+
+it("the kill sweeps take the boundary again, both bounds included, until an unanswered kill found the delete", () => {
+  const coarse = [
+    killAt(0, false, "untouched"),
+    killAt(5, false, "untouched"),
+    killAt(10, true, "complete"),
+    killAt(20, true, "complete"),
+  ];
+  // Round 0 is the interior; later rounds repeat the boundary, the bounds themselves too.
+  assert.deepEqual(nextKillPoints(coarse, 0, 8), [6, 7, 8, 9]);
+  assert.deepEqual(nextKillPoints(coarse, 1, 8), [5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(nextKillPoints(coarse, 2, 3), [5, 6, 7]);
+  // No gap between the bounds: round 0 has no interior, so it takes the bounds.
+  const adjacent = [killAt(0, false, "untouched"), killAt(5, false, "untouched"), killAt(6, true, "complete")];
+  assert.deepEqual(nextKillPoints(adjacent, 0, 8), [5, 6]);
+  // The rounds are bounded, and end once an unanswered kill found the delete or a side of the boundary is missing.
+  assert.deepEqual(nextKillPoints(coarse, 4, 8), []);
+  assert.deepEqual(nextKillPoints([...coarse, killAt(7, false, "complete")], 1, 8), []);
+  assert.deepEqual(nextKillPoints(coarse.slice(0, 2), 1, 8), []);
 });
 
 it("S10-revocation-16 on a split kill: retries with other values decide whether the disposition was retained", () => {

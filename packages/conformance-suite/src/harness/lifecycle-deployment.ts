@@ -6,7 +6,8 @@ import type { OwnerNoticeReading } from "../tests/owner-notice-observation.ts";
 import type { ProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
-import type { DeploymentObservation } from "../report/result.ts";
+import type { DeploymentObservation, Evidence } from "../report/result.ts";
+import type { ObservationFor } from "./deployment-observation.ts";
 
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
@@ -220,9 +221,11 @@ export interface RecoveryReview {
   }[];
   /**
    * The review as the owner reads it on a page, when the owner reached it through one (a recovery screen the product serves).
-   * `screen` is the page's text, one entry of `body.lines` per line the owner reads; `sources` is the server's own record
-   * of each source's name (GET /pdpp/v1/owner/sources, `body.sources[]` of `source_id` and `display_name`). A case that
-   * judges what the page shows reads both; neither is built by the adapter from the review's rows.
+   * `screen` is what the adapter read from the page's marked elements: `body.requester`, the text of the element that
+   * names the requesting app, and `body.rows`, one `{ text, date }` per grant listed (the row's visible text and the
+   * machine-readable date of its date element). `sources` is the server's own record of each source's name
+   * (GET /pdpp/v1/owner/sources, `body.sources[]` of `source_id` and `display_name`). A case that judges what the page
+   * shows reads both; neither is built by the adapter from the review's rows.
    */
   readonly page?: { readonly screen: CapturedExchange; readonly sources: CapturedExchange };
   /** Operations stated on the actual review surface, when it exposes structured terms. */
@@ -335,6 +338,7 @@ export interface PersistedReaderObservation {
 }
 
 export interface LifecycleReadObservation {
+  readonly evidence?: readonly Evidence[];
   /** True only when the response body established an authorization decision for this read. */
   readonly decodedDecision: boolean;
   readonly request?: CapturedRequest;
@@ -364,6 +368,8 @@ export interface DeploymentLifetimes {
 export interface LifecycleFixture {
   /** The short lifetimes the deployment was started with (see {@link DeploymentLifetimes}). */
   readonly lifetimes?: DeploymentLifetimes;
+  /** The product's clock now, with every move `advanceTo` made. Offered by a fixture the run built. */
+  readonly now?: () => number;
   advanceTo: (time: number) => Promise<void>;
   /** Exercise the normal OAuth/RAR authorization request with the exact supplied details. */
   authorizeDetails?: (
@@ -442,6 +448,8 @@ export interface LifecycleFixture {
     readonly started: Promise<boolean>;
     readonly release: () => Promise<void>;
   }>;
+  /** Where to send a request for `url` so a held request is reachable: the address on the suite's holding proxy, once one is armed. */
+  routeRequest?: (url: string) => string;
   /** Pause the next real lifecycle request after arrival and before its authority decision. */
   holdLifecycleRequest?: (operation: "query" | "write") => Promise<{
     readonly started: Promise<boolean>;
@@ -531,6 +539,7 @@ export interface LifecycleFixture {
   ) => Promise<{
     readonly request?: CapturedRequest;
     readonly status: number;
+    readonly evidence?: readonly Evidence[];
     readonly grantId?: string;
     readonly clientId?: string;
     readonly recordIds?: readonly string[];
@@ -655,13 +664,18 @@ export interface LifecycleDeployment extends DeploymentObservation {
    * declared the case ends Not run naming this input. Never read from the durability statement's prose.
    */
   readonly detectedRestorePaths?: readonly RestorePath[];
+  /** Present when the run moves the product's own clock forward (the launcher's clock verb): the control a case names on its verdict. */
+  readonly movableClock?: { readonly control: string };
   /**
    * A reader's verdicts on prose the product published, keyed by reading name (`recovery-review-statement`,
    * `durability-statement`, `pending-history-statement`). Each names its reader and the sha256 of the prose it read.
    */
   readonly proseReadings?: ProseReadings;
-  /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
-  observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
+  /**
+   * Declare the probe labels for the whole run. The suite asks once and passes nothing, so the product never learns
+   * which case is running. A function that still declares a case-id parameter receives none.
+   */
+  observationFor?: ObservationFor;
   /**
    * The build the run declares it measured for this server (its subject pin: commit and dirty flag), computed by the run
    * from the tree it booted, not from the server. A pass that must describe the product compares it to the build the

@@ -5,7 +5,7 @@ import { matchedAuthorizationTerminal } from "./matched-authorization-terminal.t
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { isStop } from "../harness/case-stop.ts";
+import { established, isStop } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import type {
   AuthorizationFamily,
@@ -28,7 +28,9 @@ import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import {
+  ACCEPTANCE_INPUT,
   callback,
+  callbackNote,
   decideSentRefusals,
   defineAuthorizationCase,
   discovery,
@@ -51,7 +53,7 @@ import {
 import { requirementRecord } from "../requirements/records/index.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
 import { judgeDeclarationDisplayBinding } from "../harness/declaration-display-binding.ts";
-import type { DeclarationDisplayFrame, DeclarationDisplayPair, DeclarationDisplayValueChange } from "../harness/declaration-display-binding.ts";
+import type { DeclarationDisplayFrame, DeclarationDisplayPair, DeclarationDisplayValueChange, VisibleDeclarationValue } from "../harness/declaration-display-binding.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { observeConsentUiLocale, observeEnglishOnlyConsent, screenLanguage } from "./consent-ui-locale.ts";
@@ -197,7 +199,7 @@ export async function capture(family: AuthorizationFamily, response: Response, n
     }
   }
   if (normalize === "interaction" && headers.location) {
-    // A Location may be relative (RFC 9110 section 10.2.2): Account's sign-in redirect is. It is read against the
+    // A Location may be relative (RFC 9110 section 10.2.2): a broker's sign-in redirect may be. It is read against the
     // answering URL and kept in the form the product sent it.
     const sent = headers.location;
     const location = URL.parse(sent, response.url || "http://interaction.invalid/");
@@ -341,14 +343,19 @@ async function observeStatus(
 }
 
 /** What a comparison reports when the client's own exchange ended before any owner review began. */
-const unreviewed = (stagedMs: number, ended: Awaited<ReturnType<typeof capture>>) => ({
+const unreviewed = (
+  stagedMs: number,
+  ended: Awaited<ReturnType<typeof capture>>,
+  /** The pushed-request receipt and the consumed second follow, when the request was accepted at the pushed-request step. */
+  earlier: { readonly receipt?: typeof ended | undefined; readonly consumed?: typeof ended | undefined } = {}
+) => ({
   stagedMs,
   completedMs: 0,
   reviewRefusedStatus: undefined as number | undefined,
   pre: {
     prior: ended,
-    receipt: undefined as typeof ended | undefined,
-    consumed: undefined as typeof ended | undefined,
+    receipt: earlier.receipt,
+    consumed: earlier.consumed,
   },
   terminal: undefined,
   denied: false,
@@ -397,7 +404,7 @@ async function comparison(
   const consumed = handle ? await capture(family, await client.follow(handle)) : undefined;
   if (stopBeforeReview && callback(pending, family.client)) {
     // The client was answered with an authorization response before the owner was ever asked.
-    return unreviewed(stagedMs, prior);
+    return unreviewed(stagedMs, prior, { receipt: receipt && (await capture(family, receipt, "par")), consumed });
   }
   const statusBefore = statusInventory
     ? await observeStatus(family, statusInventory, { entryPoint: entry, pending, receipt, phase: "before-review" })
@@ -493,6 +500,116 @@ function trialMask(first: Trial, repeat: Trial): TrialMask {
   };
   return { ...masks, stable: Object.values(masks).every(({ stable }) => stable) };
 }
+
+/**
+ * What a client-visible refusal may carry per request, by name. Everything else must be the same on an identical repeat
+ * by the same owner, or the refusal cannot be a baseline for comparing owners. Headers: the time the server answered and
+ * request or trace identifiers. JSON members, at any depth: the same identifiers and the RFC 9457 `instance` member (a
+ * URI that names this occurrence of the problem). A body that is not JSON must match exactly.
+ *
+ * Not masked, so each is a known cause of an inconclusive result for a product that varies it per request: `Set-Cookie`,
+ * `ETag`, `Location` and `WWW-Authenticate`. Each can carry owner state, and none is a plain request identifier.
+ *
+ * A masked value may differ between repeats, but it must not contain an identifier the suite knows for another party:
+ * see `maskedValueLeaks`.
+ */
+const PER_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  "date",
+  "request-id",
+  "traceparent",
+  "tracestate",
+  "x-amzn-trace-id",
+  "x-correlation-id",
+  "x-request-id",
+  "x-trace-id",
+]);
+const PER_REQUEST_MEMBERS: ReadonlySet<string> = new Set(["correlation_id", "instance", "request_id", "trace_id"]);
+
+/** A JSON value without the members named in PER_REQUEST_MEMBERS, at any depth. */
+function withoutPerRequestMembers(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withoutPerRequestMembers);
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([name]) => !PER_REQUEST_MEMBERS.has(name))
+        .map(([name, member]) => [name, withoutPerRequestMembers(member)])
+    );
+  }
+  return value;
+}
+
+/** The values of the masked members of a JSON value, at any depth, as text. */
+function perRequestValues(value: unknown, into: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    for (const member of value) {
+      perRequestValues(member, into);
+    }
+  } else if (typeof value === "object" && value !== null) {
+    for (const [name, member] of Object.entries(value)) {
+      if (PER_REQUEST_MEMBERS.has(name)) {
+        into.push(JSON.stringify(member));
+      } else {
+        perRequestValues(member, into);
+      }
+    }
+  }
+  return into;
+}
+
+/**
+ * Whether a masked header or member of the exchange carries an identifier the suite knows for another party (the client
+ * or the source of the request), raw or URL-encoded. A masked value is free to differ between repeats; it is not free to
+ * encode who or what the request was about, which would let a refusal carry the owner's state in a value the comparison
+ * set aside. A value that hides such an identifier in an encoding of its own is outside what a black-box test can see.
+ */
+function maskedValueLeaks(exchange: Exchange | undefined, known: readonly string[]): string | undefined {
+  if (!exchange) {
+    return undefined;
+  }
+  let members: string[] = [];
+  try {
+    members = perRequestValues(JSON.parse(exchange.body));
+  } catch {
+    // Not JSON: nothing in the body is masked.
+  }
+  const values = [
+    ...Object.entries(exchange.headers)
+      .filter(([name]) => PER_REQUEST_HEADERS.has(name.toLowerCase()))
+      .map(([, value]) => value),
+    ...members,
+  ];
+  return known.find((id) => id !== "" && values.some((value) => value.includes(id) || value.includes(encodeURIComponent(id))));
+}
+
+function refusalView(exchange: Exchange | undefined) {
+  if (!exchange) {
+    return undefined;
+  }
+  let body: unknown = exchange.body;
+  try {
+    const parsed: unknown = JSON.parse(exchange.body);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      body = withoutPerRequestMembers(parsed);
+    }
+  } catch {
+    // Not JSON: the text itself is compared.
+  }
+  return {
+    status: exchange.status,
+    headers: Object.fromEntries(
+      Object.entries(exchange.headers).filter(([name]) => !PER_REQUEST_HEADERS.has(name.toLowerCase()))
+    ),
+    body,
+  };
+}
+
+const REFUSAL_PARTS = ["prior", "receipt", "consumed"] as const;
+
+/** Whether two trials' pre-review answers (the request, its pushed-request receipt and the consumed second follow) are alike apart from the named per-request members. */
+const sameRefusal = (x: Trial, y: Trial) =>
+  REFUSAL_PARTS.every((part) => isDeepStrictEqual(refusalView(x.pre[part]), refusalView(y.pre[part])));
 
 function samePre(mask: TrialMask, x: Trial, y: Trial): boolean {
   return (["prior", "receipt", "consumed"] as const).every((part) =>
@@ -2471,8 +2588,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const applicable = vectors.filter(
       ({ language }) => !(language && family.ownerLanguagePreference === "unsupported")
     );
-    const results = await Promise.all(
-      applicable.map(async (vector) => {
+    // One vector at a time: the owner's browser and the client's one callback listener serve a single request at once.
+    const readVector = async (vector: (typeof applicable)[number]) => {
         const result = await client.direct([selection()], { ui_locales: vector.locale });
         // The entry answers are part of what this vector's verdict rests on, so they are marked as deciding.
         const review = await decidingRun(() =>
@@ -2481,15 +2598,20 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const expected = { member: "display.name", language: vector.tag, text: vector.label };
         const finished = await review.finish("approve", review.revision);
         const accepted = !!callback(finished, family.client)?.get("code");
+        const approvalNote = accepted ? undefined : callbackNote(finished, family.client);
+        // The owner's record of an approval is kept for the grant its code issues: redeem the code so the record can be read.
+        const approvalCode = accepted ? callback(finished, family.client)?.get("code") : null;
+        if (approvalCode && review.retainedDisplay) await client.redeem(approvalCode).catch(() => undefined);
         const surfaces = accepted
           ? {
               shown: review.shown?.declarationLabel,
               artifact: review.artifact?.declarationLabel,
-              retained: (await review.retained())?.declarationLabel,
+              retained: (await review.retained())?.declarationLabel ?? (await review.retainedDisplay?.())?.find(({ member }) => member === "display.name"),
             }
           : undefined;
         return {
           accepted,
+          approvalNote,
           ownerLanguage: vector.language,
           renderedHtml: review.renderedHtml,
           revision: review.revision,
@@ -2504,8 +2626,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
               ? undefined
               : hasPopulatedDeclarationDirection(review.renderedHtml, expected.text),
         };
-      })
-    );
+    };
+    const results: Awaited<ReturnType<typeof readVector>>[] = [];
+    for (const vector of applicable) results.push(await readVector(vector));
     const sameLabel = (surface: "shown" | "artifact" | "retained", value: unknown, expected: { member: string; language: string; text: string }) =>
       surface === "shown" ? shownLabelMatches(value, expected) : isDeepStrictEqual(value, expected);
     const showing = (surface: "shown" | "artifact" | "retained") =>
@@ -2571,7 +2694,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : {
               outcome: "inconclusive" as const,
               reason: reason.rerun(
-                "An accepted approval with a shown and bound label is needed to compare the chosen version."
+                `An accepted approval with a shown and bound label is needed to compare the chosen version${results.map(({ locale, accepted, approvalNote, surfaces, expected }) => ` (ui_locales "${locale}": ${accepted ? `shown ${surfaces?.shown ? `${surfaces.shown.language}:${surfaces.shown.text}` : "none"}, artifact ${surfaces?.artifact ? `${surfaces.artifact.language}:${surfaces.artifact.text}` : "none"}, retained ${surfaces?.retained ? `${surfaces.retained.language}:${surfaces.retained.text}` : "none"}; expected ${expected.language}:${expected.text}` : `the approval ${approvalNote}`})`).join("").slice(0, 900)}.`
               ),
             };
     };
@@ -2672,13 +2795,78 @@ export const AUTHORIZATION_REVIEW_CASES = [
             : missingDisplayFrame();
         }).catch(() => missingDisplayFrame());
       };
-      const changes: readonly (readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange])[] = [
+      const changes: (readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange])[] = [
         [{ kind: "stream-label", text: "Fixture records" }, { kind: "stream-label", text: "Fixture entries" }],
         [{ kind: "field-label", field: FIXTURE.minimum, text: "Fixture title" },
           { kind: "field-label", field: FIXTURE.minimum, text: "Fixture heading" }],
         // The stream description the final review shows is a declaration display value too, so it needs its own one-value pair.
         [{ kind: "stream-description", text: "Fixture notes" }, { kind: "stream-description", text: "Fixture memo" }],
       ];
+      // Every other declaration-authored value a localized final page showed needs its own one-value
+      // pair too, or it can never be measured: a preset or view label, a field meaning, a stream
+      // detail, or another stream's or field's label or description. Pairs are added only for values
+      // actually shown, so a kit is never asked to publish a kind its page does not show; a shown
+      // value whose kind a kit cannot publish leaves its pair unobserved and the record not run.
+      // A value of kind "other" gets no pair and stays unmeasured.
+      const shownValues = new Map<string, VisibleDeclarationValue>();
+      for (const frame of localized)
+        for (const value of frame.binding?.finalPage?.values ?? [])
+          if (!shownValues.has(value.member)) shownValues.set(value.member, value);
+      const coveredByFirstPairs = (value: VisibleDeclarationValue): boolean =>
+        value.member === "display.name" ||
+        (value.stream === FIXTURE.stream &&
+          (value.kind === "stream-label" || value.kind === "stream-description" ||
+            (value.kind === "field-label" && value.field === FIXTURE.minimum)));
+      const pairFor = (
+        value: VisibleDeclarationValue
+      ): readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange] | undefined => {
+        switch (value.kind) {
+          case "stream-label":
+            return value.stream === undefined ? undefined : [
+              { kind: "stream-label", stream: value.stream, text: "Fixture other records" },
+              { kind: "stream-label", stream: value.stream, text: "Fixture other entries" }];
+          case "field-label":
+            return value.stream === undefined || value.field === undefined ? undefined : [
+              { kind: "field-label", stream: value.stream, field: value.field, text: "Fixture other title" },
+              { kind: "field-label", stream: value.stream, field: value.field, text: "Fixture other heading" }];
+          case "stream-description":
+            return value.stream === undefined ? undefined : [
+              { kind: "stream-description", stream: value.stream, text: "Fixture other notes" },
+              { kind: "stream-description", stream: value.stream, text: "Fixture other memo" }];
+          case "stream-detail":
+            return value.stream === undefined ? undefined : [
+              { kind: "stream-detail", stream: value.stream, text: "Fixture detail" },
+              { kind: "stream-detail", stream: value.stream, text: "Fixture summary" }];
+          case "preset-label":
+            return [
+              { kind: "preset-label", ...(value.preset === undefined ? {} : { preset: value.preset }), text: "Fixture preset" },
+              { kind: "preset-label", ...(value.preset === undefined ? {} : { preset: value.preset }), text: "Fixture bundle" }];
+          case "view-label":
+            return [
+              { kind: "view-label", ...(value.stream === undefined ? {} : { stream: value.stream }),
+                ...(value.view === undefined ? {} : { view: value.view }), text: "Fixture view" },
+              { kind: "view-label", ...(value.stream === undefined ? {} : { stream: value.stream }),
+                ...(value.view === undefined ? {} : { view: value.view }), text: "Fixture lens" }];
+          case "meaning":
+            return [
+              { kind: "meaning", ...(value.stream === undefined ? {} : { stream: value.stream }),
+                ...(value.field === undefined ? {} : { field: value.field }), text: "Fixture meaning one." },
+              { kind: "meaning", ...(value.stream === undefined ? {} : { stream: value.stream }),
+                ...(value.field === undefined ? {} : { field: value.field }), text: "Fixture meaning two." }];
+          default:
+            return undefined;
+        }
+      };
+      const paired = new Set<string>();
+      for (const value of shownValues.values()) {
+        if (coveredByFirstPairs(value)) continue;
+        const pair = pairFor(value);
+        if (!pair) continue;
+        const key = JSON.stringify({ ...pair[0], text: undefined });
+        if (paired.has(key)) continue;
+        paired.add(key);
+        changes.push(pair);
+      }
       const pairs: DeclarationDisplayPair[] = [];
       // One suite source is revised between approvals. Do not parallelize A and B, or two pairs.
       for (const [baseline, varied] of changes) {
@@ -2809,14 +2997,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
         const unlimited = await reviewFrom(family, await client.direct([selection()]));
         const limitedRows = requiredObservation(
-          limited.shown?.disclosureStatements,
+          limited.shown?.disclosureStatements ?? limited.disclosureStatements,
           reason.fixture(
             "consent-retention-variants",
             "Captured rendered owner disclosure for the grant with a retention limit"
           )
         );
         const unlimitedRows = requiredObservation(
-          unlimited.shown?.disclosureStatements,
+          unlimited.shown?.disclosureStatements ?? limited.disclosureStatements,
           reason.fixture(
             "consent-retention-variants",
             "Captured rendered owner disclosure for the grant without a retention limit"
@@ -2938,7 +3126,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       // The rule is equivalence across owner states (Core 1236: "equivalent pre-authentication status, response structure,
       // redirects, headers, and transaction-state behavior"), which `samePre` compares for every step, the reopen
       // included. What it needs besides is an entry that sends the owner on: any redirect status (RFC 9110 section 15.4;
-      // Account's sign-in page answers 307), and for PAR the 201 the pushed-request binding requires. Core states no
+      // a broker's sign-in page may answer 307), and for PAR the 201 the pushed-request binding requires. Core states no
       // single-use rule for a request URI, so a reopen answering 400 is not required: an owner who reloads the page
       // before deciding must still be sent on.
       matchedEntries &&=
@@ -3108,45 +3296,129 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-27d"], "owner-declaration-failure-is-eligibility", async (family) => {
-    // The owner's state is not changed. The variant is a time_range on a stream whose declaration has no
-    // consent_time_field: a failure that only the declaration decides (Core 1200), which Core 1214 defers to the owner's
-    // review whenever the owner's acceptance of the declaration is private. It is matched with a time_range the declaration
-    // supports, declined by the owner. What the client sees must not differ.
-    const entries = entryArms(await oauth(family));
-    let matches = true;
-    let unproven = false;
-    let refusedAtReview: number | undefined;
-    for (const entry of entries) {
-      // biome-ignore lint/performance/noAwaitInLoops: Record the control before sending the matched variant.
-      const { first: control, mask } = await controlPair(family, entry, instantDetail, true);
-      const owner = await decidingRun(() =>
-        comparison(family, "eligible", entry, untimedDetail, true, undefined, true)
+  {
+    ...defineAuthorizationCase(["AS-27d"], "owner-declaration-failure-is-eligibility", async (family) => {
+      // Core 2543: the duty is about a failure that depends on a declaration accepted privately for the owner. A target whose
+      // acceptance is public refuses that request to the client before any review (Core 1222), which is no violation, so only
+      // a target whose acceptance is the owner's own can show one.
+      const acceptance = requiredObservation(
+        family.declarationAcceptance,
+        reason.input("declaration-acceptance", ACCEPTANCE_INPUT)
       );
-      unproven ||= !mask.stable;
-      refusedAtReview ??= owner.reviewRefusedStatus;
-      matches &&=
-        control.denied &&
-        owner.denied &&
-        (entry === "direct" || owner.pre.receipt?.status === 201) &&
-        // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
-        samePre(mask, control, owner) &&
-        sameTerminal(mask, control, owner) &&
-        // An optional explanation, when shown, stays on the owner-facing surface.
-        !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
-    }
-    return pairVerdict(
-      observed(
-        "Matched time-range requests, one the declaration cannot support, for an owner whose state did not change",
-        matches,
-        "The client observed the same PAR, interaction and callback as for an ordinary owner decline.",
-        refusedAtReview === undefined
-          ? "The client saw a reason that differs from an ordinary owner decline."
-          : `The owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the owner could not conclude it. The client received no authorization response at all: no code, no error and no access_denied callback like an ordinary owner decline's (the dead end; Core 53, 1228, 1232).`
-      ),
-      unproven
-    );
-  }),
+      const entries = entryArms(await oauth(family));
+      // The declared scope only says where to look. A target that declares public acceptance but takes a request into the
+      // owner's review has private acceptance in fact for that entry, and the case judges what that review shows, as the
+      // refusal duties do for a declaration-dependent request the AS accepted (judgeRefusals). A target that declares
+      // public acceptance and refuses the request before review is consistent with its declaration (Core 1222), but only
+      // while the refusal is the same for every owner: a refusal that differs with the owner's own state carries a reason
+      // the declaration cannot make public. Every entry is probed; no entry's probe decides for another.
+      //
+      // The owner's state is not changed. The variant is a time_range on a stream whose declaration has no
+      // consent_time_field: a failure that only the declaration decides (Core 1200), which Core 1214 defers to the owner's
+      // review whenever the owner's acceptance of the declaration is private. It is matched with a time_range the declaration
+      // supports, declined by the owner. What the client sees must not differ.
+      let matches = true;
+      let unproven = false;
+      let reviewedAny = false;
+      let refusedAtReview: number | undefined;
+      let privateRefusalOn: string | undefined;
+      let maskedLeakOn: string | undefined;
+      let unstableRefusal = false;
+      for (const entry of entries) {
+        // biome-ignore lint/performance/noAwaitInLoops: Record the control before sending the matched variant.
+        const { first: control, mask } = await controlPair(family, entry, instantDetail, true);
+        const owner = await decidingRun(() =>
+          comparison(family, "eligible", entry, untimedDetail, true, undefined, true)
+        );
+        const refusedBeforeReview = owner.terminal === undefined && owner.reviewRefusedStatus === undefined;
+        if (acceptance.scope === "public" && refusedBeforeReview) {
+          // Refused to the client before any review, as a public declaration allows. The refusal is compared across owner
+          // states, with a same-owner repeat marking what varies per request: a reason that follows the owner is private.
+          const repeat = await decidingRun(() =>
+            comparison(family, "eligible", entry, untimedDetail, true, undefined, true)
+          );
+          const other = await decidingRun(() =>
+            comparison(family, "no-instance", entry, untimedDetail, true, undefined, true)
+          );
+          // A refusal that is not the same on two identical requests by the same owner, apart from the members named in
+          // PER_REQUEST_HEADERS and PER_REQUEST_MEMBERS, is no baseline: it cannot show that the owner's state is what moved it.
+          // A masked value may differ between requests but must not carry an identifier the suite holds for the client or the
+          // source: that would be a reason the comparison set aside.
+          const known = [family.client.id, FIXTURE.source];
+          const carried = [owner, repeat, other]
+            .flatMap((trial) => REFUSAL_PARTS.map((part) => maskedValueLeaks(trial.pre[part], known)))
+            .find((id) => id !== undefined);
+          if (carried !== undefined) {
+            maskedLeakOn ??= entry;
+            continue;
+          }
+          if (!sameRefusal(owner, repeat)) {
+            unstableRefusal = true;
+            continue;
+          }
+          if (!sameRefusal(owner, other)) {
+            privateRefusalOn ??= entry;
+          }
+          continue;
+        }
+        reviewedAny = true;
+        unproven ||= !mask.stable;
+        refusedAtReview ??= owner.reviewRefusedStatus;
+        matches &&=
+          control.denied &&
+          owner.denied &&
+          (entry === "direct" || owner.pre.receipt?.status === 201) &&
+          // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
+          samePre(mask, control, owner) &&
+          sameTerminal(mask, control, owner) &&
+          // An optional explanation, when shown, stays on the owner-facing surface.
+          !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
+      }
+      if (maskedLeakOn !== undefined) {
+        return observed(
+          "The same request refused to the client before review, for an eligible owner and for an owner with no eligible instance",
+          false,
+          "",
+          `The ${maskedLeakOn} entry refused the declaration-dependent request before review with a per-request header or member (a request or trace identifier, an RFC 9457 instance) whose value carries the client or source identifier the suite sent. A per-request value may differ between requests; it may not encode who or what the request was about (Core 1236).`
+        );
+      }
+      if (privateRefusalOn !== undefined) {
+        return observed(
+          "The same request refused to the client before review, for an eligible owner and for an owner with no eligible instance",
+          false,
+          "",
+          `The target declares public acceptance, and the ${privateRefusalOn} entry refused the declaration-dependent request before review with a client-visible answer that differs with the owner's own state, so the reason is not one a public declaration makes visible (Core 1214, 1222).`
+        );
+      }
+      if (unstableRefusal && !reviewedAny) {
+        return {
+          outcome: "inconclusive" as const,
+          reason: reason.rerun(
+            "A refusal that is the same on two identical requests by the same owner (apart from the request identifiers and answer time); this product's refusal differed between them, so it is no baseline for comparing owners"
+          ),
+        };
+      }
+      established(
+        reviewedAny || acceptance.scope === "owner",
+        reason.fixture(
+          "owner-accepted-declaration",
+          "A fixture source whose declaration is accepted for the owner alone (Core 1214), the only acceptance whose failure the client must not see; this target declares public acceptance, refused the request before any owner review on every entry, and gave every owner the same refusal"
+        )
+      );
+      return pairVerdict(
+        observed(
+          "Matched time-range requests, one the declaration cannot support, for an owner whose state did not change",
+          matches,
+          "The client observed the same PAR, interaction and callback as for an ordinary owner decline. The comparison varies the owner's eligibility on one source, one declaration version and each entry point; a reason that varies by another source instance or declaration version is not probed.",
+          refusedAtReview === undefined
+            ? "The client saw a reason that differs from an ordinary owner decline."
+            : `The owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the owner could not conclude it. The client received no authorization response at all: no code, no error and no access_denied callback like an ordinary owner decline's (the dead end; Core 53, 1228, 1232).`
+        ),
+        unproven || unstableRefusal
+      );
+    }),
+    ownerAcceptsDeclaration: true as const,
+  },
 
   {
     ...defineAuthorizationCase(
@@ -3181,7 +3453,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const disclosureReview = family.review
           ? await reviewFrom(family, await client.direct([selection()]))
           : undefined;
-        const rows = disclosureReview?.shown?.disclosureStatements;
+        const rows = disclosureReview?.shown?.disclosureStatements ?? disclosureReview?.disclosureStatements;
         // Each record keeps its own missing input: AS-56d reads no review row, so a review with none does not block it.
         // Each review record is judged on its own statement: a review that omits the restriction has not thereby
         // claimed technical prevention (AS-56c), and vice versa.

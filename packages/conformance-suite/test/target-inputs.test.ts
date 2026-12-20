@@ -115,7 +115,7 @@ describe("target inputs", () => {
 
   it("names the adapter member that supplies each adapter-observed input, or says the suite defines none", () => {
     // Core 2658 covers held-data assertions only, so it is not cited for lookup order, collection timing or introspection.
-    const observed = ["8.L2184a", "8.10-8", "8.L2195f", "AS-18a"];
+    const observed = ["8.L2184a", "8.L2195f", "AS-18a"];
     const inputs = new Map([
       ...Object.values(TARGET_INPUTS).flatMap((entries) =>
         Object.entries(entries).map(([id, need]) => [id, need.text] as const)
@@ -126,6 +126,17 @@ describe("target inputs", () => {
       assert.match(inputs.get(id) ?? "", NAMES_MEMBER, id);
       assert.doesNotMatch(inputs.get(id) ?? "", CORE_2658, id);
     }
+  });
+
+  it("asks the implementer's statement for rule 8.10-8, and the suite holds no gap for it", () => {
+    // Core 2187: whether a server can establish which collections are relevant is internal to it. A suite gap would end
+    // as a suite error, which says the suite broke; the statement ends Not run and names what decides the rule.
+    const need = TARGET_INPUTS["8.10-1/freshness-lists-each-authorized-instance-once"]?.["8.10-8"];
+    assert.equal(need?.code, `input:${INPUT.statementList}`);
+    assert.equal(
+      Object.values(SUITE_INPUT_GAPS).some((gaps) => "8.10-8" in gaps),
+      false
+    );
   });
 
   it("leaves an input no adapter member accepts to the suite, not the target", () => {

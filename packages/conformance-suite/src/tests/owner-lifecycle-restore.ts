@@ -641,7 +641,9 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
       reason: control("stageSingleUseCode", "A staged single-use authorization, a backup, a restore and a read"),
     };
   }
+  const stagedAt = Date.now();
   const redeem = await stageSingleUseCode();
+  const stagedFor = Math.round((Date.now() - stagedAt) / 1000);
   if (!redeem) {
     return notRun("approved-unused-single-use-code", "No approved unused code for one read window.");
   }
@@ -649,7 +651,7 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
   const first = await redeem();
   const token = object(first.body).access_token;
   if (first.status !== 200 || typeof token !== "string" || (await read(token)) !== 200) {
-    return notRun("usable-first-single-use-window", "No first redemption and usable single-use window.");
+    return notRun("usable-first-single-use-window", `No first redemption and usable single-use window (the first redemption answered HTTP ${first.status} ${String(object(first.body).error ?? "")}, ${Math.round((Date.now() - stagedAt) / 1000)} s after the staging began, of which the approval took ${stagedFor} s).`);
   }
   const performed = await performControl(
     "restart",

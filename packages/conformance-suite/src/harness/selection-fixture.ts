@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { OwnerRecordCountObservation } from "./core-route-reads.ts";
 import type { AuthorizationPrivacyTranscript, SelectionOutcome } from "./adapter.ts";
 import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./representative-approval.ts";
@@ -16,6 +17,8 @@ import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./
 export const SELECTION_FIXTURE = {
   source: "https://pdpp-conformance.invalid/source/selection",
   revision: "selection-v1",
+  /** The revision the cases publish after the boot revision: another version, never the boot one. */
+  nextRevision: "selection-v2",
   stream: "fixture_items",
   optional: "fixture_optional",
   dateTime: "fixture_events",
@@ -47,6 +50,37 @@ export const DECLARATION_SELECTION_FIXTURE = {
     required: ["entry_id", "edition"],
     removable: "edition_notes",
   },
+} as const;
+
+/**
+ * The declared meaning of the consent-time field of two more fixture streams. The suite writes each into the declaration
+ * it sends (`streams[].display.fields[field].meaning`, Core 817), and the owner review is judged against it
+ * (AS-7, AS-28). `budget` is the main stream's date field and `instant` the date-time stream's.
+ */
+export const DECLARED_TIME_MEANINGS = {
+  budget: { stream: SELECTION_FIXTURE.stream, field: SELECTION_FIXTURE.timeField, meaning: "The budget date you entered for the purchase." },
+  instant: { stream: SELECTION_FIXTURE.dateTime, field: SELECTION_FIXTURE.instantField, meaning: "The instant the source recorded the event." },
+} as const;
+
+/**
+ * What the suite's own declaration says about the consent-time field of three streams, beyond the schema: the field's
+ * meaning (`display.fields`, Core 817) and, for the statement stream, that a record can hold data from outside its own
+ * time value (`consent_time_content_may_exceed`, Core 877). The cases that judge the owner's review of a time bound read
+ * these from the declaration the suite sent (seed/declaration-facts.ts), never from the product's wording.
+ */
+type TimeFieldDeclaration = { readonly field: string; readonly meaning: string; readonly mayExceed?: true };
+export const TIME_FIELD_DECLARATIONS: ReadonlyMap<string, TimeFieldDeclaration> = new Map<string, TimeFieldDeclaration>([
+  [DECLARATION_SELECTION_FIXTURE.period.stream, { field: DECLARATION_SELECTION_FIXTURE.period.field, meaning: DECLARATION_SELECTION_FIXTURE.period.meaning, mayExceed: true }],
+  [DECLARED_TIME_MEANINGS.budget.stream, DECLARED_TIME_MEANINGS.budget],
+  [DECLARED_TIME_MEANINGS.instant.stream, DECLARED_TIME_MEANINGS.instant],
+]);
+
+/** Stable kit stream names for the controls with no ordinary fixture stream. */
+export const KIT_SELECTION_FIXTURE = {
+  fieldsOnly: { stream: "fixture_fields_only", field: "title" },
+  /** A stream whose schema requires no field: the empty required floor the owner review must show explicitly. */
+  emptyFloor: { stream: "fixture_empty_floor", field: "title" },
+  nullableTime: { stream: "fixture_nullable_time", field: "reported_day" },
 } as const;
 
 /**
@@ -408,6 +442,8 @@ export interface SelectionDecision {
   readonly refusalCoreConditions?: readonly string[];
   /** Optional terms read independently from persisted consent evidence. */
   readonly retained?: SelectionReviewTerms;
+  /** The recipient terms the persisted consent record names, read through an owner route after approval; no other member of the record. */
+  readonly retainedRecipientTerms?: { readonly id: string; readonly version: string };
   /** Declaration display values the persisted consent evidence recorded, read back through an owner route after approval. */
   readonly retainedDisplay?: readonly DeclarationLabel[];
 }
@@ -441,6 +477,8 @@ export type OwnerSelectionResult =
         readonly openDisclosureExplanation?: (() => Promise<readonly DisclosureStatement[] | null>) | null;
         readonly shown: SelectionReviewTerms;
         readonly artifact?: SelectionReviewTerms;
+        /** The display values the review route says it chose, with their languages (AS-34). */
+        readonly displayValues?: readonly DeclarationLabel[];
         readonly revision?: SelectionReviewTerms;
         readonly approve: () => Promise<SelectionDecision | null>;
       };
@@ -539,11 +577,11 @@ export interface SelectionFixture {
   };
   /** Count the records the owner holds in one stream of the fixture source through an independent owner read. Null when
    * the read is refused or unavailable. */
-  readonly countRecords?: (stream: string) => Promise<number | null>;
+  readonly countRecords?: (stream: string) => Promise<number | null | OwnerRecordCountObservation>;
   /** Record, through the deployment's own owner route, that one stream of the fixture source now holds its complete
    * collection (a completion receipt for the live set as it stands). Return the live count the deployment's own
    * receipt holds; null when the deployment has no such state for the stream or refuses it. */
-  readonly recordStreamComplete?: (stream: string) => Promise<{ readonly liveCount: number } | null>;
+  readonly recordStreamComplete?: (stream: string) => Promise<{ readonly liveCount: number; readonly countEvidence?: OwnerRecordCountObservation["evidence"] } | null>;
   /** Read, through a deployment route, whether one stream of the fixture source holds its complete collection, decoded
    * from the field the deployment serves. Null when the deployment serves no such status or it cannot be read. A
    * deployment with no such route may supply it as an isolated control instead, and then must supply
@@ -618,7 +656,7 @@ export interface SelectionFixture {
     readonly preAuthentication?: readonly AuthorizationPrivacyTranscript[];
     readonly control?: readonly AuthorizationPrivacyTranscript[];
   } | null>;
-  /** Publish selection-v2 with note added to schema.required. Preserve the already staged transaction. */
+  /** Publish `nextRevision` with note added to schema.required. Preserve the already staged transaction. */
   readonly publishNextDeclaration?: () => Promise<{
     readonly version: string;
     readonly required: readonly string[];

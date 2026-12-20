@@ -152,7 +152,6 @@ async function observeInvalidRequests(fixture: LifecycleFixture, metadata: Disco
   const endpoint = new URL(published, fixture.metadataUrl).href;
   const exchanges: Evidence[] = [];
   for (const probe of INVALID_REQUEST_PROBES) {
-    // biome-ignore lint/performance/noAwaitInLoops: each probe is a separate exchange the case records in order.
     const reply = await request(fixture.metadataUrl, endpoint, {
       method: "POST",
       headers: { "Content-Type": probe.type ?? FORM },

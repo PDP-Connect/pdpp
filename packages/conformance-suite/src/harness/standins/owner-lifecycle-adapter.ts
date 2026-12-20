@@ -12,7 +12,7 @@ import { LIFECYCLE_RECOVERY, object } from "../client-selection.ts";
 import type { PdppResponse } from "../http.ts";
 import { request, requestCore } from "../http.ts";
 import type { LifecycleGrantFixture } from "../lifecycle-deployment.ts";
-import type { OwnerEndingScope, OwnerEndingSurface, OwnerLifecycleFixture } from "../owner-lifecycle.ts";
+import type { OwnerEndingScope, OwnerEndingSurface, OwnerIssueDiagnostic, OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 import type { LifecycleProcessingProfile } from "../processing-lifecycle.ts";
 import { directReadHistory } from "./owner-direct-history.ts";
 import { ownerInstructionJournal } from "./owner-instruction-journal.ts";
@@ -99,17 +99,19 @@ export async function openStandInOwnerLifecycle(
   const readEndpoint = new URL("/v1/streams/fixture_stream/records", peer.url).href;
   const ordinaryRead = ({ accessToken }: LifecycleGrantFixture) =>
     requestCore(peer.url, "/v1/streams/fixture_stream/records", { token: accessToken });
+  const endingClientHeaders = new Map<string, Readonly<Record<string, string>>>();
   const credentialsFor = (clientId: string) =>
     clientId === secondLifecycleClient.clientId
       ? {
           Authorization: `Basic ${Buffer.from(`${clientId}:${secondLifecycleClient.clientSecret}`).toString("base64")}`,
         }
-      : family.client.headers;
+      : endingClientHeaders.get(clientId) ?? family.client.headers;
   async function exchange(
     details: Readonly<Record<string, unknown>>,
     clientId: string,
     expiry?: number,
-    approveProcessing?: true
+    approveProcessing?: true,
+    diagnostic?: (failure: OwnerIssueDiagnostic) => void
   ): Promise<PdppResponse | null> {
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(16).toString("base64url");
@@ -130,6 +132,12 @@ export async function openStandInOwnerLifecycle(
     const callback = location ? URL.parse(location) : null;
     const code = callback?.searchParams.get("code");
     if (!code || callback?.searchParams.get("state") !== state) {
+      if (diagnostic) {
+        const observed = peer.requestLog().findLast(({ method, path, queryString }) =>
+          method === "GET" && path === authorize.pathname && queryString === authorize.search
+        );
+        diagnostic({ stage: "authorization", status: observed?.responseStatus, error: callback?.searchParams.get("error") });
+      }
       return null;
     }
     return request(peer.url, FIXTURE_AS_PATHS.token, {
@@ -147,12 +155,23 @@ export async function openStandInOwnerLifecycle(
 
   async function issueGrant(
     { client: requested, accessMode, expiresAt, retentionDays }: Parameters<OwnerLifecycleFixture["issue"]>[0],
-    permission?: string
+    permission?: string,
+    diagnostic?: (failure: OwnerIssueDiagnostic) => void
   ) {
     // The client a target gives a short grant lifetime is, in this stand-in, the fixture client asking for a short ending.
     const client = requested === undefined || requested === REAL_EXPIRY_CLIENT ? family.client.id : requested;
-    if (client !== family.client.id && client !== secondLifecycleClient.clientId) {
-      return null;
+    if (client !== family.client.id && client !== secondLifecycleClient.clientId && !endingClientHeaders.has(client)) {
+      // The ordinary ending cases reserve these in-process fixture labels. No HTTP request registers a client.
+      const endingClient = client === "dedicated-app-ending" || /^dedicated-app-ending-run-[1-9][0-9]*$/u.test(client);
+      if (!endingClient || !peer.registerOwnerHistoryClient) {
+        diagnostic?.({ stage: "fixture-client", status: undefined, error: undefined });
+        return null;
+      }
+      const password = randomBytes(24).toString("base64url");
+      peer.registerOwnerHistoryClient({ clientId: client, clientSecret: password, redirectUri: family.client.redirectUri });
+      endingClientHeaders.set(client, {
+        Authorization: `Basic ${Buffer.from(`${client}:${password}`).toString("base64")}`,
+      });
     }
     const response = await exchange(
       {
@@ -163,17 +182,23 @@ export async function openStandInOwnerLifecycle(
       },
       client,
       expiresAt,
-      permission ? true : undefined
+      permission ? true : undefined,
+      diagnostic
     );
+    if (response === null) return null;
+    if (response.status !== 200) {
+      diagnostic?.({ stage: "redeem", status: response.status, error: object(response.json)?.error });
+      return null;
+    }
     const token = object(response?.json);
     const detail = Array.isArray(token?.authorization_details) ? object(token.authorization_details[0]) : undefined;
     const grant = object(detail?.grant);
     if (
-      response?.status !== 200 ||
       typeof token?.access_token !== "string" ||
       typeof grant?.grant_id !== "string" ||
       typeof token.expires_in !== "number"
     ) {
+      diagnostic?.({ stage: "issued-grant", status: response.status, error: token?.error });
       return null;
     }
     return {
@@ -258,7 +283,7 @@ export async function openStandInOwnerLifecycle(
         await rm(directory, { recursive: true, force: true });
       }
     },
-    issue: issueGrant,
+    issue: (options, diagnostic) => issueGrant(options, undefined, diagnostic),
     // A kill: nothing the journal still held reaches the storage the new process opens.
     restartAfterCrash: () => {
       journal.drop();

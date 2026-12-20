@@ -353,7 +353,6 @@ export const EVIDENCE_BINDING_CASES: readonly ConformanceCase[] = [
       ];
       const findings: Finding[] = [];
       for (const [edit, edited] of edits) {
-        // biome-ignore lint/performance/noAwaitInLoops: each edit is verified independently of the others.
         const verdict = await binding.verify(withMappingRefs(binding, edited));
         findings.push(verdictFinding(verdict, edit, "the proof does not cover refs"));
       }
@@ -394,7 +393,6 @@ export const EVIDENCE_BINDING_CASES: readonly ConformanceCase[] = [
       ];
       const findings: Finding[] = [];
       for (const [change, edit, accepted] of changes) {
-        // biome-ignore lint/performance/noAwaitInLoops: each edit is built and verified independently of the others.
         const edited = await arrange(`apply the ${change} edit`, () =>
           binding.fixture.edit(structuredClone(binding.record), change)
         );

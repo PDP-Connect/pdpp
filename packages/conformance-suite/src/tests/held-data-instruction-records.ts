@@ -183,7 +183,6 @@ const instructionRecordStored = (recordOnly: boolean) =>
       ? "instruction-record-matches-observed-events-and-parties"
       : "C4-instruction-record-holds-times-parties-and-no-data",
     "For one received erasure instruction the client's own durable record gives the first authenticated receipt time, the time covered work stopped, the time disposal completed and the parties it informed, states no exception, and holds identifiers rather than the deleted data.",
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: each independent fixture precondition has its own missing observation.
     async (fixture, deployment) => {
       const probe = fixture.instructionRecords;
       if (!probe) {

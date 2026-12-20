@@ -226,7 +226,7 @@ describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
     await skipped(
       "as-known",
       { fixture: broken },
-      "read the RS routing for the connector grant failed while arranging the case."
+      "read the RS routing for the connector grant failed while arranging the case: Error: trace unavailable"
     );
   });
 });

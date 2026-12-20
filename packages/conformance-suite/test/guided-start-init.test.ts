@@ -47,14 +47,14 @@ function removed(stdout: string, item: string): readonly string[] {
   return ids.startsWith("none;") ? [] : ids.split(", ");
 }
 
-test("authorization setup records a separate account service, and no does not remove Core recommendations or unconditional duties", (context) => {
+test("authorization setup records a separate authorization broker, and no does not remove Core recommendations or unconditional duties", (context) => {
   const dir = fixture();
   context.after(() => rmSync(dir, { recursive: true, force: true }));
   const result = withAnswers(dir, {
     roles: ["authorization-server"],
     topology: "separate",
     deployment: "production",
-    separateAccountService: true,
+    separateAuthorizationBroker: true,
     hostedAppService: false,
     capabilities: { par: false, "refresh-tokens": false, "representative-approval": false, views: false },
   });
@@ -62,7 +62,7 @@ test("authorization setup records a separate account service, and no does not re
   const { pics, pixit } = worksheets(dir);
   assert.match(pics, /roles: \["authorization-server"\]/u);
   assert.match(pics, /deployment: "production"/u);
-  assert.match(pics, /separateAccountService: true/u);
+  assert.match(pics, /separateAuthorizationBroker: true/u);
   assert.match(pics, /item: "par"\n {4}answer: false\n {4}coreLines: \[1232,2751\]/u);
   assert.match(
     pics,
@@ -72,7 +72,7 @@ test("authorization setup records a separate account service, and no does not re
   assert.match(pics, /item: "par"\n {4}coreLine: 2751\n {4}statement: null/u);
   assert.match(pics, /item: "refresh-tokens"\n {4}coreLine: 1484\n {4}statement: null/u);
   assert.doesNotMatch(pics, /item: "freshness"/u);
-  assert.match(pixit, /accountService: null #/u);
+  assert.match(pixit, /authorizationBroker: null #/u);
   assert.match(pixit, /authorizationResourceBoundary: null #/u);
   assert.match(result.stdout, /Plans after target configuration \(preview only; no tests ran\)/u);
   assert.match(result.stdout, /Authorization server \(authorization-server\): [1-9]\d* cases/u);

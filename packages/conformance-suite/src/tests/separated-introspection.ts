@@ -7,7 +7,9 @@ import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
-import { capturedExchanges, isNonDecision } from "../harness/http.ts";
+import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
+import { capturedExchanges, evidenceOf, isNonDecision, requestCore } from "../harness/http.ts";
+import { grantOf } from "./resource-family-kit.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type {
@@ -21,7 +23,7 @@ import type {
 } from "../harness/separated-introspection.ts";
 import { INTROSPECTION_TIME_VECTORS } from "../harness/separated-introspection.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
-import type { CaseScope } from "../report/result.ts";
+import type { CaseScope, Evidence } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { CoreCondition } from "../requirements/catalog.ts";
@@ -96,17 +98,15 @@ function ownerAcrossSources(first: IntrospectionExchange, second: IntrospectionE
     return inconclusive("The second source's owner introspection did not return a decision.", exchanges);
   }
   const context = object(second.body);
-  if (
-    !(
-      second.status === 200 &&
-      context?.active === true &&
-      context.pdpp_token_kind === "owner" &&
-      context.subject_id === subject &&
-      context.grant_id === undefined &&
-      Array.isArray(context.pdpp_instance_bindings)
-    )
-  ) {
-    return fail("The second source's owner context was not a grantless owner context for the same subject.", exchanges);
+  const wrong = [
+    ["it was not an active 200", second.status === 200 && context?.active === true],
+    ["it did not name an owner token", context?.pdpp_token_kind === "owner"],
+    ["its subject_id was not the first source's", context?.subject_id === subject],
+    ["it carried a grant_id", context?.grant_id === undefined],
+    ["it carried no pdpp_instance_bindings list", Array.isArray(context?.pdpp_instance_bindings)],
+  ].flatMap(([what, held]) => (held ? [] : [what as string]));
+  if (wrong.length > 0) {
+    return fail(`The second source's owner context was not a grantless owner context for the same subject: ${wrong.join("; ")}.`, exchanges);
   }
   const listed: Json[] = [first, second].flatMap(({ body }) => {
     const bindings = object(body)?.pdpp_instance_bindings;
@@ -161,7 +161,7 @@ async function measuredLocalRoute(adapter: TargetAdapter): Promise<boolean> {
   return family.introspection?.localEquivalent === true && (await measuredCoLocation(family)) !== undefined;
 }
 
-function separatedCase(
+export function separatedCase(
   scope: CaseScope,
   slug: string,
   assertion: string,
@@ -862,6 +862,365 @@ function judgeTimeSelection(
   return timeRecordResult(overall, comparison, validity);
 }
 
+
+// ---- Co-located routes for the four duties that need a capture of the token's resolved context ----------------------
+//
+// A co-located product resolves the token context in its own process (Core 1957, 2006), but it still answers the owner's
+// question "what do you say of this token?" (the facet's `introspect`). Each route below takes an ordinary grant through
+// the family's own approval, asks that question, and judges the answer against the token response the client received and
+// the fixture's own facts. A product without the question stops with the control named.
+
+interface LocalCapture {
+  readonly family: ResourcesFamily;
+  readonly grant: ResourceGrant;
+  readonly introspection: IntrospectionExchange;
+  readonly tokenResult: IntrospectionExchange;
+  readonly issuedAt: number;
+  readonly answeredAt: number;
+}
+
+const isVerdictValue = (value: LocalCapture | CaseVerdict): value is CaseVerdict => "outcome" in value;
+
+async function localCapture(adapter: TargetAdapter): Promise<LocalCapture | CaseVerdict> {
+  const family = adapter.families?.resources;
+  if (!family) {
+    return notRun(reason.control("families.resources", "The resources family: an ordinary client grant and the read under it."));
+  }
+  const facet = family.introspection;
+  if (!facet?.introspect) {
+    return notRun(
+      reason.control(
+        "resources.introspection.introspect",
+        "The product's own answer to a token question (parameters.routes.introspect), asked with the owner's credential"
+      )
+    );
+  }
+  const { streams } = family.fixture.cast;
+  const stream = family.fixture.streams.find(({ name }) => name === streams.primary);
+  const issuedAt = Date.now();
+  const grant = await grantOf(family, [
+    {
+      name: streams.primary,
+      fields: [...new Set([...(stream?.requiredFields ?? []), "id", "title"])],
+      instanceIds: [family.fixture.cast.instances.first],
+    },
+  ]);
+  const issued = grant.issuanceCapture;
+  if (!issued) {
+    return notRun(
+      reason.fixture("issuance-capture", "The token response the client received for the grant, to compare with the product's own answer.")
+    );
+  }
+  const answer = await facet.introspect(grant.token);
+  return {
+    family,
+    grant,
+    introspection: { status: answer.status, body: answer.body },
+    tokenResult: { status: issued.status, body: issued.json },
+    issuedAt,
+    answeredAt: Date.now(),
+  };
+}
+
+/** Core 8.15-10: the positive answer for an expiring client token reports its expiry as an integer matching the token response. */
+async function localKnownExpiry(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const captured = await localCapture(adapter);
+  if (isVerdictValue(captured)) {
+    return captured;
+  }
+  const { introspection, tokenResult, issuedAt, answeredAt } = captured;
+  const evidence = capturedExchanges(introspection, tokenResult);
+  if (isNonDecision(introspection.status)) {
+    return inconclusive("A deciding introspection response for the issued client token.", evidence);
+  }
+  const context = object(introspection.body);
+  const lifetime = object(tokenResult.body)?.expires_in;
+  if (!(typeof lifetime === "number" && Number.isFinite(lifetime) && lifetime > 0)) {
+    return notRun(
+      reason.fixture(
+        "independent-client-token-expiry",
+        "Requires an expiring client token: the token response named no positive expires_in to compare the reported expiry with."
+      ),
+      evidence
+    );
+  }
+  // The product stamped the token between the request to issue it and its answer; one second absorbs the integer rounding.
+  const earliest = Math.floor(issuedAt / 1000 + lifetime) - 1;
+  const latest = Math.ceil(answeredAt / 1000 + lifetime) + 1;
+  return introspection.status === 200 &&
+    context?.active === true &&
+    Number.isSafeInteger(context.exp) &&
+    (context.exp as number) >= earliest &&
+    (context.exp as number) <= latest
+    ? pass(evidence)
+    : fail(
+        `Positive introspection did not report the client access token's expiry as an integer within [${earliest}, ${latest}] (expires_in ${lifetime}).`,
+        evidence
+      );
+}
+
+/** Core AS-9: the context for a client token is the issued grant and the approved bindings, with no private identity. */
+async function localClientContext(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const captured = await localCapture(adapter);
+  if (isVerdictValue(captured)) {
+    return captured;
+  }
+  const { family, grant, introspection, tokenResult } = captured;
+  const { streams, instances } = family.fixture.cast;
+  const delivered = coreGrant(tokenResult.body);
+  const handle = grant.handles?.[instances.first];
+  const requiredFields = family.fixture.streams.find(({ name }) => name === streams.primary)?.requiredFields;
+  const clientId = object(delivered?.client)?.client_id;
+  const revision = object(delivered?.source_declaration)?.version;
+  if (!(handle && requiredFields && typeof clientId === "string" && typeof revision === "string")) {
+    return notRun(
+      reason.fixture(
+        "seeded-streams",
+        "Requires a normal issued Core client grant with the handle the client was given for the stored instance."
+      ),
+      capturedExchanges(introspection, tokenResult)
+    );
+  }
+  const problem = issuanceProblem({
+    approved: {
+      clientId,
+      ...(family.fixture.internalSubjectId ? { internalSubject: family.fixture.internalSubjectId } : {}),
+      revision,
+      sourceId: family.fixture.productSourceId ?? family.fixture.sourceId,
+      streams: [{ name: streams.primary, requiredFields, instances: [{ handle, stored: instances.first }] }],
+    },
+    introspection,
+    tokenResult,
+  });
+  const evidence = capturedExchanges(introspection, tokenResult);
+  return problem === undefined
+    ? pass(evidence)
+    : fail(`The product's own context for the client token disagreed with its issued grant or the seeded facts: ${problem}.`, evidence);
+}
+
+/** Core AS-29 on a co-located target: the four grants through the facet's local-equivalent route, judged as separated. */
+async function localPairwise(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const facet = adapter.families?.resources?.introspection;
+  if (!facet?.pairwiseCaptures) {
+    return notRun(
+      reason.control(
+        "resources.introspection.pairwiseCaptures",
+        "Ordinary grants for repeated consent, another client sector and a different source, each with the product's own answer for its token (parameters.routes.introspect, a second client, and a second source in sourceAliases with seed.foreign)"
+      )
+    );
+  }
+  return judgePairwise(await facet.pairwiseCaptures());
+}
+
+/** Core 7.4-6: a client's list read discloses neither the internal subject nor an RS-only binding. */
+async function localRecordsOmitInternalSubject(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const captured = await localCapture(adapter);
+  if (isVerdictValue(captured)) {
+    return captured;
+  }
+  const { family, grant, introspection } = captured;
+  const internal = family.fixture.internalSubjectId;
+  const context = object(introspection.body);
+  if (!(internal && context?.subject_id === internal)) {
+    return notRun(
+      reason.fixture(
+        "distinct-internal-subject",
+        "Requires a distinct synthetic internal subject, which the product's own answer for the client token names as its subject."
+      )
+    );
+  }
+  const list = await requestCore(
+    family.queryBase,
+    // The query base is a URL with its own path (`/v1`); a bare `/streams/...` would resolve against the origin and lose it.
+    `${family.queryBase}/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`,
+    { token: grant.token, query: { limit: "100" } }
+  );
+  const evidence = evidenceOf(list);
+  if (isNonDecision(list.status)) {
+    return inconclusive("A protocol decision for the client's list read.", evidence);
+  }
+  const listed = object(list.json);
+  const leaked =
+    includesPrivate(list.json, internal) ||
+    exposesIdentity(String(listed?.next_cursor ?? ""), internal) ||
+    [...list.headers].some(([name, value]) => PUBLIC_LINK_HEADERS.has(name.toLowerCase()) && exposesIdentity(value, internal));
+  if (leaked) {
+    return fail("The client's list read exposed the internal subject or RS-only bindings.", evidence);
+  }
+  return list.status === 200 && Array.isArray(listed?.data)
+    ? pass(evidence)
+    : notRun(
+        reason.fixture("authenticated-bounded-read", "Requires a successful bounded read under the client's grant."),
+        evidence
+      );
+}
+
+/**
+ * Core 2013-2015 (AS-9, 8.3-5, 8.3-6): the owner's token carries only the owner's subject and the per-source instance
+ * bindings, without a client grant; handles are unique across sources. The product's own answers for the owner's token of
+ * each source it holds are the evidence; one source alone cannot show cross-source uniqueness.
+ */
+async function localOwnerContext(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const family = adapter.families?.resources;
+  const facet = family?.introspection;
+  if (!(family && facet?.ownerContexts)) {
+    return notRun(
+      reason.control(
+        "resources.introspection.ownerContexts",
+        "The owner's token for each of two sources, and the product's own answer for each (parameters.routes.ownerTokenMint and routes.introspect, with a second source in sourceAliases)"
+      )
+    );
+  }
+  const answers = await facet.ownerContexts();
+  const [first, second] = answers;
+  if (!(first && second)) {
+    return notRun(
+      reason.fixture(
+        "multi-source-owner-token",
+        "Requires an ordinary owner token with independently observed connections in two sources."
+      ),
+      capturedExchanges(...answers)
+    );
+  }
+  const exchanges = capturedExchanges(first, second);
+  if (isNonDecision(first.status)) {
+    return inconclusive("The owner-token introspection did not return a decision.", exchanges);
+  }
+  const context = object(first.body);
+  const grantless =
+    first.status === 200 &&
+    context?.active === true &&
+    context.pdpp_token_kind === "owner" &&
+    typeof context.subject_id === "string" &&
+    (family.fixture.ownerSubjectId === undefined || context.subject_id === family.fixture.ownerSubjectId) &&
+    context.grant_id === undefined &&
+    (context.authorization_details === undefined || isDeepStrictEqual(context.authorization_details, []));
+  if (!grantless) {
+    return fail("The owner context changed the subject or included client grant authority.", exchanges);
+  }
+  if (!Array.isArray(context.pdpp_instance_bindings)) {
+    return fail("The owner context carried no pdpp_instance_bindings member (Core line 2014).", exchanges);
+  }
+  return ownerAcrossSources(first, second, context.subject_id as string);
+}
+
+type PairwiseRole = "client" | "repeatedClient" | "otherClient" | "otherSource";
+
+export function pairwiseComparisons(captures: Readonly<Record<PairwiseRole, IntrospectedIssuance>>) {
+  const { client, repeatedClient, otherClient, otherSource } = captures;
+  const primarySubject = clientSubject(client);
+  const original = scopeHandles(client);
+  const disjoint = (capture: IntrospectedIssuance) => [...scopeHandles(capture)].every((handle) => !original.has(handle));
+  const checks = [
+    ["repeat: client subject stays equal", primarySubject === clientSubject(repeatedClient)],
+    ["other source: client subject stays equal", primarySubject === clientSubject(otherSource)],
+    ["other client sector: client subject differs", primarySubject !== clientSubject(otherClient)],
+    ["repeat: the same stored bindings keep their handles", isDeepStrictEqual(storedBindings(client, true), storedBindings(repeatedClient, true))],
+    ["other client sector: no handle is reused", disjoint(otherClient)],
+    ["other source: no handle is reused", disjoint(otherSource)],
+  ] as const;
+  const subjects = new Map<string, number>();
+  const handles = new Map<string, number>();
+  const alias = (value: unknown, labels: Map<string, number>, kind: string) => {
+    if (typeof value !== "string" || value === "") return "missing";
+    if (!labels.has(value)) labels.set(value, labels.size + 1);
+    return `${kind}-${labels.get(value)}`;
+  };
+  // Case-local aliases retain equality and collision evidence without writing identifiers or reusable hashes.
+  const values = (Object.keys(captures) as PairwiseRole[]).map((role) => {
+    const capture = captures[role];
+    const subject = alias(clientSubject(capture), subjects, "subject");
+    const visibleHandles = [...scopeHandles(capture)].map((handle) => alias(handle, handles, "handle"));
+    return `${role}: ${subject}; [${visibleHandles.join(", ")}]`;
+  });
+  const evidence = {
+    source: "AS-29 pairwise comparisons",
+    observation: [...checks.map(([label, matched]) => `${matched ? "matched" : "mismatch"}: ${label}`), ...values].join("; "),
+  };
+  return { failed: checks.flatMap(([label, matched]) => matched ? [] : [label]), evidence };
+}
+
+const pairwiseExchanges = (captures: readonly IntrospectedIssuance[]): Evidence[] =>
+  captures.flatMap(({ redactedExchanges, introspection, tokenResult }) => (redactedExchanges?.length ? redactedExchanges : capturedExchanges(introspection, tokenResult)));
+
+/** AS-29's judgment over its four captures, shared by the separated fixture and the co-located local route. */
+function judgePairwise({ client, repeatedClient, otherClient, otherSource }: {
+  readonly client?: IntrospectedIssuance;
+  readonly repeatedClient?: IntrospectedIssuance;
+  readonly otherClient?: IntrospectedIssuance;
+  readonly otherSource?: IntrospectedIssuance;
+}): CaseVerdict {
+  // Each capture is judged on its own approval and introspection first: an observed changed binding
+  // wins over a cross-capture distinction (distinct grant ids, sources, sectors) that could not be shown.
+  const captured = [client, repeatedClient, otherClient, otherSource].filter(
+    (capture): capture is IntrospectedIssuance => capture !== undefined
+  );
+  const labelled = { client, repeatedClient, otherClient, otherSource };
+  const problems = Object.entries(labelled).flatMap(([role, capture]) => {
+    const problem = capture && issuanceProblem(capture);
+    return problem && capture ? [`${role}: ${problem} (issuance HTTP ${capture.tokenResult.status}; introspection HTTP ${capture.introspection.status})`] : [];
+  });
+  const evidence = pairwiseExchanges(captured);
+  if (problems.length) {
+    return fail(
+      `At least one consent or introspection capture changed its independent grant or instance binding: ${problems.join("; ")}.`,
+      evidence
+    );
+  }
+  if (!(client && repeatedClient && otherClient && otherSource)) {
+    // Name exactly which capture the kit could not arrange, so the next live round shows whether the second
+    // client, the second source, or a grant's own handle/issuance capture is the missing input.
+    const missing = [
+      ...(!client ? ["client"] : []),
+      ...(!repeatedClient ? ["repeatedClient"] : []),
+      ...(!otherClient ? ["otherClient"] : []),
+      ...(!otherSource ? ["otherSource"] : []),
+    ].join(", ");
+    return notRun(
+      reason.fixture(
+        "separated-client-source-grants",
+        `Requires ordinary grants for repeated consent, another client sector and a different source; missing capture(s): ${missing}.`
+      ),
+      evidence
+    );
+  }
+  const sameSource = [repeatedClient, otherClient].every(
+    (capture) =>
+      capture.approved.sourceId === client.approved.sourceId &&
+      isDeepStrictEqual(storedBindings(capture, false), storedBindings(client, false))
+  );
+  const undistinguished = [
+    ...(!sameSource ? ["repeated/other-client source or stored bindings differ from the client's"] : []),
+    ...(otherSource.approved.sourceId === client.approved.sourceId ? ["other-source sourceId equals the client's"] : []),
+    ...(otherClient.approved.clientId === client.approved.clientId ? ["other-client clientId equals the client's"] : []),
+    ...([repeatedClient, otherSource].some(({ approved }) => approved.clientId !== client.approved.clientId)
+      ? ["repeated/other-source clientId differs from the client's"]
+      : []),
+  ];
+  if (undistinguished.length) {
+    return notRun(
+      reason.fixture(
+        "distinguishable-source-and-pairwise-scopes",
+        `The independent fixture did not distinguish the stated source, instance and pairwise scopes: ${undistinguished.join("; ")}.`
+      ),
+      evidence
+    );
+  }
+  if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
+    return notRun(
+      reason.fixture(
+        "distinct-repeat-consent-grant",
+        "The repeated-consent capture did not contain a distinct issued grant."
+      ),
+      evidence
+    );
+  }
+  const compared = pairwiseComparisons({ client, repeatedClient, otherClient, otherSource });
+  return compared.failed.length
+    ? fail(`AS-29 mismatched comparisons: ${compared.failed.join("; ")}. ${compared.evidence.observation}`, evidence)
+    : pass(evidence);
+}
+
 export const SEPARATED_INTROSPECTION_CASES = [
   separatedCase(
     { requirementId: "AS-9" },
@@ -883,74 +1242,17 @@ export const SEPARATED_INTROSPECTION_CASES = [
             `The separated context disagreed with the approved floor, instance mapping, client or issued grant: ${problem}.`,
             capturedExchanges(client.introspection, client.tokenResult)
           );
-    }
+    },
+    undefined,
+    localClientContext
   ),
   separatedCase(
     { requirementId: "AS-29" },
     "separated-grants-preserve-pairwise-and-cross-source-instance-scope",
     "Repeated grants preserve pairwise identity, different client sectors receive different IDs, and the same client receives distinct instance handles across sources.",
-    ({ client, repeatedClient, otherClient, otherSource }) => {
-      // Each capture is judged on its own approval and introspection first: an observed changed binding
-      // wins over a cross-capture distinction (distinct grant ids, sources, sectors) that could not be shown.
-      const captured = [client, repeatedClient, otherClient, otherSource].filter(
-        (capture): capture is IntrospectedIssuance => capture !== undefined
-      );
-      const problems = captured.flatMap((capture) => issuanceProblem(capture) ?? []);
-      if (problems.length) {
-        return fail(
-          `At least one consent or introspection capture changed its independent grant or instance binding: ${problems[0]}.`,
-          captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
-        );
-      }
-      if (!(client && repeatedClient && otherClient && otherSource)) {
-        return notRun(
-          reason.fixture(
-            "separated-client-source-grants",
-            "Requires ordinary grants for repeated consent, another client sector and a different source."
-          )
-        );
-      }
-      const sameSource = [repeatedClient, otherClient].every(
-        (capture) =>
-          capture.approved.sourceId === client.approved.sourceId &&
-          isDeepStrictEqual(storedBindings(capture, false), storedBindings(client, false))
-      );
-      if (
-        !sameSource ||
-        otherSource.approved.sourceId === client.approved.sourceId ||
-        otherClient.approved.clientId === client.approved.clientId ||
-        [repeatedClient, otherSource].some(({ approved }) => approved.clientId !== client.approved.clientId)
-      ) {
-        return notRun(
-          reason.fixture(
-            "distinguishable-source-and-pairwise-scopes",
-            "The independent fixture did not distinguish the stated source, instance and pairwise scopes."
-          )
-        );
-      }
-      if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
-        return notRun(
-          reason.fixture(
-            "distinct-repeat-consent-grant",
-            "The repeated-consent capture did not contain a distinct issued grant."
-          )
-        );
-      }
-      const original = scopeHandles(client);
-      const disjoint = (capture: IntrospectedIssuance) =>
-        [...scopeHandles(capture)].every((handle) => !original.has(handle));
-      return clientSubject(client) === clientSubject(repeatedClient) &&
-        clientSubject(client) === clientSubject(otherSource) &&
-        clientSubject(client) !== clientSubject(otherClient) &&
-        isDeepStrictEqual(storedBindings(client, true), storedBindings(repeatedClient, true)) &&
-        disjoint(otherClient) &&
-        disjoint(otherSource)
-        ? pass(captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult)))
-        : fail(
-            "A pairwise ID changed within its scope or a handle was reused across independent clients or sources.",
-            captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
-          );
-    }
+    judgePairwise,
+    undefined,
+    localPairwise
   ),
   separatedCase(
     { requirementId: "AS-9" },
@@ -1010,7 +1312,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
         bindingsMatch(context.pdpp_instance_bindings, bindings, OWNER_BINDING)
         ? pass(capturedExchanges(introspection))
         : failure;
-    }
+    },
+    undefined,
+    localOwnerContext
   ),
   separatedCase(
     { clauseId: "8.15-10" },
@@ -1035,7 +1339,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
       return introspection.status === 200 && context?.active === true && context.exp === tokenExpiry
         ? pass(capturedExchanges(introspection))
         : fail("Positive introspection did not report the recorded client access token expiry as an integer.");
-    }
+    },
+    undefined,
+    localKnownExpiry
   ),
   separatedCase(
     { requirementId: "AS-51" },
@@ -1112,7 +1418,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
               "Requires a distinct synthetic internal subject observed only in the authenticated context."
             )
           );
-    }
+    },
+    undefined,
+    localRecordsOmitInternalSubject
   ),
   // 8.3-16 binds every RS, and a co-located RS takes the local route that measures it. 8.3-10 states the separated RS
   // only (Core 1991), so it has its own case below and the target's `separated-topology` declaration can close exactly it.

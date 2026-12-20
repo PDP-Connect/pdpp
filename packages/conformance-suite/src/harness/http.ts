@@ -327,7 +327,7 @@ export interface RequestOptions {
   /** Request body, for the provisioning calls an adapter makes. Not captured as
    * evidence: it may carry adapter credentials, and no conformance case asserts
    * on it. */
-  readonly body?: string;
+  readonly body?: string | Uint8Array;
   /** Adapter-provided transport, when its setup and observations share a transport. */
   readonly fetch?: typeof fetch;
   readonly headers?: Record<string, string>;
@@ -337,6 +337,33 @@ export interface RequestOptions {
   readonly redirect?: "manual" | "follow";
   /** Bearer token. Sent as `Authorization: Bearer <token>`, redacted in evidence. */
   readonly token?: string;
+}
+
+/** One request the suite made, as the suite itself saw it. The bearer stays in this process and is never reported. */
+export interface ObservedRequest {
+  readonly bearer?: string;
+  /** Suite clock, seconds, when the answer had fully arrived. */
+  readonly finishedAt: number;
+  readonly method: string;
+  /** Suite clock, seconds, when the request was started. */
+  readonly startedAt: number;
+  readonly status: number;
+  readonly url: string;
+}
+
+const requestObservers = new Set<(event: ObservedRequest) => void | Promise<void>>();
+
+/**
+ * Watch every request the suite makes with `request`, on the wire the suite owns. A peer that records what a product's server
+ * asks it uses this to say which of the suite's reads caused which question. Returns the step that stops watching. An observer
+ * may return a promise: `request` waits for it before it returns the answer, so what the observer reads from the product
+ * straight after the answer is in place before the case sees the reply. A rejection is the observer's own and is ignored.
+ */
+export function observeRequests(observer: (event: ObservedRequest) => void | Promise<void>): () => void {
+  requestObservers.add(observer);
+  return () => {
+    requestObservers.delete(observer);
+  };
 }
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -429,7 +456,14 @@ function parseJson(text: string): unknown {
  * form the spec names.
  */
 export async function request(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
+  const startedAt = Date.now() / 1000;
   const { url, headers, method, response, routes, body } = await readExchange(baseUrl, path, options);
+  const finishedAt = Date.now() / 1000;
+  for (const observer of requestObservers) {
+    await Promise.resolve(
+      observer({ method, url: url.href, status: response.status, startedAt, finishedAt, ...(options.token && { bearer: options.token }) })
+    ).catch(() => undefined);
+  }
   const text = new TextDecoder().decode(body);
 
   const json = parseJson(text);
@@ -459,7 +493,7 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   });
   observedRequestUrls.set(result.evidence, url.href);
   observedRequestHeaders.set(result.evidence, new Headers(headers));
-  if (options.body !== undefined) {
+  if (typeof options.body === "string") {
     observedRequestBodies.set(result.evidence, options.body);
   }
   return result;

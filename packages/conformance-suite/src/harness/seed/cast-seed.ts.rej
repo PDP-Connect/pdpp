@@ -1,0 +1,23 @@
+diff a/packages/conformance-suite/src/harness/seed/cast-seed.ts b/packages/conformance-suite/src/harness/seed/cast-seed.ts	(rejected hunks)
+@@ -511,6 +511,9 @@ export async function seedResourceCast(options: {
+   // A stream the suite declared and wrote no record to holds nothing for the owner to list: the product lists what the store holds.
+   const storedStreams = new Set(records.filter((record) => present.has(itemKey(roleOf(record.instance_id), record.stream, record.id))).map((record) => record.stream));
+   const internalSubject = internalSubjectOf(run);
++  const sessionScope = minted && run.multiInstance && handleOf.has("second")
++    ? { token: await minted.instanceReader(first), excludedInstance: names.instances.second }
++    : undefined;
+   const fixture: Fixture = {
+     ...(internalSubject !== undefined && { internalSubjectId: internalSubject, ownerSubjectId: internalSubject }),
+     ...(Object.keys(authorized).length > 0 && { ownerAuthorizedInstances: authorized }),
+@@ -550,7 +553,10 @@ export async function seedResourceCast(options: {
+       // route is the recorded exchange the cases cite for the subject leg that does not apply.
+       ...(minted && { ownerSubjectExchange: async () => void (await minted.instanceReader(first)) }),
+       // A product that mints an owner credential per connection gives a narrower owner session: the first connection's own.
+-      ...(minted && run.multiInstance && handleOf.has("second") && { sessionScope: { token: await minted.instanceReader(first), excludedInstance: names.instances.second } }),
++      ...(sessionScope && { sessionScope }),
++      // The page-cursor matrix whole: the equivalent view the declaration publishes beside the owner view, and
++      // the narrower owner session (first connection only) as its effective-scope variation.
++      ...(sessionScope && { pageCursor: { equivalentView: seeded.equivalentOwnerView, narrowerScope: sessionScope } }),
+     },
+     // The instances the seed read back as held: both handles for a product that keeps two (confirmed above), else the one.
+     storedInstances: run.multiInstance ? [names.instances.first, names.instances.second] : [handle],

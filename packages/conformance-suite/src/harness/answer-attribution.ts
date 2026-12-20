@@ -82,7 +82,6 @@ const transportOnly = (status: number): boolean =>
   !Number.isInteger(status) || status < 200 || status === 408 || status === 429 || status >= 500;
 
 /** Operation-specific success/refusal decoding; status alone never supplies a successful exchange. */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One ordered decode of an answer into the five kinds of §6.2.
 export function decodeAnswer(observed: AnswerObservation, contract: AnswerContract): DecodedAnswer {
   const { status, authorization, exchange } = observed;
   const result = (kind: AnswerKind, code?: string, form?: RefusalForm): DecodedAnswer => {
@@ -331,7 +330,6 @@ function attributeProbe(
 }
 
 /** Pure attribution. A known suite/adapter fault takes precedence over what the product answered. */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The §6.3 state table, one branch per row.
 export function attributeAnswer(input: AttributionInput): Attribution {
   if ("control" in input) {
     return attributeControl(input);

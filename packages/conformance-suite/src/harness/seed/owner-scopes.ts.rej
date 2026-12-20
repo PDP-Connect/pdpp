@@ -1,0 +1,33 @@
+diff a/packages/conformance-suite/src/harness/seed/owner-scopes.ts b/packages/conformance-suite/src/harness/seed/owner-scopes.ts	(rejected hunks)
+@@ -36,8 +37,10 @@ export function ownerScopes(options: {
+   readonly session?: RouteContext["session"];
+   readonly sourceAlias: string;
+   readonly sourceId: string;
++  /** The related row held only by the second connection (owner expansion fixture), probed before it is named. */
++  readonly expansionRelated?: { readonly stream: string; readonly id: string };
+ }): OwnerScopes | undefined {
+-  const { cast, queryBase, run, session, sourceAlias, sourceId } = options;
++  const { cast, expansionRelated, queryBase, run, session, sourceAlias, sourceId } = options;
+   const mint = run.parameters.routes?.ownerTokenMint;
+   if (!(mint && run.multiInstance)) return undefined;
+   const context = routeContext(run, session);
+@@ -98,6 +101,10 @@ export function ownerScopes(options: {
+       return;
+     }
+     const identity = { subject, source: sourceId, connection: first };
++    // The independently scoped related row: held by the second connection's credential, not the first's.
++    const relatedId = expansionRelated && (await holds(onSecond, expansionRelated.id, second, expansionRelated.stream)) && !(await holds(onFirst, expansionRelated.id, second, expansionRelated.stream))
++      ? expansionRelated.id
++      : undefined;
+     const blobScope: OwnerBlobScopeFixture = {
+       authorized: { identity, operations: [...OPERATIONS] },
+       restrictions: [
+@@ -119,7 +126,7 @@ export function ownerScopes(options: {
+         inside: insideId,
+         insideIdentity: identity,
+         insideToken: onFirst,
+-        outside: [{ boundary: "connection", id: secondId, token: onSecond, identity: { ...identity, connection: second } }],
++        outside: [connectionWitness({ id: secondId, token: onSecond, identity: { ...identity, connection: second }, relatedId })],
+       },
+     };
+   };

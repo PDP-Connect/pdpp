@@ -1,0 +1,16 @@
+{
+  "name": "p1-1-appread-claims-verdict",
+  "finding": "P1-1",
+  "trick": "The driver's appRead output carries its own verdict.",
+  "expect": "schema",
+  "io": {
+    "def": "readOutput",
+    "doc": {
+      "kind": "read",
+      "ok": true,
+      "status": 200,
+      "records": [],
+      "verdict": "pass"
+    }
+  }
+}

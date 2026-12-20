@@ -1,0 +1,95 @@
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "pdpp-suite-reference-client",
+    "selfTest": true
+  },
+  "instance": {
+    "kind": "throwaway"
+  },
+  "launcher": {
+    "command": ["./launch"],
+    "verbs": ["prepare", "up", "down", "release"],
+    "envNames": ["APP_TEST_SIGNIN_CODE", "APP_CLIENT_SECRET"]
+  },
+  "listeners": ["APP"],
+  "addresses": {
+    "app": "{listener.APP}",
+    "health": "{app}/api/health"
+  },
+  "peers": {
+    "needs": ["authorization-server", "resource-server"],
+    "registrations": [
+      {
+        "name": "client",
+        "clientId": "fixture-client",
+        "tokenEndpointAuthMethod": "client_secret_basic",
+        "secret": "${APP_CLIENT_SECRET}",
+        "redirectUris": ["{app}/api/connect/callback"]
+      }
+    ]
+  },
+  "identities": {
+    "appUser": {
+      "signIn": "route",
+      "login": "reference@example.test",
+      "secret": "${APP_TEST_SIGNIN_CODE}",
+      "presentation": {
+        "kind": "cookie",
+        "name": "session"
+      }
+    }
+  },
+  "sourceAliases": {
+    "https://fixture.invalid/source": "fixture-source"
+  },
+  "routes": {
+    "signIn": {
+      "method": "POST",
+      "url": "{app}/api/auth/test-sign-in",
+      "as": "none",
+      "body": {
+        "email": "{actor.login}",
+        "code": "{actor.secret}"
+      }
+    },
+    "appAuthorize": {
+      "method": "POST",
+      "url": "{app}/api/v1/connect/sessions",
+      "as": "appUser",
+      "body": {
+        "source": "{sourceAlias}",
+        "streams": "{streams}"
+      },
+      "returns": {
+        "connectionId": "$.connection_id",
+        "authorizeUrl": "$.authorize_url"
+      }
+    },
+    "appRead": {
+      "method": "GET",
+      "url": "{app}/api/v1/connections/{connectionId}/records/{stream}",
+      "as": "appUser"
+    },
+    "appDisconnect": {
+      "method": "POST",
+      "url": "{app}/api/v1/connections/{connectionId}/disconnect",
+      "as": "appUser"
+    },
+    "appLifecycleQuery": {
+      "method": "POST",
+      "url": "{app}/api/v1/connections/{connectionId}/lifecycle-query",
+      "as": "appUser"
+    },
+    "appLifecycleReport": {
+      "method": "POST",
+      "url": "{app}/api/v1/connections/{connectionId}/lifecycle-report",
+      "as": "appUser"
+    }
+  },
+  "timings": {
+    "startSeconds": 60
+  }
+}

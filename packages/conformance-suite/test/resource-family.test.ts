@@ -11,6 +11,7 @@ import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import { startEditProxy } from "./fixtures/edit-proxy.ts";
@@ -42,9 +43,16 @@ test("resource case records match Core and cite the inventory", () => {
 });
 
 test("every fault keys a case and every case cites a fault", () => {
+  // The token-kind faults 8.L1958a-owner and 8.L1958a-list are judged only by the separated-deployment case, which
+  // test/separated-local-sepb-1211.test.ts runs against them.
+  const separated = new Set(SEPARATED_RESOURCE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
   const cited = new Set(RESOURCE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
   for (const fault of LEGACY_RESOURCE_FAULTS) {
-    assert.ok(cited.has(fault) || ALSO_FAILS[fault]?.some((record) => cited.has(record)), fault);
+    const tokenKind = fault === "8.L1958a-owner" || fault === "8.L1958a-list";
+    assert.ok(
+      cited.has(fault) || ALSO_FAILS[fault]?.some((record) => cited.has(record)) || (tokenKind && separated.has("8.L1958a")),
+      fault
+    );
   }
   for (const { caseId, receiptOnly, requirements } of RESOURCE_CASES) {
     if (caseId === OWNER_REMOVAL_STAND_IN_GAP[0]) {

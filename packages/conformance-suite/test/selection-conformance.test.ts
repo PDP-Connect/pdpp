@@ -159,9 +159,10 @@ function requestAccepted(details: readonly unknown[]): boolean {
       if (!keys.length || keys.some((key) => key !== "fields" && key !== "time_range")) {
         return false;
       }
+      const minimumField = stream.name === FIXTURE.dateTime ? FIXTURE.instantField : FIXTURE.minimum;
       if (
         minimum.fields !== undefined &&
-        (!Array.isArray(minimum.fields) || minimum.fields.length !== 1 || minimum.fields[0] !== FIXTURE.minimum)
+        (!Array.isArray(minimum.fields) || minimum.fields.length !== 1 || minimum.fields[0] !== minimumField)
       ) {
         return false;
       }
@@ -503,7 +504,7 @@ function fixture(defect?: string): SelectionFixture {
                 };
               }
               if (newDeclaration && defect === "read-new-declaration") {
-                result = { ...result, source_declaration: { version: "selection-v2" } };
+                result = { ...result, source_declaration: { version: FIXTURE.nextRevision } };
               }
               if (defect === "assume-connector-kind") {
                 result = { ...result, source: { id: FIXTURE.source, kind: "connector" } };
@@ -668,7 +669,7 @@ function fixture(defect?: string): SelectionFixture {
     countRecords: async () => 0,
     publishNextDeclaration: async () => {
       newDeclaration = true;
-      return { version: "selection-v2", required: [FIXTURE.floor, FIXTURE.removable] };
+      return { version: FIXTURE.nextRevision, required: [FIXTURE.floor, FIXTURE.removable] };
     },
   };
 }

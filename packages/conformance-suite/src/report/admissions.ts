@@ -196,7 +196,7 @@ const isMeasuredAbsentPath = (value: AssessedAssertion): boolean =>
  */
 function casesPass(
   id: string,
-  cases: readonly { caseId: string; requirement: PlannedRecord["record"] }[],
+  cases: readonly { caseId: string; failsOnly?: true; requirement: PlannedRecord["record"] }[],
   byCase: ReturnType<typeof indexedAssertions>
 ): boolean {
   let decided = false;
@@ -204,6 +204,10 @@ function casesPass(
     const hits = byCase.get(`${id}/${planned.caseId}`);
     const hit = hits?.[0];
     const value = hit?.row;
+    if (planned.failsOnly && !(value && (value.outcome === "fail" || value.outcome === "error"))) {
+      // An alongside case that did not fail decides nothing, whether or not the report lists it (AssertionPlanItem.failsOnly).
+      return true;
+    }
     if (
       !(
         hits?.length === 1 &&
@@ -438,13 +442,16 @@ function statementResidueCloses(
   const each = entry.cases.every((planned) => {
     const hits = byCase.get(`${id}/${planned.caseId}`);
     const hit = hits?.[0];
+    if (planned.failsOnly && !(hit && (hit.row.outcome === "fail" || hit.row.outcome === "error"))) {
+      return true;
+    }
     if (
       !(hits?.length === 1 && hit?.bucket === "required" && isDeepStrictEqual(hit.row.requirement, planned.requirement))
     ) {
       return false;
     }
-    items.push(hit.row);
     const value = hit.row;
+    items.push(value);
     if (value.outcome === "not-run") {
       return true;
     }
@@ -759,7 +766,25 @@ function scopeBlockers(report: AssessmentReport, plan: AssessmentPlan, byCase: R
     }
     seenIds.add(record.id);
   }
+  // An alongside row (AssertionPlanItem.failsOnly) decides nothing unless it fails, so a report that omits one could hide the
+  // failure. A full plan therefore requires it. A run restricted to selected tests (suite.ts restrictToGroup) has no such item
+  // in its plan, so nothing is required of it there.
+  const omittedAlongside = plan.entries.flatMap((entry) =>
+    entry.kind === "cases"
+      ? entry.cases.filter(({ failsOnly, caseId }) => failsOnly && !byCase.has(`${entry.record.id}/${caseId}`))
+          .map(({ caseId }) => `${entry.record.id}/${caseId}`)
+      : []
+  );
   return [
+    ...(omittedAlongside.length
+      ? [
+          blocker(
+            "6a",
+            `The report omits ${omittedAlongside.length} planned alongside rows, which can only fail a record: ${omittedAlongside.join(", ")}.`,
+            [...new Set(omittedAlongside.map((id) => id.slice(0, id.indexOf("/"))))]
+          ),
+        ]
+      : []),
     ...(invalidAssertionCount
       ? [
           blocker(

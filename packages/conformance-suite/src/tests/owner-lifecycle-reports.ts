@@ -144,7 +144,6 @@ function recordedTimes(response: Parameters<typeof answer>[0], kind: string) {
 const reports = ownerCase(
   "owner-history-separates-acceptance-return-receipt-and-completion",
   ["7-1652-0", "7-1748-1", "7-1748-2", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4"],
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: display and storage observations share an ordered clock, and each returns its own verdict.
   async (fixture, query) => {
     const ctx = await arrangeReports(fixture, query);
     const { grant, id, acceptance, delivery, recorded, ownerRecorded, sent, sentAt, firstReturned, ownerSent } = ctx;
@@ -513,14 +512,14 @@ async function retainedFromOwnerDisplay(fixture: OwnerHistoryFixture, query: Que
   const { grantId } = grant;
   const event = "event: audit closes";
   const end = sentAt + 2 * DAY;
-  const send = (retainedUntil: string) =>
+  const send = (retainedUntil: string, basis = "tax obligation", scope = "invoices") =>
     query(
       grant,
       {
         ...reportFields(id, "retained", sentAt),
         retained_until: retainedUntil,
-        retention_basis: "tax obligation",
-        retention_scope: "invoices",
+        retention_basis: basis,
+        retention_scope: scope,
       },
       token
     );
@@ -536,6 +535,31 @@ async function retainedFromOwnerDisplay(fixture: OwnerHistoryFixture, query: Que
   const afterDate = await fixture.ownerHistory.view("erasure");
   const unknownReply = await send("unknown");
   const view = await fixture.ownerHistory.view("erasure");
+  // Core 1748 also names a later report that differs in basis or scope: a correction that does not overwrite. These two
+  // are sent after the three the other records judge, so those records read the display as they always did.
+  const basisReply = await send(iso(end), "updated tax obligation");
+  const scopeReply = await send(iso(end), "updated tax obligation", "specified invoices");
+  const corrected = await fixture.ownerHistory.view("erasure");
+  const keptAfterCorrections = list(object(ownerRow(corrected, grantId)).exceptions);
+  const answeredBy = fixture.now();
+  const slack = fixture.ownerHistory.captures?.clockUncertaintyMs ?? 0;
+  const receivedAfter = keptAfterCorrections.map((entry) => Date.parse(String(entry.received_at)));
+  const correctionsKept =
+    [basisReply, scopeReply].every((reply) => accepted(reply, grantId)) &&
+    keptAfterCorrections.length === 5 &&
+    keptAfterCorrections.slice(0, 3).every((entry, index) => isDeepStrictEqual(entry, list(object(ownerRow(view, grantId)).exceptions)[index])) &&
+    keptAfterCorrections[3]?.retention_basis === "updated tax obligation" &&
+    keptAfterCorrections[3]?.retention_scope === "invoices" &&
+    keptAfterCorrections[4]?.retention_basis === "updated tax obligation" &&
+    keptAfterCorrections[4]?.retention_scope === "specified invoices" &&
+    // Each is kept with the time the AS received it: within the span the reports were sent, and never before an earlier one.
+    receivedAfter.every(
+      (at, index) =>
+        Number.isFinite(at) &&
+        at >= sentAt - slack &&
+        at <= answeredBy + slack &&
+        (index === 0 || at >= (receivedAfter[index - 1] ?? 0))
+    );
   const kept = (reply: typeof view) => list(object(ownerRow(reply, grantId)).exceptions);
   const until = (shown: ReturnType<typeof kept>, index: number) => object(shown[index]?.retained_until);
   const isEvent = (shown: ReturnType<typeof kept>, index: number) =>
@@ -563,10 +587,11 @@ async function retainedFromOwnerDisplay(fixture: OwnerHistoryFixture, query: Que
   const afterDateEntries = kept(afterDate);
   return {
     "7-1748-3": observed(
-      acceptedAll && preserved && stage(ownerRow(view, grantId).stage) !== "completed",
-      "Every retained report is kept in order with its basis and scope, a later report does not overwrite an earlier one, and a retained report never reads as completed",
-      [eventReply, dateReply, unknownReply, view],
-      [eventReply, dateReply, unknownReply].every(decodedAnswer) && decodedOwner(view)
+      acceptedAll && preserved && correctionsKept && stage(ownerRow(corrected, grantId).stage) !== "completed",
+      "Every retained report is kept in order with the time it was received, its basis and scope, a later report that differs in end, basis or scope does not overwrite an earlier one, and a retained report never reads as completed",
+      [eventReply, dateReply, unknownReply, view, basisReply, scopeReply, corrected],
+      [eventReply, dateReply, unknownReply, basisReply, scopeReply].every(decodedAnswer) &&
+        [view, corrected].every(decodedOwner)
     ),
     "AS-42e": observed(
       refused && acceptedAll && preserved && [afterEvent, afterDate, view].every(notCompleted),

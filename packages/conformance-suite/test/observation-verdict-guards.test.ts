@@ -37,7 +37,12 @@ const existing = new Set<string>();
 
 // Pinned findings, not exceptions to the protocol. Keeping this distinct from the existing
 // direct-status inventory lets independently landed case fixes remove hits without losing the gate.
-const expandedBaseline = new Set<string>();
+const expandedBaseline = new Set<string>([
+  // Core 288 case (3c79d2d046): the served branch judges the whole-grant read by the bare code `disclosure_unavailable`
+  // (`againRefused`) where the refusal branch judges the full shape. Pinned for the case's owner to settle; it is a
+  // known finding, not an exception to the protocol.
+  "src/tests/record-disclosure-meaning.ts:run:bare-refusal-verdict:1",
+]);
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

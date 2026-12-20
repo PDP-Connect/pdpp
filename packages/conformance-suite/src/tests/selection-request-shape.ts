@@ -3,7 +3,7 @@
 
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
-import { decidingRun } from "../harness/case-exchanges.ts";
+import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
@@ -18,7 +18,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
-import type { CaseScope } from "../report/result.ts";
+import type { CaseScope, Evidence } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
 import type { PublicRefusalAnswer } from "./public-refusal-answer.ts";
 import { classifyPublicRefusalAnswer, isErrorCode, isTemporaryError } from "./public-refusal-answer.ts";
@@ -326,7 +326,17 @@ export function reviewOutcome(decision: SelectionDecision | null, variation: Sha
       `${variation.label} was deferred to owner review, which ended for the client in a client-visible invalid_authorization_details instead of an owner decline (Core 1222, 2543).`
     );
   }
-  return suiteError(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined);
+  return suiteError(`${privacyEquivalenceGap([FIXTURE_ENTRY])} ${endOfDecision(decision, answer)}`, undefined);
+}
+
+/** What the owner's decision ended in, so a stop that is not a verdict says what the product answered. */
+export function endOfDecision(decision: SelectionDecision, answer: PublicRefusalAnswer): string {
+  const { status, body } = decision.outcome;
+  const said = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  const code = typeof said.error === "string" ? said.error : undefined;
+  const words = typeof said.error_description === "string" ? said.error_description.slice(0, 160) : undefined;
+  const ended = answer.kind === "terminal-error" ? `a terminal ${answer.code}` : answer.kind === "pending" ? answer.detail : answer.kind;
+  return `The owner's decision ended in HTTP ${status}${code ? ` ${code}` : ""}${words ? ` (${words})` : ""}; read as ${ended}.`;
 }
 
 /** A refusal naming the declaration before review is a Fail only beside the variant's own matched valid request reaching review. */
@@ -436,6 +446,10 @@ function decisionAnswer(decision: SelectionDecision | null): PublicRefusalAnswer
     return { kind: "issued", artifact: "grant" };
   }
   const { outcome } = decision;
+  // A refusal the client's own callback carried (RFC 6749 4.1.2.1) is the terminal answer, read from the callback address.
+  for (const code of ["access_denied", "invalid_authorization_details"]) {
+    if (outcome.redirect && deniedOutcome(outcome, code)) return { kind: "terminal-error", code };
+  }
   if (denied(outcome, "invalid_authorization_details")) {
     return { kind: "terminal-error", code: "invalid_authorization_details" };
   }
@@ -567,23 +581,28 @@ function requestShape(
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
         control ??= typeof valid === "function" ? await valid(fixture) : await validateControl(fixture, valid);
       }
-      const verdicts: CaseVerdict[] = [];
+      const judged: { readonly value: CaseVerdict; readonly exchanges: readonly Evidence[] }[] = [];
       for (const variation of variants) {
-        // The exchanges of the request and of the owner's decision on it are the ones the verdict rests on.
-        verdicts.push(
-          // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
-          await decidingRun(async () => {
-            const observation = await observeVariation(fixture, variation);
-            return await variantVerdict(observation, variation, fixture, control, adapter.selectionCapabilitiesArePublic === true);
+        // Keep each variant's exchanges for the records it judges, even when the overall case is undecided.
+        // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
+        const observation = await withExchangeLog(() =>
+          decidingRun(async () => {
+            const observed = await observeVariation(fixture, variation);
+            return await variantVerdict(observed, variation, fixture, control, adapter.selectionCapabilitiesArePublic === true);
           })
         );
+        judged.push(observation);
       }
-      const overall = combine(verdicts.length > 0 ? verdicts : [control ?? pass()]);
+      const overall = combine(judged.length > 0 ? judged.map(({ value }) => value) : [control ?? pass()]);
       if (!records) {
         return overall;
       }
       const byRecord = Object.fromEntries(
-        Object.entries(records).map(([id, indexes]) => [id, combine(indexes.flatMap((index) => verdicts[index] ?? []))])
+        Object.entries(records).map(([id, indexes]) => {
+          const observations = indexes.flatMap((index) => judged[index] ?? []);
+          const verdict = combine(observations.map(({ value }) => value));
+          return [id, verdict.outcome === "pass" ? pass(observations.flatMap(({ exchanges }) => exchanges)) : verdict];
+        })
       );
       return { ...overall, byRecord };
     },

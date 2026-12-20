@@ -41,6 +41,8 @@ import {
   undeclaredView,
 } from "./owner-lifecycle-kit.ts";
 import { deleteNotice, deleteNoticeReviewed, outageWarning } from "./owner-notice-observation.ts";
+import { extraGrantsSetupError, freshEndingClientLabel } from "./owner-ending-scope.ts";
+import { issuingStepOfGrant } from "../harness/families/flip-life-members.ts";
 import { joinWithReadings, withoutReading } from "./reading-statement.ts";
 import {
   absentProcessingArm,
@@ -73,7 +75,6 @@ async function ownerProcessingControls(
     const grants: string[] = [];
     const authorities: { expiresAt: number; cessationMs: number; reply: PdppResponse }[] = [];
     for (const permission of permissions) {
-      // biome-ignore lint/performance/noAwaitInLoops: Keep each isolated grant approval and receipt in order.
       const profile = await openOwnerProcessing(fixture, permission);
       const grant = await processingGrant(profile);
       grants.push(grant.grantId);
@@ -392,22 +393,52 @@ const choices = {
   },
 };
 
+/** What the product answered when the complete submission was not accepted: its status, error code and the reason it gave. */
+export function refusalNote(reply: PdppResponse): string {
+  if (reply.status >= 200 && reply.status < 300) return "";
+  const { error, code, error_description: description, missing } = body(reply);
+  const named = typeof error === "string" ? error : typeof code === "string" ? code : undefined;
+  const said = typeof description === "string" ? `: ${description.slice(0, 240)}` : "";
+  const lacking = Array.isArray(missing) ? `; it lists ${missing.length} grant(s) without a choice: ${missing.join(", ")}` : "";
+  return ` (the complete submission was refused with HTTP ${reply.status}${named ? ` ${named}` : ""}${said}${lacking})`;
+}
+
+/** The grants in a client-wide ending's scope that the case did not issue, as the owner's own review shows them: how many, and in which read state. */
+export async function otherGrantsNote(
+  review: OwnerEndingSurface["review"],
+  scope: { readonly clientId: string },
+  own: readonly string[]
+): Promise<string> {
+  if (!review) return "";
+  const others = list(body(await review(scope)).grants).filter(({ grantId }) => typeof grantId === "string" && !own.includes(grantId));
+  if (others.length === 0) return "";
+  return ` The client's other ${others.length} grant(s) in scope: ${others.map((row) => `${String(row.grantId)} ${String(row.readState)}/${String(row.effect)} ${JSON.stringify(row).slice(0, 300)}`).join("; ")}.`;
+}
+
 const noDefault = ownerCase(
   "owner-ending-requires-per-grant-choices",
   ["7.15-9b", "AS-41a", "P1-2"],
   async (fixture, query) => {
-    const first = await issue(fixture);
-    const second = await issue(fixture, { accessMode: "single_use" });
-    needOwnerEvidence(
-      successfulRead(await fixture.ownerHistory.read(second)),
-      reason.fixture(
-        "single-use-grant-with-successful-read",
-        "A single-use grant with a successful resource disclosure"
-      )
-    );
-    // The window closing is not what the choices depend on; a deployment that cannot wait for it is judged without it.
-    await closeWindow(fixture, second.tokenExpiresAt + MINUTE);
-    const scope = { clientId: first.clientId };
+    // Every surface is judged on grants of its own: a surface that confirms ends them, so a later surface judged on the
+    // same grants would be confirmed on grants already ended and its positive control would show nothing.
+    const pair = async () => {
+      // A fresh private client per run of this case (per scope-id iteration and per surface, serial inside the
+      // case), never the fixture's shared dedicated client: grants an earlier case or run left on that client
+      // are in this ending's scope and would be confirmed over.
+      const client = freshEndingClientLabel();
+      const first = await issue(fixture, { client });
+      const second = await issue(fixture, { client, accessMode: "single_use" });
+      needOwnerEvidence(
+        successfulRead(await fixture.ownerHistory.read(second)),
+        reason.fixture(
+          "single-use-grant-with-successful-read",
+          "A single-use grant with a successful resource disclosure"
+        )
+      );
+      // The window closing is not what the choices depend on; a deployment that cannot wait for it is judged without it.
+      await closeWindow(fixture, second.tokenExpiresAt + MINUTE);
+      return { first, second };
+    };
     const entryPoints = needOwnerEvidence(
       fixture.ownerHistory.endingSurfaces.length > 0 && fixture.ownerHistory.endingSurfaces,
       reason.control(
@@ -426,30 +457,21 @@ const noDefault = ownerCase(
       entryPoints.every(
         (surface) => surface.id && listed.some(({ id, kind }) => id === surface.id && kind === surface.kind)
       );
-    const complete = { [first.grantId]: "keep", [second.grantId]: "keep" } as const;
     // Deliberately invalid input. The adapter must forward it unchanged to the owner interface.
     const invalid = "invalid-disposition" as LifecycleDisposition;
-    const candidates = [{}, { [first.grantId]: "keep" }, { ...complete, [second.grantId]: invalid }] as const;
-    type Attempts = readonly { refusal: PdppResponse; after: readonly [PdppResponse, PdppResponse] }[];
-    const probes: Array<{
-      surface: OwnerEndingSurface;
-      baseline: readonly [PdppResponse, PdppResponse];
-      attempts: Attempts;
-    }> = [];
+    const decisions: Array<{ kind: OwnerEndingSurface["kind"]; decided: ReturnType<typeof observed> }> = [];
     for (const surface of entryPoints) {
-      // biome-ignore lint/performance/noAwaitInLoops: sample the baseline before this surface's actions.
+      const { first, second } = await pair();
+      const scope = { clientId: first.clientId };
+      const complete = { [first.grantId]: "keep", [second.grantId]: "keep" } as const;
+      const candidates = [{}, { [first.grantId]: "keep" }, { ...complete, [second.grantId]: invalid }] as const;
       const baseline = await Promise.all([query(first), query(second)]);
-      const attempts: Attempts[number][] = [];
+      const attempts: { refusal: PdppResponse; after: readonly [PdppResponse, PdppResponse] }[] = [];
       for (const candidate of candidates) {
-        // biome-ignore lint/performance/noAwaitInLoops: inspect the state immediately after each owner action.
         const refusal = await surface.submit(scope, candidate);
         const after = await Promise.all([query(first), query(second)]);
         attempts.push({ refusal, after });
       }
-      probes.push({ surface, baseline, attempts });
-    }
-    const decisions: Array<{ kind: OwnerEndingSurface["kind"]; decided: ReturnType<typeof observed> }> = [];
-    for (const { surface, baseline, attempts } of probes) {
       const rejected = attempts.every(
         ({ refusal, after }) =>
           [400, 409, 422].includes(refusal.status) &&
@@ -466,17 +488,26 @@ const noDefault = ownerCase(
             );
           })
       );
+      // Before confirming, the scope must hold exactly the grants this case issued. An extra grant (left by an
+      // earlier case on a client this run could not make private) is a setup error naming it and its issuing
+      // step, never a silent confirm over it and never a product failure.
+      const review = surface.review ?? entryPoints.find((entry) => entry.review)?.review;
+      if (review) {
+        const setupError = extraGrantsSetupError(list(body(await review(scope)).grants), [first.grantId, second.grantId], issuingStepOfGrant);
+        if (setupError) needOwnerEvidence(false, reason.fixture("owner-ending-scope-only-own-grants", setupError));
+      }
       // The submission that fills every choice uses the same scope and entry point as the rejection.
-      // biome-ignore lint/performance/noAwaitInLoops: full-scope confirmations enter the shared history in order.
       const confirmed = await surface.submit(scope, complete);
       const ended = await Promise.all([query(first), query(second)]);
+      const confirmedOk = confirmed.status >= 200 && confirmed.status < 300;
+      const others = confirmedOk ? "" : await otherGrantsNote(surface.review, scope, [first.grantId, second.grantId]);
       const decided = observed(
         rejected &&
           confirmed.status >= 200 &&
           confirmed.status < 300 &&
           status(ended[0], first.grantId, "revoked", "permitted") &&
           status(ended[1], second.grantId, "revoked", "permitted"),
-        `The ${surface.kind} ending rejects empty, incomplete and invalid choices and accepts complete choices for the same grants`,
+        `The ${surface.kind} ending rejects empty, incomplete and invalid choices and accepts complete choices for the same grants${refusalNote(confirmed)}${others}`,
         [...baseline, ...attempts.flatMap(({ refusal, after }) => [refusal, ...after]), confirmed, ...ended]
       );
       decisions.push({ kind: surface.kind, decided });
@@ -498,9 +529,10 @@ const noDefault = ownerCase(
         all,
         observed(true, "The captured deployment inventory names every exercised owner-ending interface", [inventory]),
       ]);
-    } else if (inventory && all.outcome !== "fail") {
-      // Core 1576 binds every interface that ends a grant; an inventory the deployment does not serve does not make
-      // the interfaces that were exercised unjudgeable, so only a served, incomplete inventory withholds the verdict.
+    } else if (all.outcome !== "fail") {
+      // Core 1576 binds every interface that ends a grant. The exercised interfaces are the deployment's own list, so
+      // without a served inventory that matches them exactly nothing shows the list is complete: a screen the adapter
+      // left out could apply a default unseen. A missing, unbound, partial or duplicated inventory withholds the verdict.
       every = {
         outcome: "not-run",
         reason: reason.fixture(
@@ -520,12 +552,19 @@ const noDefault = ownerCase(
   }
 );
 
+/**
+ * Ending a whole app asks for a choice on every grant of that client, so a case that ends one judges only the two grants it
+ * issued when no other case's active grant sits on the client. These cases issue on the second client, which the cases that
+ * leave grants active do not use.
+ */
+const APP_ENDING_CLIENT = "dedicated-app-ending";
+
 const afterEnding = ownerCase(
   "owner-disconnect-applies-distinct-dispositions",
   ["P1-3", "P1-5"],
   async (fixture, query) => {
-    const kept = await issue(fixture);
-    const deleted = await issue(fixture, { accessMode: "single_use" });
+    const kept = await issue(fixture, { client: APP_ENDING_CLIENT });
+    const deleted = await issue(fixture, { client: APP_ENDING_CLIENT, accessMode: "single_use" });
     needOwnerEvidence(
       successfulRead(await fixture.ownerHistory.read(deleted)),
       reason.fixture(
@@ -569,7 +608,7 @@ const afterEnding = ownerCase(
           status(a, kept.grantId, "revoked", "permitted") &&
           status(b, deleted.grantId, "revoked", "erase"),
         windowObserved
-          ? "A mixed disconnect revokes both grants with each chosen held-data disposition"
+          ? `A mixed disconnect revokes both grants with each chosen held-data disposition${refusalNote(action)}`
           : "A mixed disconnect revokes a continuous grant and a consumed single-use grant with their chosen dispositions. Single-use window: not run (window not waited out).",
         [action, a, b],
         available(action) && decodedAnswer(a) && decodedAnswer(b)
@@ -608,18 +647,26 @@ async function endBySecurity(fixture: OwnerHistoryFixture) {
 async function ownerSeesEnding(fixture: OwnerHistoryFixture, grant: Awaited<ReturnType<typeof issue>>, ended: PdppResponse) {
   const offered = await fixture.ownerHistory.view("security");
   const row = ownerRow(offered, grant.grantId);
+  // A deployment may show the ending and its reason on one surface and offer the choice on the disposition review the
+  // ending leads to (as for 7.15-4b below). When the ending's own display carries no choices, the review is read as
+  // well; a display that does carry them is judged on its own, with its stage required.
+  const separateReview = row.choices === undefined;
+  const review = separateReview ? await fixture.ownerHistory.view("offer", grant.grantId) : undefined;
+  const choiceRow = review ? ownerRow(review, grant.grantId) : row;
+  // The text the owner is shown for why: the reason, plus any free text the deployment keeps apart from a reason code.
+  const shownReason = [row.reason, row.reasonDetail].filter((part): part is string => typeof part === "string").join(" ");
   return {
     offered,
     outcome: observed(
       row.readState === "revoked" &&
-        typeof row.reason === "string" &&
-        COMPROMISED.test(row.reason) &&
-        !NOT_COMPROMISED.test(row.reason) &&
-        hasChoices(row) &&
-        stage(row.stage) === "offered",
+        shownReason !== "" &&
+        COMPROMISED.test(shownReason) &&
+        !NOT_COMPROMISED.test(shownReason) &&
+        hasChoices(choiceRow) &&
+        (separateReview ? row.stage === undefined || stage(row.stage) === "offered" : stage(row.stage) === "offered"),
       "The owner sees the security ending and supplied reason with choices available until a disposition",
-      [ended, offered],
-      available(ended) && decodedOwner(offered)
+      review ? [ended, offered, review] : [ended, offered],
+      available(ended) && decodedOwner(offered) && (review === undefined || decodedOwner(review))
     ),
   };
 }
@@ -883,7 +930,6 @@ const decommission = ownerCase(
   async (fixture, query) => {
     const grants: LifecycleGrantFixture[] = [];
     for (let index = 0; index < 4; index += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: the same registered client issues each grant through consent.
       const grant = await issue(fixture);
       const read = await fixture.ownerHistory.read(grant);
       needOwnerEvidence(
@@ -909,7 +955,6 @@ const decommission = ownerCase(
       decodedOwner(first)
     );
     for (const grant of [recorded, sent, received]) {
-      // biome-ignore lint/performance/noAwaitInLoops: owner choices enter the same history in order.
       await fixture.ownerErase(grant.grantId, "now");
     }
     const sentReply = await query(sent);

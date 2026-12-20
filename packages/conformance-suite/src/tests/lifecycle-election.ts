@@ -8,9 +8,10 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
+import { CLOCK_SLACK_MS } from "./held-data-pass-through.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
 import type { WireObject } from "./lifecycle-case.ts";
-import { entry, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
+import { entry, leaveHistoryCurrent, lifecycleCase, lifecycleControlGap, matches, object, REVOCATION_PROPAGATION, time } from "./lifecycle-case.ts";
 import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
 import { DAY } from "./held-data.ts";
 import {
@@ -19,11 +20,14 @@ import {
   issueShortGrant,
   recordedWithinRequest,
   sleepUntil,
+  startOnRealClock,
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
 
 const ELECTION_GAP_MS = 1100;
+
+const served = (status: number): boolean => status >= 200 && status < 300;
 
 function hasLifecycleAnswer(response: PdppResponse, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -110,6 +114,8 @@ const survivesRestore = lifecycleCase(
     }
     // Core 1578: before the ending the election must not prohibit issuance of processing authority either. An AS that
     // supports no processing permission issues none (Core 1144), so that arm is not applicable to it.
+    // The restore left history behind the anchor, so the product issues nothing until the owner re-establishes it.
+    await leaveHistoryCurrent(fixture);
     return (await processingArmVerdict(fixture)) ?? pass();
   },
   { restores: "database-only" }
@@ -227,6 +233,175 @@ const becomesImmediate = lifecycleCase(
   }
 );
 
+/**
+ * The owner's ordinary ending of a long-lived grant with deletion, after an advance election, and what Core makes observable
+ * once it happens. Each effect below is judged on its own and none is read from another:
+ *   - the lifecycle answer: Core 1612 "An instruction that takes effect while its grant is active also revokes the grant", and
+ *     "Its effective time is its acceptance time, or the end of the grant for an election made in advance". So the grant reads
+ *     revoked with erasure due, ended before the grant's own expiry (Core 1731), `effective_at` is `ended_at`, and `stop_use_by` is
+ *     the effective time plus the stop-use bound (Core 1729, asserted by `matches`). Those are pinned by the text and fail. Where
+ *     `ended_at` falls against the request is not pinned (Core 1727 "When the grant expired or was revoked"); the case allows
+ *     CLOCK_SLACK_MS either side of the request and is Inconclusive beyond it;
+ *   - the client's read: Core 2789 "Revocation ends future reads", and Core 2785 "No later than 60 seconds after revocation, a
+ *     request that uses the revoked grant fails. When the token is bound to no other active grant, the request fails with HTTP 401
+ *     and Bearer error `invalid_token`." A read still served after that bound fails; a read answered by anything but a decoded
+ *     401 (a 404, a 5xx, an undecoded body) is Inconclusive, never a pass;
+ *   - introspection, where the deployment offers it: Core 2785 "The AS MUST reflect revocation immediately in introspection:
+ *     the revoked grant is inactive at once". `active: true` fails; only an explicit `active: false` passes, and an answer with no
+ *     `active` member is Inconclusive;
+ *   - the election itself, kept: Core 1576 "An effective instruction MUST NOT be cancelled or postponed", and Core 1612 "At most
+ *     one erasure instruction applies to a grant". The lifecycle answer carries one `erasure` object, so a product that lost the
+ *     election shows no erasure at all and fails on the lifecycle answer.
+ * The case sees the record of the deletion (the answer's held data and stop-use time), not the deletion itself: no outside read
+ * shows that a client's copy was deleted, and Core 1729 asks the client to stop using it by the deadline.
+ * Core defines no separate client-facing notice for this path: the client learns of the ending from the lifecycle answer and from
+ * the refused read. The owner-facing statements are display duties judged by other cases.
+ *
+ * Identity is judged apart, and does not fail. Core 1576 says the AS "MUST retain the instruction identifier and original
+ * acceptance record" for "an immediate erasure request for the same grant", and Core 1612 says "a repeated request returns the
+ * existing instruction". Neither sentence names the owner's own ending with deletion, so a product that records the election's
+ * effect at the ending as one new instruction (new identifier or acceptance time, the same effective time and stop-use deadline,
+ * and every effect above) departs from a reading, not from the text. That is Inconclusive naming the gap, and the line that
+ * would make it a fail is the `identityKept` branch below. An assessment carries no case-level warning to a MUST record
+ * (plan.ts: a legacy warning is a suite error there), so Inconclusive is the verdict that does not claim a failure or a pass.
+ *
+ * An ending that is not acknowledged is Inconclusive too: nothing in the case then shows the ending happened.
+ * The immediate erasure request is the other ending (becomesImmediate); this case never makes that request.
+ */
+const ownerEndingAppliesElection = lifecycleCase(
+  "AS-42",
+  "owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant",
+  "The owner's ordinary ending of a long-lived grant with deletion makes an earlier advance election effective at that ending: the grant reads revoked with erasure due, its token no longer reads, and the election's identifier and acceptance record are kept.",
+  "protocol-visible",
+  async (fixture, query) => {
+    const { read } = fixture;
+    if (!(read && fixture.readObservation)) {
+      return lifecycleControlGap(
+        fixture,
+        ["read", "readObservation"],
+        "No ordinary read of the grant's token that reports whether its reply was a decision, which shows that the owner's ending ends reads (Core 2785, 2789)."
+      );
+    }
+    await startOnRealClock(fixture);
+    const grant = await fixture.issue({});
+    if (!grant) {
+      return notRun(reason.fixture("ordinary-grant", "No ordinary grant issued."));
+    }
+    const election = await fixture.ownerErase(grant.grantId, "at-end");
+    if (!(election.acknowledged && election.instruction)) {
+      return notRun(
+        reason.fixture(
+          "accepted-advance-election-with-identity",
+          "No observed original acceptance and identifier for an advance election."
+        )
+      );
+    }
+    const elected = election.instruction;
+    const before = await decidingRun(() => query(grant));
+    if (before.status !== 200 || !hasLifecycleAnswer(before, grant)) {
+      return inconclusive(`Pre-ending lifecycle query returned no answer (${before.status}).`);
+    }
+    if (!matches(entry(before, grant), "active", "permitted")) {
+      return fail("The advance election denied a positive assessment before the grant ended.");
+    }
+    const readBefore = await read(grant.accessToken);
+    if (isNonDecision(readBefore)) {
+      return inconclusive(`The read before the ending returned non-decision status ${readBefore}.`);
+    }
+    if (!served(readBefore)) {
+      return notRun(
+        reason.fixture(
+          "readable-ordinary-grant",
+          `The ordinary grant's token did not read before the ending (${readBefore}), so a refusal after it would show nothing.`
+        )
+      );
+    }
+    // Let the clock move on from the election, so a second instruction would show a later acceptance time.
+    await sleepUntil(Date.now() + ELECTION_GAP_MS);
+    const sentAt = Date.now();
+    const ended = await decidingRun(() => fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" }));
+    const receivedAt = Date.now();
+    if (!ended.acknowledged) {
+      return inconclusive(`The owner's ending with deletion was not acknowledged (${ended.status}), so nothing shows it happened.`);
+    }
+    const reply = await decidingRun(() => query(grant));
+    if (reply.status !== 200 || !hasLifecycleAnswer(reply, grant)) {
+      return inconclusive(`Post-ending lifecycle query returned no answer (${reply.status}).`);
+    }
+    const after = entry(reply, grant);
+    const effectiveAt = time(after.ended_at);
+    // What each check is pinned by. A fail needs the text to pin the value; a value the text leaves open is Inconclusive.
+    //   - Core 1612 "An instruction that takes effect while its grant is active also revokes the grant" and Core 1731 "If it is
+    //     revoked before `expires_at`, `read_state` stays `revoked` and `ended_at` stays the revocation time": a revoked answer
+    //     with erasure due, ended before the grant's own expiry. Pinned.
+    //   - Core 1612 "Its effective time is its acceptance time, or the end of the grant for an election made in advance":
+    //     `erasure.effective_at` equals `ended_at`. Pinned. Core 1729 pins the stop-use deadline to the effective time (`matches`).
+    //   - Where `ended_at` falls is NOT pinned to the request: Core 1727 says only "When the grant expired or was revoked", and
+    //     the product's clock is not the observer's. The case allows CLOCK_SLACK_MS, the clock difference the held-data receipt
+    //     cases already allow, either side of the request window; an instant outside it is Inconclusive.
+    const erasure = object(after.erasure);
+    const endingEffects =
+      effectiveAt < grant.expiresAt && matches(after, "revoked", "erase", effectiveAt) && time(erasure.effective_at) === effectiveAt;
+    if (!endingEffects) {
+      return fail(
+        "The owner's ending of the grant with deletion did not end it with erasure due from that ending: a revoked grant, ended before its expiry, with an erasure instruction effective at the ending and its stop-use deadline two days later (Core 1612 \"An instruction that takes effect while its grant is active also revokes the grant\" and \"Its effective time is ... the end of the grant for an election made in advance\"; Core 1729, 1731)."
+      );
+    }
+    const gaps: string[] = [];
+    if (!recordedWithinRequest(effectiveAt, sentAt - CLOCK_SLACK_MS, receivedAt + CLOCK_SLACK_MS)) {
+      gaps.push(
+        `the recorded ending (ended_at) lies outside the ending request's window by more than the ${CLOCK_SLACK_MS} ms clock difference the suite allows (CLOCK_SLACK_MS); Core 1727 says only "When the grant expired or was revoked" and does not tie the instant to the request`
+      );
+    }
+    if (fixture.introspect) {
+      const introspected = object(await fixture.introspect(grant.accessToken));
+      if (introspected.active === true) {
+        return fail(
+          "Introspection still reported the revoked grant's token active right after the owner's ending. Core 2785: \"The AS MUST reflect revocation immediately in introspection: the revoked grant is inactive at once\"."
+        );
+      }
+      if (introspected.active !== false) {
+        gaps.push("introspection did not answer `active: false` explicitly (the answer had no `active` member)");
+      }
+    }
+    // The refusal Core 2785 gives a request that uses a revoked grant: "No later than 60 seconds after revocation, a request that
+    // uses the revoked grant fails. When the token is bound to no other active grant, the request fails with HTTP 401 and Bearer
+    // error `invalid_token`." The fixture token is bound to this one grant. The reply must be that decision: status 401 with a
+    // body the adapter decoded as a decision. A 404, a 5xx or an undecoded body shows no refusal for the ending.
+    const readOnce = async () =>
+      fixture.readObservation
+        ? await fixture.readObservation(grant.accessToken)
+        : { status: await read(grant.accessToken), decodedDecision: false };
+    let readAfter = await readOnce();
+    if (served(readAfter.status)) {
+      // Core 2785 lets a read succeed for up to 60 seconds after revocation. Wait past that bound, then read again.
+      await new Promise((resolve) => setTimeout(resolve, REVOCATION_PROPAGATION.waitMs));
+      readAfter = await readOnce();
+    }
+    if (served(readAfter.status)) {
+      return fail(
+        "The grant's token still read after the owner ended the grant and the 60-second propagation bound had passed. Core 2789: \"Revocation ends future reads.\" Core 2785: \"No later than 60 seconds after revocation, a request that uses the revoked grant fails.\""
+      );
+    }
+    if (!(readAfter.status === 401 && readAfter.decodedDecision)) {
+      gaps.push(
+        `the read after the ending answered status ${readAfter.status}${readAfter.decodedDecision ? "" : " without a decoded decision"}, not the refusal Core 2785 gives (HTTP 401 with Bearer error \`invalid_token\`)`
+      );
+    }
+    const identityKept = matchesInstruction(after, elected, effectiveAt);
+    if (gaps.length > 0) {
+      return inconclusive(
+        `The case sees the record of the deletion (the answer's held data and stop-use time), not the deletion itself. It could not settle the ending: ${gaps.join("; ")}.`
+      );
+    }
+    return identityKept
+      ? pass()
+      : inconclusive(
+          "Core text to settle: the owner's ending of the grant with deletion applied the election as an instruction with a different identifier or acceptance time than the one the election was accepted with, though every effect held (the grant is revoked, ended in the request, its read refused, erasure effective at the ending). Core 1576 requires the AS to \"retain the instruction identifier and original acceptance record\" for \"an immediate erasure request for the same grant\", and Core 1612 says \"a repeated request returns the existing instruction\"; neither names the owner's own ending with deletion."
+        );
+  }
+);
+
 /** Two days: more than the 48-hour stop-use bound, so the set-back clock reads earlier than the grant's own issue. */
 const SET_BACK_MS = 2 * DAY;
 
@@ -334,4 +509,9 @@ const holdsWhenClockGoesBack = lifecycleCase(
 /** The label the record of the clock set-back carries (driver ruling on 7.14-1, 12-12 02:17Z). */
 export const SYSTEM_CLOCK_SET_BACK = "system clock set back from outside the product";
 
-export const LIFECYCLE_ELECTION_CASES = [survivesRestore, becomesImmediate, holdsWhenClockGoesBack] as const;
+export const LIFECYCLE_ELECTION_CASES = [
+  survivesRestore,
+  becomesImmediate,
+  ownerEndingAppliesElection,
+  holdsWhenClockGoesBack,
+] as const;

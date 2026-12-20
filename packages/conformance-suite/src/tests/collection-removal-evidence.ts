@@ -17,9 +17,8 @@ export const CAPTURED_MINIMUM_COLLECTION_CASE: FamilyCase<"authorization"> = {
     if (supplied !== undefined) return judgeMinimumCollection(recordMinimumCollection(supplied));
     if (family.minimumCollectionEvidence !== undefined) return judgeMinimumCollection(family.minimumCollectionEvidence);
     // The runner provides this only from the target it matched, opened and arranged for this case.
-    const fixture = disposableSelectionFixture
-      ? await Promise.resolve().then(disposableSelectionFixture).catch(() => null)
-      : null;
+    const source = disposableSelectionFixture ?? family.throwawaySelectionFixture;
+    const fixture = source ? await Promise.resolve().then(source).catch(() => null) : null;
     if (!fixture) return judgeMinimumCollection(undefined);
     const result = await recordMinimumComparison(fixture);
     return "verdict" in result ? result.verdict : judgeMinimumCollection(recordMinimumCollection(result.capture));

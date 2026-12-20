@@ -33,7 +33,7 @@ describe("owner-page exchanges kept per case", () => {
       // The page's callbacks run outside the case's async context.
       await new Promise<void>((resolve) =>
         setTimeout(() => {
-          keep(page("http://localhost:1/api/pdpp-consent/as_1/review?token=zzz", 200, '{"access_token":"hunter2"}'))?.decides();
+          keep(page("http://localhost:1/consent/as_1/review?token=zzz", 200, '{"access_token":"hunter2"}'))?.decides();
           keep(page("http://localhost:1/pdpp/v1/other", 200, "{}"));
           resolve();
         }, 1)

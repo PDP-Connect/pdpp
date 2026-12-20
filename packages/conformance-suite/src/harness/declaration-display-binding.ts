@@ -3,15 +3,26 @@
 import { createHash } from "node:crypto";
 import type { DeclarationLabel } from "./selection-fixture.ts";
 
+/**
+ * One declaration-authored display value a kit can republish on its own. The discriminators name which
+ * stream, field, preset or view the value belongs to; a change without one names the suite's fixture
+ * stream (or, for a preset or view, the only one shown), as the original three kinds did.
+ */
 export type DeclarationDisplayValueChange =
-  | { readonly kind: "stream-label"; readonly text: string }
-  | { readonly kind: "field-label"; readonly field: string; readonly text: string }
-  | { readonly kind: "stream-description"; readonly text: string };
+  | { readonly kind: "stream-label"; readonly stream?: string; readonly text: string }
+  | { readonly kind: "field-label"; readonly stream?: string; readonly field: string; readonly text: string }
+  | { readonly kind: "stream-description"; readonly stream?: string; readonly text: string }
+  | { readonly kind: "stream-detail"; readonly stream?: string; readonly text: string }
+  | { readonly kind: "preset-label"; readonly preset?: string; readonly text: string }
+  | { readonly kind: "view-label"; readonly stream?: string; readonly view?: string; readonly text: string }
+  | { readonly kind: "meaning"; readonly stream?: string; readonly field?: string; readonly text: string };
 
 export type VisibleDeclarationValue = DeclarationLabel & {
-  readonly kind: "source-name" | "stream-label" | "stream-description" | "field-label" | "preset-label" | "view-label" | "meaning" | "other";
+  readonly kind: "source-name" | "stream-label" | "stream-description" | "stream-detail" | "field-label" | "preset-label" | "view-label" | "meaning" | "other";
   readonly stream?: string;
   readonly field?: string;
+  readonly preset?: string;
+  readonly view?: string;
 };
 
 interface DisplayValueRead {
@@ -59,7 +70,7 @@ export type DeclarationDisplayVerdict =
   | "unchanged-review-revision";
 
 const sourceName = "display.name";
-const visibleKinds: ReadonlySet<string> = new Set(["source-name", "stream-label", "stream-description", "field-label", "preset-label", "view-label", "meaning", "other"]);
+const visibleKinds: ReadonlySet<string> = new Set(["source-name", "stream-label", "stream-description", "stream-detail", "field-label", "preset-label", "view-label", "meaning", "other"]);
 const bounded = (value: unknown, length: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= length;
 
@@ -95,7 +106,9 @@ function eligible({ binding, renderedHtml }: DeclarationDisplayFrame): EligibleD
     if (!visibleKinds.has(value.kind) || (value.kind === "source-name") !== (value.member === sourceName) ||
       (value.stream !== undefined && !bounded(value.stream, 128)) ||
       (value.field !== undefined && !bounded(value.field, 128)) ||
-      ((value.kind === "stream-label" || value.kind === "stream-description") && value.stream === undefined) ||
+      (value.preset !== undefined && !bounded(value.preset, 128)) ||
+      (value.view !== undefined && !bounded(value.view, 128)) ||
+      ((value.kind === "stream-label" || value.kind === "stream-description" || value.kind === "stream-detail") && value.stream === undefined) ||
       (value.kind === "field-label" && (value.stream === undefined || value.field === undefined))) return null;
   }
   const retained = binding?.retained;
@@ -123,8 +136,19 @@ function intermediate(frame: EligibleDisplayFrame): DeclarationDisplayVerdict {
 }
 
 function target(frame: EligibleDisplayFrame, change: DeclarationDisplayValueChange, stream: string): VisibleDeclarationValue | undefined {
+  // A change that names no stream for a stream-bound kind names the fixture stream, as the original
+  // pairs did. A preset, view or meaning change names its own discriminator when the page shows more
+  // than one; without one it measures only a page that shows exactly one value of that kind.
+  const wantedStream = "stream" in change && change.stream !== undefined ? change.stream
+    : change.kind === "stream-label" || change.kind === "stream-description" || change.kind === "stream-detail" || change.kind === "field-label"
+      ? stream
+      : undefined;
   const matches = [...frame.visible.values()].filter((value) =>
-    value.kind === change.kind && value.stream === stream && (change.kind !== "field-label" || value.field === change.field));
+    value.kind === change.kind &&
+    (wantedStream === undefined || value.stream === wantedStream) &&
+    (!("field" in change) || change.field === undefined || value.field === change.field) &&
+    (!("preset" in change) || change.preset === undefined || value.preset === change.preset) &&
+    (!("view" in change) || change.view === undefined || value.view === change.view));
   return matches.length === 1 ? matches[0] : undefined;
 }
 
@@ -133,7 +157,8 @@ function sameOtherValues(left: EligibleDisplayFrame, right: EligibleDisplayFrame
     if (value.member === member) return true;
     const other = right.visible.get(value.member);
     return other !== undefined && same(value, other) &&
-      value.kind === other.kind && value.stream === other.stream && value.field === other.field;
+      value.kind === other.kind && value.stream === other.stream && value.field === other.field &&
+      value.preset === other.preset && value.view === other.view;
   });
 }
 
@@ -170,8 +195,13 @@ export function judgeDeclarationDisplayBinding(
     collect(varied);
     if (baseline === null || varied === null) continue;
     const [from, to] = [pair.baseline.change, pair.varied.change];
-    if (from.kind !== to.kind || from.text === to.text ||
-      (from.kind === "field-label" && (to.kind !== "field-label" || from.field !== to.field))) continue;
+    const discriminator = (change: DeclarationDisplayValueChange) => JSON.stringify([
+      "stream" in change ? change.stream ?? null : null,
+      "field" in change ? change.field ?? null : null,
+      "preset" in change ? change.preset ?? null : null,
+      "view" in change ? change.view ?? null : null,
+    ]);
+    if (from.kind !== to.kind || from.text === to.text || discriminator(from) !== discriminator(to)) continue;
     const before = target(baseline, from, stream), after = target(varied, to, stream);
     if (!before || !after || before.member !== after.member || before.text !== from.text || after.text !== to.text ||
       before.language !== null || after.language !== null || !sameOtherValues(baseline, varied, before.member)) continue;

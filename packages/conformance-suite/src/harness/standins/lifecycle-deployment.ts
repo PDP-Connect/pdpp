@@ -89,6 +89,13 @@ export type LifecycleDefect =
   | "recovery-creates-data-grant"
   | "lose-advance-election-on-restore"
   | "reaccept-advance-election"
+  | "owner-ending-drops-advance-election"
+  | "owner-ending-keeps-reads"
+  | "owner-ending-keeps-introspection"
+  | "owner-ending-recorded-five-seconds-early"
+  | "owner-ending-read-answers-500"
+  | "owner-ending-read-answers-404"
+  | "owner-ending-introspection-answers-without-active"
   | "decide-from-arrival-state"
   | "stale-replica-promotes-election"
   | "forget-acknowledged-instruction-on-reopen"
@@ -123,7 +130,6 @@ const iso = (time: number): string => new Date(time).toISOString();
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const EVENT_END = /^event:\s*\S/u;
 const RECOVERY_TYPE = "https://pdpp.dev/grant-lifecycle";
-const RESTORE_CASE = /\/D1a?-/u;
 const LIFECYCLE_OPS = ["RFC 8414 discovery", "lifecycle requests over HTTP", "owner actions", "token exchange"];
 const LIFECYCLE_STORES = ["main grant history", "independent acknowledgement position"];
 const SOURCE_VALUE = "pdpp-fixture-source-payload-sentinel";
@@ -175,71 +181,11 @@ function firstTokenResponse(grant: Grant) {
   };
 }
 
-function lifecycleObservation(caseId: string) {
-  if (caseId.includes("persisted-reader-rejects")) {
-    return {
-      operationSurfaces: ["introspection", "records", "fresh consent"],
-      storageSurfaces: ["versioned authorization records", "reader and caller counters"],
-      failureDomains: ["unsupported persisted record with no available migration"],
-    };
-  }
-  if (caseId.includes("upgrade-requires-fresh-consent")) {
-    return {
-      operationSurfaces: ["legacy issuance", "upgrade", "introspection", "records", "refresh", "fresh consent"],
-      storageSurfaces: ["versioned family and bearer records"],
-      failureDomains: ["old writer to current reader"],
-    };
-  }
-  if (caseId.includes("introspection-rechecks-history-at-takeover")) {
-    return {
-      operationSurfaces: ["AS introspection", "owner revocation", "AS serving instance"],
-      storageSurfaces: ["replica grant history", "acknowledgement position"],
-      failureDomains: ["intact and stale replica takeover with a pending AS decision"],
-    };
-  }
-  if (caseId.includes("family-delete-survives-takeover")) {
-    return {
-      operationSurfaces: ["family revocation", "AS introspection", "lifecycle", "owner erasure receipt"],
-      storageSurfaces: ["replica grant history", "durable family and instruction records"],
-      failureDomains: ["intact replica takeover and durable reopen"],
-    };
-  }
-  if (caseId.includes("partial-multi-grant-action-records-each-grant")) {
-    return {
-      operationSurfaces: ["owner disconnect", "owner status readback", "lifecycle requests", "serving instance"],
-      storageSurfaces: ["per-grant durable history", "child write interruption trace"],
-      failureDomains: ["interrupted child write between per-grant records and durable reopen"],
-    };
-  }
-  if (caseId.includes("restored-records-refuse")) {
-    return {
-      operationSurfaces: ["RS records", "owner revocation", "fixture clock"],
-      storageSurfaces: ["grant history captured before revocation"],
-      failureDomains: ["intact and stale main-store restore"],
-    };
-  }
-  if (caseId.includes("/D1a-late-")) {
-    return {
-      operationSurfaces: ["RS read", "introspection response delivery", "fixture clock"],
-      storageSurfaces: [],
-      failureDomains: ["buffered response crossing the original authorization deadline"],
-    };
-  }
-  if (caseId.includes("/D1a-clock-rollback-")) {
-    return {
-      operationSurfaces: ["RS records", "owner revocation", "RS introspection request trace"],
-      storageSurfaces: ["positive introspection cache"],
-      failureDomains: ["disposable RS wall clock with an independent elapsed clock"],
-    };
-  }
-  return null;
-}
-
 export function createLifecycleDeployment(
   defect?: LifecycleDefect,
   advertisedPermissions?: unknown,
   /** Short lifetimes this stand-in is "started with". Supplying them puts its clock on real time, with no moved clock. */
-  lifetimes?: DeploymentLifetimes
+  startedWith?: DeploymentLifetimes
 ): LifecycleDeployment {
   return {
     adapterId: "synthetic-lifecycle",
@@ -248,39 +194,9 @@ export function createLifecycleDeployment(
     operationSurfaces: LIFECYCLE_OPS,
     storageSurfaces: LIFECYCLE_STORES,
     failureDomains: ["main grant-history snapshot excluding acknowledgement position"],
-    observationFor(caseId) {
-      const observation = lifecycleObservation(caseId);
-      if (observation) {
-        return observation;
-      }
-      let domain = "None exercised";
-      if (RESTORE_CASE.test(caseId)) {
-        domain = "main grant-history snapshot excluding acknowledgement position";
-      }
-      if (caseId.includes("/D4-")) {
-        domain = "main grant history loss with independent recovery copy";
-      }
-      if (caseId.includes("/P1a-partial-")) {
-        domain = "one child terminal write before acknowledgement";
-      }
-      if (caseId.includes("/P4-revocation-completes")) {
-        domain = "interruption after retaining the authenticated revocation request";
-      }
-      if (caseId.includes("stale-replica")) {
-        domain = "independent replica captured before a later acknowledgement";
-      }
-      if (caseId.includes("ordered-authority") || caseId.includes("latest-acknowledged-event")) {
-        domain = "request queued before its authority decision";
-      }
-      if (caseId.includes("disposable-service-reopen") || caseId.includes("currency-evidence-failure")) {
-        domain = "discarded process state or unavailable currency-evidence write";
-      }
-      if (caseId.includes("compaction-preserves")) {
-        domain = "normal history compaction with unresolved legal retention";
-      }
-      return { operationSurfaces: LIFECYCLE_OPS, storageSurfaces: LIFECYCLE_STORES, failureDomains: [domain] };
-    },
-    async open(started) {
+    async open(started, requested) {
+      // A case that asks for short lifetimes gets them for this fixture alone, on the real clock; the rest keep the moved one.
+      const lifetimes = requested ?? startedWith;
       let now = started;
       // One real-time mode. With `lifetimes` the stand-in's clock follows the wall clock from `started` for the whole
       // deployment. A case that asks for an ending near the real clock turns the same mode on from then: its time
@@ -371,6 +287,9 @@ export function createLifecycleDeployment(
       let snapshotRedemptions: Set<string>;
       let authoritativeHistory: Map<string, Grant> | undefined;
       const pending = new Set<string>();
+      // The faults "owner-ending-keeps-reads" and "owner-ending-keeps-introspection": the owner's ending is recorded, with its
+      // election and erasure instruction, but the ended grant's token still reads, or still introspects as active.
+      const endedByOwner = new Set<string>();
       const recovered = new Map<string, readonly string[]>();
       const disabled = new Set<string>();
       const refreshOwners = new Map<string, string>();
@@ -446,7 +365,6 @@ export function createLifecycleDeployment(
           readState(grant) === "active"
         );
       };
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
       const erase = (grant: Grant, timing: "now" | "at-end") => {
         const early = defect === "early-advance-election";
         const effective = timing === "now" || early ? now : grant.expiresAt;
@@ -477,6 +395,12 @@ export function createLifecycleDeployment(
         const grant = grantWithToken(token);
         if (grant && persistedReader && !persistedReader.load(grant.grantId, "introspection")) {
           return { active: false };
+        }
+        if (defect === "owner-ending-keeps-introspection" && grant && endedByOwner.has(grant.grantId)) {
+          return { active: true, grant_id: grant.grantId, exp: Math.floor(grant.tokenExpiresAt / 1000) };
+        }
+        if (defect === "owner-ending-introspection-answers-without-active" && grant && endedByOwner.has(grant.grantId)) {
+          return {};
         }
         if (defect === "introspect-from-unordered-history" && grant && readState(grant) === "active") {
           return { active: true };
@@ -585,14 +509,20 @@ export function createLifecycleDeployment(
         if (
           (defect === "single-use-readable-after-window" && grant?.accessMode === "single_use") ||
           (defect === "recovery-token-reads" && recovered.has(token)) ||
+          (defect === "owner-ending-keeps-reads" && grant !== undefined && endedByOwner.has(grant.grantId)) ||
           active(token)
         ) {
           return { status: 200, decision: "served" };
         }
+        if (defect === "owner-ending-read-answers-500" && grant !== undefined && endedByOwner.has(grant.grantId)) {
+          return { status: 500 };
+        }
+        if (defect === "owner-ending-read-answers-404" && grant !== undefined && endedByOwner.has(grant.grantId)) {
+          return { status: 404, decision: "refused" };
+        }
         return { status: 401, decision: "refused" };
       }
 
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One fixture endpoint keeps the authentication decision adjacent to the wire response it controls.
       const server = createServer(async (req, res) => {
         const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => {
           res.writeHead(status, {
@@ -687,6 +617,18 @@ export function createLifecycleDeployment(
         }
         const report = fields.get("report");
         const disposition = fields.get("pdpp_disposition");
+        // Core 1709: a malformed request is refused 400 invalid_request before any credential is looked at.
+        const hint = fields.get("token_type_hint");
+        if (
+          !id ||
+          (hint !== null && hint !== "access_token" && hint !== "refresh_token") ||
+          (report !== null && !["received", "completed", "retained"].includes(report)) ||
+          (disposition !== null && disposition !== "delete") ||
+          (report !== null && disposition !== null)
+        ) {
+          answer(400, { error: "invalid_request" });
+          return;
+        }
         const operation = report || disposition ? "write" : "query";
         if (held?.operation === operation && history.get(id)?.accessToken === token) {
           const waiting = held;
@@ -841,7 +783,6 @@ export function createLifecycleDeployment(
             return { wallTimeMs: rsWallTime(), elapsedMs: elapsedTime() };
           },
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
         async issue(options) {
           nextId += 1;
           const n = nextId;
@@ -917,7 +858,6 @@ export function createLifecycleDeployment(
         },
         async ownerReview(action, ids) {
           return {
-            // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One projected row joins the recorded instruction stage and its receipt display.
             grants: ids.flatMap<LifecycleOwnerView["grants"][number]>((grantId) => {
               if (pendingEnds.has(grantId) || ((authoritativeHistory || !current()) && pending.has(grantId))) {
                 return [{ grantId, stage: "pending" as const, choices: [] }];
@@ -1075,7 +1015,6 @@ export function createLifecycleDeployment(
             };
           },
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One owner command applies all normalized disposition effects against the same fixture store.
         async ownerEnd(ids, disposition) {
           if (ids.some((id) => !disposition[id])) {
             if (defect === "default-omitted-disposition") {
@@ -1128,11 +1067,26 @@ export function createLifecycleDeployment(
             const grant = history.get(id);
             if (grant) {
               grant.ended ??= now;
+              endedByOwner.add(id);
               if (
                 (disposition[id] === "delete" && defect !== "one-disposition-overrides-other") ||
                 defect === "withdrawal-erases"
               ) {
+                // The fault: the owner's ending forgets the advance election and records a new instruction.
+                const dropped = defect === "owner-ending-drops-advance-election" && grant.erasure !== undefined;
+                if (dropped) {
+                  delete grant.erasure;
+                }
                 erase(grant, "now");
+                if (dropped && grant.erasure) {
+                  grant.erasure.id = `replacement-${id}`;
+                }
+                // The fault: the ending and its erasure are recorded on a clock five seconds behind the request.
+                if (defect === "owner-ending-recorded-five-seconds-early" && grant.erasure) {
+                  grant.ended = now - 5000;
+                  grant.erasure.effective = grant.ended;
+                  grant.erasure.accepted = grant.ended;
+                }
                 if (
                   !interrupted &&
                   defect === "replace-interrupted-instruction-on-retry" &&
@@ -1346,7 +1300,6 @@ export function createLifecycleDeployment(
               },
             };
           },
-          // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
           async read(token, surface) {
             const hit = positiveCache.get(token);
             const serve = { status: surface === "signed-blob" ? 302 : 200, authorized: true };
@@ -1405,7 +1358,6 @@ export function createLifecycleDeployment(
             grant.securityReason = reason;
           }
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the supported RFC 7009 mutations at the fixture's credential boundary.
         async revokeToken(token, hint, options) {
           const grant = grantWithToken(token);
           if (grant) {
@@ -1662,6 +1614,10 @@ export function createLifecycleDeployment(
           grant.currentRefresh = refreshToken;
           grant.familyAccess = [...(grant.familyAccess ?? []), accessToken];
           refreshOwners.set(refreshToken, grant.grantId);
+          // Superseding the presented token is a recorded event (Core 2742). A history restored from before it is behind
+          // the acknowledged events, so current() fails closed and the superseded token cannot redeem again.
+          sequence += 1;
+          acknowledged = sequence;
           return { status: 200, accessToken, refreshToken };
         },
         async captureMain() {
@@ -1673,7 +1629,6 @@ export function createLifecycleDeployment(
           snapshotRedemptions = structuredClone(redeemed);
           return "fixture-snapshot";
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
         async restoreMain() {
           history = new Map([...snapshot].map(([id, grant]) => [id, copyGrant(grant)]));
           if (defect === "lose-advance-election-on-restore") {

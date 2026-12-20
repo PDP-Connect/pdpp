@@ -11,6 +11,7 @@ import type {
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
+import { withFixtureOrigins } from "../harness/authorization-origins.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { request, requestUrlOnWire } from "../harness/http.ts";
 import {
@@ -497,7 +498,6 @@ export async function authorizationEndpointOrigins(
     const at = URL.parse(issuer);
     if (!at) continue;
     // RFC 8414 §3: the well-known segment goes between the host and the issuer's path.
-    // biome-ignore lint/performance/noAwaitInLoops: one issuer at a time, each read as the server answers it
     const metadata = await request(at.origin, `${FIXTURE_AS_PATHS.metadata}${at.pathname.replace(/\/$/u, "")}`).catch(
       () => undefined
     );
@@ -557,7 +557,8 @@ export function explanationWithheld(
   const kept = recordedAnswers(answers, recorded);
   const last = kept?.at(-1);
   const lastTranscript = answers.at(-1);
-  if (!(kept && last && lastTranscript && deliveredRedirect(last, recorded, lastTranscript.requestState, servers))) {
+  const allServers = withFixtureOrigins(servers, boundary.authorizationOrigins);
+  if (!(kept && last && lastTranscript && deliveredRedirect(last, recorded, lastTranscript.requestState, allServers))) {
     return notRun(
       reason.fixture(
         "recorded-client-answers",

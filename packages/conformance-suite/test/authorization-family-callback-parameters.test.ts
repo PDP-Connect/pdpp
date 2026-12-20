@@ -90,3 +90,25 @@ test("a verdict that is not a pass is left alone", () => {
 test("grantContentIn finds nothing in an opaque value", () => {
   assert.equal(grantContentIn("a8Fk29xQ", ISSUED), undefined);
 });
+
+test("a callback the decision route's own reply names is the recorded callback", () => {
+  const query = callbackWith({ handoff: "k3n2-opaque-session-ticket" });
+  const reply = (body: string, headers: Record<string, string> = {}) =>
+    ({ source: "x", observation: "HTTP 200", wire: { request: { target: "/api/decide", headers: {} }, response: { headers, body } } }) as unknown as Evidence;
+  assert.equal(callbackBoundVerdict(PASS, query, REDIRECT, ISSUED, [reply(JSON.stringify({ redirect_uri: `${REDIRECT}?${query}` }))]).outcome, "pass");
+  assert.equal(callbackBoundVerdict(PASS, query, REDIRECT, ISSUED, [reply("", { Location: `${REDIRECT}?${query}` })]).outcome, "pass");
+  const leaked = callbackWith({ handoff: "grt_0123456789abcdef01234567" });
+  assert.equal(callbackBoundVerdict(PASS, leaked, REDIRECT, ISSUED, [reply(JSON.stringify({ redirect_uri: `${REDIRECT}?${leaked}` }))]).outcome, "fail");
+  assert.equal(callbackBoundVerdict(PASS, query, REDIRECT, ISSUED, [reply("{}")]).outcome, "not-run");
+});
+
+test("a callback the suite's own listener recorded counts as the recorded exchange", async () => {
+  const { recordProductExchange, withExchangeLog } = await import("../src/harness/case-exchanges.ts");
+  const query = callbackWith({ handoff: "k3n2-opaque-session-ticket" });
+  const { exchanges } = await withExchangeLog(async () => {
+    recordProductExchange({ method: "GET", url: `http://127.0.0.1:41234/callback?${query}`, status: 200 });
+  });
+  assert.equal(callbackBoundVerdict(PASS, query, "http://127.0.0.1:41234/callback", ISSUED, exchanges).outcome, "pass");
+  // Broken twin: with no recorded row, the same callback is not judged.
+  assert.equal(callbackBoundVerdict(PASS, query, "http://127.0.0.1:41234/callback", ISSUED, []).outcome, "not-run");
+});

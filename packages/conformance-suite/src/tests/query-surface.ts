@@ -1287,7 +1287,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-7/expired-sync-cursor-reported-as-gone",
     requirementId: "RS-7",
-    appliesWhen: (_adapter, streams) => streams.length === 0 || hasMutableStateStream(streams),
+    // A target that declares its own record fixture holds a mutable-state stream of its own (the operator source), and loses
+    // history by the operator's whole-store restore: the seeded streams need not include one.
+    appliesWhen: (adapter, streams) => streams.length === 0 || hasMutableStateStream(streams) || adapter.recordOperatorFixture !== undefined,
     assertion:
       "An expired changes_since cursor is answered with 410 cursor_expired, while a live cursor from the same session still resumes.",
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the expired and live cursor controls must stay adjacent to preserve their shared-session comparison.

@@ -66,6 +66,26 @@ export { bindExchangeRecorder, decidingRun, recordProductExchange } from "./harn
 // ---- Stopping a case, and passing a product's answer through (NORMS v3 Rules 4 and 5) ----------------------------
 export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
 export { adapterStep, CaseStop, established, needed, stop } from "./harness/case-stop.ts";
+export type { SeedExtra, SeededResources } from "./harness/seed/cast-seed.ts";
+export { seedResourceCast } from "./harness/seed/cast-seed.ts";
+export type { KitResourceControls } from "./harness/seed/record-writes.ts";
+export { kitResourceControls } from "./harness/seed/record-writes.ts";
+export type { ResourceKitParts } from "./harness/resource-family-reads.ts";
+export { resourceFamilyFromReads } from "./harness/resource-family-reads.ts";
+export type { SignedOutEntry } from "./harness/journey/signed-out-entry.ts";
+export { signedOutEntry } from "./harness/journey/signed-out-entry.ts";
+export type { PublicEntryParts } from "./harness/journey/public-entry.ts";
+export { publicEntryFromKit } from "./harness/journey/public-entry.ts";
+export type { KitTargetMemberName, KitTargetMemberParts, KitTargetMembers } from "./harness/kit-target-members.ts";
+export { kitTargetMembers } from "./harness/kit-target-members.ts";
+export type { KitOwnerEndings } from "./harness/seed/owner-ending-routes.ts";
+export { ownerEndingsFromKit } from "./harness/seed/owner-ending-routes.ts";
+export { approvalLinkFromKit } from "./harness/seed/approval-link.ts";
+export type { KitRun } from "./harness/kit/kit-config.ts";
+// ---- Reads a kit used to make itself, over Core routes (first slice of the kit move) ------------------
+export type { OwnerRecordCountObservation, RecordReadMembers } from "./harness/core-route-reads.ts";
+export { fixtureClientRoster, ownerRecordCount, recordReadMembers } from "./harness/core-route-reads.ts";
+export { ownerGrantList, resourceReadEndpoints, servedSourceProbes } from "./harness/resource-family-reads.ts";
 export type {
   AuthorizationBrokerExchange,
   ClientActionResult,
@@ -309,6 +329,8 @@ export type {
   SelectionSubmission,
 } from "./harness/selection-fixture.ts";
 export { DECLARATION_SELECTION_FIXTURE, SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
+export type { PageRender, RenderReadConfig, RenderSink, RenderSinkConfig } from "./harness/consent-render.ts";
+export { chosenDisplayValues, renderedDisplayValues, renderedFieldsOf, renderReaderScript, suiteDisplayMember } from "./harness/consent-render.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
 export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";
@@ -365,7 +387,7 @@ export type {
 } from "./report/requirements.ts";
 export { buildRequirementsReport, readSpecText, rollUpClauseResult } from "./report/requirements.ts";
 export type {
-  AccountModel,
+  BrokerModel,
   AssertionEvidence,
   AssertionOutcome,
   AssertionPlanItem,
@@ -501,3 +523,9 @@ export { RESOURCE_CASES } from "./tests/resource-family.ts";
 export { SELECTION_RESOLUTION_CASES } from "./tests/selection-resolution.ts";
 export { TOKEN_LIFECYCLE_CASES, TOKEN_LIFECYCLE_EVIDENCE_GAPS } from "./tests/token-family.ts";
 export type { DisposableTarget } from "./harness/adapter.ts";
+// ---- The suite's own observers ---------------------------------------------------------------------
+// A product's target module that still runs the old adapter flow calls these in place of capturing the same
+// evidence in its own code (adapter contract round 5, section 2.3).
+export type { ObserverContext } from "./harness/observers/context.ts";
+export { observeBlobRange } from "./harness/observers/blob-range.ts";
+export { observeSessionComparison } from "./harness/observers/session-comparison.ts";

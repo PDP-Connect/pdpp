@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { CapturedRequest } from "./http-evidence-shape.ts";
+import type { Evidence } from "../report/result.ts";
 
 /**
  * Captured JSON from one real HTTP exchange, without transport credentials. Token results may contain
@@ -30,6 +31,8 @@ export interface IntrospectedIssuance {
   readonly introspection: IntrospectionExchange;
   /** Actual original successful token response. Preserve all body members. */
   readonly tokenResult: IntrospectionExchange;
+  /** Redacted wire evidence from the suite's HTTP helper, not raw credential exchanges. */
+  readonly redactedExchanges?: readonly Evidence[];
 }
 
 export interface IntrospectedRead {

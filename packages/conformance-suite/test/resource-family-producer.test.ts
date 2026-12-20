@@ -95,3 +95,27 @@ for (const [fault, probe, fails, sibling] of mutants) {
     );
   });
 }
+
+// Acceptance is read back through Core by the suite, not taken from the product's receipt: the receipt's member names
+// are the product's own (the ingest route is not Core), and a receipt that says "accepted" proves nothing was stored.
+test("a product whose receipt uses its own member names is judged as the clean target", async () => {
+  for (const probe of PRODUCER_CASES) {
+    // biome-ignore lint/performance/noAwaitInLoops: each probe gets its own freshly started deployment.
+    const decisions = await run(probe, "receipt-other-names");
+    assert.deepEqual(
+      decisions,
+      probe.requirements.map(({ id }) => ({ id, outcome: "pass" }))
+    );
+  }
+});
+
+test("a product that acknowledges a record and stores nothing gains no pass", async () => {
+  for (const probe of PRODUCER_CASES) {
+    // biome-ignore lint/performance/noAwaitInLoops: each probe gets its own freshly started deployment.
+    const decisions = await run(probe, "acknowledges-without-storing");
+    assert.ok(decisions.length > 0);
+    for (const { id, outcome } of decisions) {
+      assert.notEqual(outcome, "pass", String(id));
+    }
+  }
+});

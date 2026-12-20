@@ -29,6 +29,7 @@ import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "..
 import { normalizeGrant } from "./authorization-server.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
+import { advertisedIssuerOf } from "./authorization-server.ts";
 import { object, rows } from "./record-wire.ts";
 import { observedClientFreshnessAbsence } from "./resource-metadata.ts";
 import { adjudicateRetainedProjection } from "./retained-projection.ts";
@@ -244,14 +245,14 @@ function historicalOrder(instance?: number): string[] {
     .map(([id]) => id);
 }
 
-function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVerdict {
+export function ownerListSort({ ownerListSort: fixture, ownerListSortMissing }: OperatorHttpFixture): CaseVerdict {
   if (
     !(fixture && sortScopeConfirmed(fixture) && isDeepStrictEqual(fixture.seededRecords, OWNER_LIST_SORT_WITNESSES))
   ) {
     return notRun(
       reason.fixture(
         "seeded-streams",
-        "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
+        ownerListSortMissing ? `The owner sort fixture is missing ${ownerListSortMissing}.` : "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
       )
     );
   }
@@ -1234,7 +1235,7 @@ export const OPERATOR_HTTP_CASES = [
     "advertised-issuer-metadata-identifies-core-detail-types",
     "The configured linked issuer's own metadata identifies that exact issuer and advertises both Core detail types.",
     async (_fixture, { adapter }) => {
-      const id = adapter.authorizationServerUrl;
+      const id = advertisedIssuerOf(adapter);
       const issuer = loopback(id);
       const expected = adapter.expectedAuthorizationServers;
       if (!(issuer && id && expected?.includes(id))) {

@@ -64,7 +64,6 @@ async function bodyDigest(response: Response): Promise<{ sha: string; bytes: num
     if (!reader) return { sha: digest.digest("hex"), bytes };
     for (;;) {
       // This consumes only a bounded clone of the response already received.
-      // biome-ignore lint/performance/noAwaitInLoops: one sequential read of a bounded existing body.
       const read = await reader.read();
       if (read.done) { ended = true; break; }
       bytes += read.value.byteLength;

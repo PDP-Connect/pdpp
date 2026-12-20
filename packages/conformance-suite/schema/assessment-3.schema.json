@@ -215,6 +215,10 @@
           "observation": {
             "type": "string"
           },
+          "origin": {
+            "description": "product-capture: captured from the product's response. kit-supplied: returned by a kit control. A pass is never decided on a kit-supplied row.",
+            "enum": ["product-capture", "kit-supplied"]
+          },
           "source": {
             "type": "string"
           }
@@ -422,8 +426,8 @@
             }
           }
         },
-        "accountModel": {
-          "enum": ["current-account", "account-data-access-check"]
+        "brokerModel": {
+          "enum": ["broker-metadata-only", "broker-data-access-check"]
         },
         "sampleNote": {
           "type": "string"

@@ -86,7 +86,7 @@ test("a refusal of the owner read itself does not show owner filters are not off
 });
 
 test("a target that offers range filters and no exact filter is judged on the range shapes of an invalid filter", async () => {
-  // The Personal Server refuses every exact `filter[x]` as an unsupported parameter and serves declared range filters.
+  // A reference server refuses every exact `filter[x]` as an unsupported parameter and serves declared range filters.
   const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2257a"));
   assert.ok(testCase);
   const peer = await startResourceStandIn();

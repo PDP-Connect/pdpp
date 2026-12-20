@@ -244,6 +244,11 @@ const SAFE_FIELDS = [
 ] as const;
 
 export interface TokenLifecycleControls extends FamilyControls {
+  /**
+   * A short move of the product's own clock (at most a few minutes), for a case that needs a moment to pass between two
+   * requests. A product whose clock the run moves offers this, not `advanceTo`: a day-long move would change every later case.
+   */
+  advanceBriefly?: (time: number) => Promise<void>;
   /** Interrupt the next accepted RFC 7009 request after applying it and before responding. */
   crashAfterNextRevocation: () => Promise<void>;
   /** Disable one issued token for lifecycle use, as the AS does after a client-side disablement. */
@@ -345,6 +350,11 @@ export interface CapturedLifecycleDuties {
 
 export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
   /**
+   * The suite's own revocation request goes through this, when the run can kill the product after it acknowledged one
+   * (`crashAfterNextRevocation`): the product's answer is dropped and the send fails as a cut connection.
+   */
+  readonly aroundRevocation?: <T extends { readonly status: number }>(send: () => Promise<T>) => Promise<T>;
+  /**
    * The owner's approval of a pending authorization request. It receives the authorization URL
    * the client would send the owner to and returns the callback URL the AS redirects to after the
    * owner approves, or null when the owner interaction was not reachable. A target that approves
@@ -363,6 +373,11 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   /** Read finished, correlated observations only; this hook must not generate a request or use a credential. */
   readonly capturedIntrospectionLifecycle?: () => Promise<CapturedTokenIntrospectionLifecycle | null>;
   /** Read completed, redacted evidence only. This must not use a credential or generate a request. */
+  /**
+   * Whether the credentials the suite itself issued are kept as digests, read from the product's stored state by the run
+   * (token-storage.ts). Undefined when nothing can be concluded.
+   */
+  readonly inspectCredentialStorage?: (credentials: readonly string[]) => Promise<NonNullable<CapturedLifecycleDuties["storage"]> | undefined>;
   readonly capturedLifecycleDuties?: () => Promise<CapturedLifecycleDuties | null>;
   /** Return a previously observed ordinary delete review, never navigate or fetch a new page. */
   readonly capturedOwnerDeleteNotices?: () => Promise<readonly CapturedOwnerDeleteNotice[] | null>;
@@ -373,11 +388,23 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
     readonly headers?: Readonly<Record<string, string>>;
   };
   /**
+   * The target's registered confidential client with token-endpoint authentication, when the kit declares one. The target
+   * makes it available on demand (the product registers it only when started with that configuration) and answers the
+   * client the case then runs as. The cases that judge a confidential client use it; absent, they stop naming the member.
+   */
+  readonly confidentialClient?: () => Promise<TokenLifecycleFamily["client"]>;
+  /**
    * A second public client the target registers with a short real grant lifetime (about 20 s). A case that needs a grant
    * to end on its own issues on it and waits on the product's real clock; no clock is moved. Absent when the target
    * registers none.
    */
   readonly expiryClient?: TokenLifecycleFamily["client"];
+  /**
+   * The kit's second client (`client2`), held under the id its grants name: for a client registered by a hosted
+   * metadata document that id is the document's URL, and its redirect is the one the document lists. A recovery
+   * asked as this client is sent as it. Absent when the kit registers no second client the suite can act as.
+   */
+  readonly otherClient?: TokenLifecycleFamily["client"];
   /** RFC 7662 result or the actual co-located equivalent used by the RS. */
   introspect: (token: string) => Promise<unknown>;
   /**

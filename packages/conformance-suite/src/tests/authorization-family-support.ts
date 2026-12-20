@@ -6,7 +6,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "../harness/answer-attribution.ts";
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
-import { DATA_ACCESS, object } from "../harness/client-selection.ts";
+import { CLIENT_REQUEST_STATE, DATA_ACCESS, object } from "../harness/client-selection.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { capturedExchangeEvidence } from "../harness/http.ts";
 import type {
@@ -116,6 +116,19 @@ function registeredCallbackAt(location: string, redirectUri: string, responseUrl
     }
   }
   return candidate;
+}
+
+/**
+ * A Location header as an absolute address. A relative reference is resolved against the URL that was requested (RFC 9110
+ * section 10.2.2), as a browser following the redirect would; an address that does not resolve is returned as sent.
+ */
+function absoluteLocation(response: Response, requested?: string): string | null {
+  const location = response.headers.get("location");
+  const base = response.url || authorizationUrls.get(response) || requested;
+  if (location === null || !base) {
+    return location;
+  }
+  return URL.parse(location, base)?.href ?? location;
 }
 
 function redirectFacts(response: Response, client: AuthorizationFamily["client"]): string[] {
@@ -442,6 +455,25 @@ function translationOf(family: Pick<AuthorizationFamily, "playedEntry">, respons
   return compareSentParameters("authorization.submit", built.asked, played.sentParameters?.(response));
 }
 
+/**
+ * A 200 page the owner's session followed to the owner's review or a terminal answer is a step on the way, as a
+ * non-callback redirect is: it decides nothing itself, so it does not keep the answer it led to from being decisive.
+ */
+function markFollowedPage(response: Response): void {
+  const kept = exchanges.get(response);
+  if (kept === undefined) {
+    return;
+  }
+  exchanges.set(
+    response,
+    Promise.resolve(kept).then((exchange) => ({
+      ...exchange,
+      observation: `${exchange.observation}; the owner's session followed this page`,
+      decisive: true,
+    }))
+  );
+}
+
 export function exchangeEvidence(
   ...responses: readonly (Response | undefined)[]
 ): Promise<CapturedAuthorizationExchange[]> {
@@ -592,7 +624,7 @@ export async function oauth(
       response_type: "code",
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      state: "synthetic-authorization-state",
+      state: CLIENT_REQUEST_STATE,
       authorization_details: JSON.stringify(details),
       ...changes,
     });
@@ -900,7 +932,7 @@ export async function attributedReview<T>(
 const refusedReviewEntries = new WeakMap<ProductAnswer, string>();
 
 /**
- * Conclude a request whose owner review the product refused. The owner is then offered one action, to deny (Account's
+ * Conclude a request whose owner review the product refused. The owner is then offered one action, to deny (a broker's
  * "Return to the app"), and the deny ends the client's transaction with a callback. The step is the adapter's own
  * review-entry follow, and the deny exchange and the callback it lands on are the rows the verdict rests on. Returns the
  * client's terminal response, or undefined when the adapter offers no deny path or the deny itself did not reach the client.
@@ -955,7 +987,10 @@ export async function reviewFrom(
       );
     }
   }
-  const location = response.headers.get("location");
+  // A 200 that shows sign-in or review inline (Core 1218) has no Location: the owner's session opens the same page again.
+  const location =
+    absoluteLocation(response) ??
+    (response.status === 200 && !(await decodedPublicBody(response)).errorPresent ? authorizationUrls.get(response) : undefined);
   if (!location) {
     throw stop.rerun(
       `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`
@@ -975,6 +1010,11 @@ export async function reviewFrom(
     }),
     reason.fixture("authenticated-owner-review", "Authenticated owner review observation")
   );
+  // A 200 page that carries the review inline (Core 1218) is a step on the way to it: once the owner's review was observed
+  // from it, the answer it led to is the one the case rests on, as when the owner's session followed it (`resolvedHop`).
+  if (response.status === 200 && absoluteLocation(response) === null) {
+    markFollowedPage(response);
+  }
   return {
     ...result,
     finish: async (decision: "approve" | "decline", revision: string) =>
@@ -990,9 +1030,23 @@ export function callback(response: Response, client: AuthorizationFamily["client
     url &&
     url.origin === expected.origin &&
     url.pathname === expected.pathname &&
-    url.searchParams.get("state") === "synthetic-authorization-state"
+    url.searchParams.get("state") === CLIENT_REQUEST_STATE
     ? url.searchParams
     : undefined;
+}
+
+/** What an approval's answer was, in words: its status, where it sent the owner, which query names it carried and whether its state is the client's. */
+export function callbackNote(response: Response, client: AuthorizationFamily["client"]): string {
+  const location = response.headers.get("location");
+  if (location === null) return `answered HTTP ${response.status} with no redirect`;
+  const url = URL.parse(location, client.redirectUri);
+  if (url === null) return `answered HTTP ${response.status} with an unreadable redirect`;
+  const expected = new URL(client.redirectUri);
+  const where = url.origin === expected.origin && url.pathname === expected.pathname ? "the registered callback" : `${url.origin}${url.pathname}`;
+  const names = [...url.searchParams.keys()].join(", ") || "no query";
+  const error = url.searchParams.get("error");
+  const state = url.searchParams.get("state") === CLIENT_REQUEST_STATE ? "the client's state" : url.searchParams.has("state") ? "another state" : "no state";
+  return `answered HTTP ${response.status}, redirecting to ${where} with ${names}${error ? ` (error ${error})` : ""} and ${state}`;
 }
 
 export async function accepted(response: Response): Promise<boolean> {
@@ -1877,7 +1931,6 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
 /** What an actual response shows; a redirect can lead to sign-in, consent or a refusal. */
 type Hop = "accepted" | "ambiguous-code" | "issued" | "other" | "redirect" | "refused" | "unanswered";
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one ordered classification of a single answer: transient, callback, code bound to this attempt, redirect, or body.
 async function hopOf(response: Response, client: AuthorizationFamily["client"], state: string): Promise<Hop> {
   if (nonDecision(response)) {
     return "unanswered";
@@ -1949,9 +2002,14 @@ async function followToOwner(
   sent: Sent,
   responses: readonly Response[],
   location: string | null,
-  shown: string
+  shown: string,
+  reloaded = false
 ): Promise<Early> {
   const unfollowed = `no observed owner review or terminal authorization refusal after ${shown}`;
+  // RFC 9126 §4 lets a server treat a request URI as one-time use, so a refusal of the owner's reload of a pushed request's
+  // page may answer the reload, not the request: it is no observation, never the product's decision on the request.
+  const reloadRefused = (all: readonly Response[]) =>
+    unanswered(all, `${unfollowed}: the product refused the owner's reload of the page, which RFC 9126 §4 allows for a request URI`);
   try {
     const next = location
       ? await decidingRun(async () =>
@@ -1980,6 +2038,9 @@ async function followToOwner(
         registeredCallback(callbackLocation, family.client.redirectUri, terminal) &&
         callbackUrl?.searchParams.getAll("error").join() === "access_denied"
       ) {
+        if (reloaded) {
+          return reloadRefused(all);
+        }
         return {
           hop: "review-refused",
           responses: all,
@@ -1990,7 +2051,8 @@ async function followToOwner(
       }
       return { hop: result, responses: all, followedEntry: true, said: `HTTP ${terminal.status} after sign-in` };
     }
-    if (next?.revision && typeof next.finish === "function") {
+    // A review played on the product's own pages has no revision to send back (""), only its finish: it is a review.
+    if (next && typeof next.revision === "string" && typeof next.finish === "function") {
       return { hop: "review", responses, review: next, said: "authenticated owner review" };
     }
   } catch (error) {
@@ -2012,7 +2074,7 @@ async function followToOwner(
       error.status >= 400 &&
       error.status < 500
     ) {
-      return { hop: "review-refused", responses, said: `HTTP ${error.status} at the owner's review` };
+      return reloaded ? reloadRefused(responses) : { hop: "review-refused", responses, said: `HTTP ${error.status} at the owner's review` };
     }
     const missing = stopOutcomeOf(error);
     return unanswered(
@@ -2032,19 +2094,31 @@ async function resolvedHop(family: AuthorizationFamily, sent: Sent, responses: r
   const hop = await hopOf(response, family.client, sent.state);
   switch (hop) {
     case "redirect":
-      return followToOwner(family, sent, responses, response.headers.get("location"), "the redirect");
+      return followToOwner(family, sent, responses, absoluteLocation(response, sent.url), "the redirect");
     case "ambiguous-code":
       return unanswered(responses, "a callback code without correlation to this request");
     case "accepted":
       return { hop: "other", responses, said: `HTTP ${response.status} without observed owner review` };
-    case "other":
-      // A 200 to a direct request renders sign-in or review inline (Core 1218). The owner's session re-requests the same URL.
-      return response.status === 200 &&
-        !sent.entry.viaPar &&
-        sent.url &&
-        !(await decodedPublicBody(response)).errorPresent
-        ? followToOwner(family, sent, responses, sent.url, "the page the request was answered with")
-        : { hop, responses, said: `HTTP ${response.status}` };
+    case "other": {
+      // A 200 to an authorization request renders sign-in or review inline (Core 1218). The owner's session re-requests the
+      // same URL; for a pushed request that is a reload of the page its request URI opened (RFC 9126 §4).
+      const page = sent.url ?? (sent.entry.viaPar ? authorizationUrls.get(response) : undefined);
+      if (!(response.status === 200 && page && !(await decodedPublicBody(response)).errorPresent)) {
+        return { hop, responses, said: `HTTP ${response.status}` };
+      }
+      const followed = await followToOwner(
+        family,
+        sent,
+        responses,
+        page,
+        sent.entry.viaPar ? "the page the pushed request was answered with" : "the page the request was answered with",
+        sent.entry.viaPar
+      );
+      if (followed.hop !== "unanswered") {
+        markFollowedPage(response);
+      }
+      return followed;
+    }
     default:
       return { hop, responses, said: `HTTP ${response.status}${temporaryErrorNote(response, family)}` };
   }
@@ -2086,7 +2160,7 @@ interface PairResult {
   readonly entry: EntryPoint;
   readonly responses: readonly Response[];
   readonly state:
-    | { readonly kind: "deferred" }
+    | { readonly kind: "deferred"; readonly said?: string }
     /** The owner's own review answered the request with an error and showed no review, beside a matched request it did show. */
     | { readonly kind: "review-refused" }
     | { readonly detail: string; readonly kind: "fail" }
@@ -2125,7 +2199,6 @@ async function capabilityUnsettled(
   const gap = `Independent evidence that the ${entry} publicly supports ${capability.name}, so a client-visible refusal of ${label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222)`;
   const responses: Response[] = [];
   for (const witness of witnesses) {
-    // biome-ignore lint/performance/noAwaitInLoops: Each witness is its own request on the same entry point.
     const seen = await earlyOf(family, witness);
     responses.push(...seen.responses);
     if (seen.hop === "review") {
@@ -2185,6 +2258,18 @@ async function judgeRefused(
 }
 
 /** Core 1228: the owner approves; a code for a selection the declaration cannot support is a violation. */
+/** What an owner decision ended in, as the target said it: the status and the callback or body error. */
+async function endedWith(response: Response): Promise<string> {
+  const location = response.headers.get("location");
+  const callback = location === null ? undefined : URL.parse(location, "https://callback.invalid/");
+  const error = callback?.searchParams.get("error");
+  if (error) {
+    return `HTTP ${response.status}, callback error ${error}`;
+  }
+  const { error: bodyError } = await decodedPublicBody(response.clone()).catch(() => ({ error: undefined }));
+  return `HTTP ${response.status}${bodyError ? `, error ${bodyError}` : location === null ? "" : ", redirect without error"}`;
+}
+
 async function judgeApproved(
   family: AuthorizationFamily,
   probe: Sent,
@@ -2219,7 +2304,7 @@ async function judgeApproved(
               ? `A callback correlated to ${label} on the ${name}: the returned code does not answer this request`
               : `The owner's decision on ${label} from the ${name}: HTTP ${finished.status} did not establish it`,
         })
-      : pair(probe, responses, { kind: "deferred" });
+      : pair(probe, responses, { kind: "deferred", said: await endedWith(finished) });
   } catch (error) {
     const missing = stopOutcomeOf(error);
     if (missing) {
@@ -2249,7 +2334,7 @@ async function judgePair(
       });
     case "refused":
       return mine.followedEntry
-        ? pair(probe, mine.responses, { kind: "deferred" })
+        ? pair(probe, mine.responses, { kind: "deferred", said: await endedWith(mine.responses.at(-1) ?? new Response()) })
         : judgeRefused(family, probe, control, mine, label, capability);
     case "review":
       return judgeApproved(family, probe, mine, label);
@@ -2288,7 +2373,13 @@ export type Deferral =
   /** Every entry point's owner review answered the request with its own refusal and released nothing to the client. */
   | { readonly observed: readonly string[]; readonly outcome: "decided" }
   /** Not a Pass: `observed` names the entry points that showed no violation, `undecided` why the others showed nothing. */
-  | { readonly observed: readonly string[]; readonly outcome: "undecided"; readonly undecided: readonly Gap[] };
+  | {
+      readonly observed: readonly string[];
+      readonly outcome: "undecided";
+      /** What each deferred entry point's owner review ended in, in the product's own terms (status, callback error). */
+      readonly ended?: readonly string[];
+      readonly undecided: readonly Gap[];
+    };
 
 /** What one entry point's pair left undecided, and whose to supply. */
 export interface Gap {
@@ -2321,7 +2412,6 @@ export async function observeDeferral(
   const pairs: PairResult[] = [];
   for (const probe of probes) {
     const control = controls.find(({ entry }) => entry.name === probe.entry.name);
-    // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
     pairs.push(await judgePair(family, probe, control, label, capability));
   }
   const failed = pairs.flatMap((each) => (each.state.kind === "fail" ? [{ ...each, detail: each.state.detail }] : []));
@@ -2345,6 +2435,9 @@ export async function observeDeferral(
     deferral: {
       outcome: "undecided",
       observed: pairs.filter(({ state }) => state.kind === "deferred").map(({ entry }) => entry.name),
+      ended: pairs.flatMap(({ state, entry }) =>
+        state.kind === "deferred" && state.said ? [`${entry.name}: ${state.said}`] : []
+      ),
       undecided: pairs.flatMap(({ state }) =>
         state.kind === "undecided" ? [{ lacks: state.lacks, owner: state.owner ?? "developer" }] : []
       ),
@@ -2433,7 +2526,8 @@ export function deferralOutcome(
   const undecided = [
     ...new Map(unverified.flatMap((deferral) => deferral.undecided).map((each) => [each.lacks, each])).values(),
   ];
-  const gap = privacyEquivalenceGap(entries);
+  const ended = unverified.flatMap((deferral) => ("ended" in deferral && deferral.ended ? deferral.ended : []));
+  const gap = `${privacyEquivalenceGap(entries)}${ended.length > 0 ? ` The owner's decision ended: ${ended.join("; ")}.` : ""}`;
   return undecided.some(({ owner }) => owner === "developer")
     ? {
         outcome: "not-run" as const,
@@ -2619,8 +2713,7 @@ export function shapeCase(
       dependent.set(
         probe,
         acceptance?.scope === "owner" && reviewed(probe)
-          ? // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
-            await observeDeferral(
+            ? await observeDeferral(
               family,
               sentInvalid[probe] ?? [],
               sentControls[control] ?? [],
@@ -2658,7 +2751,6 @@ export function shapeCase(
         if (accepted[probe]) {
           dependent.set(
             probe,
-            // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
             await observeDeferral(
               family,
               sentInvalid[probe] ?? [],

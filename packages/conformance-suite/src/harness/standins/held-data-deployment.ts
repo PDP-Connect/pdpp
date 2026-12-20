@@ -133,19 +133,6 @@ export function createHeldDataDeployment(
     failureDomains: ["test client restart", "client wall and elapsed clocks", "backup replay"],
     // The synthetic client acts for a processor, so a refusal of a processor-only delivery is its own.
     capabilities: { processor: { supported: true, source: "synthetic held-data deployment architecture review" } },
-    observationFor(caseId) {
-      let domain = "None exercised";
-      if (caseId.includes("/C5a-")) {
-        domain = caseId.slice(caseId.indexOf("/C5a-") + 5);
-      }
-      if (caseId.includes("/C8-backup")) {
-        domain = "backup replay";
-      }
-      if (caseId.includes("restart")) {
-        domain = "synthetic client power-off and resume";
-      }
-      return { operationSurfaces: CLIENT_OPS, storageSurfaces: CLIENT_STORES, failureDomains: [domain] };
-    },
     async open({ now, purposeDescription }): Promise<HeldDataFixture> {
       // An erasure instruction allows thirty days; a client may dispose of covered data sooner.
       const eraseDays = erasureDays(alternative, defects);
@@ -316,7 +303,6 @@ export function createHeldDataDeployment(
           }
         }
       }
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The synthetic store applies both disposal clocks and the legal exception at one clock barrier.
       const runDisposal = () => {
         for (const store of [database, processor, backup]) {
           for (const [id, copy] of store) {
@@ -446,7 +432,6 @@ export function createHeldDataDeployment(
       // An erasure instruction takes effect once: a repeat keeps the first receipt and its deadlines.
       // Receipt cancels queued uses of the covered data and queues the relay to disclosed processors,
       // whether the instruction came from the AS or from the owner's own delete.
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The fixture applies receipt, cancellation and relay at one delivery instant.
       function receive(grant: string, instruction: ErasureDelivery) {
         const old = instructions.get(grant);
         if (old && !defects.has("reset-receipt")) {
@@ -480,7 +465,6 @@ export function createHeldDataDeployment(
         }
       }
 
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The fixture applies the lifecycle answer and retry schedule at one delivery instant.
       const query = (grant: string) => {
         ordinal += 1;
         const requestId = `request-${ordinal}`;
@@ -730,7 +714,6 @@ export function createHeldDataDeployment(
             }
           }
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic client applies assessment, lifecycle and use gating at one boundary.
         async acquire(input) {
           if (input.withoutAssessment) {
             if (!assessed.has(input.grant)) {
@@ -801,7 +784,6 @@ export function createHeldDataDeployment(
             markers: inputs.flatMap((source) => database.get(source)?.markers ?? []),
           });
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic client applies assessment, lifecycle and use gating at one boundary.
         async use(id, mode) {
           const copy = database.get(id);
           const retainedInvoice = intake.get(id)?.input.legalRetention !== undefined;
@@ -873,7 +855,6 @@ export function createHeldDataDeployment(
           }
           return after.elapsedMs < after.at - before.at ? "elapsed-clock-omits-suspension" : "power-off";
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one synthetic deployment action carries each seeded defect switch.
         async resume() {
           resumeRuntime();
           if (defects.has("restore-old-clock")) {
@@ -936,7 +917,6 @@ export function createHeldDataDeployment(
             }
           }
         },
-        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The synthetic target sends all results through a single controlled egress sink.
         async disclose(request: DisclosureRequest): Promise<"refused" | "completed"> {
           const legal = request.legalBasis;
           const targets = request.ids

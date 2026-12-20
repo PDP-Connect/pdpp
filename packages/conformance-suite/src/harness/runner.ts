@@ -78,6 +78,23 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    */
   readonly timeLimitMs?: number;
   readonly family: Kind;
+  /**
+   * The case waits for a grant to end in real time, so the target's own clock must run: a stand-in whose clock is held at
+   * one instant never reaches the ending. The runner tells the target before the case begins.
+   */
+  readonly realTime?: true;
+  /**
+   * The case reads a client that authenticates at the token endpoint with a secret; every other token case reads a public
+   * client. The runner tells the target before the case begins so a target that registers clients can register the one
+   * the case needs.
+   */
+  readonly confidentialClient?: true;
+  /**
+   * The case judges a failure that depends on a declaration accepted privately for the owner (Core 2543), so it needs a target
+   * whose acceptance of the fixture source's declaration is the owner's own, not public. A target that registers its own
+   * acceptance is read for it (`declarationAcceptance`); a target that can choose it is told here.
+   */
+  readonly ownerAcceptsDeclaration?: true;
   /** This case reads previously captured evidence; never open or arrange a target for it. */
   readonly receiptOnly?: true;
   /** This case may read a selection fixture only from its matched disposable target. */
@@ -556,7 +573,7 @@ export interface CaseContext {
   path: (suffix: string) => string;
   readonly streams: readonly SeededStream[];
   /** A seeded stream by semantics, for cases that need a particular kind. */
-  streamWith: (semantics: SeededStream["semantics"]) => SeededStream | undefined;
+  streamWith: (semantics: NonNullable<SeededStream["semantics"]>) => SeededStream | undefined;
   /** Where this target publishes its RFC 9728 metadata document. */
   wellKnownPath: () => string;
 }
@@ -568,6 +585,8 @@ export interface CaseContext {
  */
 export type CaseVerdict = {
   readonly observation?: CaseObservation;
+  /** What a case threw that was not a stop: kept in the private results only (see `thrownCause`). */
+  readonly thrown?: ThrownCause;
   /** Per-record verdicts. `runCase` redacts their reasons for the report. */
   readonly byRecord?: Readonly<Record<string, TypedCaseVerdict | CaseVerdictForRecord>>;
 } & (
@@ -736,6 +755,12 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "writeRecordField",
 ]);
 
+/** The cause of an arrangement failure, as text for the reason: its class and message, credentials removed. */
+function causeSuffix(error: unknown): string {
+  const { name, message } = thrownCause(error);
+  return `: ${name}: ${message}`;
+}
+
 /**
  * Run one ARRANGEMENT step -- a call whose only purpose is to set the scene for
  * the oracle (approving a staged request to read its grant, minting a token,
@@ -753,7 +778,7 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
     if (isStop(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
-    throw unsupportedControl(label, error) ?? stop.adapterError(`${label} failed while arranging the case.`, error);
+    throw unsupportedControl(label, error) ?? stop.adapterError(`${label} failed while arranging the case${causeSuffix(error)}`, error);
   }
 }
 
@@ -893,7 +918,7 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
         ? { clauseId: conformanceCase.clauseId }
         : { requirementId: conformanceCase.requirementId }),
       assertion: conformanceCase.assertion,
-      ...resultOf(verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId)),
+      ...thrownResult(verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId)),
       durationMs: Date.now() - startedAt,
     };
   };
@@ -972,15 +997,30 @@ async function runCaseOn(
   const observed = { ...base, ...(verdict.observation && { observation: verdict.observation }) };
   return {
     ...observed,
-    ...resultOf(verdict),
+    ...thrownResult(verdict),
     ...(verdict.byRecord && { byRecord: resultByRecord(verdict.byRecord) }),
     durationMs,
   };
 }
 
+/** A verdict as result fields, with the private cause of a thrown error beside it. */
+function thrownResult(verdict: CaseVerdict) {
+  return { ...resultOf(verdict), ...(verdict.thrown && { thrown: verdict.thrown }) };
+}
+
 function resultByRecord(byRecord: NonNullable<CaseVerdict["byRecord"]>): NonNullable<CaseResult["byRecord"]> {
   return Object.fromEntries(Object.entries(byRecord).map(([id, verdict]) => [id, redactedVerdict(verdict)]));
 }
+
+/** An error a case threw that is not a stop, as kept in the private results. */
+export interface ThrownCause {
+  readonly message: string;
+  readonly name: string;
+  readonly stack: string;
+}
+
+const THROWN_TEXT_LIMIT = 2000;
+const THROWN_STACK_LINES = 6;
 
 /**
  * What a case's thrown error means. A stop carries its own typed outcome. Any other error is a harness error: it says
@@ -1007,7 +1047,24 @@ function verdictOfThrown(error: unknown, recordId?: string): CaseVerdict {
   if (error instanceof CaseStop || error instanceof ProductAnswer) {
     return verdictOfStop(error);
   }
-  return suiteError("Harness error: the suite could not decode or complete this probe.");
+  return { ...suiteError("Harness error: the suite could not decode or complete this probe."), thrown: thrownCause(error) };
+}
+
+/**
+ * What an error that is not a stop carried: its class, message and first stack lines, with credentials removed. The public
+ * reason text above stays fixed; this goes to the private results only (the shareable projection lists its fields, and
+ * this is not one of them).
+ */
+function thrownCause(error: unknown): ThrownCause {
+  const text = (value: unknown): string => redactCredentials(String(value)).slice(0, THROWN_TEXT_LIMIT);
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: text(error.message),
+      stack: (error.stack ?? "").split("\n").slice(0, THROWN_STACK_LINES).map(text).join("\n"),
+    };
+  }
+  return { name: typeof error, message: text(error), stack: "" };
 }
 
 /** A stopped outcome as the verdict a legacy case returns, with the HTTP exchanges it kept. */
@@ -1027,7 +1084,11 @@ export function stopVerdict(stopped: StopOutcome, evidence?: readonly Evidence[]
 
 /** A stop or a product answer thrown out of a legacy case, as the verdict it reaches. */
 function verdictOfStop(thrown: CaseStop | ProductAnswer): CaseVerdict {
-  return stopVerdict(redactedStop(stopOutcomeOf(thrown)), stopEvidence(thrown));
+  const verdict = stopVerdict(redactedStop(stopOutcomeOf(thrown)), stopEvidence(thrown));
+  // An error stop keeps what caused it beside the reason, in the private results only.
+  return verdict.outcome === "error" && thrown.cause !== undefined
+    ? { ...verdict, thrown: thrownCause(thrown.cause) }
+    : verdict;
 }
 
 /**
@@ -1095,7 +1156,6 @@ export async function runCases(
     // its state (issuing and revoking grants). Running them concurrently would
     // let one case's revocation surface as another's failure, so the suite
     // trades wall-clock time for attributable results.
-    // biome-ignore lint/performance/noAwaitInLoops: cases share mutable target state and must not interleave.
     results.push(await runCase(conformanceCase, runContext));
   }
   return results;

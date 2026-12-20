@@ -746,8 +746,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         // support for absolute-URI codes (6.R1090-4), no rejection solely for an unrecognized code (6.R1090-6, SA-1, SA-1b).
         const acceptedPurpose = withExchangeEvidence(accepting.outcome, await exchangeEvidence(...accepting.responses));
         // Core 6.R1091-2: the owner review displays the purpose description the complete request carried.
+        // A review whose terms do not state the description leaves the rendered page to decide what the owner saw.
         const describedDescription = (): AssertionOutcome =>
-          shownDescription === PURPOSE_DESCRIPTION
+          shownDescription === undefined || shownDescription === PURPOSE_DESCRIPTION
             ? rendered()
             : observed(
                 "Final owner review of the purpose description",

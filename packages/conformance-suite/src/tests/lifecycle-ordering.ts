@@ -395,7 +395,6 @@ const historyRetention = lifecycleCase(
   "compaction-preserves-unresolved-erasure-and-recovery-bindings",
   "Normal compaction with unresolved legal retention preserves the original instruction, exception and authentication bindings.",
   "adapter-observed",
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The compaction narrative keeps original and recovered grants adjacent to their independently observed lifecycle answers.
   async (fixture, query, deployment) => {
     const absent = capabilityAbsent(deployment, "lifecycle-compaction");
     if (absent) {

@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchRoot } from "../src/harness/scratch.ts";
 import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { assessFamilies, SUITE } from "../src/suite.ts";
@@ -20,8 +20,7 @@ function git(directory: string, ...args: string[]): string {
 
 /** A throwaway checkout with one commit under `packages/conformance-suite`. */
 function checkout(): { readonly root: string; readonly suite: string; readonly cleanup: () => void } {
-  mkdirSync(join(homedir(), ".tmp"), { recursive: true });
-  const root = mkdtempSync(join(homedir(), ".tmp", "suite-revision-"));
+  const root = mkdtempSync(join(scratchRoot(), "suite-revision-"));
   const suite = join(root, "packages", "conformance-suite");
   mkdirSync(join(suite, "src"), { recursive: true });
   mkdirSync(join(suite, "targets"), { recursive: true });
@@ -58,8 +57,7 @@ test("a changed or new suite source file marks the revision dirty; a regenerated
 });
 
 test("outside a Git checkout the revision is unknown, never invented", () => {
-  mkdirSync(join(homedir(), ".tmp"), { recursive: true });
-  const bare = mkdtempSync(join(homedir(), ".tmp", "suite-revision-bare-"));
+  const bare = mkdtempSync(join(scratchRoot(), "suite-revision-bare-"));
   try {
     assert.deepEqual(readSuiteRevision(bare), { revision: null, dirty: null });
   } finally {
@@ -68,8 +66,7 @@ test("outside a Git checkout the revision is unknown, never invented", () => {
 });
 
 test("a container image without .git names its build commit from .suite-revision, and only a full commit id", () => {
-  mkdirSync(join(homedir(), ".tmp"), { recursive: true });
-  const image = mkdtempSync(join(homedir(), ".tmp", "suite-revision-image-"));
+  const image = mkdtempSync(join(scratchRoot(), "suite-revision-image-"));
   try {
     const commit = "0123456789abcdef0123456789abcdef01234567";
     writeFileSync(join(image, ".suite-revision"), `${commit}\n`);

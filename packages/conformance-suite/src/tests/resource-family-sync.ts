@@ -228,6 +228,16 @@ async function observeCheckpoint(family: ResourcesFamily, path: string, token: s
   return seen.outcome();
 }
 
+/**
+ * A session page that carries the very cursor it was asked with, while more remains, did not advance: a client that
+ * follows it reads the same page for ever. Core 2247 binds a page cursor to the query context of the first page,
+ * including the `changes_since` token, so a client that repeats the token with the cursor is asking for the next page.
+ */
+export function sessionDidNotAdvance(sentCursor: string | undefined, page: { readonly json?: unknown }): boolean {
+  const body = object(page.json);
+  return sentCursor !== undefined && body.has_more === true && body.next_cursor === sentCursor;
+}
+
 const terminalOnly: FamilyCase<"resources"> = {
   ...defineCase(
     "continuation-token-on-the-terminal-page-only",
@@ -242,6 +252,7 @@ const terminalOnly: FamilyCase<"resources"> = {
       let cursor: string | undefined;
       let terminalCheckpoint: string | undefined;
       let sawInterim = false;
+      let stalled = false;
       for (let pages = 0; pages < 10; pages += 1) {
         // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
         const page = await paging.get(family, path, {
@@ -289,6 +300,16 @@ const terminalOnly: FamilyCase<"resources"> = {
           );
         }
         const nextCursor = object(page.json).next_cursor;
+        if (sessionDidNotAdvance(cursor, page)) {
+          stalled = true;
+          paging.expect(
+            false,
+            "",
+            "A session page asked for with its cursor and the changes_since token that opened the session was the same page again, so the session never reached its terminal page.",
+            [page]
+          );
+          break;
+        }
         if (!more || typeof nextCursor !== "string") {
           break;
         }
@@ -304,7 +325,12 @@ const terminalOnly: FamilyCase<"resources"> = {
       const continuing = interim.outcome();
       return {
         byRecord: {
-          "RS-8": worst(ending, continuing, await observeCheckpoint(family, path, token, terminalCheckpoint)),
+          "RS-8": worst(
+            ...(stalled ? [paging.outcome()] : []),
+            ending,
+            continuing,
+            await observeCheckpoint(family, path, token, terminalCheckpoint)
+          ),
           "4.4-14": ending,
           "8.12-19": ending,
           "4.4-15": continuing,
@@ -777,14 +803,27 @@ interface ExpansionArm {
 }
 
 /** Each arm asks both expansion parameters on a changes_since request; every one must be refused with invalid_request. */
+/**
+ * The relation the case asks to expand: the one the fixture declares expandable on the primary stream (from the
+ * fixture's own seed, not from the product's reply). A fixture that declares none gets a relation name that no
+ * declaration holds, which the refusal still has to cover (Core 2261: every token kind, whatever the relation).
+ */
+function expandableRelation(family: ResourcesFamily): string {
+  const declared = family.fixture.streams.find(({ name }) => name === family.fixture.cast.streams.primary);
+  const [first] = Array.isArray(declared?.expectedOwnerMetadata?.query.expand) ? declared.expectedOwnerMetadata.query.expand : [];
+  const name = typeof first === "object" && first !== null ? (first as { name?: unknown }).name : undefined;
+  return typeof name === "string" ? name : "folder";
+}
+
 async function refuseExpansion(
   family: ResourcesFamily,
   expansion: Observation,
   path: string,
   arms: readonly ExpansionArm[]
 ): Promise<void> {
+  const relation = expandableRelation(family);
   for (const { name, bearer, since } of arms) {
-    for (const query of [{ "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
+    for (const query of [{ "expand[]": relation }, { [`expand_limit[${relation}]`]: "1" }]) {
       // biome-ignore lint/performance/noAwaitInLoops: keep each independent exchange in receipt order.
       const expanded = await expansion.get(family, path, { token: bearer, query: { changes_since: since, ...query } });
       const parameter = `${Object.keys(query).join("")} on ${name}`;
@@ -846,6 +885,38 @@ const sessionShape: FamilyCase<"resources"> = {
           "The session followed descending instance and key order by Unicode code point.",
           "The session did not follow descending instance and key order.",
           "A protocol decision for the session order"
+        );
+      }
+      // An explicit `order` on a changes_since session. Core 2220 defines `order` (`desc` default) with no exception for
+      // `changes_since`; 2245 gives the session one key order and 2292 shows it descending by default; 2247 binds a page
+      // cursor to `order` and to `changes_since` together, and 2600-21 names only `expand[]` as refused on a session.
+      // So `order=desc`, the value the default already means, must be answered with the same descending session.
+      // The direction `asc` gives a session is not stated and is not judged.
+      const explicit = await sessionSeen.get(family, `/streams/${names.primary}/records`, {
+        token,
+        query: { changes_since: "beginning", limit: "100", order: "desc" },
+      });
+      const explicitRows = dataOf(explicit);
+      if (isCursorExpired(explicit) || isNonDecision(explicit.status) || explicit.status >= 500) {
+        sessionSeen.unresolved("A decided changes_since list for an explicit order=desc");
+      } else {
+        const explicitTuples = explicitRows.flatMap(({ id, instance_id }) =>
+          typeof id === "string" && typeof instance_id === "string" ? [{ key: id, instance: instance_id }] : []
+        );
+        sessionSeen.expectResponse(
+          explicit,
+          isSessionList(explicit) &&
+            explicitTuples.length === explicitRows.length &&
+            explicitTuples.every((current, index) => {
+              const prior = explicitTuples[index - 1];
+              return (
+                !prior ||
+                (compareCodePoints(prior.instance, current.instance) || compareCodePoints(prior.key, current.key)) >= 0
+              );
+            }),
+          "An explicit order=desc on a changes_since session was answered with the descending session.",
+          `An explicit order=desc on a changes_since session was answered HTTP ${explicit.status} and not with the descending session.`,
+          "A protocol decision for an explicit order on a session"
         );
       }
       const resume = next(session);

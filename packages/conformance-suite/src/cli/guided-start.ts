@@ -27,7 +27,7 @@ This does not connect to a target, run tests, or issue an assessment.
 
 --answers reads JSON, for example:
 {"roles":["authorization-server","resource-server"],"topology":"co-located","deployment":"test",
- "separateAccountService":false,"hostedAppService":false,"capabilities":{"par":true,"freshness":null}}
+ "separateAuthorizationBroker":false,"hostedAppService":false,"capabilities":{"par":true,"freshness":null}}
 Roles: authorization-server, resource-server, client.
 Topology: separate or co-located. Deployment: test or production.
 Capability answers: true (yes), false (no), null or omitted (unanswered, keeps records selected).`;
@@ -106,7 +106,7 @@ function renderPics(answers: GuidedAnswers, selected: readonly GuidedSelection[]
     `roles: ${JSON.stringify(answers.roles)}`,
     `deployment: ${JSON.stringify(answers.deployment)}`,
     `topology: ${JSON.stringify(answers.topology)}`,
-    `separateAccountService: ${JSON.stringify(answers.separateAccountService)}`,
+    `separateAuthorizationBroker: ${JSON.stringify(answers.separateAuthorizationBroker)}`,
     `hostedAppService: ${JSON.stringify(answers.hostedAppService)}`,
     selected.length ? "items:" : "items: []",
     ...selected.flatMap(({ item, answer, source, lines }) => [
@@ -158,7 +158,7 @@ function renderPixit(answers: GuidedAnswers): string {
     ...(answers.topology === "separate"
       ? [blank("authorizationResourceBoundary", "Which components provide and consume authorization status.")]
       : []),
-    ...(answers.separateAccountService ? [blank("accountService", "Component that hosts the consent pages.")] : []),
+    ...(answers.separateAuthorizationBroker ? [blank("authorizationBroker", "Component that hosts the consent pages.")] : []),
     ...(answers.hostedAppService
       ? [
           blank("dataHolder", "Party that holds copies of the records, if different from the app service."),

@@ -46,6 +46,15 @@ const plans = Object.fromEntries(
 );
 
 // A shareable report names the checkout it ran from and refuses a dirty one; a test run may be dirty.
+/**
+ * What a reader gets after the suite writes a report to a file: the value serialized, then read back.
+ * A deep copy is not the intent here. Fields JSON drops, such as undefined ones, must be gone, as they are on disk.
+ */
+function readBack(value: unknown): unknown {
+  const file = JSON.stringify(value);
+  return JSON.parse(file);
+}
+
 async function shareableRun(projectFields: (record: Record<string, unknown>, fields: string[]) => unknown) {
   const server = await startProjectionTarget({ projectFields });
   try {
@@ -54,9 +63,7 @@ async function shareableRun(projectFields: (record: Record<string, unknown>, fie
     const target = httpTargetFromConfig({ ...config, baseUrl: `http://127.0.0.1:${address.port}` });
     const cases = ALL_CASES.filter((entry) => entry.caseId === caseId);
     const report = await runSuite(target, cases, { selectedCaseId: caseId });
-    return JSON.parse(
-      JSON.stringify(shareableReport({ ...report, suite: { ...report.suite, revision: "0".repeat(40), dirty: false } }))
-    );
+    return readBack(shareableReport({ ...report, suite: { ...report.suite, revision: "0".repeat(40), dirty: false } }));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -83,7 +90,7 @@ test("the page opens the single-case Core reports the suite writes, before and a
 
 test("the page opens the Source report the suite writes", async (t) => {
   const fixture = await sourceFixture(t);
-  const written = JSON.parse(JSON.stringify(await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN)));
+  const written = readBack(await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN));
   const opened = parseSourceReport(written, SUITE_SHA256, SPEC_SOURCE.sha256);
   assert.equal(opened.status, "pass");
   assert.deepEqual(

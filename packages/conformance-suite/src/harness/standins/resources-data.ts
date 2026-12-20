@@ -45,17 +45,46 @@ export const DEFAULT_NAMES: ResourceNames = {
 /** Two keys that differ only where code point order and UTF-16 code unit order disagree. */
 export const CODE_POINT_KEYS = { bmp: "cp-\uFF5E", supplementary: "cp-\u{10000}" } as const;
 
+/** What a stream's declaration publishes beyond its schema: query power, views and relations (Core, Source declaration). */
+export interface DeclaredCapabilities {
+  readonly query: Readonly<Record<string, unknown>>;
+  readonly relationships: readonly Readonly<Record<string, unknown>>[];
+  readonly views: readonly Readonly<Record<string, unknown>>[];
+}
+
 export interface ResourceData {
   readonly blob: ClientFixtureBlob;
   readonly cast: ResourceCast;
+  /** By stream name. Every stream the suite declares has an entry; the containers are empty where it declares nothing. */
+  readonly declared: Readonly<Record<string, DeclaredCapabilities>>;
+  /** The id of the view the primary stream's declaration publishes: its fields are the id and the title. */
+  readonly ownerView: string;
+  /** A second name for the owner view: the same explicit field set under another id. */
+  readonly equivalentView: string;
+  /** The parent, relations and related records of the owner-expansion cases, as the cases read them (`OwnerQueryFixture.expansion`). */
+  readonly expansion: {
+    readonly stream: string;
+    readonly parent: string;
+    readonly many: string;
+    readonly one: string;
+    readonly structuralOnly: string;
+    readonly undeclared: string;
+    readonly sameInstance: readonly string[];
+    readonly otherInstance: string;
+    readonly outsideScope: readonly string[];
+  };
   initialRecords: () => ClientFixtureRecord[];
   readonly sources: readonly ClientFixtureSource[];
   readonly streamFixtures: readonly ResourceStreamFixture[];
 }
 
 /** The stand-in's declaration, records, blob and the cast the cases read, under the given names. */
-export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SOURCE_ID): ResourceData {
-  const ref = (stream: string, id: string) => ({ source_id: sourceId, stream, record_id: id });
+export function resourceData(
+  names: ResourceNames = DEFAULT_NAMES,
+  sourceId = SOURCE_ID,
+  referenceSourceId = sourceId,
+): ResourceData {
+  const ref = (stream: string, id: string) => ({ source_id: referenceSourceId, stream, record_id: id });
   const { instances, records, streams, titles } = names;
   const both = [instances.first, instances.second];
   const blob = {
@@ -75,7 +104,10 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
       consentTime: { field: "created_at", type: "date-time" },
       references: { folder: streams.related },
     },
-    { name: streams.related, fields: ["id", "name"], requiredFields: ["id"], instanceIds: both },
+    // `note_id` is the foreign key of the primary stream's declared has-many relation to this stream: a field of this
+    // (the related) stream that holds the id of the primary stream's record (Core, Relationships).
+    // `single_note_id` is the foreign key of the has-one relation, set on one record per parent.
+    { name: streams.related, fields: ["id", "name", "note_id", "single_note_id"], requiredFields: ["id"], instanceIds: both },
     { name: streams.unrelated, fields: ["id", "label"], requiredFields: ["id"], instanceIds: [instances.first] },
     {
       name: streams.moments,
@@ -130,6 +162,41 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
     id,
     data: { id, [field]: label },
   });
+  const folder = (instance: string, id: string, name: string, noteId: string, single = false): ClientFixtureRecord => ({
+    sourceId,
+    stream: streams.related,
+    instance_id: instance,
+    id,
+    data: { id, name, note_id: noteId, ...(single && { single_note_id: noteId }) },
+  });
+  const ownerView = "title";
+  const equivalentView = "title-alias";
+  const none: DeclaredCapabilities = { query: {}, relationships: [], views: [] };
+  // A stream with a consent-time field declares range filters over it, so a typed range (date or date-time) has a
+  // declaration to be tested against. The primary stream's own declaration follows.
+  const declared: Record<string, DeclaredCapabilities> = Object.fromEntries(
+    streamFixtures.map(({ name, consentTime }) => [
+      name,
+      consentTime ? { ...none, query: { range_filters: { [consentTime.field]: ["gte", "gt", "lte", "lt"] } } } : none,
+    ])
+  );
+  declared[streams.primary] = {
+    // The primary stream's own list can be asked for by a range over its cursor field, and its folder can be expanded.
+    query: {
+      range_filters: { created_at: ["gte", "gt", "lte", "lt"] },
+      expand: [{ name: "folders" }, { name: "pinned" }],
+    },
+    relationships: [
+      { name: "folders", stream: streams.related, foreign_key: "note_id", cardinality: "has_many" },
+      { name: "pinned", stream: streams.related, foreign_key: "single_note_id", cardinality: "has_one" },
+      // Listed as a relation but not offered for expansion: a request to expand it is refused.
+      { name: "archive", stream: streams.related, foreign_key: "note_id", cardinality: "has_many" },
+    ],
+    views: [
+      { id: ownerView, label: "Titles", fields: ["id", "title"] },
+      { id: equivalentView, label: "Titles, by another name", fields: ["id", "title"] },
+    ],
+  };
   const initialRecords = (): ClientFixtureRecord[] => [
     note(instances.first, records.shared, titles.sharedFirst, "2026-01-10T00:00:00Z", {
       folder: ref(streams.related, "f1"),
@@ -143,8 +210,12 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
     note(instances.first, records.invalidTime, "Echo", "not a date"),
     note(instances.second, records.shared, titles.sharedSecond, "2026-01-15T00:00:00Z"),
     note(instances.second, records.secondOnly, "Foxtrot", "2026-02-15T00:00:00Z"),
-    simple(streams.related, instances.first, "f1", "Inbox", "name"),
-    simple(streams.related, instances.first, "f2", "Work", "name"),
+    folder(instances.first, "f1", "Inbox", records.shared),
+    folder(instances.first, "f2", "Work", records.blobbed, true),
+    // The owner-expansion witnesses: the second folder of the same parent, and one in the other instance that names the
+    // same parent (which that instance does not hold), so an expansion that crosses instances shows it.
+    folder(instances.first, "f6", "Work too", records.blobbed),
+    folder(instances.second, "f7", "Work in b", records.blobbed),
     simple(streams.related, instances.second, "f1", "Inbox in b", "name"),
     // The same two keys in both instances, which differ only at one position: U+FF5E is a BMP character and U+10000 a
     // supplementary one, so they order one way by Unicode code point and the other by UTF-16 code unit (Core 2245).
@@ -234,5 +305,17 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
       ],
     },
   };
-  return { blob, cast, initialRecords, sources, streamFixtures };
+  // What the owner-expansion cases read: the first-instance-only parent, its relations, and the related records around it.
+  const expansion = {
+    stream: streams.primary,
+    parent: records.blobbed,
+    many: "folders",
+    one: "pinned",
+    structuralOnly: "archive",
+    undeclared: "pdpp_conformance_undeclared_relation",
+    sameInstance: ["f2", "f6"],
+    otherInstance: "f7",
+    outsideScope: [],
+  } as const;
+  return { blob, cast, declared, equivalentView, expansion, initialRecords, ownerView, sources, streamFixtures };
 }

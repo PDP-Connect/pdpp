@@ -167,9 +167,11 @@ it("a token from the other client is judged on a decoded refusal, not on an outa
     recipientRow("served and bound to the original", (first) => ({ ...first, status: 200 }), "pass"),
   ]));
 
-it("a token from the other client fails when it is served without its original binding", () =>
+// A served read that names no grant or client cannot be compared with the first recipient's binding (0794ec088f), so it is
+// not verified; a read served under another binding fails.
+it("a token from the other client fails when it is served under another binding, and is not verified when no binding shows", () =>
   expectOutcomes([
-    recipientRow("blank 200", () => ({ status: 200 }), "fail"),
+    recipientRow("blank 200", () => ({ status: 200 }), "not-verified"),
     recipientRow("rebound", () => ({ status: 200, grantId: "g-other", clientId: "c-other" }), "fail"),
   ]));
 

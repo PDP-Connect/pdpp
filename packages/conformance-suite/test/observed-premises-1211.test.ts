@@ -109,6 +109,8 @@ interface Arm {
   readonly token?: boolean;
   /** The listing reads go to the suite; `unrecorded` hands it copies no exchange was made for. */
   readonly reads?: "made" | "unrecorded" | "none";
+  /** The owner's read credential is minted once more after the last listing read (a credential, not a grant write). */
+  readonly mintsAfterRead?: boolean;
 }
 
 /** One arm of a transaction on the loopback product, answering `decision` with its reads attached. */
@@ -130,6 +132,10 @@ async function transaction(arm: Arm, decision: SelectionDecision): Promise<Selec
     });
   }
   const last = await listing();
+  if (arm.mintsAfterRead) {
+    await post("/owner/token", { source_id: "synthetic-source" });
+    await post("/introspect", { token: "synthetic" });
+  }
   const reads =
     arm.reads === "none"
       ? undefined
@@ -185,6 +191,14 @@ test("6.12-14, 6.16-19: a supplied empty issuance list with no recorded reads pa
   // Round one's hollow: an adapter-supplied empty `issuance` beside a control naming its grant.
   const supplied = await runDeclined(HISTORY, async () => included([{ phase: "approved", grant }]), async () => refused([]));
   assert.equal(supplied.outcome, "not-run", JSON.stringify(supplied));
+});
+
+test("6.12-14, 6.16-19: an owner credential minted or a token introspected after the last listing read is no write to the grant history", async () => {
+  issued += 1;
+  const own = { ...grant, grant_id: `synthetic-grant-${issued}` };
+  const control = () => transaction({ writes: own.grant_id, decide: "/approve", mintsAfterRead: true }, included([{ phase: "approved", grant: own }], own));
+  const verdict = await runDeclined(HISTORY, control, () => transaction({ mintsAfterRead: true }, refused([])));
+  assert.equal(verdict.outcome, "pass", JSON.stringify(verdict));
 });
 
 test("6.12-14, 6.16-19: listing copies no recorded exchange matches are Not run", async () => {

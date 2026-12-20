@@ -25,7 +25,9 @@ import {
 
 // 8.12-17 (Core 2255, "MUST NOT serve a record on a later page if the record was deleted after page 1") and RS-21b's
 // deletion clause (Core 2600) are observed here, where a record is deleted after page one; RS-21b's order and expansion
-// clauses are observed by the session-order case. 8.L2255e is the next session's tombstone (Core 2255, fourth sentence).
+// clauses are observed by the session-order case. The sessions here send no `order`: Core 2220 makes `desc` the default,
+// so a product that refuses an explicit `order` on `changes_since` still gets these records decided. What a server does
+// with an explicit `order` is judged once, in RS-21b. 8.L2255e is the next session's tombstone (Core 2255, fourth sentence).
 export const HORIZON_RECORDS = [
   "8.L2255a",
   "8.12-17",
@@ -232,7 +234,7 @@ async function observeOwnerSyncOrder(family: ResourcesFamily): Promise<Assertion
         // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the page before it.
         const page = await observed.get(family, path, {
           token,
-          query: { changes_since: since, limit: "100", order: "desc", ...(cursor && { cursor }) },
+          query: { changes_since: since, limit: "100", ...(cursor && { cursor }) },
         });
         if (!decodedListReply(page)) {
           observed.unresolved("A decoded page of the owner's sync session");
@@ -382,7 +384,7 @@ async function judgeHorizonAttempt(family: ResourcesFamily, read: ReadAttempt) {
     const started = performance.now();
     const reply = await witness.get(family, path, {
       token,
-      query: { changes_since, cursor: pageCursor, limit, order: "desc" },
+      query: { changes_since, cursor: pageCursor, limit },
     });
     if (pageCursor !== undefined) {
       read.shortestContinuationMs = Math.min(read.shortestContinuationMs, performance.now() - started);

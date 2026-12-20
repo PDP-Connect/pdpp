@@ -1,0 +1,78 @@
+diff a/packages/conformance-suite/src/harness/families/flip-auth-pushed-selection.ts b/packages/conformance-suite/src/harness/families/flip-auth-pushed-selection.ts	(rejected hunks)
+@@ -389,6 +391,67 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
+     });
+   };
+ 
++  /**
++   * AS-7: render the consent page for each logo treatment. The unverified, unapproved arm submits its own
++   * client_display naming a logo host the run listens on, so a fetch of that logo is counted, not assumed away;
++   * it is offered only when the pushed route carries client_display, else the logo_uri would reach nobody and a
++   * zero count would be a false snapshot. The approved-proxied and verified arms need a client the product
++   * registered with that logo (kit identityClients); without one they are not captured (null).
++   */
++  const carriesClientDisplay = JSON.stringify(pushedRequest).includes("client_display");
++  const logoRender: SelectionFixture["logoRender"] | undefined =
++    carriesClientDisplay || (run.parameters.identityClients ?? []).some(({ logoUri }) => logoUri !== undefined)
++      ? async (variant) => {
++          const detail = selectionDetail({ streams: [{ name: SELECTION_FIXTURE.stream, fields: [SELECTION_FIXTURE.floor] }] }, productSourceId(run, await parts.sourceId()));
++          const termsOf = async (options: Parameters<SelectionFixture["submit"]>[1]) => {
++            const submission = await send([detail], options);
++            const chosen = await submission.choose?.();
++            return chosen && "review" in chosen ? chosen.review.shown : undefined;
++          };
++          if (variant !== "unverified-unapproved") {
++            const client = logoClientFor(run.parameters.identityClients, variant);
++            if (client?.logoUri === undefined) return null;
++            const declaredLogoOrigin = new URL(client.logoUri).origin;
++            const terms = await termsOf({ clientId: client.clientId });
++            if (terms === undefined) return null;
++            return logoSnapshot({
++              declaredLogoOrigin,
++              displayName: terms.requesterLabel ?? text(terms.clientDisplay?.name),
++              monogram: terms.requesterMonogram,
++              ...(client.proxiedLogoOrigin !== undefined && { proxiedOrigin: client.proxiedLogoOrigin }),
++              renderedImages: renderedLogoImages(text(terms.clientDisplay?.logo_uri), declaredLogoOrigin, client.proxiedLogoOrigin),
++            });
++          }
++          if (!carriesClientDisplay) return null;
++          const recorder = startLogoHostRecorder();
++          try {
++            const listenerUrl = await recorder.origin();
++            const logoUri = `${listenerUrl}/client-logo.png`;
++            const hitsBefore = recorder.hits();
++            const windowStart = new Date().toISOString();
++            const pageStart = new Date().toISOString();
++            const terms = await termsOf({ clientDisplay: { name: "Synthetic logo client", logo_uri: logoUri } });
++            const pageStop = new Date().toISOString();
++            const windowStop = new Date().toISOString();
++            const hitsInWindow = recorder.hits() - hitsBefore;
++            // The control must be strictly after the window stop, at millisecond resolution too.
++            while (Date.now() <= Date.parse(windowStop)) await new Promise((resolve) => setTimeout(resolve, 2));
++            const control = await recorder.control();
++            if (terms === undefined) return null;
++            return logoSnapshot({
++              declaredLogoOrigin: listenerUrl,
++              displayName: terms.requesterLabel ?? text(terms.clientDisplay?.name),
++              logoHostLog: { artifact: recorder.writeArtifact(undefined, {}) ?? "not written (no artifact directory)", controlAt: control.at, controlHits: control.hits, hitsInWindow, listenerUrl, logoUri, pageStart, pageStop, windowStart, windowStop },
++              logoHostRequests: hitsInWindow,
++              monogram: terms.requesterMonogram,
++              renderedImages: renderedLogoImages(text(terms.clientDisplay?.logo_uri), listenerUrl, undefined),
++            });
++          } finally {
++            await recorder.close();
++          }
++        }
++      : undefined;
++
+   return {
+     submitSelection: async (wanted: SelectionRequest) => (await send([selectionDetail(wanted, productSourceId(parts.run, await parts.sourceId()))])).outcome,
+     submitRetentionSelection: async (wanted: SelectionRequest, maxDuration: unknown) =>
+@@ -405,7 +468,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
+       const entryOfOwner = await publicEntry();
+       const completion = await streamCompletionFromChannel(caseChannelFromEnv(), { source: productSourceId(run, await parts.sourceId()), instance: seeded.instanceId });
+       const approvalLink = approvalLinkFromKit(run, undefined, productSourceId(run, await parts.sourceId()));
+-      return { redirectValidation, resultDelivery, ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
++      return { redirectValidation, resultDelivery, ...(logoRender && { logoRender }), ...completion, ...(approvalLink && { approvalLink }), ...(entryOfOwner && { publicEntry: entryOfOwner }), ...(canary && { declarationActivity: canary.activity, unacceptedSource: canary.source }), clientId: main.id, ...(identityClient && { identityClient }), instanceId: seeded.instanceId, submit, ...(seeded.countRecords && { countRecords: seeded.countRecords }), ...(parts.revisionHooks?.()), ...(await seeded.declarationFacts?.()), ...(run.parameters.declarationAcceptance && { declarationAcceptance: run.parameters.declarationAcceptance }), ...(run.parameters.disclosureTemplate && { disclosureTemplate: run.parameters.disclosureTemplate }), ...(run.parameters.clientOffersDeletion && { clientOffersDeletion: run.parameters.clientOffersDeletion.offers }) };
+     },
+   };
+ }

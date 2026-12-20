@@ -208,7 +208,7 @@ export const GUIDED_CAPABILITIES = {
     retain: ["8.2-1", "8.2-2", "8.2-3"],
   },
   "live-passthrough": {
-    question: "Does your personal server fetch data live from the source instead of reading a stored copy?",
+    question: "Does your server fetch data live from the source instead of reading a stored copy?",
     roles: SERVER,
     citations: [
       cites(

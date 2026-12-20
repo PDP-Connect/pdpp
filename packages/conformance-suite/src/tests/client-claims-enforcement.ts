@@ -92,7 +92,6 @@ async function walk(baseUrl: string, path: string, token: string): Promise<Walk>
     if (typeof json.next_cursor !== "string" || json.next_cursor.length === 0) {
       break;
     }
-    // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the page before it.
     page = await requestCore(baseUrl, path, { token, query: { cursor: json.next_cursor } });
     pages.push(page.json);
     evidence.push(page.evidence);

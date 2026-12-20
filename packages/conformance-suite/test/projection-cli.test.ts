@@ -229,6 +229,65 @@ test("a cleanup failure does not hide an incompatible case selection", async () 
   }
 });
 
+test("an adapter module that throws on load yields the error class and a reason code, and the cause only in the private file", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-load-failure-cli-"));
+  try {
+    const target = join(directory, "target.mjs");
+    const private_ = join(directory, "private.json");
+    // The cause carries a value that must stay out of the default output: a path and a configured secret.
+    await writeFile(
+      target,
+      `
+      export default () => {
+        class AcmeTenant7Error extends RangeError {
+          name = "AcmeTenant7Error";
+        }
+        const failure = new AcmeTenant7Error("cannot read /home/someone/.config/kit.json with token synthetic-secret-value");
+        failure.code = "ACME_TENANT_7_FAILED";
+        throw failure;
+      };
+    `
+    );
+    const args = ["--import", "tsx", cli, "--target", target, "--case", "CL-2/grant-revocation-stops-further-requests"];
+    const failed = await run(process.execPath, args, { env: process.env }).then(
+      () => undefined,
+      (error: { code?: number; stderr: string }) => error
+    );
+    assert.equal(failed?.code, 1);
+    assert.match(failed?.stderr ?? "", /Could not initialize the target adapter module \(other, other\)\./u);
+    assert.match(failed?.stderr ?? "", /--private-diagnostics/u);
+    assert.equal((failed?.stderr ?? "").includes("synthetic-secret-value"), false);
+    assert.equal((failed?.stderr ?? "").includes("/home/someone"), false);
+    // The product's own class name and code are product-controlled text: neither reaches the default output.
+    assert.equal((failed?.stderr ?? "").includes("AcmeTenant7"), false);
+    assert.equal((failed?.stderr ?? "").includes("ACME_TENANT"), false);
+    await assert.rejects(run(process.execPath, [...args, "--private-diagnostics", private_]), { code: 1 });
+    const recorded = JSON.parse(await readFile(private_, "utf8"));
+    assert.equal(recorded.disclosure, "private-diagnostics");
+    assert.match(recorded.message, /synthetic-secret-value/u);
+    assert.deepEqual(recorded.cause, { class: "AcmeTenant7Error", code: "ACME_TENANT_7_FAILED" });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a target configuration's product-specific kind is not echoed to the default output", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-kind-cli-"));
+  try {
+    const target = join(directory, "target.json");
+    await writeFile(target, JSON.stringify({ kind: "AcmeTenant7Kind" }));
+    const failed = await run(process.execPath, ["--import", "tsx", cli, "--target", target]).then(
+      () => undefined,
+      (error: { code?: number; stderr: string }) => error
+    );
+    assert.equal(failed?.code, 1);
+    assert.match(failed?.stderr ?? "", /product-specific kind, which is not a suite target/u);
+    assert.equal((failed?.stderr ?? "").includes("AcmeTenant7"), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("the exact-case CLI rerun reproduces a real HTTP failure and keeps a passing case partial", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pdpp-projection-cli-"));
   try {

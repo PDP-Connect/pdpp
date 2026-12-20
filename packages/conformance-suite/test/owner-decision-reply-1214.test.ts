@@ -15,11 +15,11 @@ import {
 } from "../src/tests/authorization-family-support.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
-const ACCOUNT_APPROVE = "Account owner approval (POST /api/pdpp-consent/{session}/approve)";
+const BROKER_APPROVE = "Broker owner approval (POST /consent/{session}/approve)";
 const DECISION = "Authenticated owner decision response";
 
 /** A deployment whose owner decides on a page: the adapter hands the case a redirect, and the page's request got a JSON reply. */
-const PAGE_NAVIGATION = "Account page: the owner's browser sent to the app (request at the callback)";
+const PAGE_NAVIGATION = "Broker page: the owner's browser sent to the app (request at the callback)";
 
 function pageDecided(
   replyLocation?: (handoff: string) => string,
@@ -44,7 +44,7 @@ function pageDecided(
             return keepOwnerDecisionReply(handoff, { source: PAGE_NAVIGATION, status: 0, body: "", location: navigated(handed), navigation: true });
           }
           return keepOwnerDecisionReply(handoff, {
-            source: ACCOUNT_APPROVE,
+            source: BROKER_APPROVE,
             status: 200,
             contentType: "application/json",
             body: JSON.stringify({ [member]: replyLocation?.(handed) ?? handed, grant_id: "grant-1" }),
@@ -68,7 +68,7 @@ async function oneSelectionForm(authorization: AuthorizationFamily) {
 test("an owner's decision on the product's page is cited by the product's reply, not by the redirect handed to the case", async () => {
   const result = await oneSelectionForm(pageDecided());
   assert.equal(result.outcome, "pass", JSON.stringify(result));
-  const decisions = result.evidence.filter(({ source }) => source === ACCOUNT_APPROVE);
+  const decisions = result.evidence.filter(({ source }) => source === BROKER_APPROVE);
   assert.ok(decisions.length >= 1, JSON.stringify(result.evidence));
   for (const { observation } of decisions) {
     assert.ok(observation.startsWith("HTTP 200;"), observation);
@@ -85,7 +85,7 @@ test("an owner's decision on the product's page is cited by the product's reply,
 test("a reply that names the app's redirect in another member is read by the member the adapter names", async () => {
   const result = await oneSelectionForm(pageDecided(undefined, "redirect_to"));
   assert.equal(result.outcome, "pass", JSON.stringify(result));
-  const decisions = result.evidence.filter(({ source }) => source === ACCOUNT_APPROVE);
+  const decisions = result.evidence.filter(({ source }) => source === BROKER_APPROVE);
   assert.ok(decisions.length >= 1, JSON.stringify(result.evidence));
   assert.ok(decisions.every(({ observation }) => observation.includes("redirect_to member present") && observation.includes("callback code present")), JSON.stringify(decisions));
 });

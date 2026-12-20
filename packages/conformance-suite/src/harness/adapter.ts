@@ -290,8 +290,12 @@ export interface SeededStream {
   readonly primaryKey: readonly string[];
   /** Number of records the adapter seeded into this stream. */
   readonly recordCount: number;
-  /** Core Section 4 stream semantics. Gates the `changes_since` requirements. */
-  readonly semantics: "append_only" | "mutable_state";
+  /**
+   * Core Section 4 stream semantics. Gates the `changes_since` requirements. Absent when the adapter does not know what
+   * the product holds the stream as (the suite's own seed through a kit: the kit's declaration route decides it); a
+   * case that needs a `mutable_state` stream then finds none and is not run.
+   */
+  readonly semantics?: "append_only" | "mutable_state";
 }
 
 /**
@@ -413,6 +417,11 @@ export interface IssuedGrant {
    */
   readonly tokenResponseHeaders?: Readonly<Record<string, string>>;
   readonly tokenResponseStatus?: number;
+  /**
+   * The token endpoint's reply as the suite captured it on the wire, for cases that must cite the exact exchange that
+   * issued this token (owner-lifecycle issuance). Absent when the adapter did not exchange the code itself.
+   */
+  readonly issuanceCapture?: PdppResponse;
 }
 
 /**
@@ -800,6 +809,8 @@ export interface AuthorizationPrivacyFixture {
      * correlation labels. The case treats a member as per-transaction correlation only if it differs between these two.
      */
     readonly control?: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+    /** Issuer-bound authorization endpoint origins of every instance the paired flows ran on (the ineligible flow may run on a second instance whose origin the first instance's metadata never names), gathered by the suite fixture from each instance's own metadata. */
+    readonly authorizationOrigins?: readonly string[];
   };
   /** A successful token response for one approved grant sharing this synthetic source. */
   readonly successful?: {
@@ -831,6 +842,8 @@ export interface SelectionOutcome {
    * `reason` is the page's own text and `url` the page it served.
    */
   readonly ownerPageRefusal?: { readonly reason: string; readonly url: string };
+  /** Set when the 409 stale_review answered the owner's proposed term in the words the kit declares for refusing a term (`ownerTermRefusal`): a refusal, not the review having moved on. */
+  readonly ownerTermRefused?: true;
   /**
    * Set when the answer was the OAuth redirect binding (RFC 6749 4.1.2): the Location the client was sent to and the
    * redirect_uri the client registered. The suite reads the error from the Location itself; `errorCode` is only a
@@ -1156,6 +1169,17 @@ export interface BlobFixture {
 
 /** The grant shape a test needs. The adapter arranges consent out of band. */
 export interface GrantRequest {
+  /**
+   * The kit's name of the client that asks (`parameters.clients[].name`), for a case that needs a second client. Absent: the
+   * kit's `client`. A target that cannot ask as the named client says so and issues no grant.
+   */
+  readonly client?: string;
+  /**
+   * The kit identity that approves (`parameters.identities`): absent or `owner` is the run's owner; `secondOwner` is a
+   * second separately provisioned owner, for a case that needs a different-owner grant beside a different-client one.
+   * A target that cannot approve as the named owner says so and issues no grant.
+   */
+  readonly owner?: "owner" | "secondOwner";
   readonly accessMode?: "single_use" | "continuous" | "recurring";
   /**
    * Client-authored, non-enforceable statements about THIS authorization
@@ -1311,6 +1335,24 @@ export type ConsumedGrantIssuance =
  * in-repo self-test target under `src/targets/` is one implementation and
  * carries no privileges the contract does not give every other.
  */
+/**
+ * What a family case needs of the target's own arrangement, told to it before the case begins (`beginFamilyCase`).
+ *
+ * This is a trusted arrangement, not a blind one. Each flag is set by only a few cases (`realTime`: the case that waits a
+ * grant out; `confidentialClient`: the six cases that need a client with a secret; `ownerAcceptsDeclaration`: AS-27d), so
+ * a target that reads them can tell which case is coming. The suite relies on the target not to use that to answer
+ * differently for the case. A measured product's adapter receives them and is expected to arrange only what the flag
+ * names. The next package must replace the flags with an arrangement the target is not told about.
+ *
+ * The flags are one of several hooks through which an adapter learns which case is coming; the README's table of
+ * case-aware hooks ("Hooks that tell the adapter which case is coming") lists every one, what it receives and why.
+ */
+export interface FamilyCaseNeeds {
+  readonly realTime?: boolean;
+  readonly confidentialClient?: boolean;
+  readonly ownerAcceptsDeclaration?: boolean;
+}
+
 export interface TargetAdapter {
   /**
    * The adapter answers inside its own process and sends no HTTP request, so a verdict it decides has no exchange
@@ -1333,15 +1375,22 @@ export interface TargetAdapter {
    */
   readonly authorizationServerUrl?: string | undefined;
   /**
+   * The issuer a co-located deployment's kit names (`addresses.authorizationServer`). It is read only to observe the
+   * issuer's metadata document; it makes the deployment no separate AS, so no introspection case uses it.
+   */
+  readonly advertisedIssuer?: string | undefined;
+  /**
    * Base URL of the resource server, e.g. "http://localhost:4000".
    */
   readonly baseUrl: string;
   /**
    * Called before each family case, with the family it reads. A target whose families hold
    * per-case state (a fresh store, a fresh grant history) resets it here, so no case sees another's
-   * writes. Absent means the families are shared across cases as they are.
+   * writes. Absent means the families are shared across cases as they are. `realTime` is set for a case that waits for a
+   * grant to end by the clock, so a target that holds its clock still must let it run for that case; `confidentialClient`
+   * is set for a case that needs a client with a secret (the others read a public client).
    */
-  beginFamilyCase?: (family: keyof FamilyAdapters) => Promise<void>;
+  beginFamilyCase?: (family: keyof FamilyAdapters, options?: FamilyCaseNeeds) => Promise<void>;
 
   /**
    * A known, already-seeded blob plus the grant needed to reach it, for RS-1's
@@ -1740,6 +1789,8 @@ export interface TargetAdapter {
 
   /** Independently established resource identifier for a provider-native declaration control. */
   readonly providerNativeResourceId?: string;
+  /** This kit expects the suite to read the protected-resource metadata for AS-16. */
+  readonly readProviderNativeResourceMetadata?: true;
 
   /**
    * Path prefix the Section 8 endpoint paths extend, e.g. "/v1".
@@ -1891,6 +1942,14 @@ export interface TargetAdapter {
    */
   stageApproval?: (request: GrantRequest) => Promise<StagedApproval | null>;
   /**
+   * The owner's ordinary approval of a fresh request, stopping before the client redeems the code: the grant the approval
+   * created (when the product's decision answer names it) and the ordinary code exchange. Only a lifecycle fixture asks.
+   */
+  stageUnredeemed?: (request: GrantRequest) => Promise<{
+    readonly grantId?: string;
+    readonly attempt: () => Promise<{ readonly status: number; readonly body: unknown; readonly request: CapturedRequest }>;
+  } | null>;
+  /**
    * A stream whose retained declaration accepts resources selection (Core Section 4: `selection.resources` is not
    * false), with fields to request on it and one resource key, canonical under the stream's `primary_key`.
    * `stageApproval` must send a request naming this stream with its `resources` through the server's ordinary
@@ -2004,7 +2063,7 @@ export interface TargetAdapter {
    * equivalent Core Section 8 allows. Returns null when the deployment has no
    * such seam, which reports the case Not verified naming this hook.
    */
-  tokenWithIntrospectedKind?: (
+  tokenWithIntrospectedKind?: ((
     kind: string,
     request: GrantRequest
   ) => Promise<{
@@ -2014,7 +2073,7 @@ export interface TargetAdapter {
      * throwaway server): what it did, for the result record, which labels the result "isolated control".
      */
     readonly isolatedControl?: string;
-  } | null>;
+  } | null>) | undefined;
   /**
    * The target's statement of why it supplies no given optional hook, keyed by hook name: the product
    * feature or deployment control it lacks (for example a controllable clock). See unavailableHook.
@@ -2075,7 +2134,14 @@ export interface TargetAdapter {
   writeRecordField?: (stream: string, recordId: string, field: string, value: unknown) => Promise<boolean>;
 }
 
-/** A launcher-built server for the cases `matches` names; see `TargetAdapter.disposableTarget`. */
+/**
+ * A launcher-built server for the cases `matches` names; see `TargetAdapter.disposableTarget`.
+ *
+ * Both members receive the exact case id. A kit that implements this hook can tell every case apart and could tailor
+ * the throwaway server to each one. A result measured through a kit that implements it is self-assessed for that
+ * reason. The interface stays as it is in this package; the README's table of case-aware hooks lists it with the
+ * others that receive a case id or a string derived from one.
+ */
 export interface DisposableTarget {
   readonly matches: (caseId: string) => boolean;
   /** `caseId` is the id `matches` accepted, so a target can build the server that case needs. */

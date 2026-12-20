@@ -178,25 +178,28 @@ const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2
     seen.unresolved("A multi-instance owner scope with a stored record");
   }
   const onlyInstance = single?.instanceIds[0];
+  /** Delete one record of the stream one instance holds and read it gone; `selector` is the instance_id the scope needs. */
+  async function deleteFromSingleInstanceStream(stream: string, instance: string, selector: string | undefined) {
+    const listing = await seen.get(family, `/streams/${stream}/records`, { token });
+    const key = dataOf(listing).find((row) => object(row).instance_id === instance)?.id;
+    if (!decodedListReply(listing) || typeof key !== "string") {
+      seen.unresolved("A record in the single-instance owner stream");
+      return;
+    }
+    await present(stream, key, instance, "The single-instance record did not read before deletion.", selector === undefined);
+    assess(await remove(stream, key, selector), 204);
+    await absent(stream, key, selector, "The single-instance record still read after a successful owner deletion.");
+  }
   if (stored.length > 1 && single) {
     // Core 2336: the owner scope covers more than one instance, so `instance_id` is required for every stream
     // of that scope; the requirement depends on the query context, not on how many instances hold the stream.
     assess(await remove(single.name, records.shared), 400, "invalid_request");
-  } else if (single?.instanceIds.length === 1 && onlyInstance !== undefined) {
-    const listing = await seen.get(family, `/streams/${single.name}/records`, { token });
-    const key = dataOf(listing)[0]?.id;
-    if (!decodedListReply(listing) || typeof key !== "string") {
-      seen.unresolved("A record in the single-instance owner stream");
-    } else {
-      await present(single.name, key, onlyInstance, "The single-instance record did not read before deletion.", true);
-      assess(await remove(single.name, key), 204);
-      await absent(
-        single.name,
-        key,
-        undefined,
-        "The single-instance record still read after a successful owner deletion."
-      );
+    // With the selector the deletion must succeed and remove the record, even in a stream one instance holds.
+    if (single.instanceIds.length === 1 && onlyInstance !== undefined) {
+      await deleteFromSingleInstanceStream(single.name, onlyInstance, onlyInstance);
     }
+  } else if (single?.instanceIds.length === 1 && onlyInstance !== undefined) {
+    await deleteFromSingleInstanceStream(single.name, onlyInstance, undefined);
   } else {
     seen.unresolved("An owner-authorized stream scoped to one instance");
   }
@@ -267,16 +270,21 @@ const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["
   const after = await get(narrowed);
   if (direct(before)) {
     decided(seen, before, true, true, "The selected referencing record did not authorize its fixture blob.");
+    decided(
+      seen,
+      after,
+      blobMissing(after),
+      direct(after),
+      "The blob was not answered 404 blob_not_found although the frozen resource selection excluded its referencing record."
+    );
   } else {
+    // With no positive control, a refusal of the narrowed read cannot be told from a refusal of every blob read.
+    // Only bytes served to the narrowed grant are evidence that does not need the control.
     seen.unresolved("A positive direct blob reply under the referencing-record selection");
+    if (direct(after)) {
+      decided(seen, after, false, true, "The blob was served even though the frozen resource selection excluded its referencing record.");
+    }
   }
-  decided(
-    seen,
-    after,
-    blobMissing(after),
-    direct(after),
-    "The blob was served even though the frozen resource selection excluded its referencing record."
-  );
   return seen.outcome();
 });
 

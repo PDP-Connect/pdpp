@@ -104,6 +104,19 @@ async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse | undefi
   return response;
 }
 
+/**
+ * The issuer whose metadata the advertisement cases read: the adapter's own authorization server URL, else the issuer a
+ * co-located deployment's metadata address belongs to (the address a kit names is the issuer with the well-known
+ * segment after it).
+ */
+export function advertisedIssuerOf(adapter: TargetAdapter): string | undefined {
+  if (adapter.authorizationServerUrl) return adapter.authorizationServerUrl;
+  if (adapter.advertisedIssuer) return adapter.advertisedIssuer;
+  const metadataUrl = adapter.families?.authorization?.metadataUrl;
+  const suffix = "/.well-known/oauth-authorization-server";
+  return metadataUrl?.endsWith(suffix) ? metadataUrl.slice(0, -suffix.length) : undefined;
+}
+
 /** Read the actual discovery document shared by the reserved and registration checks. */
 export async function observeProcessingAdvertisement(asUrl: string) {
   const document = await fetchAsMetadata(asUrl);
@@ -915,7 +928,8 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     requirementId: "AS-14",
     assertion: "Authorization server metadata omits the reserved AI training processing permission.",
     async run({ adapter }) {
-      if (!adapter.authorizationServerUrl) {
+      const issuer = advertisedIssuerOf(adapter);
+      if (!issuer) {
         return notRun(
           reason.control(
             "authorizationServerUrl",
@@ -923,7 +937,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      const observed = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
+      const observed = await observeProcessingAdvertisement(issuer);
       if (!observed) {
         return notRun(
           reason.control("authorizationServerUrl", "The authorization server's metadata document is unobserved.")
@@ -950,7 +964,8 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     assertion: "The authorization server advertises only independently registered processing permission identifiers.",
     observation: { kind: "protocol-visible" },
     async run({ adapter }) {
-      if (!adapter.authorizationServerUrl) {
+      const issuer = advertisedIssuerOf(adapter);
+      if (!issuer) {
         return notRun(
           reason.control(
             "authorizationServerUrl",
@@ -958,7 +973,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      const observed = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
+      const observed = await observeProcessingAdvertisement(issuer);
       if (!observed) {
         return notRun(
           reason.control("authorizationServerUrl", "The authorization server's metadata document is unobserved.")

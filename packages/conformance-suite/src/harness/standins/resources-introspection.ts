@@ -79,6 +79,10 @@ export const INTROSPECTION_FAULTS = {
   "8.L1959a": none,
   // An unrecognized absolute-URI kind is treated as a client token.
   "8.3-19": none,
+  // An owner bearer whose kind is an unrecognized absolute URI is let through as an owner's.
+  "8.L1958a-owner": none,
+  // An unrecognized kind is let through on a list read, though a record read refuses it.
+  "8.L1958a-list": none,
   // An answer without pdpp_token_kind is treated as a client token.
   "8.L1961a": none,
   // Token kinds are compared without regard to case.
@@ -136,7 +140,7 @@ function decodedBindings(answer: Json): Bindings {
   });
 }
 
-function capturedContext(
+export function capturedContext(
   answer: Json,
   sampleExtensions: readonly string[]
 ): NonNullable<ResourceIntrospectionCall["context"]> {
@@ -214,6 +218,46 @@ function responseShape(
     active: status === 200 && answer.active === true,
     kind: kind === "client" || kind === "owner" ? kind : classified,
     ...(typeof answer.exp === "number" ? { expiresIn: Math.round(answer.exp - at) } : {}),
+  };
+}
+
+/** What a call to the introspection endpoint looked like, from the side that received it or the side that sent it. */
+export interface IntrospectionCallObservation {
+  /** The decoded answer, when it was JSON. */
+  readonly answer: unknown;
+  readonly at: number;
+  readonly authenticated?: boolean | undefined;
+  readonly heldAnswer?: string | null | undefined;
+  readonly inbound: number;
+  /** Method, configured endpoint without its query, header names. */
+  readonly request: ResourceIntrospectionCall["request"];
+  readonly requestMedia?: string | undefined;
+  readonly receivedAt?: number;
+  /** The extension URIs whose values a case may compare, from the fixture's own record of what it presented. */
+  readonly sampleExtensions: readonly string[];
+  readonly status: number;
+  /** The answer's text, for its shape. */
+  readonly text: string;
+  readonly tokenMatched?: boolean | undefined;
+}
+
+/** The one shape every case reads, whichever wire the call was seen on: the stand-in's own boundary or the suite's peer. */
+export function introspectionCallShape(seen: IntrospectionCallObservation): ResourceIntrospectionCall {
+  const json = seen.answer;
+  return {
+    at: seen.at,
+    ...(seen.authenticated === undefined ? {} : { authenticated: seen.authenticated }),
+    ...(seen.tokenMatched === undefined ? {} : { tokenMatched: seen.tokenMatched }),
+    ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
+    ...(seen.receivedAt === undefined ? {} : { receivedAt: seen.receivedAt }),
+    // The decoded answer, for local comparisons only: the subject-identifier cases need it in either topology.
+    context: capturedContext(object(json), seen.sampleExtensions),
+    inbound: seen.inbound,
+    ...(seen.heldAnswer && { heldAnswer: seen.heldAnswer }),
+    request: seen.request,
+    ...(seen.requestMedia === undefined ? {} : { requestMedia: seen.requestMedia }),
+    status: seen.status,
+    ...responseShape(json, seen.text, seen.status, seen.at),
   };
 }
 
@@ -613,22 +657,23 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const captured: Partial<Record<string, string>> = captureHeaders(headers);
     const media = captured["content-type"];
     const heldAnswer = response.headers.get("x-pdpp-fixture-held-answer");
-    calls.push({
-      at,
-      ...(boundary.authenticated === undefined ? {} : { authenticated: boundary.authenticated }),
-      ...(boundary.matched === undefined ? {} : { tokenMatched: boundary.matched }),
-      ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
-      ...(separate && { receivedAt }),
-      // The decoded answer, for local comparisons only: the subject-identifier cases need it in either topology.
-      context: capturedContext(object(json), Object.keys(extensions.get(token) ?? {})),
-      inbound,
-      ...(heldAnswer && { heldAnswer }),
-      // The configured endpoint without its query: a token sent in the query is never recorded.
-      request: { method, url: endpoint, headerNames: Object.keys(headers) },
-      ...(media === undefined ? {} : { requestMedia: media }),
-      status: response.status,
-      ...responseShape(json, text, response.status, at),
-    });
+    calls.push(
+      introspectionCallShape({
+        at,
+        authenticated: boundary.authenticated,
+        tokenMatched: boundary.matched,
+        answer: json,
+        text,
+        ...(separate && { receivedAt }),
+        sampleExtensions: Object.keys(extensions.get(token) ?? {}),
+        inbound,
+        heldAnswer,
+        // The configured endpoint without its query: a token sent in the query is never recorded.
+        request: { method, url: endpoint, headerNames: Object.keys(headers) },
+        requestMedia: media,
+        status: response.status,
+      })
+    );
     return response.status === 200 && json !== undefined
       ? { answer: object(json), at, receivedAt, ...(heldAnswer && { heldAnswer }) }
       : { at, receivedAt };
@@ -649,7 +694,14 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     }
     const fault = options.active();
     const cacheSeconds = options.positiveCacheSeconds ?? POSITIVE_CACHE_SECONDS;
-    const lifetime = fault === "8.L1957b" ? 2 * cacheSeconds : cacheSeconds;
+    // The fault keeps an answer twice as long as the bound the case measures (60 s on the clock it moves), however short a test
+    // made the ordinary cache.
+    const lifetime =
+      fault === "8.L1957b"
+        ? Math.max(2 * cacheSeconds, 2 * POSITIVE_CACHE_SECONDS)
+        : fault === "8.L2018a"
+          ? Math.max(cacheSeconds, POSITIVE_CACHE_SECONDS)
+          : cacheSeconds;
     const exp = typeof answer.exp === "number" && fault !== "8.L2018a" ? answer.exp : Number.POSITIVE_INFINITY;
     cache.set(token, { answer, until: Math.min(at + lifetime, exp) });
   }
@@ -658,7 +710,6 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     refusal(403, "permission_error", "field_not_granted", "Fields outside the grant: body.", {}, "fields");
 
   /** Enforce a changed answer from the answer alone. Undefined lets the store serve the request. */
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one ordered list of Core checks; each fault turns off exactly one of them.
   function enforce(exchange: Exchange, answer: Json): Reply | undefined {
     const fault = options.active();
     if (answer.active !== true) {
@@ -675,6 +726,9 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       (fault === "8.3-19" && typeof kind === "string" && kind.includes(":")) ||
       (fault === "8.L1961a" && kind === undefined);
     if (!recognized) {
+      if (kind === COMPANION_KIND && fault === "8.L1958a-list" && exchange.path.endsWith("/records")) {
+        return undefined;
+      }
       return unauthorized("The token kind is not one this resource server recognizes.");
     }
     if (kind === "owner") {
@@ -1034,7 +1088,10 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       answer = received;
       remember(token, answer, at);
     }
-    if (answer.pdpp_token_kind === "owner" && answer.active === true) {
+    // An owner's answer names no grant; a client's does.
+    const takenForOwner =
+      options.active() === "8.L1958a-owner" && answer.pdpp_token_kind === COMPANION_KIND && !grantOf(answer);
+    if ((answer.pdpp_token_kind === "owner" || takenForOwner) && answer.active === true) {
       const owner = resolveOwner(answer);
       return owner ? { owner } : { refused: grantInvalid("The owner context is invalid.") };
     }

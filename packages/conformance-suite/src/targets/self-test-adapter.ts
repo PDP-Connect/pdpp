@@ -27,6 +27,7 @@ import type {
   SelectionRequest,
   SourceDeclarationStream,
   SourceDeclarationSubmission,
+  FamilyCaseNeeds,
   StagedApproval,
   TargetAdapter,
   TargetCapabilities,
@@ -37,10 +38,10 @@ import type { FamilyAdapters } from "../harness/family.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "../harness/standins/lifecycle-deployment.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
 import { SELF_TEST_LIMIT, SelfTestFamilies } from "./self-test-families.ts";
+import { SHORT_CACHE_SECONDS, createSelfTestLifecycleDeployment, useShortSelfTestWaits } from "./self-test-waits.ts";
 import type { Defect, StreamFixture } from "./self-test-server.ts";
 import { SEEDED_INSTANCE, SelfTestServer } from "./self-test-server.ts";
 
@@ -432,7 +433,6 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
       throw new Error(`client_id document exceeds ${maxBytes} bytes`);
     }
     chunks.push(value);
-    // biome-ignore lint/performance/noAwaitInLoops: Streaming reads enforce the byte cap before retaining the next chunk.
     result = await reader.read();
   }
   return new TextDecoder().decode(Buffer.concat(chunks));
@@ -489,11 +489,19 @@ export class SelfTestAdapter implements TargetAdapter {
   constructor(
     fixtures: readonly StreamFixture[] = DEFAULT_FIXTURES,
     defects: ReadonlySet<Defect> = new Set(),
-    options: { readonly singleUseGrants?: boolean; readonly families?: boolean } = {}
+    options: {
+      readonly singleUseGrants?: boolean;
+      readonly families?: boolean;
+      /** Shorten the real-time waits of the family and lifecycle cases (self-test-waits.ts). The bundled CLI target sets it. */
+      readonly shortWaits?: boolean;
+    } = {}
   ) {
-    this.familySupply = options.families ? new SelfTestFamilies() : null;
+    if (options.shortWaits) {
+      useShortSelfTestWaits();
+    }
+    this.familySupply = options.families ? new SelfTestFamilies(options.shortWaits ? SHORT_CACHE_SECONDS : undefined) : null;
     if (options.families) {
-      this.lifecycleDeployment = createLifecycleDeployment();
+      this.lifecycleDeployment = createSelfTestLifecycleDeployment();
     }
     this.capabilities = { ...CAPABILITIES, singleUseGrants: options.singleUseGrants ?? CAPABILITIES.singleUseGrants };
     // Clause 5.6-2 binds the AS's view DEFINITIONS, so the violating target is
@@ -598,8 +606,8 @@ export class SelfTestAdapter implements TargetAdapter {
     return this.familySupply?.families ?? {};
   }
 
-  async beginFamilyCase(family: keyof FamilyAdapters): Promise<void> {
-    await this.familySupply?.begin(family);
+  async beginFamilyCase(family: keyof FamilyAdapters, options?: FamilyCaseNeeds): Promise<void> {
+    await this.familySupply?.begin(family, options);
   }
 
   async declaredViews(): Promise<
@@ -939,6 +947,8 @@ export class SelfTestAdapter implements TargetAdapter {
         name: stream.name,
         fields: [...stream.fields],
         ...(thin ? {} : { instance_ids: [INSTANCE_ID] }),
+        // Core 1411: the artifact states the stream's exact required_fields, the floor the grant will carry.
+        required_fields: [...(this.fixtures.find(({ name }) => name === stream.name)?.requiredFields ?? [])],
         // The requested resources, resolved as asked; `drop-requested-resources` states none.
         resources: this.defects.has("drop-requested-resources")
           ? []

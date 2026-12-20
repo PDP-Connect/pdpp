@@ -11,7 +11,6 @@ type Role = "authorization-server" | "resource-server" | "source-declaration" | 
 type Topology = "co-located" | "separated" | "standalone";
 type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
-// biome-ignore assist/source/useSortedInterfaceMembers: members follow the contract's operation order, as the README lists them.
 export interface ControlRequestsV1 {
   deployment: {
     readonly action: "boot" | "reset" | "tear-down";
@@ -138,7 +137,6 @@ export interface ControlRequestsV1 {
   };
 }
 
-// biome-ignore assist/source/useSortedInterfaceMembers: members follow the contract's operation order, as the README lists them.
 export interface ControlObservationsV1 {
   deployment: {
     readonly identity: string;

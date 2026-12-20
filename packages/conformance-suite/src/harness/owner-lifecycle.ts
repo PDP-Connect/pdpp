@@ -76,6 +76,8 @@ export interface OwnerLifecycleRow {
   readonly processingStopsBy?: string;
   readonly readState?: string;
   readonly reason?: string;
+  /** Free text shown for why the grant ended, when the product keeps it apart from a reason code carried in `reason`. */
+  readonly reasonDetail?: string;
   readonly receipt?: string;
   readonly retainedUntil?: string;
   readonly selected?: string | null;
@@ -244,8 +246,18 @@ export type OwnerLifecycleGrant = LifecycleGrantFixture & {
   readonly issuanceCapture?: PdppResponse;
 };
 
+/** Optional per-attempt diagnostic; absence of evidence still yields the same fixture stop. */
+export type OwnerIssueDiagnostic = {
+  readonly stage: "fixture-client" | "authorization" | "redeem" | "issued-grant";
+  readonly status: number | undefined;
+  readonly error: unknown;
+};
+
 export type OwnerLifecycleFixture = Omit<LifecycleFixture, "issue"> & {
-  readonly issue: (options: Parameters<LifecycleFixture["issue"]>[0]) => Promise<OwnerLifecycleGrant | null>;
+  readonly issue: (
+    options: Parameters<LifecycleFixture["issue"]>[0],
+    diagnostic?: (failure: OwnerIssueDiagnostic) => void
+  ) => Promise<OwnerLifecycleGrant | null>;
   readonly ownerHistory?: OwnerLifecycleHistory;
   /** Open the independently registered profile for an advertised permission in this disposable namespace. */
   readonly openProcessingProfile?: (permission: string) => Promise<LifecycleProcessingProfile | null>;

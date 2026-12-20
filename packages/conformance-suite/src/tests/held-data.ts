@@ -11,6 +11,7 @@ import type {
   HeldDataState,
   StoredData,
 } from "../harness/held-data-deployment.ts";
+import { declaredObservation } from "../harness/deployment-observation.ts";
 import { servedPage } from "../harness/held-data-pass-through.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -127,13 +128,18 @@ export function heldDataCase(
               )
             );
       }
+      // Asked with no case id: the product's declaration is the same for every case.
+      const declared = declaredObservation(deployment);
+      if (!declared) {
+        return notRun(
+          reason.control(
+            "heldDataDeployment",
+            "The adapter's observationFor threw when asked for its declaration without a case id."
+          )
+        );
+      }
       const fixture = await deployment.open({ now: T0, ...review });
-      const {
-        operationSurfaces,
-        storageSurfaces,
-        failureDomains,
-        unverified: gaps,
-      } = deployment.observationFor?.(caseId) ?? deployment;
+      const { operationSurfaces, storageSurfaces, failureDomains, unverified: gaps } = declared;
       const observation = {
         kind: "adapter-observed" as const,
         deployment: {
@@ -846,7 +852,6 @@ const backup = heldDataCase(
     const restore = fixture.restoreBackup.bind(fixture);
     const probePaths = async (): Promise<CaseVerdict | undefined> => {
       for (const path of paths) {
-        // biome-ignore lint/performance/noAwaitInLoops: each recovery path needs its own before and after control.
         const state = await fixture.observe();
         await restore(path, [input.id, control.id]);
         const after = await fixture.observe();
@@ -889,9 +894,7 @@ const backup = heldDataCase(
         kind: "adapter-observed",
         deployment: {
           adapterId: deployment.adapterId,
-          operationSurfaces:
-            deployment.observationFor?.("CL-23/C8-backup-restore-replays-erasure").operationSurfaces ??
-            deployment.operationSurfaces,
+          operationSurfaces: (declaredObservation(deployment) ?? deployment).operationSurfaces,
           storageSurfaces: stores.flatMap(({ store, key }) => [store, key]),
           failureDomains: paths,
         },

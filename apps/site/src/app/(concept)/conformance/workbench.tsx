@@ -444,6 +444,139 @@ function ReplayPaths({
   );
 }
 
+function ReportPins({ report }: { report: Report }) {
+  return (
+    <details className="mt-2 text-sm">
+      <summary>Reported build and fixture</summary>
+      <p className="mt-2">
+        These digests come from the report. Confirm the deployment and who ran it with the person who shared it.
+      </p>
+      <dl className="text-muted-foreground mt-2 space-y-1 text-xs">
+        <dt>Target ID digest</dt>
+        <dd className="font-mono break-all">{report.target}</dd>
+        <dt>Target version digest</dt>
+        <dd className="font-mono break-all">{report.targetVersion}</dd>
+        {report.reviewIdentity ? (
+          <>
+            <dt>Deployment SHA-256</dt>
+            <dd className="font-mono break-all">{report.reviewIdentity.deploymentSha256}</dd>
+            <dt>Adapter fixture SHA-256</dt>
+            <dd className="font-mono break-all">{report.reviewIdentity.adapterFixtureSha256}</dd>
+          </>
+        ) : null}
+      </dl>
+    </details>
+  );
+}
+
+function CaseCountLine({ report }: { report: Report }) {
+  const { passed, failed, warning, inconclusive, notRun, error, notApplicable } = report.caseCounts;
+  return (
+    <p className="mt-3 text-sm">
+      Case results · {passed} passed · {failed} failed · {notRun} not run · {inconclusive} inconclusive · {error} error
+      {warning ? ` · ${warning} warning` : ""}
+      {notApplicable ? ` · ${notApplicable} not applicable` : ""}
+      {report.missing ? ` · ${report.missing} missing from report` : ""}
+    </p>
+  );
+}
+
+function ReplayDetails({
+  original,
+  output,
+  report,
+  replay,
+  setOriginal,
+  setTarget,
+  target,
+}: {
+  original: string;
+  output: string;
+  report: Report;
+  replay: string | undefined;
+  setOriginal: (value: string) => void;
+  setTarget: (value: string) => void;
+  target: string;
+}) {
+  const targetPath = localArgument(target);
+  const reportPath = localArgument(original);
+  return (
+    <details className="border-border mt-4 rounded border p-3">
+      <summary>Reproduce this report</summary>
+      <p className="my-2 text-sm">
+        Use the <a href="#test">pinned runner</a> and the same disposable target configuration.
+        {report.reviewIdentity
+          ? " The runner checks the reported deployment and fixture pins before running cases."
+          : " This report has no deployment or fixture pins. Confirm those separately before comparing results."}
+        {report.roles.length === 1 && report.roles.includes("client")
+          ? " For a client-only run, verify the peer endpoint separately."
+          : null}
+      </p>
+      <ReplayPaths original={original} setOriginal={setOriginal} setTarget={setTarget} target={target} />
+      {report.roles.length === 1 && report.roles.includes("resource-server") ? (
+        <button className={`${ACTION} mb-3`} onClick={() => setTarget(EXERCISE_CONFIG)} type="button">
+          Use the local exercise target
+        </button>
+      ) : null}
+      {(target && !targetPath) || (original && !reportPath) ? (
+        <p className="mb-2 text-sm" role="status">
+          Use paths with letters, digits, dots, slashes, hyphens or underscores.
+        </p>
+      ) : null}
+      {replay ? (
+        <>
+          <p className="mb-2 text-sm">Run every case for the target’s reported roles.</p>
+          <Code>{`${replay} --json ${output}-full.json`}</Code>
+        </>
+      ) : null}
+    </details>
+  );
+}
+
+function CaseList({
+  data,
+  output,
+  replay,
+  report,
+}: {
+  data: Data;
+  output: string;
+  replay: string | undefined;
+  report: Report;
+}) {
+  const seen = [...report.cases].sort(
+    (left, right) => Number(right.outcome === "fail") - Number(left.outcome === "fail")
+  );
+  return (
+    <ul className="mt-4 max-h-[28rem] space-y-2 overflow-y-auto">
+      {seen.map((item, index) => (
+        <li key={item.id}>
+          <details className="border-border rounded border p-2">
+            <summary className="cursor-pointer text-sm break-words">
+              {LABELS[item.outcome]} · {item.id}
+              {item.statuses.length ? ` (HTTP ${item.statuses.join(", ")})` : ""}
+            </summary>
+            <p className="my-2 text-sm">
+              {item.assertion} <CaseSpecLink caseId={item.id} data={data} />
+            </p>
+            {replay ? (
+              <Code>{`${replay} --case ${item.id} --json ${output}-case-${index + 1}.json --private-diagnostics ${output}-case-${index + 1}.private.json`}</Code>
+            ) : (
+              <p className="text-sm">
+                Set the two local paths under “Reproduce this report” for the exact case command.
+              </p>
+            )}
+            <p className="mt-2 text-sm">
+              After a fix, use the <a href="#test">role setup</a> for the repaired build and select this case ID. Keep
+              that result separate from this report. Private diagnostics stay on your machine.
+            </p>
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function CoreReportCard({
   data,
   filename,
@@ -463,10 +596,6 @@ function CoreReportCard({
   const reportPath = localArgument(original);
   const replay = targetPath && reportPath ? `${CLI} --target ${targetPath} --match-report ${reportPath}` : undefined;
   const output = `pdpp-report-${slot}`;
-  const seen = [...report.cases].sort(
-    (left, right) => Number(right.outcome === "fail") - Number(left.outcome === "fail")
-  );
-  const { passed, failed, warning, inconclusive, notRun, error, notApplicable } = report.caseCounts;
   return (
     <article className={PANEL}>
       <Text as="h3" className="break-words" size="heading">
@@ -475,92 +604,22 @@ function CoreReportCard({
       <p className="mt-2 text-sm">
         {report.roles.join(", ")} · {data.spec.version}
       </p>
-      <details className="mt-2 text-sm">
-        <summary>Reported build and fixture</summary>
-        <p className="mt-2">
-          These digests come from the report. Confirm the deployment and who ran it with the person who shared it.
-        </p>
-        <dl className="text-muted-foreground mt-2 space-y-1 text-xs">
-          <dt>Target ID digest</dt>
-          <dd className="font-mono break-all">{report.target}</dd>
-          <dt>Target version digest</dt>
-          <dd className="font-mono break-all">{report.targetVersion}</dd>
-          {report.reviewIdentity ? (
-            <>
-              <dt>Deployment SHA-256</dt>
-              <dd className="font-mono break-all">{report.reviewIdentity.deploymentSha256}</dd>
-              <dt>Adapter fixture SHA-256</dt>
-              <dd className="font-mono break-all">{report.reviewIdentity.adapterFixtureSha256}</dd>
-            </>
-          ) : null}
-        </dl>
-      </details>
-      <p className="mt-3 text-sm">
-        Case results · {passed} passed · {failed} failed · {notRun} not run · {inconclusive} inconclusive · {error}{" "}
-        error
-        {warning ? ` · ${warning} warning` : ""}
-        {notApplicable ? ` · ${notApplicable} not applicable` : ""}
-        {report.missing ? ` · ${report.missing} missing from report` : ""}
-      </p>
+      <ReportPins report={report} />
+      <CaseCountLine report={report} />
       <Link className="mt-1 inline-block text-sm" href="/conformance/review#results">
         What each result means
       </Link>
       <OpenEvidence data={data} report={report} />
-      <details className="border-border mt-4 rounded border p-3">
-        <summary>Reproduce this report</summary>
-        <p className="my-2 text-sm">
-          Use the <a href="#test">pinned runner</a> and the same disposable target configuration.
-          {report.reviewIdentity
-            ? " The runner checks the reported deployment and fixture pins before running cases."
-            : " This report has no deployment or fixture pins. Confirm those separately before comparing results."}
-          {report.roles.length === 1 && report.roles.includes("client")
-            ? " For a client-only run, verify the peer endpoint separately."
-            : null}
-        </p>
-        <ReplayPaths original={original} setOriginal={setOriginal} setTarget={setConfig} target={config} />
-        {report.roles.length === 1 && report.roles.includes("resource-server") ? (
-          <button className={`${ACTION} mb-3`} onClick={() => setConfig(EXERCISE_CONFIG)} type="button">
-            Use the local exercise target
-          </button>
-        ) : null}
-        {(config && !targetPath) || (original && !reportPath) ? (
-          <p className="mb-2 text-sm" role="status">
-            Use paths with letters, digits, dots, slashes, hyphens or underscores.
-          </p>
-        ) : null}
-        {replay ? (
-          <>
-            <p className="mb-2 text-sm">Run every case for the target’s reported roles.</p>
-            <Code>{`${replay} --json ${output}-full.json`}</Code>
-          </>
-        ) : null}
-      </details>
-      <ul className="mt-4 max-h-[28rem] space-y-2 overflow-y-auto">
-        {seen.map((item, index) => (
-          <li key={item.id}>
-            <details className="border-border rounded border p-2">
-              <summary className="cursor-pointer text-sm break-words">
-                {LABELS[item.outcome]} · {item.id}
-                {item.statuses.length ? ` (HTTP ${item.statuses.join(", ")})` : ""}
-              </summary>
-              <p className="my-2 text-sm">
-                {item.assertion} <CaseSpecLink caseId={item.id} data={data} />
-              </p>
-              {replay ? (
-                <Code>{`${replay} --case ${item.id} --json ${output}-case-${index + 1}.json --private-diagnostics ${output}-case-${index + 1}.private.json`}</Code>
-              ) : (
-                <p className="text-sm">
-                  Set the two local paths under “Reproduce this report” for the exact case command.
-                </p>
-              )}
-              <p className="mt-2 text-sm">
-                After a fix, use the <a href="#test">role setup</a> for the repaired build and select this case ID. Keep
-                that result separate from this report. Private diagnostics stay on your machine.
-              </p>
-            </details>
-          </li>
-        ))}
-      </ul>
+      <ReplayDetails
+        original={original}
+        output={output}
+        replay={replay}
+        report={report}
+        setOriginal={setOriginal}
+        setTarget={setConfig}
+        target={config}
+      />
+      <CaseList data={data} output={output} replay={replay} report={report} />
     </article>
   );
 }

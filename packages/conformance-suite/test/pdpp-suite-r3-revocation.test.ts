@@ -133,8 +133,10 @@ test("every closed record is cited by a registered family case, or judged by a n
   }
 });
 
-for (const fault of NEW_TOKEN_FAULTS) {
-  test(`the ${fault} fault flips a token-family case to Fail`, async () => {
+// Each fault waits on the real clock for about a minute, and the waits do not depend on each other, so the faults run side by
+// side: one after another they alone would take most of a CI job.
+test("each new token fault flips a token-family case to Fail", { concurrency: true }, async (parent) => {
+  await Promise.all(NEW_TOKEN_FAULTS.map((fault) => parent.test(`the ${fault} fault flips a token-family case to Fail`, async () => {
     const perCase = await Promise.all(
       TOKEN_LIFECYCLE_CASES.map((testCase) =>
         sharedRealTimeRun(testCase, fault, cites(testCase, fault), async (injected) => {
@@ -165,8 +167,8 @@ for (const fault of NEW_TOKEN_FAULTS) {
       failed.some((caseId) => decidedRecord(caseId) === fault || caseId.startsWith(`${fault}/`)),
       `no case failed on ${fault}: ${JSON.stringify(failed)}`
     );
-  });
-}
+  })));
+});
 
 test("the AS-21a fault flips the persisted-state records that the case judges, 7-1477-0 and 7-1477-2 among them", async () => {
   const testCase = registeredFamilyCaseList().find(({ caseId }) => caseId.startsWith("AS-21a/"));

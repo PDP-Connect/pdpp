@@ -6,7 +6,7 @@ import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isCursorExpired } from "../harness/http.ts";
+import { isCursorExpired, request } from "../harness/http.ts";
 import type { FixtureRecordWrite } from "../harness/record-operator-fixture.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -40,10 +40,22 @@ function producer(family: ResourcesFamily) {
     path: `/streams/${encodeURIComponent(stream)}/records`,
     stream,
     submit: (record: Omit<FixtureRecordWrite, "stream">) => submit(instances.first, { ...record, stream }),
+    /** Submit a valid record and establish, from the suite's own Core read, that the product stored it. */
+    stored: async (record: ReturnType<typeof sample>) => {
+      const reply = await submit(instances.first, { ...record, stream });
+      established(
+        reply.status >= 200 && reply.status < 300 && (await heldByOwner(family, stream, instances.first, record)),
+        reason.fixture("producer-write-read-back", "The valid synthetic RECORD, read back through Core after the producer took it")
+      );
+    },
   };
 }
 
-function counts(reply: PdppResponse): "accepted" | "rejected" | undefined {
+/**
+ * What the producer's receipt says, when it uses the reference names. The ingest route is the product's own, not Core's,
+ * so its receipt is cited and never decides: whether a record was stored is read back through Core by the suite.
+ */
+function receiptSays(reply: PdppResponse): "accepted" | "rejected" | undefined {
   const body = object(reply.json);
   if (reply.evidence.request.method !== "POST" || reply.status < 200 || reply.status >= 300) {
     return undefined;
@@ -57,19 +69,58 @@ function counts(reply: PdppResponse): "accepted" | "rejected" | undefined {
   return undefined;
 }
 
+/** Whether the owner's own Core list of the stream holds the record with every submitted field, read by the suite. */
+async function heldByOwner(family: ResourcesFamily, stream: string, instance: string, record: { readonly key: string; readonly data: Record<string, unknown> }): Promise<boolean> {
+  const token = family.ownerToken;
+  if (token === undefined) return false;
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: pages are read in order.
+    const reply = await request(family.queryBase, `${family.queryBase}/streams/${encodeURIComponent(stream)}/records`, {
+      token,
+      headers: HEADERS,
+      query: { ...family.ownerReadScope, limit: LIST_LIMIT, ...(cursor && { cursor }) },
+    });
+    const body = object(reply.json);
+    if (reply.status !== 200 || !Array.isArray(body.data)) return false;
+    // The row is found by its key or by the id inside its data, so a case about how the product spells a key in JSON is
+    // not decided here; the owner's list names each row's instance, and a row of another instance is not this write.
+    const row = rows(body.data)
+      .map(object)
+      .find(
+        (candidate) =>
+          (candidate.id === record.key || object(candidate.data).id === record.data.id) &&
+          (candidate.instance_id === undefined || candidate.instance_id === instance)
+      );
+    if (row) {
+      const held = object(row.data);
+      return Object.entries(record.data).every(([field, value]) => isDeepStrictEqual(held[field], value));
+    }
+    cursor = typeof body.next_cursor === "string" && body.has_more === true ? body.next_cursor : undefined;
+    if (cursor === undefined) return false;
+  }
+  return false;
+}
+
+/**
+ * Whether the producer took an arranged record: the product's own ingest answered success and the owner's Core list holds the
+ * record as written. The receipt's member names are the product's own, so they do not decide it; the read-back does.
+ */
+export async function producerKept(
+  family: ResourcesFamily,
+  stream: string,
+  instance: string,
+  reply: PdppResponse,
+  record: { readonly key: string; readonly data: Record<string, unknown> }
+): Promise<boolean> {
+  return reply.status >= 200 && reply.status < 300 && (await heldByOwner(family, stream, instance, record));
+}
+
 function sample(id: string, fields: Record<string, unknown> = {}) {
   return { key: id, emitted_at: EMITTED, data: { id, title: id, ...fields } };
 }
 
-function accepted(reply: PdppResponse) {
-  established(
-    counts(reply) === "accepted",
-    reason.fixture(
-      "decoded-producer-receipt-accepting-valid",
-      "A decoded producer receipt accepting the valid synthetic RECORD"
-    )
-  );
-}
+
 
 function issuedStream(grant: ResourceGrant, name: string) {
   const raw = object(grant.issuedGrant);
@@ -99,10 +150,10 @@ function listDecision(seen: Observation, reply: PdppResponse, matches: boolean, 
 }
 
 const identity = defineCase("producer-rejects-mismatched-record-identity", ["4.6-9b"], async (family) => {
-  const { instance, path, stream, submit } = producer(family);
+  const { instance, path, stream, stored, submit } = producer(family);
   const id = "producer-valid-identity";
   const invalid = "producer-conflicting-identity";
-  accepted(await submit(sample(id)));
+  await stored(sample(id));
   const grant = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instance] }]);
   const { token } = grant;
   // A client reads the handle its grant serves (Core 1429), not the cast's own handle.
@@ -126,17 +177,9 @@ const identity = defineCase("producer-rejects-mismatched-record-identity", ["4.6
   );
   const write = await submit(sample(invalid, { id }));
   const after = await seen.get(family, path, { token, query });
-  const decision = counts(write);
-  if (decision === undefined) {
-    seen.unresolved("A decoded producer receipt for the mismatched RECORD");
-  } else {
-    seen.cite(`Producer POST returned HTTP ${write.status}; one record ${decision}.`);
-    seen.expect(
-      decision === "rejected",
-      "The producer rejected the envelope whose key did not match its data.",
-      "The producer accepted an envelope whose key did not match its data."
-    );
-  }
+  // The receipt is the product's own word on its own route; it is cited, and the suite's Core read below decides.
+  const said = receiptSays(write);
+  seen.cite(`Producer POST returned HTTP ${write.status}${said ? `; its receipt says one record ${said}` : ""}.`);
   listDecision(
     seen,
     after,
@@ -159,11 +202,11 @@ function bothSeen(
 
 const jsonAndPathKeys = {
   ...defineCase("producer-keys-stay-literal-in-json-and-decode-once-in-paths", ["4.6-7b", "RS-2c"], async (family) => {
-    const { instance, path, stream, submit } = producer(family);
+    const { instance, path, stream, stored } = producer(family);
     const literal = "producer-key/%?# é";
     const escaped = encodeURIComponent(literal);
-    accepted(await submit(sample(literal)));
-    accepted(await submit(sample(escaped)));
+    await stored(sample(literal));
+    await stored(sample(escaped));
     const selection = { name: stream, fields: ["id", "title"], instanceIds: [instance] };
     const [both, exact] = await Promise.all([
       grantOf(family, [selection]),
@@ -262,15 +305,15 @@ const jsonAndPathKeys = {
 } as const;
 
 const exactInstantOrder = defineCase("producer-time-offsets-sort-by-instant", ["8.L2245g"], async (family) => {
-  const { instance, path, stream, submit } = producer(family);
+  const { instance, path, stream, stored } = producer(family);
   const first = "producer-instant-z";
   const second = "producer-instant-a";
   const earlierOffset = "2026-03-01T10:00:00+03:00";
   const laterOffset = "2026-03-01T08:00:00Z";
   // The later instant arrives first, and its key and string form also sort first, so the expected list (earlier instant
   // first) differs from arrival order, key order and string order: only a sort by instant produces it.
-  accepted(await submit(sample(second, { created_at: laterOffset })));
-  accepted(await submit(sample(first, { created_at: earlierOffset })));
+  await stored(sample(second, { created_at: laterOffset }));
+  await stored(sample(first, { created_at: earlierOffset }));
   const grant = await grantOf(family, [
     { name: stream, fields: ["id", "created_at"], instanceIds: [instance], resources: [first, second] },
   ]);
@@ -306,11 +349,11 @@ function checkpoint(reply: PdppResponse) {
 }
 
 const hiddenChangeOrder = defineCase("producer-hidden-edits-do-not-order-sync", ["8.L2245f"], async (family) => {
-  const { instance, path, stream, submit } = producer(family);
+  const { instance, path, stream, stored } = producer(family);
   const [first, hidden, last] = ["producer-sync-a", "producer-sync-b", "producer-sync-c"] as const;
   for (const id of [first, hidden, last]) {
     // biome-ignore lint/performance/noAwaitInLoops: establish a definite producer order.
-    accepted(await submit(sample(id, { body: "first body" })));
+    await stored(sample(id, { body: "first body" }));
   }
   const grant = await grantOf(family, [
     { name: stream, fields: ["id", "title"], instanceIds: [instance], resources: [first, hidden, last] },
@@ -329,9 +372,9 @@ const hiddenChangeOrder = defineCase("producer-hidden-edits-do-not-order-sync", 
     [first, hidden, last].every((id) => dataOf(baseline).some((row) => matchesRow(row, id, stream, served))),
     reason.fixture("baseline-containing-all-three-seeded", "A baseline containing all three seeded records")
   );
-  accepted(await submit(sample(last, { title: "visible last" })));
-  accepted(await submit(sample(hidden, { body: "changed hidden body" })));
-  accepted(await submit(sample(first, { title: "visible first" })));
+  await stored(sample(last, { title: "visible last" }));
+  await stored(sample(hidden, { body: "changed hidden body" }));
+  await stored(sample(first, { title: "visible first" }));
   const later = await sync(next);
   if (isCursorExpired(later)) {
     // Core 321 lets a server expire change history, so a 410 cursor_expired leaves the order unobserved.

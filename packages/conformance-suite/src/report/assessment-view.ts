@@ -3,7 +3,7 @@
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { NotApplicableRecord, RecordResult, SelectedRecord, UncoveredRecord } from "./record-result.ts";
 import type { AssessedAssertion, AssessmentReport } from "./result.ts";
-import { ACCOUNT_MODEL_LABELS, isScopedPass, statementMismatchText } from "./result.ts";
+import { BROKER_MODEL_LABELS, isScopedPass, statementMismatchText } from "./result.ts";
 import { describeTestedExample, SAMPLED_PASS_NOTE } from "./tested-example.ts";
 import type { Owner, Reason } from "./verdict.ts";
 import { blocksClaim, isUndecidedOutcome, isUndecidedVerdict, keyOf, kindOf, ownerOf } from "./verdict.ts";
@@ -34,6 +34,10 @@ function recordWord(row: RecordResult): string {
   return row.state === "not-applicable" && row.basis.code === "role:data-holder" ? "other-party" : row.state;
 }
 
+/** A not-run record whose case stopped because the product refused a setup step, not because the run lacked a control. */
+const isProductAnswered = (row: RecordResult): boolean =>
+  row.state === "selected" && row.verdict === "not-run" && row.reasons.some(({ code }) => code.startsWith("product-answered:"));
+
 const isDataHolderDuty = (row: RecordResult): boolean =>
   row.state === "not-applicable" && row.basis.code === "role:data-holder";
 
@@ -55,8 +59,8 @@ const FAMILY_ADAPTER_ACTIONS = new Map([
 
 const INPUT_ACTIONS = new Map([
   [
-    "deployed-account",
-    "Deploy the Account change that checks data-access support, then assess the deployed authorization path.",
+    "deployed-broker",
+    "Deploy the broker change that checks data-access support, then assess the deployed authorization path.",
   ],
   ["implementation-statement", "Review the implementation statement for the assessed revision."],
 ]);
@@ -261,10 +265,10 @@ function signedStatementLabel(screened: boolean, kind: string, signature: unknow
 }
 
 function assertionView(assertion: AssessedAssertion, row: RecordResult | undefined, attestation?: string) {
-  const { accountModel, wireTraceSource, configurationDigest, provenanceNote } = assertion;
+  const { brokerModel, wireTraceSource, configurationDigest, provenanceNote } = assertion;
   const duty = row?.state === "selected" && row.scope?.assessedPart ? row.scope.remainder.duty : undefined;
   const remainingDuty = duty && `Duty of ${assessmentText(duty.dataHolder)}: ${assessmentText(duty.basis)}`;
-  const modelMode = accountModel === undefined ? undefined : ACCOUNT_MODEL_LABELS[accountModel];
+  const modelMode = brokerModel === undefined ? undefined : BROKER_MODEL_LABELS[brokerModel];
   const stale =
     row?.state === "selected" ? row.reasons.find(({ code }) => code === "input:implementation-statement") : undefined;
   const common = {
@@ -276,7 +280,7 @@ function assertionView(assertion: AssessedAssertion, row: RecordResult | undefin
     outcome: assertion.outcome,
     // The record's own outcome, so a row never reads as the record's verdict when the record is settled otherwise.
     recordOutcome: row && recordWord(row),
-    accountModel,
+    brokerModel,
     modelMode,
     remainingDuty,
     staleStatement: stale === undefined ? undefined : assessmentText(stale.text),
@@ -505,6 +509,7 @@ export function assessmentView(report: AssessmentReport) {
       fail: verdict("fail"),
       inconclusive: verdict("inconclusive"),
       notRun: verdict("not-run"),
+      notRunProductAnswered: rows.filter(isProductAnswered).length,
       error: verdict("error"),
       notApplicable: rows.filter((row) => row.state === "not-applicable" && !isDataHolderDuty(row)).length,
       otherParty: rows.filter(isDataHolderDuty).length,
@@ -547,15 +552,15 @@ export function assessmentView(report: AssessmentReport) {
   // A failure at either level beats incomplete evidence, even if the stored exit code says otherwise.
   const failed =
     selectedRows.some(({ verdict }) => verdict === "fail") ||
-    report.required.some(({ outcome, accountModel, caseId }) => {
+    report.required.some(({ outcome, brokerModel, caseId }) => {
       if (outcome !== "fail") {
         return false;
       }
       const row = byCase.get(caseId);
       // A Fail the level fold turned into a Warning or an Error is that record's verdict, not a required failure.
       const folded = row?.state === "selected" && (row.verdict === "warning" || row.verdict === "error");
-      const modelled = row?.state === "selected" && row.reasons.some(({ code }) => code === "input:deployed-account");
-      return !(folded || (accountModel && modelled));
+      const modelled = row?.state === "selected" && row.reasons.some(({ code }) => code === "input:deployed-broker");
+      return !(folded || (brokerModel && modelled));
     });
   let implied: 0 | 1 | 2 = 2;
   if (failed) {
@@ -639,6 +644,7 @@ export function assessmentView(report: AssessmentReport) {
     scope: {
       records: report.counts.records,
       selected: report.counts.selected,
+      selectedNotRunProductAnswered: selectedRows.filter(isProductAnswered).length,
       notApplicable: report.counts.notApplicable,
       uncovered: report.counts.uncovered,
       otherParty,

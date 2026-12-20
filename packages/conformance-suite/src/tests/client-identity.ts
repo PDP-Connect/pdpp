@@ -126,9 +126,10 @@ function validIdentityVerdict(hosted: UrlHostedClientDocument, outcome: UrlHoste
   const redirect = status !== undefined && [301, 302, 303, 307, 308].includes(status);
   if (
     outcome.policyDenied ||
-    status === undefined ||
-    status >= 500 ||
-    (isNonDecision(status) && !(outcome.accepted && redirect))
+    // A refusal the owner's page showed has no status of its own: its error code is the answer.
+    (status === undefined && (outcome.accepted || outcome.errorCode === undefined)) ||
+    (status !== undefined && status >= 500) ||
+    (status !== undefined && isNonDecision(status) && !(outcome.accepted && redirect))
   ) {
     return inconclusive(
       "An identity decision independent of authorization policy or a transport failure.",
@@ -138,6 +139,7 @@ function validIdentityVerdict(hosted: UrlHostedClientDocument, outcome: UrlHoste
   if (outcome.accepted) {
     if (
       outcome.request === undefined ||
+      status === undefined ||
       !evidence.some(({ response }) => response.status === status) ||
       (!redirect && (status < 200 || status >= 300)) ||
       outcome.errorCode

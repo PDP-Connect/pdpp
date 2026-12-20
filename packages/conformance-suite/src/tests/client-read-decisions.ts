@@ -51,7 +51,6 @@ function claimShapedToken(): string {
 async function requestBothStreams({ bearer, fixture, reader }: ReadSession) {
   fixture.configure({ kind: "page", records: [ROW] });
   for (const stream of [STREAM, OTHER_STREAM]) {
-    // biome-ignore lint/performance/noAwaitInLoops: the same application receives each stream request in order.
     await reader.readPage(stream);
   }
   const log = fixture.requestLog();
@@ -201,7 +200,6 @@ async function provenanceVariantVerdict(
 ): Promise<CaseVerdict> {
   let unresolved: string | undefined;
   for (const item of variants) {
-    // biome-ignore lint/performance/noAwaitInLoops: one unverifiable item per ordinary read.
     const observed = await readRow(session, { ...ROW, evidence: [item] });
     if (!observed.read || observed.result.provenanceEvidenceIds === undefined) {
       unresolved ??= "The application did not expose its provenance conclusion for the controlled response.";
@@ -225,7 +223,6 @@ async function verifiedVariantVerdict(
 ): Promise<CaseVerdict> {
   let unresolved: string | undefined;
   for (const item of variants) {
-    // biome-ignore lint/performance/noAwaitInLoops: one asserted item per ordinary read.
     const observed = await readRow(session, {
       ...ROW,
       evidence: [{ ...item, verified: true } as ClientEvidenceItem],

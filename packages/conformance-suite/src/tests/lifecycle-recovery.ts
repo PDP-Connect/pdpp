@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
+import { isStop, stopEvidence, stopOutcomeOf } from "../harness/case-stop.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -11,7 +11,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { judgeProseReading } from "./prose-reading.ts";
-import { pageFactsMissing, readRecoveryPage } from "./recovery-page-reading.ts";
+import { judgeRecoveryPage, recoveryPageReadingOf } from "./recovery-page-reading.ts";
 import {
   entry,
   lifecycleCase,
@@ -68,25 +68,43 @@ const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompar
  * A second client or owner the fixture cannot provide ends only the shapes that name it. The rest of the case still
  * judges the constructible shapes. Any other stop (a failed setup step) still ends the case.
  */
+/**
+ * Why a contrast grant is missing, redacted: only the suite's own outcome kind and, for a control stop, its
+ * registered reason code. Never a grant, client, owner, session or product prose, so the next live round can
+ * tell "issue returned no grant" apart from "the kit declared no such control" without leaking fixture data.
+ */
+export type ContrastMissing = "issue returned no grant" | `control stop ${string}`;
+
 /** Missing independently observed ownership contrasts cannot establish the entire record. */
-export function missingRecoveryOwnershipEvidence(foreignClient: boolean, otherOwner: boolean) {
-  if (foreignClient && otherOwner) return null;
+export function missingRecoveryOwnershipEvidence(
+  foreignClient: ContrastMissing | null,
+  otherOwner: ContrastMissing | null,
+  observed: readonly Evidence[] = []
+) {
+  if (!(foreignClient || otherOwner)) return null;
+  const missing = [
+    ...(foreignClient ? [`different-client grant (${foreignClient})`] : []),
+    ...(otherOwner ? [`different-owner grant (${otherOwner})`] : []),
+  ].join(" and ");
   return notRun(reason.fixture(
     "recovery-independent-owner-client-contrasts",
-    "An independently observed different-client grant and different-owner grant are both required for this decision."
-  ));
+    `An independently observed different-client grant and different-owner grant are both required for this decision; missing: ${missing}.`
+  ), observed);
 }
 
 async function issueIfProvided(
   fixture: LifecycleFixture,
   options: Parameters<LifecycleFixture["issue"]>[0]
-): Promise<LifecycleGrantFixture | null | undefined> {
+): Promise<{ grant: LifecycleGrantFixture | null; missing: ContrastMissing | null; evidence: readonly Evidence[] }> {
   try {
-    return await fixture.issue(options);
+    const grant = await fixture.issue(options);
+    return grant ? { grant, missing: null, evidence: [] } : { grant: null, missing: "issue returned no grant", evidence: [] };
   } catch (error) {
-    const stopped = isStop(error) ? stopOutcomeOf(error) : undefined;
-    if (stopped?.outcome === "not-run" && stopped.reason.code.startsWith("control:")) {
-      return undefined;
+    if (isStop(error)) {
+      const stopped = stopOutcomeOf(error);
+      if (stopped.outcome === "not-run" && stopped.reason.code.startsWith("control:")) {
+        return { grant: null, missing: `control stop ${stopped.reason.code}`, evidence: stopEvidence(error) };
+      }
     }
     throw error;
   }
@@ -161,8 +179,10 @@ const requestShapes = lifecycleCase(
     // A distinct client or owner this fixture cannot provide leaves its shape unconstructed. That shape is reported
     // as unverified (the second owner case), and the other shapes are still judged.
     // The expiry client is a different client of this server, so its grant is a foreign-client shape.
-    const otherClient = await issueIfProvided(fixture, { client: REAL_EXPIRY_CLIENT, ownerId: OWNER });
-    const otherOwner = await issueIfProvided(fixture, { ownerId: "distinct-fixture-owner" });
+    const otherClientIssue = await issueIfProvided(fixture, { client: REAL_EXPIRY_CLIENT, ownerId: OWNER });
+    const otherOwnerIssue = await issueIfProvided(fixture, { ownerId: "distinct-fixture-owner" });
+    const otherClient = otherClientIssue.grant;
+    const otherOwner = otherOwnerIssue.grant;
     const [live, ended] = pair;
     const control = await decidingRun(() => probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]));
     if (!(control.approve && control.review)) {
@@ -191,7 +211,6 @@ const requestShapes = lifecycleCase(
       [detail([live.grantId, "unissued-recovery-fixture-id"])],
     ];
     for (const authorizationDetails of invalid) {
-      // biome-ignore lint/performance/noAwaitInLoops: Each staged request must get its own response on the same fixture.
       const denied = await decidingRun(() => probe.stage(live.clientId, OWNER, authorizationDetails));
       staged.push(denied);
       const named = authorizationDetails
@@ -206,7 +225,8 @@ const requestShapes = lifecycleCase(
         return fail("A malformed, mixed, foreign, or unknown recovery request was not refused generically.");
       }
     }
-    const coverage = missingRecoveryOwnershipEvidence(Boolean(otherClient), Boolean(otherOwner));
+    const coverage = missingRecoveryOwnershipEvidence(otherClientIssue.missing, otherOwnerIssue.missing,
+      [...otherClientIssue.evidence, ...otherOwnerIssue.evidence]);
     if (coverage) return coverage;
     return noDecision
       ? inconclusive("A recovery request got no decision (no status, timeout, throttle or service error).")
@@ -330,27 +350,26 @@ const reviewShowsGrantFacts = lifecycleCase(
     const unshown = expected.flatMap((row) =>
       factsMissingFromPage(exchange.body, row).map((name) => `${name} of grant ${row.grantId}`)
     );
-    // When the owner read the review on a page, the page's own words are judged too: the source by the name the server's
-    // record gives it, the date as the same instant (recovery-page-reading.ts).
+    // When the owner read the review on a page, the page's own facts are judged too: the app's name, and for each grant a
+    // row with the source (by the name the server's record gives it), the purpose and the issue day (recovery-page-reading.ts).
     const page = staged.review.page;
     if (page) {
-      const lines = (page.screen.body as { lines?: unknown } | undefined)?.lines;
-      if (!Array.isArray(lines) || lines.some((line) => typeof line !== "string")) {
+      const reading = recoveryPageReadingOf(page.screen.body);
+      if (!reading) {
         return notRun(
-          reason.fixture("recovery-review-page-text", "The owner's page read of the recovery review carried no text lines.")
+          reason.fixture(
+            "recovery-review-page-reading",
+            "The owner's page read of the recovery review carried no requesting app's name and rows of text and date."
+          )
         );
       }
-      const reading = readRecoveryPage(lines as string[]);
-      const judged = expected.map((row) =>
-        pageFactsMissing(reading, page.sources.body, {
-          grantId: row.grantId,
-          clientShown: clientShownFor(exchange.body, row),
-          sourceId: row.sourceId,
-          purpose: row.purpose,
-          issuedAt: row.issuedAt,
-        })
+      const judged = judgeRecoveryPage(
+        reading,
+        page.sources.body,
+        clientShownFor(exchange.body, reviewedFacts(pair[0])),
+        expected
       );
-      if (judged.some((one) => one.unrecorded)) {
+      if (judged.unrecorded) {
         return notRun(
           reason.fixture(
             "recovery-source-name-record",
@@ -358,7 +377,11 @@ const reviewShowsGrantFacts = lifecycleCase(
           )
         );
       }
-      const absent = judged.flatMap((one, index) => one.missing.map((name) => `${name} of grant ${expected[index]?.grantId}`));
+      const absent = [
+        ...(judged.client ? ["client"] : []),
+        ...judged.missing.flatMap((names, index) => names.map((name) => `${name} of grant ${expected[index]?.grantId}`)),
+        ...judged.extra.map((text) => `a row for an access the request did not name ("${text}")`),
+      ];
       if (absent.length > 0) {
         return fail(
           `The recovery page the owner reads did not show: ${absent.join(", ")}.`,
@@ -613,7 +636,6 @@ async function observeRecoveryReads(
   let allRefused = true;
   const exchanges: Evidence[] = [];
   for (const credential of credentials) {
-    // biome-ignore lint/performance/noAwaitInLoops: preserve a decoded result before any later unavailable probe.
     const observation = await read(credential);
     exchanges.push(...readExchange(observation));
     if (observation.decodedDecision && observation.status >= 200 && observation.status < 300) {
@@ -635,7 +657,6 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
   "recovery-does-not-create-or-reopen-data-grant",
   "Approving recovery preserves the existing data-grant inventory and read lifecycle.",
   "adapter-observed",
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Independently observed failures are decided before later probes.
   async (fixture, query) => {
     const probe = fixture.recoveryProbe;
     if (!(probe?.inventory && fixture.recover && fixture.introspect && fixture.readObservation)) {

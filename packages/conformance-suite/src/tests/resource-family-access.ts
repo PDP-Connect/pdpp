@@ -79,7 +79,7 @@ async function observeBlobFetch(
 
 // Real time an RS may keep serving a cached active answer after the grant became inactive (Core 4.7 caching is bounded by exp).
 const INACTIVE_WAIT_SECONDS = 65;
-const INACTIVE_POLL_SECONDS = 5;
+const INACTIVE_POLL_SECONDS = 1;
 const keys = (value: unknown) => Object.keys(object(value));
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
   const expected = [...b].sort(compareCodePoints);
@@ -148,14 +148,17 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
       deciding.status === status &&
       error.code === expectedCode &&
       (params === undefined || (params as readonly unknown[]).includes(error.param));
-    if (!(expected || isNonDecision(deciding.status)) && (deciding.status === 200 || typeof error.code === "string")) {
+    // The control must reach field comparison first: without it the deciding answer shows no order, only that the
+    // target refused before comparing fields, so it can neither pass nor fail the rule.
+    const reachesFields = baseline.status === 403 && errorOf(baseline).code === "field_not_granted";
+    if (reachesFields && !(expected || isNonDecision(deciding.status)) && (deciding.status === 200 || typeof error.code === "string")) {
       return {
         outcome: "fail",
         detail: "The explicit fields request reached the wrong validation or authorization decision.",
         evidence,
       };
     }
-    if (!expected || baseline.status !== 403 || errorOf(baseline).code !== "field_not_granted") {
+    if (!expected || !reachesFields) {
       return {
         outcome: "not-run",
         reason: reason.fixture(
@@ -1643,6 +1646,20 @@ const CLIENT_METADATA_DIAGNOSTIC_MEMBERS = [
   "expansions",
   "aggregations",
 ] as const;
+/**
+ * Core 2110 (client token): the response "contains the granted stream's explicitly granted fields and immutable or
+ * frozen grant facts, including `sort_field` only when the grant freezes it", and "Current metadata MAY report
+ * availability or `freshness`". The frozen facts of a grant's stream entry are those Core 1398-1403 lists:
+ * `instance_ids`, `time_constraint` and `resources` (with `name`, `fields` shown as `schema`, and `sort_field`).
+ */
+const CLIENT_METADATA_GRANT_FACTS = ["instance_ids", "time_constraint", "resources"] as const;
+/**
+ * Core defines no `links` or `meta` member on stream metadata, and 2060 has a client ignore a member it does not
+ * recognize, while 2110 closes the projection. A member that only navigates (`links`) or counts (`meta`) names no
+ * field and no capability, so it is not judged as widening the grant; it is still judged as a leak when it names a
+ * field the grant withholds.
+ */
+const CLIENT_METADATA_ENVELOPE_MEMBERS = ["links", "meta"] as const;
 const CLIENT_METADATA_MEMBERS = new Set([
   "object",
   "name",
@@ -1650,6 +1667,8 @@ const CLIENT_METADATA_MEMBERS = new Set([
   "sort_field",
   "freshness",
   "availability",
+  ...CLIENT_METADATA_GRANT_FACTS,
+  ...CLIENT_METADATA_ENVELOPE_MEMBERS,
   ...CLIENT_METADATA_DIAGNOSTIC_MEMBERS,
 ]);
 
@@ -1707,7 +1726,10 @@ function observeMetadataMembers(
   // is a leak as much as one named in properties.
   const withheld = hasFieldEvidence ? METADATA_PROBE_FIELDS.filter((field) => !grantedFields.includes(field)) : [];
   const hasGrantedProjection =
-    hasFieldEvidence && sameSet(properties, grantedFields) && !mentionsAny(body.schema, withheld);
+    hasFieldEvidence &&
+    sameSet(properties, grantedFields) &&
+    !mentionsAny(body.schema, withheld) &&
+    !CLIENT_METADATA_ENVELOPE_MEMBERS.some((member) => mentionsAny(body[member], withheld));
 
   if (!hasFieldEvidence) {
     closed.unresolved("An independently captured issued stream field set");
@@ -2471,7 +2493,7 @@ async function compareStreamCounts(
       listDecoded
     ),
     `The ${label} listing names exactly the expected streams.`,
-    `The ${label} listing disagrees with the authorized stream set.`
+    `The ${label} listing disagrees with the authorized stream set (listed: ${[...names].sort().join(", ") || "none"}; expected: ${[...expected].sort().join(", ")}).`
   );
   for (const name of expected) {
     const item = streamItems.find((row) => row.name === name);

@@ -29,6 +29,7 @@
 // reports Not verified naming the missing hook when a target has neither.
 
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { localizedLabelMatches } from "../harness/seed/localized-label.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -229,7 +230,6 @@ function checkReferenceClaimBinding(
       return value;
     }
     const object = value as Record<string, unknown>;
-    // biome-ignore lint/suspicious/useArraySortCompare: The wire digest uses UTF-16 key order.
     const keys = Object.keys(object).sort();
     return Object.fromEntries(keys.map((key) => [key, object[key]]));
   });
@@ -298,14 +298,7 @@ const LOCALIZED_LABEL: LocalizedConsentInput = {
 };
 
 function matchesDisplayLabel(values: readonly ConsentDisplayValue[], language: string): boolean {
-  const selected = values.filter(({ member }) => member === LOCALIZED_LABEL.label.member);
-  return (
-    selected.length > 0 &&
-    selected.every(
-      ({ language: actual, text }) =>
-        actual?.toLowerCase() === language.toLowerCase() && text === LOCALIZED_LABEL.label.values[language]
-    )
-  );
+  return localizedLabelMatches(values, LOCALIZED_LABEL.label.member, LOCALIZED_LABEL.label.values, language);
 }
 
 /**
@@ -768,6 +761,17 @@ function refusedAsInvalidDetails(probe: SelectionOutcome): boolean {
 }
 
 /**
+ * The issuer a metadata address belongs to (RFC 8414 section 3: the well-known segment sits between the host and the issuer's path),
+ * for a co-located deployment that names no separate authorization server.
+ */
+function issuerOfMetadataUrl(metadataUrl: string | undefined): string | undefined {
+  if (metadataUrl === undefined) return undefined;
+  const marker = "/.well-known/oauth-authorization-server";
+  const url = new URL(metadataUrl);
+  return url.pathname.startsWith(marker) ? `${url.origin}${url.pathname.slice(marker.length)}` : undefined;
+}
+
+/**
  * The processing-permission arm of clause 7.2-7. Core 1144: an absent or empty `pdpp_processing_permissions_supported`
  * means the AS supports none, so an approval binds no processing permission for its artifact to state. That metadata is
  * a claim; the arm is read as not applicable (Core 2660) only when the server also refuses an ordinary request that adds
@@ -780,12 +784,13 @@ async function processingArtifactArm(
   adapter: TargetAdapter,
   stream: { readonly name: string } | undefined
 ): Promise<CaseVerdict | undefined> {
-  if (!adapter.authorizationServerUrl) {
+  const issuerUrl = adapter.authorizationServerUrl ?? issuerOfMetadataUrl(adapter.families?.authorization?.metadataUrl);
+  if (!issuerUrl) {
     return notRun(
       reason.control("authorizationServerUrl", "The authorization server metadata, to read its processing permissions.")
     );
   }
-  const advertised = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
+  const advertised = await observeProcessingAdvertisement(issuerUrl);
   if (!advertised) {
     return notRun(
       reason.control("authorizationServerUrl", "The authorization server's metadata document is unobserved.")
@@ -955,7 +960,6 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
       ];
       for (const scenario of scenarios) {
-        // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
         const review = await decidingRun(() => renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences }));
         // Core 5 (Display language): the owner's own preference leads the list "when one exists". When the adapter
         // says it keeps none, there is no owner-preference vector to judge, so that scenario is dropped (the same rule
@@ -1135,7 +1139,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      const facts = resolvedFacts(seeded, resolvedGrant, issuedGrant !== undefined);
+      const facts = resolvedFacts(seeded, resolvedGrant, issuedGrant !== undefined || approved?.rawGrantExchange !== undefined);
 
       // Section 7.2 names these facts individually, so they are checked
       // individually so an artifact carrying only a subset does not earn Pass.

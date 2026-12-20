@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { identityClientMember } from "../src/harness/families/authorization-kit-members.ts";
 import { identityNamesFor } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 
@@ -28,4 +29,14 @@ it("the stand-in returns the client with the names of the state asked for", asyn
   assert.deepEqual(bare?.names, {});
   assert.equal(named?.redirectUri, client.redirectUri);
   assert.deepEqual(named?.names, { registration: "Local registration" });
+});
+
+it("the state with no name source and no trust is the kit's declared client, else the suite's own", async () => {
+  const main = { id: "suite_main", redirectUri: "https://suite.example/cb" };
+  const declared = [{ clientId: "music_recommendations", sources: [], trusted: false, redirectUri: "https://app.example.com/callback" }];
+  const state = { sources: [], trusted: false } as const;
+  const viaKit = await identityClientMember(declared, main)(state);
+  assert.equal(viaKit?.id, "music_recommendations");
+  assert.equal(viaKit?.redirectUri, main.redirectUri);
+  assert.equal((await identityClientMember(undefined, main)(state))?.id, "suite_main");
 });

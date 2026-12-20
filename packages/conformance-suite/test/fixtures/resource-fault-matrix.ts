@@ -18,6 +18,7 @@ import type { FamilyCase } from "../../src/harness/runner.ts";
 import { startResourceStandIn } from "../../src/harness/standins/resources.ts";
 import type { ResourceNames } from "../../src/harness/standins/resources-data.ts";
 import { RESOURCE_CASES } from "../../src/tests/resource-family.ts";
+import { cacheLapse } from "../../src/tests/resource-family-separated.ts";
 import { collapsedFamilyCase } from "../family-collapse.ts";
 import { legacyOutcomeName, missingInputOf } from "../legacy-outcome-kit.ts";
 import { FAMILY_AUDIT_PROOFS } from "./proof-registry.ts";
@@ -57,8 +58,13 @@ export const RENAMED: ResourceNames = {
 };
 
 /** Runs one resource case against a fresh stand-in, with an optional fault and store names. */
+// The stand-in caches an introspection answer for 60 s by default, and the cases that wait for the cache to lapse wait the real
+// time, one minute for each of the 100 faults. A one-second cache lets the same cases show the same verdicts.
+const SHORT_CACHE_SECONDS = 1;
+cacheLapse.seconds = SHORT_CACHE_SECONDS + 0.5;
+
 export async function runOnStandIn(testCase: FamilyCase<"resources">, fault?: ResourceFault, names?: ResourceNames) {
-  const peer = await startResourceStandIn(names);
+  const peer = await startResourceStandIn(names, undefined, { positiveCacheSeconds: SHORT_CACHE_SECONDS });
   try {
     peer.fault(fault);
     return await collapsedFamilyCase(testCase, { families: { resources: peer } });
@@ -149,8 +155,14 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   // The composite stand-in fault also permits expansion under Core 2600.
   // It also honors another grant's cursor, which the 8.16-8 refusals send as well.
   "RS-21a": ["RS-21b", "8.L2255a", "8.16-8"],
-  // Ignoring request filters also lets a cursor issued for one owner filter be read under another.
-  "RS-5b": ["8.16-8"],
+  // Ignoring request filters also lets a cursor issued for one owner filter be read under another. Serving a
+  // declared-field filter also breaks RS-9a, whose case probes filter[title] for the same invalid_request refusal.
+  "RS-5b": ["8.16-8", "RS-9a"],
+  // Answering an undeclared-field filter with unknown_field breaks RS-5b's before-declaration leg, which requires
+  // the same invalid_request refusal as for a declared field.
+  "RS-9a": ["RS-5b"],
+  // Serving the companion token kind on the records list breaks the companion-kind leg joined into 8.1-4.
+  "8.L1958a-list": ["8.1-4"],
   // Replaying a full snapshot can expose the write on a continuation page.
   "RS-7b": ["8.L2255b", "8.L2255a"],
   // Suppressing the newly visible row hides the late insertion from the next session.
@@ -171,7 +183,8 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
   // The matched unfiltered read the predicate case now takes (8.L1967a) is widened with them.
-  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7", "8.L1967a"],
+  // Widening the grant scope also puts rows outside the authorized instance in the unrestricted listing 7-1403-6 judges.
+  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7", "8.L1967a", "7-1403-6"],
   "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b", "8.L1967a"],
   "RS-30c": ["8.L2212a"],
   "RS-20c": ["8.L2255a"],
@@ -218,7 +231,14 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   "8.L2380a": [
     ["8.L2368a/direct-blob-replies-name-known-byte-length", "A direct HTTP 200 HEAD response for the same blob"],
   ],
-  "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
+  "RS-14": [
+    // The stripped owner metadata declares no range filter, so no owner query can drop a record (resource-family-sync.ts).
+    ["RS-20d/owner-tombstones-say-why", "The owner stream metadata declares no range filter"],
+    // The stripped owner metadata publishes no views, so RS-10 has no valid view to name beside the unknown one.
+    ["RS-10/unknown-parameters-and-shapes-rejected", "The views the stream publishes in its owner metadata"],
+  ],
+  // The refused owner metadata of the related stream declares no expandable relation for RS-10's expand[] probe.
+  "8.L2107b": [["RS-10/unknown-parameters-and-shapes-rejected", "A stream whose current owner metadata declares an expandable relation"]],
   "RS-13": [
     ["8.16-8/invalid-cursor-refusals", "A first page of the owner's read with a continuation"],
     ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
@@ -226,6 +246,8 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
     ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],
     ["RS-20d/owner-tombstones-say-why", "The owner instance handle of a stored record for the range probe"],
+    // The refused owner list gives RS-10 no row to read singly with expand[].
+    ["RS-10/unknown-parameters-and-shapes-rejected", "An owner list row to read singly with expand[]"],
   ],
   // Null-filled withheld members make the owner `fields=title` control look unprojected.
   "RS-26a": [["8.L2416a/owner-current-field-error", "omits a field the unprojected read carries"]],

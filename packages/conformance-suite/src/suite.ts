@@ -84,6 +84,7 @@ import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "./tests/query-surfac
 import { RECORD_CONTEXT_CASES } from "./tests/record-context.ts";
 import { RECORD_CONTINUATION_CASES } from "./tests/record-continuation.ts";
 import { RECORD_DISCLOSURE_CASES } from "./tests/record-disclosure.ts";
+import { RECORD_DISCLOSURE_MEANING_CASES } from "./tests/record-disclosure-meaning.ts";
 import { RECORD_OPERATOR_CASES } from "./tests/record-operator.ts";
 import { RECORD_SYNC_CASES } from "./tests/record-sync.ts";
 import { RECORD_WIRE_CASES } from "./tests/record-wire.ts";
@@ -119,6 +120,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   CROSS_STREAM_LOOKUP,
   ...RECORD_WIRE_CASES,
   ...RECORD_DISCLOSURE_CASES,
+  ...RECORD_DISCLOSURE_MEANING_CASES,
   ...EVIDENCE_BINDING_CASES,
   ...RECORD_OPERATOR_CASES,
   ...UNRECOGNIZED_SEMANTICS_CASES,
@@ -287,7 +289,7 @@ export interface GroupSelection {
  * The plan reduced to a group's tests. A record keeps only the assertions the group runs, and a record none of the
  * group's tests touch leaves the plan, so it is not judged.
  */
-function restrictToGroup(plan: AssessmentPlan, group: GroupSelection): AssessmentPlan {
+export function restrictToGroup(plan: AssessmentPlan, group: GroupSelection): AssessmentPlan {
   const familyOf = new Map(
     registeredFamilyCaseList().flatMap((testCase) =>
       testCase.requirements.map((record) => [assertionId(testCase, record), testCase.caseId] as const)
@@ -438,8 +440,11 @@ export async function assessFamiliesObserved(
       continue;
     }
     if (!testCase.receiptOnly) {
-      // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
-      await adapter.beginFamilyCase?.(testCase.family);
+      await adapter.beginFamilyCase?.(testCase.family, {
+        ...(testCase.realTime && { realTime: true }),
+        ...(testCase.confidentialClient && { confidentialClient: true }),
+        ...(testCase.ownerAcceptsDeclaration && { ownerAcceptsDeclaration: true }),
+      });
     }
     family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
   }

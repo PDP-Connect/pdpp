@@ -251,7 +251,7 @@ export function bindExchangeRecorder(): (exchange: ProductExchange) => KeptExcha
 
 /**
  * Run `run` so that the exchanges made inside it keep, in the private copy, the authorization code, the PKCE code
- * verifier and the Account session id that `wireOf` otherwise hides by name, and carry `variant` as their label. For a
+ * verifier and the broker session id that `wireOf` otherwise hides by name, and carry `variant` as their label. For a
  * case whose load-only fault a later run must compare value by value. Credentials by any other name stay hidden.
  */
 export function keepingCredentialValues<T>(variant: string, run: () => Promise<T>): Promise<T> {

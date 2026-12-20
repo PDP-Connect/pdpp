@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { declaredObservation } from "../harness/deployment-observation.ts";
 import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { performControl } from "../controls/perform.ts";
 import type { RestorePath } from "../controls/v1.ts";
@@ -22,6 +23,7 @@ import { inconclusive, notApplicable, notRun, suiteError } from "../harness/runn
 import type { CaseObservation, DeclaredAbsentPath, Evidence } from "../report/result.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { selfTestLifetimesFor } from "../targets/self-test-waits.ts";
 import { DAY, HOUR as VIRTUAL_HOUR, T0 } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -183,6 +185,11 @@ export async function restoreFromBackup(
   return performed.observation.state === "ready"
     ? undefined
     : notRun(reason.control("restart", "The deployment did not return to service after the restore from backup."));
+}
+
+/** The owner's declared recovery, asked once more after a restoring case so the instance can issue grants again. */
+export async function leaveHistoryCurrent(fixture: Pick<LifecycleFixture, "reestablishHistory">): Promise<void> {
+  await fixture.reestablishHistory?.().catch(() => undefined);
 }
 
 /**
@@ -353,7 +360,7 @@ export function lifecycleCase(
     let last: { readonly evidence: Evidence; readonly logged: number } | undefined;
     const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
       const auth = await grant.lifecycleAuthentication?.(endpoint.href, token);
-      const response = await request(fixture.metadataUrl, endpoint.href, {
+      const response = await request(fixture.metadataUrl, fixture.routeRequest?.(endpoint.href) ?? endpoint.href, {
         method: "POST",
         headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
@@ -361,7 +368,16 @@ export function lifecycleCase(
       last = { evidence: response.evidence, logged: fixture.exchanges?.().length ?? 0 };
       return response;
     };
-    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter);
+    let verdict: CaseVerdict;
+    try {
+      verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter);
+    } finally {
+      // A restore the product detects leaves its history behind the anchor, and it issues no token until the owner
+      // re-establishes it. The next case on this instance asks for grants, so the case that restored hands it back current.
+      if (options?.restores) {
+        await leaveHistoryCurrent(fixture);
+      }
+    }
     const decided = last?.logged === (fixture.exchanges?.().length ?? 0) ? last.evidence : undefined;
     return verdict.outcome === "pass" && !verdict.evidence?.length && decided
       ? { ...verdict, evidence: [decided] }
@@ -380,9 +396,10 @@ export const issuedExchange = (
 
 /** The read a `readObservation`, `introspectionProbe.read` or `readAsRecipient` result recorded: its request and status. */
 export const readExchange = (result: {
+  readonly evidence?: readonly Evidence[];
   readonly request?: CapturedRequest | undefined;
   readonly status: number;
-}): readonly Evidence[] => capturedExchanges({ status: result.status, request: result.request });
+}): readonly Evidence[] => result.evidence ?? capturedExchanges({ status: result.status, request: result.request });
 
 /** The refresh exchange an `exchangeRefresh` result recorded: its request, status and token response body. */
 export const refreshExchange = (result: {
@@ -471,13 +488,17 @@ export function deploymentCase(
       if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {
         return notRun(reason.control("lifecycleDeployment", noDeploymentReason(adapter)));
       }
-      const {
-        operationSurfaces,
-        storageSurfaces,
-        failureDomains,
-        unverified: gaps,
-        configurationDigest,
-      } = deployment.observationFor?.(caseId) ?? deployment;
+      // Asked with no case id: the product's declaration is the same for every case.
+      const declared = declaredObservation(deployment);
+      if (!declared) {
+        return notRun(
+          reason.control(
+            "lifecycleDeployment.observationFor",
+            "The adapter's observationFor threw when asked for its declaration without a case id."
+          )
+        );
+      }
+      const { operationSurfaces, storageSurfaces, failureDomains, unverified: gaps, configurationDigest } = declared;
       const observation = {
         kind,
         deployment: {
@@ -489,12 +510,16 @@ export function deploymentCase(
         },
       };
       let fixture = await deployment.open(T0);
-      if (fixture && options?.lifetimes && (await lifecycleClock(fixture)).real) {
+      // The suite's own self-test stand-in, and only it, may be started on short real lifetimes for a case it cannot decide
+      // on its moved clock. The suite decides that here from the case and from the deployment it built; the deployment
+      // is given lifetimes, never the case, and a deployment a product adapter supplies is never asked.
+      const arranged = selfTestLifetimesFor(deployment, caseId);
+      if (fixture && (arranged || options?.lifetimes) && (arranged || (await lifecycleClock(fixture)).real)) {
         // Cleanup of the ordinary fixture cannot decide the case; the reopened one is the one judged.
         await Promise.resolve()
           .then(() => fixture?.close())
           .catch(() => undefined);
-        fixture = await deployment.open(T0, options.lifetimes);
+        fixture = await deployment.open(T0, { ...options?.lifetimes, ...arranged });
       }
       if (!fixture) {
         return {

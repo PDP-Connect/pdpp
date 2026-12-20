@@ -1,0 +1,381 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
+import { DATA_ACCESS } from "../client-selection.ts";
+import { reviewTermsOf } from "../journey/api-approval-review.ts";
+import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
+import { coreConditionsFromRegion, earlierStepsOf } from "../seed/consent-readback.ts";
+import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { plainObject, text } from "../kit/reply-reading.ts";
+import { callRoute, type RouteReply } from "../kit/route-template.ts";
+import type { SelectionReviewTerms } from "../selection-fixture.ts";
+import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
+
+function retentionOf(words: string | undefined): SelectionReviewTerms["retention"] {
+  // What follows the duration (a note on the same element) may run on with no separator: the text of a block child.
+  const match = /^(Deleted|Anonymized) after (P\d+[YMD]|\d+ (?:days?|months?|years?))/iu.exec(words ?? "");
+  if (!match?.[1] || !match[2]) return undefined;
+  const amount = /^(\d+) ([dmy])/iu.exec(match[2]);
+  return {
+    max_duration: amount ? `P${amount[1]}${amount[2]?.toUpperCase()}` : match[2].toUpperCase(),
+    on_expiry: match[1].toLowerCase() === "deleted" ? "delete" : "anonymize",
+  };
+}
+
+/**
+ * The items of a line a page words as "<label>: a, b". The label is the page's own wording ("Fields", "You are sharing",
+ * "Accounts") and varies by product and by whether the page lets the owner narrow the request, so only the shape is read:
+ * the text after the first colon. A line with no label colon is not a list the suite can read.
+ */
+const listOf = (words: string | undefined): string[] | undefined => {
+  const colon = words?.indexOf(":") ?? -1;
+  return words !== undefined && colon > 0 ? words.slice(colon + 1).split(",").map((item) => item.trim()).filter(Boolean) : undefined;
+};
+
+/** The fields a page's floor line names. A line that words the floor as "none" is the explicit empty floor, not a field named none. */
+export const floorOf = (words: string | undefined): string[] | undefined => {
+  const named = listOf(words);
+  return named?.length === 1 && named[0]?.toLowerCase() === "none" ? [] : named;
+};
+
+/** The digest the owner approves with: the narrowed read's when the owner narrows (the product digests the narrowed selection), else the plain read's. */
+export function approvalDigest(plain: Readonly<Record<string, unknown>>, narrowed: Readonly<Record<string, unknown>> | undefined): string | undefined {
+  return text(narrowed?.reviewDigest) ?? text(plain.reviewDigest);
+}
+
+/**
+ * Only the final display task supplies shown terms. The route supplies the separate artifact and the stream names
+ * to look for. An uncaptured field stays unread even when the artifact states it.
+ */
+export async function readOpenReview(
+  run: KitRun,
+  owner: PushedOwner,
+  outcome: Extract<OwnerOutcome, { kind: "awaiting-decision" }>,
+  /** The source the request named, as the product knows it: the owner credential for the review route is for that source. */
+  sourceAlias?: string,
+  /** The owner's narrowing as the review route reads it (`{ownerReviewQuery}`), when the owner narrows before approving. */
+  ownerReviewQuery?: string
+) {
+  // The display may redirect while loading. Its named regions belong to the page the task began on, not
+  // to another page that happened to be open when the owner runner stopped. The full captured address
+  // binds the regions to this review even if two reviews share a pathname.
+  const last = outcome.ran.at(-1);
+  const [before, after] = outcome.captures.slice(-2);
+  const onePage =
+    last?.task === "show" &&
+    before?.task === "show" && before.phase === "before" && before.url === outcome.url &&
+    after?.task === "show" && after.phase === "after" && after.url === outcome.url
+      ? last
+      : undefined;
+  const regions: Record<string, CapturedRegion> | undefined = onePage && { ...onePage.captured };
+  const get = (key: string) => {
+    const region = regions?.[key];
+    return region?.found ? text(region.text) : undefined;
+  };
+  const sessionId = await sessionOfPage(run, owner, outcome.url);
+  const route = run.parameters.routes?.reviewRead;
+  const context = routeContext(run, sessionId !== undefined && route !== undefined ? await owner.ownerSession() : undefined);
+  const read = sessionId !== undefined && route !== undefined ? await callRoute(route, { ...baseValues(run), sessionId, ...(sourceAlias !== undefined && { sourceAlias }) }, context) : undefined;
+  const returned = read?.reply.status === 200 ? read.returned : {};
+  // The declaration's name as the review bound it (identity, exact string, chosen language): the review's display values.
+  const boundName = Array.isArray(returned.displayValues)
+    ? (returned.displayValues as Array<Record<string, unknown>>).find((row) => row?.id === "display.name")
+    : undefined;
+  const boundLabel =
+    boundName && typeof boundName.value === "string"
+      ? { member: "display.name", language: typeof boundName.language === "string" ? boundName.language : null, text: boundName.value }
+      : undefined;
+  // The page is read before the owner narrows, so it draws the request's own terms; the review the owner approves is the one
+  // the product's review route states for the narrowing (the signed adapter read it there). Its streams are the narrowed ones.
+  const narrowedRead =
+    ownerReviewQuery !== undefined && ownerReviewQuery !== "" && sessionId !== undefined && route !== undefined && JSON.stringify(route).includes("{ownerReviewQuery}")
+      ? await callRoute(route, { ...baseValues(run), sessionId, ownerReviewQuery, ...(sourceAlias !== undefined && { sourceAlias }) }, context)
+      : undefined;
+  const narrowed = narrowedRead?.reply.status === 200 ? reviewTermsOf({ ...returned, ...narrowedRead.returned }) : null;
+  const bound = narrowed ?? reviewTermsOf(returned);
+  const artifact = bound && boundLabel ? { ...bound, declarationLabel: boundLabel } : bound;
+  // The product's review route refusing the session with an OAuth error is the owner's review refusing the request (the
+  // signed adapter read the same answer): nothing of it is released to the client, whatever the page drew beside it.
+  const refusal =
+    read?.reply.status === 400 && typeof plainObject(read.reply.json).error === "string"
+      ? { status: 400, body: plainObject(read.reply.json) }
+      : undefined;
+  // The kit names a stream's regions with `{stream}`; each is read, on the page still open, for every stream the review lists.
+  if (regions && onePage && owner.readRegion) {
+    for (const command of onePage.commands) {
+      if (command[0] !== "capture" || !isStreamRegion(fillSelector(command[2], {}))) continue;
+      for (const { name } of artifact?.streams ?? []) {
+        try {
+          regions[command[1].replaceAll("{stream}", name)] = await owner.readRegion(fillSelector(command[2], { stream: name }));
+        } catch {
+          // A stream name that cannot go in a selector names no region: its terms stay unread.
+        }
+      }
+    }
+  }
+  const purposeCode = get("purposeCode");
+  const purpose = get("purposeDescription");
+  const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
+  const access = get("accessMode")?.toLowerCase();
+  const accessMode = access === "continuous" || /^ongoing access\b/u.test(access ?? "") ? "continuous"
+    : access === "single_use" || /^one-time access\b/u.test(access ?? "") ? "single_use" : undefined;
+  const timeExplanation = get("timeExplanation");
+  // The language the explanation is written in, as the page marks it (its own mark, else the document's).
+  const timeExplanationLanguage = regions?.timeExplanation?.found === true ? regions.timeExplanation.lang ?? regions.timeExplanation.pageLang : undefined;
+  const expiry = get("expiresAt");
+  const settled = regions?.accessMode?.found === true || regions?.purposeCode?.found === true;
+  // The region the kit names for the expiry, absent from a page that otherwise showed its terms, is an observed absence.
+  const expiresAt =
+    regions?.expiresAt?.found === false && settled
+      ? null
+      : expiry && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(expiry)
+        ? expiry
+        : // The page draws the expiry as a day in the owner's wording, which is not the instant. When it drew one, the instant
+          // is the one the product's review route states for the same session (the signed adapter read it there).
+          expiry && typeof artifact?.expiresAt === "string"
+          ? artifact.expiresAt
+          : undefined;
+  const retention = retentionOf(get("retention"));
+  const requesterLabel = get("requesterLabel");
+  // The trust badge the page draws (kit region `trustIndicator`). A badge that says the requester is unverified is no positive
+  // indicator (null); any other text is the positive indicator as written. A page that settled on its terms and has no
+  // badge shows none (null); a page that was not read leaves it unread.
+  const badge = get("trustIndicator");
+  const positiveTrustIndicator = badge !== undefined ? (/^\s*unverified\b/iu.test(badge) ? null : badge) : regions?.trustIndicator?.found === false && settled ? null : undefined;
+  const streams = artifact?.streams.map(({ name }) => {
+    const fields = listOf(get(`stream.${name}.fields`));
+    const instanceIds = listOf(get(`stream.${name}.instances`));
+    const required = floorOf(get(`stream.${name}.requiredFields`));
+    const resources = listOf(get(`stream.${name}.resources`));
+    if (!fields || !instanceIds) return undefined;
+    // The page states a stream's window in the owner's own wording ("From January 1, 2026 (included)"), which carries no
+    // bound as a value. When the kit's page task read that wording, the route's `time_constraint` is the bound it states:
+    // the signed adapter read the window the same way. A review whose page showed no time wording takes no bound.
+    const window = timeExplanation ? artifact?.streams.find((row) => row.name === name)?.time_constraint : undefined;
+    return {
+      ...(window && { time_constraint: window }),
+      name, fields, instance_ids: instanceIds,
+      ...(required && { required_fields: required }),
+      ...(resources && { resources }),
+    };
+  });
+  const allStreams = streams?.every((row) => row !== undefined) ? streams : undefined;
+  // What else the page drew, read from regions the kit names (the suite's names for them; the kit gives the selectors).
+  // A region the page did not draw, on a page that otherwise settled, is an observed absence; a page not read leaves it unread.
+  const shownRegion = (key: string): CapturedRegion | undefined => (regions?.[key]?.found === true ? regions[key] : undefined);
+  const absent = (key: string): boolean => regions?.[key]?.found === false && settled;
+  const monogramText = get("requesterMonogram");
+  const requesterMonogram = monogramText !== undefined ? monogramText : absent("requesterMonogram") ? null : undefined;
+  const nameRegion = shownRegion("declarationLabel");
+  const declarationLabel = nameRegion?.text ? { member: "display.name", language: nameRegion.lang ?? boundLabel?.language ?? null, text: nameRegion.text } : undefined;
+  const claimItems = shownRegion("claimsList")?.items;
+  const claimsSection = shownRegion("claimsSection");
+  const attributionWords = shownRegion("claimsAttribution")?.text;
+  const treatmentOf = (key: string) => shownRegion(key)?.category ?? "not shown";
+  const clientClaims = claimItems ?? (absent("claimsList") || absent("claimsSection") ? [] : undefined);
+  const claimPresentation =
+    claimItems && claimItems.length > 0
+      ? {
+          claim: claimItems.join("\n"),
+          attributedTo: attributionWords ? attributionWords.replace(/\s*says:?$/u, "") : null,
+          claimTreatment: `client-claims section; unverified=${claimsSection?.data?.unverified === "true"}; attribution heading=${attributionWords !== undefined}; disclaimer=${shownRegion("claimsDisclaimer") !== undefined}`,
+          declarationTreatment: treatmentOf("declarationLabel"),
+          fieldTreatment: treatmentOf("fieldsBlock"),
+          purposeTreatment: treatmentOf("purposeBlock"),
+        }
+      : undefined;
+  const logo = shownRegion("requesterLogo");
+  // The links the page drew for the app (its privacy policy, terms and website), as written on the page.
+  const linkOf = (key: string) => shownRegion(key)?.href;
+  // The client identifier the page falls back to when the client has no display name is not a display name the page rendered.
+  const clientDisplay = requesterLabel && requesterLabel !== artifact?.clientId
+    ? {
+        name: requesterLabel,
+        ...(logo?.src && { logo_uri: logo.src }),
+        ...(linkOf("requesterPolicyLink") && { policy_uri: linkOf("requesterPolicyLink") }),
+        ...(linkOf("requesterTermsLink") && { tos_uri: linkOf("requesterTermsLink") }),
+        ...(linkOf("requesterHomepageLink") && { uri: linkOf("requesterHomepageLink") }),
+      }
+    : undefined;
+  const statements = run.parameters.disclosure === undefined ? undefined : disclosureStatementsOf(run.parameters.disclosure, regions);
+  const terms: SelectionReviewTerms & { clientClaims?: readonly string[] } = {
+    ...(requesterMonogram !== undefined && { requesterMonogram }),
+    ...(declarationLabel && { declarationLabel }),
+    ...(claimPresentation && { claimPresentation }),
+    ...(clientClaims && { clientClaims }),
+    ...(clientDisplay && { clientDisplay }),
+    ...(statements && onePage && { disclosureStatements: statements }),
+    ...(purposeCode && { purposeCode }),
+    ...(purposeDescription && purposeDescription !== purposeCode && { purposeDescription }),
+    // A limit the page states shows the retention terms; a page that states no limit witnesses the absence.
+    ...(retention !== undefined ? { retention } : statements?.some(({ facet }) => facet === "no-retention-limit") ? { retention: null } : {}),
+    ...(expiresAt !== undefined && { expiresAt }),
+    ...(requesterLabel && { requesterLabel }),
+    // A requester with no display name is drawn by its client identifier: the page then shows the identifier itself.
+    ...(requesterLabel && artifact?.clientId === requesterLabel && { clientId: requesterLabel }),
+    ...(positiveTrustIndicator !== undefined && { positiveTrustIndicator }),
+    ...(timeExplanation && { timeExplanation }),
+    ...(timeExplanation && timeExplanationLanguage && { timeExplanationLanguage }),
+    ...((narrowed?.streams ?? allStreams) && { streams: (narrowed?.streams ?? allStreams) as NonNullable<typeof allStreams> }),
+    // The conditions the page represents as Core-enforced: the `coreConditions` region, absent on a settled page
+    // being an observed absence. A kit that names no such region leaves them unread.
+    ...((() => {
+      const conditions = coreConditionsFromRegion(regions?.coreConditions, settled);
+      return conditions === undefined ? {} : { coreEnforcedConditions: conditions };
+    })()),
+  };
+  // The labels the page drew beside each stream before any choice (kit regions `stream.{stream}.necessity`), with the language
+  // the page marks them with; unread when the kit names no such region or the page drew none.
+  const necessity = (artifact?.streams ?? []).flatMap(({ name }) => {
+    const region = regions?.[`stream.${name}.necessity`];
+    return region?.found === true && typeof region.text === "string" && region.text !== "" ? [{ stream: name, text: region.text, language: region.lang ?? region.pageLang }] : [];
+  });
+  const necessityLanguage = necessity.find(({ language }) => typeof language === "string")?.language;
+  // A page that marks no language leaves the language empty: the case then says what it read instead of judging English labels.
+  const streamChoices = necessity.length > 0
+    ? { language: (necessityLanguage ?? "").toLowerCase().split("-")[0] as string, labels: necessity.map(({ stream, text }) => ({ stream, text })) }
+    : undefined;
+  if (onePage !== undefined && ownerReviewQuery !== undefined) {
+    // What the earlier-step read had to work with, for a run where no earlier wording was found.
+    const wording = (artifact?.streams ?? []).map(({ name }) => `${name}: ${(["label", "detail", "description"] as const).map((part) => `${part}=${JSON.stringify(regions?.[`stream.${name}.${part}`]?.found === true ? regions[`stream.${name}.${part}`]?.text ?? null : null)}`).join(" ")}`);
+    const ids = Array.isArray(returned.displayValues) ? (returned.displayValues as Array<Record<string, unknown>>).map((row) => String(row?.id)) : [];
+  }
+  return {
+    artifact,
+    ...(streamChoices && { streamChoices }),
+    // Declaration text the steps before this final review showed, from their own captures.
+    earlierSteps: [
+      ...earlierStepsOf(outcome.ran),
+      ...earlierStreamWording(artifact?.streams?.map(({ name }) => name) ?? [], regions, returned.displayValues, ownerReviewQuery !== undefined && ownerReviewQuery !== "", before?.html),
+    ],
+    terms,
+    // A kit that names the region holding the link to an explanation: a read page that does not draw it offers none.
+    offersNoExplanation: run.parameters.disclosure?.explanation !== undefined && onePage !== undefined && statements !== undefined && absent(run.parameters.disclosure.explanation),
+    shown: reviewTermsOf({ ...terms, accessMode }),
+    // The digest the owner approves with is the one of the review as narrowed (a product digests the narrowed selection).
+    revision: approvalDigest(returned, narrowedRead?.reply.status === 200 ? narrowedRead.returned : undefined),
+    // The display values the review route says it chose, with their languages: what the approval binds (AS-34).
+    ...(Array.isArray(returned.displayValues) && { displayValues: returned.displayValues as readonly Record<string, unknown>[] }),
+    sessionId,
+    context,
+    ...(sourceAlias !== undefined && { sourceAlias }),
+    declarationVersion: text(returned.declarationVersion),
+    sourceKind: text(returned.sourceKind),
+    ...(refusal !== undefined && { refusal }),
+  };
+}
+
+/** An issued grant ID is read only from a successful Core token response. */
+export function grantOfToken(status: number, body: unknown): Record<string, unknown> | undefined {
+  const token = plainObject(body);
+  const details = token.authorization_details;
+  if (status !== 200 || !text(token.access_token) || !Array.isArray(details) || details.length !== 1) return undefined;
+  const detail = plainObject(details[0]);
+  return detail.type === DATA_ACCESS && Object.keys(plainObject(detail.grant)).length > 0 ? plainObject(detail.grant) : undefined;
+}
+
+/** True when the owner's page took no decision because it offered none: every task ran and the page stayed. */
+export const pageOfferedNoDecision = (outcome: OwnerOutcome): boolean => outcome.kind === "stuck" && outcome.reason.startsWith(PAGE_DID_NOT_MOVE);
+
+/** The product's answer on its decision route when it sends the owner nowhere (a refusal): the status, its body and its error code. */
+export const answerOfRoute = (reply: { readonly status: number; readonly json?: unknown }, ownerTermRefusal?: string) => {
+  const body = plainObject(reply.json);
+  const errorCode = text(body.error);
+  return { status: reply.status, body, ...(errorCode !== undefined && { errorCode }), ...(namesRefusedOwnerTerm(reply.status, errorCode, body, ownerTermRefusal) && { ownerTermRefused: true as const }) };
+};
+
+/**
+ * True when the product's 409 stale_review is its refusal of the owner's proposed term rather than the review having moved
+ * on. The kit declares the words its error description uses for that (`ownerTermRefusal`, a pattern); with none declared
+ * no answer is read as a refusal.
+ */
+export const namesRefusedOwnerTerm = (status: number, errorCode: string | undefined, body: Record<string, unknown>, declared: string | undefined): boolean => {
+  const description = text(body.error_description);
+  return declared !== undefined && status === 409 && errorCode === "stale_review" && description !== undefined && new RegExp(declared, "iu").test(description);
+};
+
+/**
+ * The client's arrival as read from the decision route's JSON `redirect_uri`. That address is the product's answer to the
+ * owner's call, not the redirect the client receives, and a product may leave the client's state off it; the state is then
+ * the one the request carried, and a state the product does return is still compared.
+ */
+export const arrivalFromRoute = (arrival: URLSearchParams | undefined, state: string): URLSearchParams | undefined => {
+  if (arrival === undefined || arrival.has("state")) return arrival;
+  const read = new URLSearchParams(arrival);
+  read.set("state", state);
+  return read;
+};
+
+/** True when the owner's page has no control for a choice the owner made: a control it does not draw, or one it keeps fixed. */
+export const pageCannotCarryChoice = (outcome: OwnerOutcome): boolean =>
+  outcome.kind === "stuck" && (outcome.reason.startsWith("The page offers nothing matching") || outcome.reason.startsWith(PAGE_DID_NOT_MOVE) || / does not let the owner change it\.$/u.test(outcome.reason));
+
+/**
+ * The owner's decision on the product's own decision route, for a review whose page offered none (a disabled Approve, a
+ * control the page tasks cannot reach). The suite sends it as the owner, for the same session the page opened and with the
+ * revision the page showed, so the product answers what it would answer the page: a redirect to the client, or its refusal.
+ */
+/**
+ * The digest of the review as the owner's choice shapes it. A product that digests the narrowed review answers 409
+ * `stale_review` to a decision carrying a choice against the digest of the unnarrowed one, so the review is read again with
+ * the choice (the kit's `reviewRead` names `{ownerReviewQuery}`). A kit whose review route does not carry it keeps the digest read.
+ */
+export async function revisionWithChoice(
+  run: KitRun,
+  owner: Pick<PushedOwner, "ownerSession">,
+  read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
+  ownerReviewQuery: string | undefined
+): Promise<string | undefined> {
+  const route = run.parameters.routes?.reviewRead;
+  if (route === undefined || read.sessionId === undefined || ownerReviewQuery === undefined || ownerReviewQuery === "" || !JSON.stringify(route).includes("{ownerReviewQuery}")) return read.revision;
+  const again = await callRoute(route, { ...baseValues(run), sessionId: read.sessionId, ownerReviewQuery, ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) }, routeContext(run, await owner.ownerSession()));
+  return again.reply.status === 200 ? (text(again.returned.reviewDigest) ?? read.revision) : read.revision;
+}
+
+export async function decideOnRoute(
+  run: KitRun,
+  owner: Pick<PushedOwner, "ownerSession">,
+  read: { readonly sessionId: string | undefined; readonly revision: string | undefined; readonly sourceAlias?: string | undefined },
+  decision: "approve" | "deny",
+  /** The case values that carry the owner's choice, for a choice the page does not offer a control for (`ownerChoiceValues`). */
+  choice: Readonly<Record<string, unknown>> = {}
+): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
+  const route = run.parameters.routes?.reviewDecision;
+  if (route === undefined || read.sessionId === undefined) return undefined;
+  const revision = await revisionWithChoice(run, owner, read, typeof choice.ownerReviewQuery === "string" ? choice.ownerReviewQuery : undefined);
+  const reply = await callRoute(
+    route,
+    { ...choice, ...baseValues(run), sessionId: read.sessionId, decision, ...(revision && { reviewDigest: revision }), ...(read.sourceAlias !== undefined && { sourceAlias: read.sourceAlias }) },
+    routeContext(run, await owner.ownerSession())
+  );
+  const redirect = text(reply.returned.redirectUri);
+  return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };
+}
+
+/**
+ * The wording the page drew beside each stream before any choice (kit regions `stream.{stream}.label|detail|description`) counts
+ * as declaration text only when it is exactly the display value the review bound for it (`streams[stream].display.label`, `.detail`,
+ * `.description`): a label the page derives from the stream's name is not the declaration's. The step affected the choice when the
+ * owner then narrowed the request. The page it was read from is the page as the owner saw it before that choice.
+ */
+export function earlierStreamWording(
+  streams: readonly string[],
+  regions: Readonly<Record<string, CapturedRegion>> | undefined,
+  displayValues: unknown,
+  narrowed: boolean,
+  page: string | undefined
+): { readonly affectedChoice: boolean; readonly label: { readonly member: string; readonly language: string | null; readonly text: string }; readonly page?: string }[] {
+  if (regions === undefined || !Array.isArray(displayValues)) return [];
+  const same = (left: string, right: string) => left.replace(/\s+/gu, " ").trim() === right.replace(/\s+/gu, " ").trim();
+  return streams.flatMap((stream) =>
+    (["label", "detail", "description"] as const).flatMap((part) => {
+      const shown = regions[`stream.${stream}.${part}`];
+      const id = part === "description" ? `streams[${stream}].description` : `streams[${stream}].display.${part}`;
+      const bound = (displayValues as Array<Record<string, unknown>>).find((row) => row?.id === id && typeof row.value === "string" && shown?.found === true && typeof shown.text === "string" && same(row.value, shown.text));
+      return bound === undefined
+        ? []
+        : [{ affectedChoice: narrowed, label: { member: id, language: typeof bound.language === "string" ? bound.language : null, text: bound.value as string }, ...(page && { page }) }];
+    })
+  );
+}

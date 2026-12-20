@@ -40,16 +40,15 @@ export function sample(stream: string, id: string, eventAt = "2026-01-02T00:00:0
 
 export function ownerReads(context: CaseContext, fixture: RecordOperatorFixture) {
   const endpoint = context.path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
-  const token = fixture.ownerToken;
   return {
     detail: (id: string) =>
       requestCore(context.adapter.baseUrl, `${endpoint}/${encodeURIComponent(id)}`, {
-        token,
+        token: fixture.ownerToken,
         query: { ...fixture.ownerQuery, instance_id: fixture.instanceId },
       }),
     sync: (changesSince: string) =>
       requestCore(context.adapter.baseUrl, endpoint, {
-        token,
+        token: fixture.ownerToken,
         query: { ...fixture.ownerQuery, changes_since: changesSince, limit: "100", order: "desc" },
       }),
   };
@@ -338,6 +337,7 @@ function judgeVisibilityDelta(
   delta: NonNullable<ReturnType<typeof terminal>>,
   fixture: RecordOperatorFixture,
   original: FixtureRecordWrite,
+  transient: FixtureRecordWrite,
   late: FixtureRecordWrite,
   deleteKeys: CaseVerdict,
   exchanges: readonly Evidence[]
@@ -358,7 +358,13 @@ function judgeVisibilityDelta(
   const identities = observedLiveIdentity(live, late, exchanges);
   const retention =
     removed >= 0 && !extra && live
-      ? pass(exchanges)
+      ? {
+          ...pass(exchanges),
+          observation: {
+            kind: "adapter-observed" as const,
+            provenanceNote: `The first horizon held ${String(original.key)} and no other record. Before resuming from it, ${String(transient.key)} was added and deleted, ${String(original.key)} was deleted, and ${String(late.key)} was inserted. The resumed delta held a tombstone for ${String(original.key)} (visible at the first horizon), the live ${String(late.key)}, and no tombstone for ${String(transient.key)}, which was never visible at the first horizon: the horizon's visibility state decided the delta.`,
+          },
+        }
       : inconclusive(
           "The response did not establish that the original visibility state was retained; a wrong delta alone cannot distinguish lost state from a projection defect.",
           exchanges
@@ -459,7 +465,7 @@ async function checkVisibility(context: CaseContext, semantics: FixtureSemantics
       deleteKeys,
     });
   }
-  return judgeVisibilityDelta(delta, fixture, original, late, deleteKeys, exchanges);
+  return judgeVisibilityDelta(delta, fixture, original, transient, late, deleteKeys, exchanges);
 }
 
 async function checkTimeWindowExit(context: CaseContext) {
@@ -822,7 +828,14 @@ async function overwriteArm(
   const pageTwo = await session.page(cursor);
   evidence.push(pageTwo.evidence);
   if (isCursorExpired(pageTwo)) {
-    return conforming("410 cursor_expired");
+    // Core 315 asks the server to keep the state for every horizon that has not expired, and to end the session with 410 only
+    // when it cannot determine that state. Core 321 sets no minimum retention, so a 410 does not break the rule; but a 410 a
+    // moment after the first page shows nothing that was retained, so this case cannot say the horizon was kept. The visibility
+    // cases decide that, and the unexpired-horizon and controlled-history-loss case decides the 410 branch.
+    return inconclusive(
+      `A ${session.label} page 2 served at the first page's horizon: the server ended the session with 410 cursor_expired, which conforms but shows no retained state.`,
+      evidence
+    );
   }
   if (isNonDecision(pageTwo.status)) {
     return inconclusive(

@@ -161,8 +161,8 @@ const withdrawalReview = lifecycleCase(
     }
     // Core 1576 asks for a disposition for each grant in scope, so both live grants are in scope; no clock is moved
     // and no consumed grant is needed.
-    const continuous = await fixture.issue({ accessMode: "continuous" });
-    const single = await fixture.issue({ accessMode: "single_use" });
+    const continuous = await fixture.issue({ accessMode: "continuous", client: "dedicated-withdrawal-review" });
+    const single = await fixture.issue({ accessMode: "single_use", client: "dedicated-withdrawal-review" });
     if (!(continuous && single)) {
       return notRun(reason.fixture("continuous-and-single-use-grants", "Both grant modes could not be issued."));
     }
@@ -841,22 +841,27 @@ const securityRevocationScenario: LifecycleScenario = async (fixture, query, _de
     if (!grant) {
       return notRun(reason.fixture("ordinary-grant", "No ordinary grant could be issued."));
     }
+    // The ending time is the product's own answer, not a fixture clock (as in the token-revocation cases above): it is
+    // finite, not after the answer's assessed_at, and not before the live answer read just before the ending.
+    const live = entry(await query(grant), grant);
     await fixture.securityRevoke(grant.grantId, "Compromised synthetic client");
     const shown = await fixture.ownerReview("security", [grant.grantId]);
     const row = shown.grants.find((grantRow) => grantRow.grantId === grant.grantId);
+    const ended = entry(await query(grant), grant);
     if (
       !row ||
       typeof row.reason !== "string" || row.reason.trim() === "" ||
       !row.choices.includes("keep") ||
       !row.choices.includes("delete") ||
       row.selected !== undefined ||
-      !matches(entry(await query(grant), grant), "revoked", "permitted", T0)
+      !endedAsAnswered(ended, "revoked", "permitted", time(live.assessed_at))
     ) {
       return fail("Security revocation did not show its reason and offer a disposition without creating erasure.");
     }
+    // The erasure the owner asks for later keeps the ending as it was.
     const accepted =
       (await fixture.ownerErase(grant.grantId, "now")).acknowledged &&
-      matches(entry(await query(grant), grant), "revoked", "erase", T0);
+      matches(entry(await query(grant), grant), "revoked", "erase", time(ended.ended_at));
     return accepted ? pass() : fail("The owner's subsequent delete did not create an instruction.");
 };
 
@@ -2055,11 +2060,17 @@ const freshRecipient = lifecycleCase(
       !before.recordIds?.length
     ) {
       return notRun(
-        reason.fixture("successful-first-recipient-read", "The first recipient's granted read could not be observed.")
+        reason.fixture("successful-first-recipient-read", "The first recipient's granted read could not be observed."),
+        readExchange(before)
       );
     }
     const fresh = await decidingRun(() => readOnBehalf(b.accessToken, b.clientId));
-    const freshEvidence = [...readExchange(before), ...readExchange(fresh)];
+    const beforeCapture = readExchange(before);
+    const freshCapture = readExchange(fresh);
+    const freshEvidence = [...beforeCapture, ...freshCapture];
+    if (fresh.status === 200 && (!fresh.grantId || !fresh.clientId)) {
+      return inconclusive("The served read's grant and client binding could not be observed.", freshEvidence);
+    }
     const independent =
       fresh.status === 200 &&
       fresh.grantId === b.grantId &&
@@ -2069,7 +2080,7 @@ const freshRecipient = lifecycleCase(
         : fail("The fresh recipient did not read the same owner-held record under its own grant.", freshEvidence);
     const byRecord: Record<string, CaseVerdict> = {
       "O6-1":
-        independent.outcome === "pass" && freshEvidence.length !== 2
+        independent.outcome === "pass" && (!beforeCapture.length || !freshCapture.length)
           ? notRun(
               reason.fixture(
                 "two-independent-captured-recipient-reads",
@@ -2083,6 +2094,9 @@ const freshRecipient = lifecycleCase(
       const wrong = await decidingRun(() => readAsRecipient(a.accessToken, b.clientId));
       const wrongCapture = readExchange(wrong);
       const wrongEvidence = [...readExchange(before), ...wrongCapture];
+      if (served(wrong.status) && (!wrong.grantId || !wrong.clientId)) {
+        return inconclusive("The cross-recipient read's grant and client binding could not be observed.", wrongEvidence);
+      }
       const transferDecision =
         served(wrong.status) || refusedByStatus(wrong.status)
           ? pass(wrongEvidence)
@@ -2127,11 +2141,13 @@ const distinctWithdrawal = lifecycleCase(
       return single;
     }
     const ids = [continuous.grantId, single.grantId];
-    const sentAt = Date.now();
+    // The consumed grant's window was waited out by moving the product's clock: the ending is stamped on that clock.
+    const productNow = () => fixture.now?.() ?? Date.now();
+    const sentAt = productNow();
     const ending = await decidingRun(() =>
       fixture.ownerEnd(ids, { [continuous.grantId]: "keep", [single.grantId]: "delete" })
     );
-    const receivedAt = Date.now();
+    const receivedAt = productNow();
     const failure = "Owner withdrawal failed to preserve the separate choices for the continuous and consumed grants.";
     if (!ending.acknowledged) {
       return fail(failure);
@@ -2290,8 +2306,11 @@ const decommissionStages = lifecycleCase(
   "P9. Decommission distinguishes offered, recorded, sent and receipt-reported stages and warns for each unreceived instruction.",
   "adapter-observed",
   forRecord("AS-46b", async (fixture, query) => {
-    if (!(fixture.ownerReview && fixture.recover)) {
-      return suiteError("No decommission review and lifecycle recovery controls.");
+    if (!fixture.ownerReview) {
+      return notRun(reason.control("lifecycleDeployment.open.ownerReview", "No decommission presentation probe."));
+    }
+    if (!fixture.recover) {
+      return notRun(reason.control("lifecycleDeployment.open.recover", "No lifecycle token recovery control."));
     }
     await startOnRealClock(fixture);
     const offered = await fixture.issue({});

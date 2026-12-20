@@ -8,6 +8,7 @@ import type { BlobRangeReceipt, SeparatedSignedBlobDeadlineReceipt } from "./cap
 import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts";
 import type { FieldLookupCapture } from "./field-lookup-trace.ts";
 import type { LookupOrderCapture } from "./first-resource-lookup.ts";
+import type { LookupWireReceipt } from "./lookup-order-wire.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import type { ResourceReadProvenance } from "./resource-read-provenance.ts";
@@ -126,6 +127,8 @@ export interface ResourceReviewReceipts {
   readonly evidenceProjection?: readonly EvidenceProjectionReceipt[];
   readonly fieldLookupOrder?: FieldLookupCapture;
   readonly firstLookupOrder?: LookupOrderCapture;
+  /** What the suite saw on the wire of one record read; the internal order is not part of it. */
+  readonly lookupWire?: LookupWireReceipt;
   readonly contractInventory?: ReleaseContractReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
   readonly ownerRemoval?: OwnerRemovalReceipt;
@@ -222,7 +225,6 @@ function readFreshness(observation: CapturedFreshness | undefined): observation 
 }
 
 /** Core 2187 and 2195: each record is judged on its own independently timed, grant-matched observations. */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the two records read one receipt in the same ordered interval checks.
 export function judgeScopedFreshness(receipt: ScopedFreshnessReceipt | undefined): {
   readonly "8.L2187a": AssertionOutcome;
   readonly "8.L2195d": AssertionOutcome;

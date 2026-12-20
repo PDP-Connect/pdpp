@@ -17,13 +17,25 @@
  */
 export type FactPath =
   | string
-  | { readonly path: string; readonly optional?: true; readonly map?: Readonly<Record<string, string>> };
+  | {
+      readonly path: string;
+      readonly optional?: true;
+      readonly map?: Readonly<Record<string, string>>;
+      /** With `map`: a value the map does not name counts as absent, so the fact is read from `otherwise` instead. */
+      readonly mappedOnly?: true;
+      readonly otherwise?: string;
+    };
 
 export interface OwnerViewCollection {
   /** Path to the array (or object whose values are the entries) holding one entry per grant or report. */
   readonly path: string;
   /** Output member name -> path inside each entry. A dotted output name ("keep.purpose") nests. */
   readonly facts: Readonly<Record<string, FactPath>>;
+  /**
+   * Requests the product lists beside the grants, not on them: the answer's list at `path` holds entries, each with an
+   * array `members` of objects whose `id` is a grant id. A grant named there has `stage` "pending".
+   */
+  readonly pendingIn?: { readonly path: string; readonly members: string; readonly id: string };
 }
 
 export interface OwnerViewDeclaration {
@@ -141,8 +153,15 @@ function decodeFact(
   missing: string[],
   where: string
 ) {
-  const { path, optional, map } = typeof spec === "string" ? { path: spec, optional: undefined, map: undefined } : spec;
+  const { path, optional, map, mappedOnly, otherwise } =
+    typeof spec === "string" ? { path: spec, optional: undefined, map: undefined, mappedOnly: undefined, otherwise: undefined } : spec;
   let value = resolvePath(source, path);
+  // A value the map does not name is no answer of this path: the fact is read from `otherwise`, as the product wrote it.
+  const named = typeof value === "string" && map !== undefined && Object.hasOwn(map, value);
+  const read = mappedOnly === true && !named;
+  if (read) {
+    value = otherwise === undefined ? MISSING : resolvePath(source, otherwise);
+  }
   if (value === MISSING) {
     if (!optional) {
       missing.push(`${where}${name} (path "${path}")`);
@@ -152,10 +171,18 @@ function decodeFact(
   if (name === "choices" && value !== null && typeof value === "object" && !Array.isArray(value)) {
     value = Object.keys(value);
   }
-  if (map && typeof value === "string") {
+  if (map && typeof value === "string" && !read) {
     value = Object.hasOwn(map, value) ? map[value] : value;
   }
   setNested(out, name, value);
+}
+
+function pendingGrantIds(raw: unknown, spec: OwnerViewCollection["pendingIn"]): ReadonlySet<string> {
+  if (!spec) return new Set();
+  const ids = entriesOf(resolvePath(raw, spec.path)).flatMap((entry) =>
+    entriesOf(resolvePath(entry, spec.members)).map((member) => resolvePath(member, spec.id))
+  );
+  return new Set(ids.filter((id): id is string => typeof id === "string"));
 }
 
 function decodeCollection(raw: unknown, spec: OwnerViewCollection, missing: string[], label: string) {
@@ -169,11 +196,13 @@ function decodeCollection(raw: unknown, spec: OwnerViewCollection, missing: stri
     : found !== null && typeof found === "object"
       ? Object.values(found)
       : [];
+  const pending = pendingGrantIds(raw, spec.pendingIn);
   return entries.map((entry, index) => {
     const row: Record<string, unknown> = {};
     for (const [name, fact] of Object.entries(spec.facts)) {
       decodeFact(entry, name, fact, row, missing, `${label}[${index}].`);
     }
+    if (typeof row.grantId === "string" && pending.has(row.grantId)) row.stage = "pending";
     return row;
   });
 }

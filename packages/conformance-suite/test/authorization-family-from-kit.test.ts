@@ -1,0 +1,318 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The authorization family the suite builds from a product's parameters sends the suite's requests unchanged, carries
+// the owner's session only to the product's own authorization endpoint, hands a product's refusal to the case as the
+// product's answer, and never plays an owner choice the product's page tasks do not offer.
+//
+// Protected risk: a kit steering what the suite asks or where it sends the owner's session; a refusal read as a missing
+// input; a decline read as an approval.
+
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { CaseStop } from "../src/harness/case-stop.ts";
+import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
+import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
+import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
+import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
+import { runFor } from "./fixtures/kit-stand-in.ts";
+
+interface Seen {
+  readonly cookie: string | undefined;
+  readonly method: string;
+  readonly path: string;
+}
+
+async function listener() {
+  const seen: Seen[] = [];
+  const server = createServer((request: IncomingMessage, response) => {
+    seen.push({ cookie: request.headers.cookie, method: request.method ?? "", path: request.url ?? "" });
+    response.writeHead(302, { location: "http://127.0.0.1:9/callback?code=x" }).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { origin, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+/** A journey that records what the family asked of it; no browser. */
+function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "decide", unknown>> = {}) {
+  const asked: { decision?: string; picks?: unknown } = {};
+  const journey = {
+    authorizationEndpoint: () => `${origin}/authorize`,
+    discoveredTokenAddress: () => `${origin}/token`,
+    client: () => ({ id: "client-1", redirectUri: "http://127.0.0.1:9/callback" }),
+    signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin }),
+    lastArrival: () => undefined,
+    shownRefusal: () => Promise.resolve({ error: "invalid_request" }),
+    openReview: (_location?: string, picks?: unknown) => {
+      asked.picks = picks;
+      return Promise.resolve(
+        behaviour.openReview ?? { outcome: { kind: "awaiting-decision", captures: [{ html: "<p>review</p>", task: "show", url: "u" }], url: "u" }, arrivedBefore: 0 }
+      );
+    },
+    decideOpenReview: (decision: string) => {
+      asked.decision = decision;
+      return Promise.resolve(behaviour.decide ?? { outcome: { kind: "returned", captures: [] }, arrival: new URLSearchParams({ error: "access_denied", state: "s" }) });
+    },
+  } as unknown as AuthorizationJourney;
+  return { journey, asked };
+}
+
+describe("the authorization family built from a product's parameters", () => {
+  it("sends the owner's session to the product's authorization endpoint only, and nothing else carries it", async () => {
+    const product = await listener();
+    const elsewhere = await listener();
+    try {
+      const { journey } = journeyAt(product.origin);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${product.origin}/m` });
+      await family.request(new Request(`${product.origin}/authorize?client_id=c`));
+      await family.request(new Request(`${product.origin}/par`, { method: "POST", body: "a=b" }));
+      await family.request(new Request(`${product.origin}/other`));
+      await family.request(new Request(`${elsewhere.origin}/authorize?client_id=c`));
+      assert.equal(product.seen[0]?.cookie, "session=owner");
+      assert.equal(product.seen[1]?.cookie, undefined, "a push is a back-channel request and carries no browser session");
+      assert.equal(product.seen[2]?.cookie, undefined, "only the authorization endpoint receives the session");
+      assert.equal(elsewhere.seen[0]?.cookie, undefined, "an address that is not the product's origin never receives it");
+    } finally {
+      await product.close();
+      await elsewhere.close();
+    }
+  });
+
+  it("hands the case the product's introspection answer itself, not the exchange wrapper around it", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const answer = { active: true, grant_id: "grt_1" };
+    const family = authorizationFamilyFromKit({
+      journey,
+      metadataUrl: "http://127.0.0.1:1/m",
+      introspect: () => Promise.resolve({ status: 200, body: answer }),
+    });
+    assert.deepEqual(await family.introspect?.("tok"), answer);
+  });
+
+  it("stops at the owner choice the page tasks cannot play, before it sends or opens anything", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
+    await assert.rejects(
+      () => family.review?.("http://127.0.0.1:1/consent", { streams: { s: null } }) ?? Promise.resolve(),
+      (error: unknown) => error instanceof CaseStop
+    );
+  });
+
+  it("opens the review with the accounts the owner picks, so the page's account step is played before the review", async () => {
+    const { journey, asked } = journeyAt("http://127.0.0.1:1");
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
+    await family.review?.("http://127.0.0.1:1/consent", { streams: { s: { instanceIds: ["a", "b"] } } });
+    assert.deepEqual(asked.picks, [
+      { stream: "s", instance: "a" },
+      { stream: "s", instance: "b" },
+    ]);
+    await family.review?.("http://127.0.0.1:1/consent");
+    assert.equal(asked.picks, undefined, "a review with no pick asks for none");
+  });
+
+  it("hands the case the product's page refusal of several picked accounts as the product's answer", async () => {
+    const stuck = { outcome: { kind: "stuck", captures: [], url: "u", reason: "the page shows pdpp-consent-fatal" } };
+    const { journey } = journeyAt("http://127.0.0.1:1", { decide: stuck });
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
+    const review = await family.review?.("http://127.0.0.1:1/consent", { streams: { s: { instanceIds: ["a", "b"] } } });
+    await assert.rejects(
+      () => review?.finish("approve", "") ?? Promise.resolve(),
+      (error: unknown) => error instanceof ProductAnswer && error.status === 400 && error.errorCode === "invalid_request"
+    );
+    const one = await family.review?.("http://127.0.0.1:1/consent", { streams: { s: { instanceIds: ["a"] } } });
+    await assert.rejects(() => one?.finish("approve", "") ?? Promise.resolve(), (error: unknown) => error instanceof CaseStop, "one pick is not a fan-in refusal");
+  });
+
+  it("hands the product's refusal on its page to the case as the product's answer", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1", { openReview: { outcome: { kind: "stuck", captures: [], url: "u", reason: "r" }, arrivedBefore: 0 } });
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
+    await assert.rejects(
+      () => family.review?.("http://127.0.0.1:1/consent") ?? Promise.resolve(),
+      (error: unknown) => error instanceof ProductAnswer && error.status === 400 && error.errorCode === "invalid_request"
+    );
+  });
+
+  it("hands the case the statements the kit's show task captured from the final review, tagged by the kit's wording", async () => {
+    const awaiting = {
+      kind: "awaiting-decision",
+      captures: [{ html: "<p>review</p>", task: "show", url: "u" }],
+      url: "u",
+      ran: [{ task: "show", captured: { held: { found: true, text: "You can ask for deletion at any time." } } }],
+    };
+    const { journey } = journeyAt("http://127.0.0.1:1", { openReview: { outcome: awaiting, arrivedBefore: 0 } });
+    const run = { bases: {}, multiInstance: false, secrets: {}, parameters: { disclosure: { regions: ["held"], language: "en", facets: { "deletion-any-time": ["ask for deletion"] } } } };
+    const read = await authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run }).review?.("http://127.0.0.1:1/consent");
+    assert.deepEqual(read?.disclosureStatements, [{ facet: "deletion-any-time", language: "en", text: "You can ask for deletion at any time." }]);
+    // Without a declaration the family reads none, so the case still stops naming the missing observation.
+    const bare = await authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" }).review?.("http://127.0.0.1:1/consent");
+    assert.equal(bare?.disclosureStatements, undefined);
+  });
+
+  it("plays a decline as a decline and returns the redirect the product sent, error included", async () => {
+    const { journey, asked } = journeyAt("http://127.0.0.1:1");
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
+    const review = await family.review?.("http://127.0.0.1:1/consent");
+    const reply = await review?.finish("decline", "");
+    assert.equal(asked.decision, "deny");
+    assert.equal(reply?.status, 302);
+    const callback = new URL(reply?.headers.get("location") ?? "");
+    assert.equal(callback.searchParams.get("error"), "access_denied");
+    assert.equal(callback.searchParams.get("code"), null);
+  });
+
+  it("sends a pushed request's arrival at the authorization endpoint without the owner's session", async () => {
+    const product = await listener();
+    try {
+      const { journey } = journeyAt(product.origin);
+      const run = { bases: {}, multiInstance: false, secrets: {}, parameters: { authorizationEntry: { flow: "pushed-authorization-request" } } } as unknown as KitRun;
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${product.origin}/m`, run });
+      await family.request(new Request(`${product.origin}/authorize?request_uri=r&client_id=c`));
+      assert.equal(product.seen[0]?.cookie, undefined);
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("sends the session to an authorization endpoint on another declared origin than the issuer's, where it was opened", async () => {
+    const account = await listener();
+    const issuer = await listener();
+    try {
+      // The issuer publishes metadata on its own origin; the owner signs in, and is asked, on the account origin.
+      const { journey } = journeyAt(account.origin);
+      const family = authorizationFamilyFromKit({ journey, metadataUrl: `${issuer.origin}/.well-known/oauth-authorization-server` });
+      await family.request(new Request(`${account.origin}/authorize?client_id=c`));
+      assert.equal(account.seen[0]?.cookie, "session=owner");
+    } finally {
+      await account.close();
+      await issuer.close();
+    }
+  });
+
+  it("keeps the session from an authorization endpoint on an origin other than the one it was opened on", async () => {
+    const product = await listener();
+    try {
+      const { journey } = journeyAt(product.origin);
+      const opened = { ...journey, signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin: "http://127.0.0.1:1" }) } as AuthorizationJourney;
+      const family = authorizationFamilyFromKit({ journey: opened, metadataUrl: `${product.origin}/m` });
+      await family.request(new Request(`${product.origin}/authorize?client_id=c`));
+      assert.equal(product.seen[0]?.cookie, undefined, "a session goes back only to the origin it was opened on");
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("raises the product's own answer to seeding at every request instead of judging a source it never held", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const refusal = new ProductAnswer("authorization.declare", { status: 400 });
+    const family = authorizationFamilyFromKit({
+      journey,
+      metadataUrl: "http://127.0.0.1:1/m",
+      selection: { failure: refusal },
+    });
+    await assert.rejects(() => family.request(new Request("http://127.0.0.1:1/authorize")), (error: unknown) => error === refusal);
+  });
+});
+
+describe("the suite's authorization fixture source", () => {
+  it("is declared with its views, presets and consent-time fields as the cases ask for them", () => {
+    const { document, streams } = selectionDescriptors();
+    const main = streams.find(({ name }) => name === SELECTION_FIXTURE.stream);
+    assert.deepEqual(main?.views, [{ id: "summary", label: "Fixture view summary", fields: [SELECTION_FIXTURE.minimum] }]);
+    assert.equal(main?.consentTimeField, SELECTION_FIXTURE.timeField);
+    assert.deepEqual((main?.properties[SELECTION_FIXTURE.timeField] as { format?: string }).format, SELECTION_FIXTURE.timeFieldFormat);
+    assert.deepEqual((document.selection_presets as { id: string }[]).map(({ id }) => id), ["basic"]);
+    assert.equal((document.source as { id: string }).id, SELECTION_FIXTURE.source);
+  });
+});
+
+describe("the product's own declaration admission, over the kit's document route", () => {
+  const DOCUMENT = { declaration_version: "v1", source: { id: "urn:test", kind: "connector" } };
+  async function admitting(answer: (body: string) => { status: number; body: unknown }) {
+    const server = createServer((request, response) => {
+      let text = "";
+      request.on("data", (chunk) => (text += chunk));
+      request.on("end", () => {
+        const { status, body } = answer(text);
+        response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const base = runFor(origin);
+    const route = { method: "POST", url: "{rs}/declarations", as: "owner", body: "{document}", returns: { declarationVersion: "$.version", retainedDigest: "$.digest" } };
+    const run = { ...base, parameters: { ...base.parameters, routes: { ...base.parameters.routes, declarationDocumentSubmit: route } } } as typeof base;
+    const { journey } = journeyAt(origin);
+    return { family: authorizationFamilyFromKit({ journey, metadataUrl: `${origin}/m`, run }), close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  }
+
+  it("classes the product's answer: accepted, refused with its code, and no decision at all", async () => {
+    const product = await admitting((body) => {
+      const { declaration_version: version } = JSON.parse(body) as { declaration_version: string };
+      if (version === "v1") return { status: 200, body: { version, digest: "a".repeat(64) } };
+      if (version === "bad") return { status: 400, body: { error: "invalid_document" } };
+      return { status: 401, body: { error: "unauthorized" } };
+    });
+    try {
+      const declarations = product.family.declarations;
+      assert.equal(await declarations?.admit(DOCUMENT), "accepted");
+      assert.equal(await declarations?.admit({ ...DOCUMENT, declaration_version: "bad" }), "rejected");
+      assert.equal(await declarations?.admit({ ...DOCUMENT, declaration_version: "x" }), "violation", "a refused credential says nothing about the document");
+      const submitted = await declarations?.submit?.(DOCUMENT);
+      assert.equal(submitted?.decisionSource, "decoded-admission");
+      assert.equal(submitted?.retainedDigest, "a".repeat(64));
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("broken twin: a family built with no document route has no admission, and stops naming the control", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run: runFor("http://127.0.0.1:1") });
+    assert.equal(family.declarations, undefined);
+  });
+});
+
+describe("whose state declaration acceptance is", () => {
+  it("is the product's own statement in its parameters, and absent when the kit states none", () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const run = runFor("http://127.0.0.1:1");
+    const stated = { scope: "owner" as const, source: "The product checks acceptance in the owner's review" };
+    assert.deepEqual(authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run: { ...run, parameters: { ...run.parameters, declarationAcceptance: stated } } }).declarationAcceptance, stated);
+    assert.equal(authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run }).declarationAcceptance, undefined);
+  });
+});
+
+describe("the client-visible status channels", () => {
+  it("are the product's own inventory from its parameters, and absent when the kit states none", () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const run = runFor("http://127.0.0.1:1");
+    const inventory = { source: "The route registry lists no status route", channels: [] };
+    const family = (parameters: Record<string, unknown>) => authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", run: { ...run, parameters: { ...run.parameters, ...parameters } } });
+    assert.deepEqual(family({ privacyStatusChannels: inventory }).privacyStatusChannels, inventory);
+    assert.equal(family({}).privacyStatusChannels, undefined);
+  });
+
+  it("hands the case the introspection body itself, not the status wrapped around it (AS-51d reads the grant rows from it)", async () => {
+    const { journey } = journeyAt("http://127.0.0.1:1");
+    const body = { active: true, authorization_details: [{ grant: { streams: [{ required_fields: ["id"] }] } }] };
+    const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m", introspect: async () => ({ status: 200, body }) });
+    assert.deepEqual(await family.introspect?.("t"), body);
+  });
+});
+
+describe("the page a sign-in redirect returns to", () => {
+  it("is the owner's review address, not the sign-in page", async () => {
+    const { pageToReturnTo } = await import("../src/harness/families/authorization-from-kit.ts");
+    assert.equal(
+      pageToReturnTo("http://127.0.0.1:1/login?next=%2Fpdpp%2Fauthorize%3Fclient_id%3Dc%26request_uri%3Du"),
+      "http://127.0.0.1:1/pdpp/authorize?client_id=c&request_uri=u"
+    );
+    assert.equal(pageToReturnTo("http://127.0.0.1:1/login?next=https%3A%2F%2Felsewhere.example%2Fx"), "http://127.0.0.1:1/login?next=https%3A%2F%2Felsewhere.example%2Fx");
+    assert.equal(pageToReturnTo("http://127.0.0.1:1/pdpp/authorize?request_uri=u"), "http://127.0.0.1:1/pdpp/authorize?request_uri=u");
+  });
+});

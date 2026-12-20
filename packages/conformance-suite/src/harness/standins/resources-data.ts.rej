@@ -1,0 +1,34 @@
+diff a/packages/conformance-suite/src/harness/standins/resources-data.ts b/packages/conformance-suite/src/harness/standins/resources-data.ts	(rejected hunks)
+@@ -59,6 +59,8 @@ export interface ResourceData {
+   readonly declared: Readonly<Record<string, DeclaredCapabilities>>;
+   /** The id of the view the primary stream's declaration publishes: its fields are the id and the title. */
+   readonly ownerView: string;
++  /** A second view of the primary stream with the owner view's exact fields, another id: the page-cursor case's equivalent view. */
++  readonly equivalentOwnerView: string;
+   /** The parent, relations and related records of the owner-expansion cases, as the cases read them (`OwnerQueryFixture.expansion`). */
+   readonly expansion: {
+     readonly stream: string;
+@@ -168,6 +170,7 @@ export function resourceData(
+     data: { id, name, note_id: noteId, ...(single && { single_note_id: noteId }) },
+   });
+   const ownerView = "title";
++  const equivalentOwnerView = "title-alias";
+   const none: DeclaredCapabilities = { query: {}, relationships: [], views: [] };
+   // A stream with a consent-time field declares range filters over it, so a typed range (date or date-time) has a
+   // declaration to be tested against. The primary stream's own declaration follows.
+@@ -189,7 +192,7 @@ export function resourceData(
+       // Listed as a relation but not offered for expansion: a request to expand it is refused.
+       { name: "archive", stream: streams.related, foreign_key: "note_id", cardinality: "has_many" },
+     ],
+-    views: [{ id: ownerView, label: "Titles", fields: ["id", "title"] }],
++    views: [{ id: ownerView, label: "Titles", fields: ["id", "title"] }, { id: equivalentOwnerView, label: "Titles alias", fields: ["id", "title"] }],
+   };
+   const initialRecords = (): ClientFixtureRecord[] => [
+     note(instances.first, records.shared, titles.sharedFirst, "2026-01-10T00:00:00Z", {
+@@ -311,5 +314,5 @@ export function resourceData(
+     otherInstance: "f7",
+     outsideScope: [],
+   } as const;
+-  return { blob, cast, declared, expansion, initialRecords, ownerView, sources, streamFixtures };
++  return { blob, cast, declared, equivalentOwnerView, expansion, initialRecords, ownerView, sources, streamFixtures };
+ }

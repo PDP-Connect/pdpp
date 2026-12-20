@@ -1,0 +1,99 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Verified metadata for the topology a kit declares. A kit says whether its authorization server and resource server are
+// one service (`topology` in its declaration). A flag alone never removes a duty (requirements/applicability.ts), so the
+// suite reads the two discovery documents of the running product, decides from what they say whether the two servers are
+// one service or two, and offers that as `verified-metadata` evidence, with the digest of the documents it read. The kit
+// states no evidence of its own: it supplies nothing the suite cannot read from the product.
+//
+// Nothing here widens what the kit may claim. Evidence is offered only when the documents show the state the kit declared;
+// a disagreement offers none, so the duties keep the reason they have.
+
+import { createHash } from "node:crypto";
+import type { TopologyDeclaration } from "../../requirements/applicability.ts";
+
+type Json = Record<string, unknown>;
+const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, member) =>
+    member && typeof member === "object" && !Array.isArray(member)
+      ? Object.fromEntries(Object.entries(member as Json).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : member
+  );
+
+/**
+ * One service or two, from the documents alone. Co-located: the resource server names no authorization server but the one
+ * whose issuer the authorization server's metadata states, and that issuer is on the origin the resource server states for
+ * itself. Separated: the resource server names none that is that issuer, or the issuer is on another origin. Anything
+ * between (a mix, or a document that says too little) shows neither.
+ */
+export function observedState(authorizationServer: unknown, resourceServer: unknown, resourceUrl: string): "co-located" | "separated" | undefined {
+  const issuer = obj(authorizationServer).issuer;
+  const servers = list(obj(resourceServer).authorization_servers);
+  if (typeof issuer !== "string" || servers.length === 0 || !servers.every((entry) => typeof entry === "string")) return undefined;
+  const named = servers as string[];
+  const resource = obj(resourceServer).resource;
+  const resourceOrigin = URL.parse(typeof resource === "string" ? resource : resourceUrl)?.origin;
+  const issuerOrigin = URL.parse(issuer)?.origin;
+  if (resourceOrigin === undefined || issuerOrigin === undefined || resourceOrigin === "null" || issuerOrigin === "null") return undefined;
+  const own = named.filter((entry) => entry === issuer).length;
+  if (own === named.length && issuerOrigin === resourceOrigin) return "co-located";
+  if (own === 0 || issuerOrigin !== resourceOrigin) return "separated";
+  return undefined;
+}
+
+export interface TopologyRead {
+  readonly authorizationServer: unknown;
+  readonly authorizationServerUrl: string;
+  readonly resourceServer: unknown;
+  readonly resourceServerUrl: string;
+}
+
+/**
+ * The topology declaration to hand the applicability rules: the state the kit declared, with the documents the suite read
+ * as its evidence, or undefined when the documents do not show that state.
+ */
+export function topologyEvidenceFor(declared: unknown, read: TopologyRead): Extract<TopologyDeclaration, { state: "separated" | "co-located" }> | undefined {
+  if (declared !== "co-located" && declared !== "separated") return undefined;
+  const state = observedState(read.authorizationServer, read.resourceServer, read.resourceServerUrl);
+  if (state !== declared) return undefined;
+  const sha256 = createHash("sha256").update(canonical({ "authorization-server": read.authorizationServer, "resource-server": read.resourceServer })).digest("hex");
+  return {
+    state,
+    evidence: [
+      {
+        kind: "verified-metadata",
+        source: `discovery documents read from the running product: ${read.resourceServerUrl} and ${read.authorizationServerUrl}`,
+        observedState: state,
+        sha256,
+      },
+    ],
+  };
+}
+
+/** Read one discovery document; undefined unless it answers 200 with a JSON object. */
+async function readDocument(url: string): Promise<unknown> {
+  try {
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000) });
+    if (response.status !== 200) return undefined;
+    const body: unknown = await response.json();
+    return Object.keys(obj(body)).length > 0 ? body : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read the product's two discovery documents and offer the evidence they give for the declared topology, if any. */
+export async function readTopologyEvidence(input: {
+  readonly declared: unknown;
+  readonly authorizationServerUrl: string;
+  readonly resourceServerUrl: string;
+}): Promise<ReturnType<typeof topologyEvidenceFor>> {
+  if (input.declared !== "co-located" && input.declared !== "separated") return undefined;
+  const [authorizationServer, resourceServer] = await Promise.all([readDocument(input.authorizationServerUrl), readDocument(input.resourceServerUrl)]);
+  if (authorizationServer === undefined || resourceServer === undefined) return undefined;
+  return topologyEvidenceFor(input.declared, { authorizationServer, authorizationServerUrl: input.authorizationServerUrl, resourceServer, resourceServerUrl: input.resourceServerUrl });
+}

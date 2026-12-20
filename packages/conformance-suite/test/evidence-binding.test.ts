@@ -337,7 +337,7 @@ describe("missing or unconvincing evidence is skipped, never credited", () => {
   it("skips when the verifier cannot run", async () => {
     await skipped(
       { verify: () => Promise.reject(new Error("verifier crashed")) },
-      "verify the record offline with the pinned verifier failed while arranging the case."
+      "verify the record offline with the pinned verifier failed while arranging the case: Error: verifier crashed"
     );
   });
 

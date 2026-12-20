@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { CaseStop } from "../harness/case-stop.ts";
@@ -27,6 +28,7 @@ import { SEPARATED_INTROSPECTION_NEED } from "./target-inputs.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
+import { cacheLapse } from "./resource-family-separated.ts";
 
 const BEARER_CHALLENGE = /^\s*Bearer\b/iu;
 const BEARER_SCHEME = /^\s*Bearer\b(?<parameters>[\s\S]*?)(?=,\s*(?:Basic|Digest)\b|$)/iu;
@@ -247,7 +249,7 @@ function tokenRoute(grantType: string | undefined, replay: boolean) {
   return grantType === "refresh_token" ? "POST token endpoint (refresh)" : routes.token_endpoint;
 }
 
-interface CapturingTokenFamily extends TokenLifecycleFamily {
+export interface CapturingTokenFamily extends TokenLifecycleFamily {
   readonly capture: TokenFamilyCapture;
 }
 
@@ -257,7 +259,20 @@ function entryFetch(entry: (request: Request) => Promise<Response>): typeof fetc
     entry(new Request(input, init))) as typeof fetch;
 }
 
-async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily["client"] = family.client) {
+/** A pushed authorization request the product refused, carried out of `authorize` for a caller that measures the refusal. */
+export class PushedRequestRefused extends Error {
+  readonly reply: { readonly status: number; readonly json: unknown };
+  constructor(reply: { readonly status: number; readonly json: unknown }) {
+    super(`The pushed authorization request was refused (${reply.status}).`);
+    this.reply = reply;
+  }
+}
+
+export async function oauth(
+  family: CapturingTokenFamily,
+  client: TokenLifecycleFamily["client"] = family.client,
+  options: { readonly surfaceRefusedRequest?: boolean } = {}
+) {
   const { capture } = family;
   const metadata = capture.response(
     "GET AS metadata",
@@ -273,12 +288,14 @@ async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily[
     replay = false,
     headers: Readonly<Record<string, string>> = client.headers ?? {}
   ) => {
-    const response = await request(family.metadataUrl, endpoint(name), {
-      body: new URLSearchParams(fields).toString(),
-      headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
-      method: "POST",
-      redirect: "manual",
-    });
+    const send = () =>
+      request(family.metadataUrl, endpoint(name), {
+        body: new URLSearchParams(fields).toString(),
+        headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        redirect: "manual",
+      });
+    const response = name === "revocation_endpoint" && family.aroundRevocation ? await family.aroundRevocation(send) : await send();
     const grantType = Array.isArray(fields) ? undefined : fields.grant_type;
     const route = name === "token_endpoint" ? tokenRoute(grantType, replay) : routes[name];
     return capture.response(route, response);
@@ -302,6 +319,9 @@ async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily[
     let query: Record<string, string> = parameters;
     if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
       const pushed = await post("pushed_authorization_request_endpoint", parameters);
+      if (options.surfaceRefusedRequest && pushed.status !== 201) {
+        throw new PushedRequestRefused(pushed);
+      }
       established(
         pushed.status === 201,
         reason.fixture("accepted-pushed-authorization-request", "Accepted pushed authorization request")
@@ -387,6 +407,8 @@ async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily[
     return { status: response.status, error: text(object(response.json).error) ?? redirected ?? undefined };
   }
   return {
+    /** The authorization server's decoded RFC 8414 metadata, as read for this case. */
+    metadata: document,
     firstAnswer,
     /** Redeem the last authorization code again: a second issuance attempt against the same grant. */
     redeemAgain: () =>
@@ -408,6 +430,14 @@ async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily[
       post("token_endpoint", { grant_type: "refresh_token", client_id: client.id, refresh_token: token }),
     revoke: (token: string, fields: Record<string, string> = {}) =>
       post("revocation_endpoint", { client_id: client.id, token, token_type_hint: "refresh_token", ...fields }),
+    /** The same revocation with the given request headers in place of the client's own authentication. */
+    revokeWithHeaders: (headers: Readonly<Record<string, string>>, token: string, fields: Record<string, string> = {}) =>
+      post(
+        "revocation_endpoint",
+        { client_id: client.id, token, token_type_hint: "refresh_token", ...fields },
+        false,
+        headers
+      ),
     /** The same revocation with no client authentication headers: only the client_id and token are sent. */
     revokeUnauthenticated: (token: string, fields: Record<string, string> = {}) =>
       post(
@@ -1893,10 +1923,17 @@ function needsInput(lacks: string): never {
   throw stop.input(key, lacks);
 }
 
+/** The family running as the target's confidential client, when it offers one and the family is not already that client. */
+async function asConfidentialClient(family: CapturingTokenFamily): Promise<CapturingTokenFamily> {
+  if (family.client.authentication === "confidential" || family.confidentialClient === undefined) return family;
+  return { ...family, client: await family.confidentialClient() };
+}
+
 const confidentialDisposition = defineCase(
   "AS-25",
   "token-family-retired-refresh-disposition-after-interruption",
-  async (family) => {
+  async (offered) => {
+    const family = await asConfidentialClient(offered);
     established(
       family.client.authentication === "confidential",
       reason.fixture(
@@ -1917,7 +1954,7 @@ const confidentialDisposition = defineCase(
       reason.control("tokens.controls.restart", "Restart in the fixture's declared failure domain")
     );
     const advance = needed(
-      family.controls?.advanceTo,
+      family.controls?.advanceTo ?? family.controls?.advanceBriefly,
       reason.control("tokens.controls.advanceTo", "Controlled clock for revocation and retry")
     );
     const as = await oauth(family);
@@ -2909,7 +2946,7 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
   );
 });
 
-const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
+const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
   needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   // A target that registers a client with a short real grant lifetime has the owner approve an ordinary request on it
   // and the case waits for the ending the product answers; no expiry is requested, so no owner control for one is needed.
@@ -2962,6 +2999,13 @@ const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token"
     ].join(", ")}.`
   );
 });
+const endedByExpiry: FamilyCase<"tokens"> = { ...endedByExpiryBase, realTime: true };
+
+/**
+ * Cases that authenticate as a client with a secret, named by their first record. Every other case reads a public client,
+ * the one a target that registers a single client registers by default.
+ */
+const CONFIDENTIAL_CLIENT_RECORDS = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0", "7-1746-3"]);
 
 const bindingsKept = defineCase(
   "AS-44i",
@@ -4088,7 +4132,12 @@ async function observeLaterEnding(
 const lifecycleAnswerAndFirstEnding = defineCase(
   "7-1720-0",
   "token-family-lifecycle-answer-shape-and-first-ending",
-  async (family) => {
+  async (offered) => {
+    // Several grants in one query are asked only by a confidential client (Core 1698): run as the kit's when it offers one and holds it.
+    const family = await asConfidentialClient(offered).catch((error: unknown) => {
+      if (isStop(error)) return offered;
+      throw error;
+    });
     const { capture } = family;
     const as = await oauth(family);
     const first = await issue(family, as);
@@ -4655,12 +4704,13 @@ const introspectionMembers = defineCase(
             "The client token's introspection carried its expiry and its subject.",
             "The client token's introspection lacked its expiry or its subject."
           ),
-          ...[
+          // With no decoded introspection response there is no detail to judge (as for 8.L2001a): that is unresolved, not a failure.
+          member(
             issuedIntrospectionGrantMatches(granted.grant, details) === true &&
-              grantSchemaViolations(object(details[0]).grant).length === 0
-              ? observed(source, true, "The authorization detail carried the exact issued grant.", "")
-              : observed(source, false, "", "The authorization detail did not carry the exact issued grant."),
-          ],
+              grantSchemaViolations(object(details[0]).grant).length === 0,
+            "The authorization detail carried the exact issued grant.",
+            "The authorization detail did not carry the exact issued grant."
+          ),
           clientBindingEntries(source, decoded, body, granted.grant),
           ownerScope.context,
         ]), "case", OWNER_LIST_ROUTE),
@@ -5332,13 +5382,120 @@ const receiptTimeView = defineCase(
   "per-record"
 );
 
+/**
+ * Whether the product declares a client authentication method other than "none" at its revocation endpoint (RFC 8414
+ * `revocation_endpoint_auth_methods_supported`, else the token endpoint's list; RFC 8414's default when both are absent
+ * is `client_secret_basic`). A product that declares one supports confidential clients.
+ */
+function declaresConfidentialClients(metadata: Readonly<Record<string, unknown>>): boolean {
+  const declared = metadata.revocation_endpoint_auth_methods_supported ?? metadata.token_endpoint_auth_methods_supported;
+  const methods: readonly unknown[] = Array.isArray(declared) ? declared : ["client_secret_basic"];
+  return methods.some((method) => method !== "none");
+}
+
+/**
+ * The members of a lifecycle answer that carry a grant's state (Core "Grant lifecycle"): whether and when it ended,
+ * whether held data is permitted, and the erasure instruction with its effective and stop-use times. A change in one
+ * of these after a refused retry means the retry took effect. `assessed_at` is the time the AS computed the answer and
+ * differs on every read; it is never compared.
+ */
+const LIFECYCLE_STATE_MEMBERS: ReadonlySet<string> = new Set(["read_state", "ended_at", "held_data", "erasure", "error"]);
+
+/**
+ * What changed between two whole lifecycle replies: every grant the reply lists and every top-level member, not only the
+ * first entry. Members that carry state are listed apart from the others; a different number of grants, or a grant that
+ * is no longer where it was, is a change of state.
+ */
+function lifecycleChanges(before: unknown, after: unknown): { readonly state: string[]; readonly other: string[] } {
+  const state: string[] = [];
+  const other: string[] = [];
+  const earlier = object(before);
+  const later = object(after);
+  for (const name of new Set([...Object.keys(earlier), ...Object.keys(later)])) {
+    if (name !== "grants" && !isDeepStrictEqual(earlier[name], later[name])) {
+      other.push(name);
+    }
+  }
+  const was = rows(earlier.grants).map(object);
+  const now = rows(later.grants).map(object);
+  if (was.length !== now.length) {
+    state.push("grants");
+  }
+  for (const [index, entry] of was.entries()) {
+    const current = now[index] ?? {};
+    for (const name of new Set([...Object.keys(entry), ...Object.keys(current)])) {
+      if (name !== "assessed_at" && !isDeepStrictEqual(entry[name], current[name])) {
+        (LIFECYCLE_STATE_MEMBERS.has(name) ? state : other).push(`grants[${index}].${name}`);
+      }
+    }
+  }
+  return { state, other };
+}
+
+/**
+ * What a delete retry that carries a wrong secret, or none, may be answered, from the text that governs this endpoint.
+ *
+ * RFC 7009 Section 2.1: "The client also includes its authentication credentials as described in Section 2.3. of
+ * [RFC6749]." Section 2.2.1: "The error presentation conforms to the definition in Section 5.2 of [RFC6749]."
+ * RFC 6749 Section 5.2: "invalid_client: Client authentication failed (e.g., unknown client, no client authentication
+ * included, or unsupported authentication method). The authorization server MAY return an HTTP 401 (Unauthorized)
+ * status code to indicate which HTTP authentication schemes are supported. If the client attempted to authenticate via
+ * the "Authorization" request header field, the authorization server MUST respond with an HTTP 401 (Unauthorized)
+ * status code ..." and "The parameters are included in the entity-body of the HTTP response using the
+ * "application/json" media type"; the status is otherwise "HTTP 400 (Bad Request) (unless specified otherwise)".
+ * Core 2781: "The AS records the disposition only when the request carries current client authentication ... Without
+ * it, the AS still ends the grants but records no disposition."
+ *
+ * Core does not say whether the AS checks client authentication before it looks at the already-ended token. So a reply
+ * is classed three ways, the same for both arms:
+ *  - "refused": failed client authentication as RFC 6749 Section 5.2 gives it (401 `invalid_client`; for a retry that
+ *    sent no authentication also 400 `invalid_client`);
+ *  - "wrong-status": 400 `invalid_client` for a secret sent in the Authorization header, which Section 5.2 requires to be
+ *    401: a failure whatever the order of checks;
+ *  - "unpinned": any other answer (a 200, `invalid_grant`, another error). It shows no refusal, and Core gives no rule
+ *    that makes it wrong, so it decides nothing unless the lifecycle record changed.
+ */
+function retryAnswerClass(
+  reply: { readonly status: number; readonly json: unknown; readonly headers: { get(name: string): string | null } },
+  attemptedInAuthorizationHeader: boolean
+): "refused" | "wrong-status" | "unpinned" {
+  if (rfc6749ErrorMatches(reply, 401, "invalid_client")) {
+    return "refused";
+  }
+  if (rfc6749ErrorMatches(reply, 400, "invalid_client")) {
+    return attemptedInAuthorizationHeader ? "wrong-status" : "refused";
+  }
+  return "unpinned";
+}
+
 const changedRetry = defineCase(
   "S10-revocation-19",
   "token-family-retry-authorizes-no-new-disposition",
-  async (family) => {
+  async (offered) => {
     // Core 2781-2783: a disposition is recorded only under current client authentication (for a public client, its
     // current refresh token), and a retry with that now-revoked credential MUST NOT authorize a new disposition.
+    // A public client's credential is the refresh token the retry presents. A confidential client authenticates with
+    // its own secret, which a revoked refresh token does not revoke: Core 2670 has such a client record `delete` even
+    // when the target token is superseded, so a retry that carries valid authentication is a new, authenticated
+    // request and no violation. What such a client's retry may not do is authorize `delete` with a wrong secret or
+    // with none, so the confidential arm sends exactly those.
+    // A product that declares confidential client authentication is judged as its confidential client, when the target offers one.
+    const family = declaresConfidentialClients((await oauth(offered)).metadata) ? await asConfidentialClient(offered) : offered;
     const as = await oauth(family);
+    const confidential = family.client.authentication === "confidential";
+    // The arm follows what the product declares, not what the kit presents: a product that declares confidential client
+    // authentication is judged on a confidential client, and a public client alone never stands in for it.
+    established(
+      confidential || !declaresConfidentialClients(as.metadata),
+      reason.fixture(
+        "confidential-client",
+        unavailableMember(
+          family,
+          "confidentialClient",
+          "A registered confidential client: the authorization server declares client authentication methods other than none, so the public arm alone does not judge it"
+        )
+      )
+    );
     const first = await issue(family, as);
     const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
     const recorded = await as.revoke(refresh, { pdpp_disposition: "keep" });
@@ -5346,21 +5503,121 @@ const changedRetry = defineCase(
       recorded.status === 200,
       reason.fixture("acknowledged-keep-revocation", "Acknowledged revocation that recorded keep")
     );
-    const before = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    const baseline = await as.lifecycle(first.id, first.token);
+    const before = lifecycleObservation(baseline, first.id);
+    const retry = { pdpp_disposition: "delete" };
+    // Both arms compare against what the keep left, so a read that cannot be decoded, or that does not show the grant
+    // revoked, is no baseline and the case reads inconclusive instead of skipping the compare.
+    const keptBefore =
+      before.bound &&
+      before.answer?.read_state === "revoked" &&
+      typeof before.answer.held_data === "string" &&
+      before.answer.held_data !== "erase" &&
+      before.answer.erasure === undefined;
+    // On the public arm an answer that shows the grant not ended, or a refusal of a query Core 1713 requires the AS to
+    // answer, is not a missing baseline: the reads below report it (a revocation that did nothing fails them). Only a reply
+    // that cannot be read as a lifecycle answer for this grant leaves nothing to compare against.
+    if (!(keptBefore || (!confidential && ((before.decoded && before.bound) || before.decodedRefusal)))) {
+      return unresolved(
+        "Lifecycle answer after the keep revocation",
+        `A bound answer showing the grant revoked, its data not erased and no erasure instruction, to compare the retry against; observed HTTP ${before.status}.`
+      );
+    }
     // The retry presents the same credential with a different disposition; whatever the answer, the lifecycle state decides.
-    await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
-    const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
-    return lifecycleCheck(
-      "Lifecycle answer after a retry of a keep revocation that carries delete",
-      after,
-      (answer) =>
-        endedByRevocation(answer) &&
-        answer.held_data !== "erase" &&
-        answer.erasure === undefined &&
-        isDeepStrictEqual(answer.erasure, before.answer?.erasure),
-      "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
-      "The retry with the same credential authorized a new delete disposition after keep was recorded."
+    const unpinned: string[] = [];
+    if (confidential) {
+      // A confidential client's retry is judged only when the AS answered it. A reply that was not received, or that is
+      // a server fault, shows no refusal; the valid-credential keep revocation above is the control that this endpoint
+      // answers at all.
+      const wrongSecret = {
+        Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent(randomBytes(24).toString("base64url"))}`).toString("base64")}`,
+      };
+      const attempts = [
+        ["a wrong client secret", wrongSecret, true],
+        ["no client authentication", {}, false],
+      ] as const;
+      for (const [label, headers, attempted] of attempts) {
+        // biome-ignore lint/performance/noAwaitInLoops: the second retry follows the first so the order is the one reported.
+        const reply = await as.revokeWithHeaders(headers, refresh, retry).then(
+          (answered) => answered,
+          () => undefined
+        );
+        const source = `Revocation endpoint reply to the delete retry carrying ${label}`;
+        if (!reply || isNonDecision(reply.status) || reply.status >= 500) {
+          return unresolved(
+            source,
+            `An answer to the retry; ${reply ? `observed HTTP ${reply.status}` : "no reply was received"}, which shows no refusal.`
+          );
+        }
+        const answered = retryAnswerClass(reply, attempted);
+        if (answered === "wrong-status") {
+          return observed(
+            source,
+            false,
+            "",
+            `A retry carrying ${label} in the Authorization header was answered HTTP 400 invalid_client; RFC 6749 Section 5.2 requires HTTP 401 when client authentication was attempted in that header.`
+          );
+        }
+        if (answered === "unpinned") {
+          unpinned.push(
+            `${label}: HTTP ${reply.status}${text(object(reply.json).error) ? ` ${text(object(reply.json).error)}` : ""}`
+          );
+        }
+      }
+    } else {
+      await as.revoke(refresh, retry).catch(() => undefined);
+    }
+    // Every member of the reply but the time it was computed must be as the keep left it, for every grant the reply lists,
+    // and a product that applies the delete asynchronously shows it only after the suite's wait for a product to reflect a
+    // change. A change applied and reverted inside that wait cannot be seen from outside.
+    const read = async (when: string) => {
+      const response = await as.lifecycle(first.id, first.token);
+      const changes = lifecycleChanges(baseline.json, response.json);
+      const source = confidential
+        ? `Lifecycle answer ${when} retries of a keep revocation that carry delete with a wrong secret and with none`
+        : `Lifecycle answer ${when} a retry of a keep revocation that carries delete`;
+      const checked = lifecycleCheck(
+        source,
+        lifecycleObservation(response, first.id),
+        (answer) =>
+          endedByRevocation(answer) &&
+          answer.erasure === undefined &&
+          (confidential ? true : answer.held_data !== "erase") &&
+          changes.state.length === 0,
+        confidential
+          ? "The retries were answered as RFC 6749 Section 5.2 gives them, and every grant the reply lists still answers as the keep left it."
+          : "The retry with the same credential created no erasure instruction and left every member of the reply unchanged.",
+        confidential
+          ? `A retry that carried a wrong client secret, or none, changed the recorded disposition after keep was recorded${changes.state.length ? ` (${changes.state.join(", ")})` : ""}.`
+          : `The retry with the same credential authorized a new delete disposition after keep was recorded${changes.state.length ? ` (${changes.state.join(", ")})` : ""}.`
+      );
+      return checked.outcome === "pass" && changes.other.length > 0
+        ? unresolved(
+            source,
+            `A reply whose members other than assessed_at match the keep's; ${changes.other.join(", ")} differ, and they are not members that carry state`
+          )
+        : checked;
+    };
+    const immediately = await read("immediately after");
+    if (immediately.outcome === "fail") {
+      return immediately;
+    }
+    await sleep(cacheLapse.seconds * 1000);
+    const lapsed = await read("after the wait for a change to show, following");
+    const settled = allOutcomes(
+      "Lifecycle answer immediately after the retries and after the wait for a change to show",
+      "Every member of every grant the reply lists, but assessed_at, stayed as the keep left it, at both reads.",
+      [immediately, lapsed]
     );
+    if (settled.outcome === "pass" && unpinned.length > 0) {
+      // The record did not change, but the retry was not answered as a refusal. Core 2781-2783 does not say whether the AS
+      // checks client authentication before it examines the already-ended token, so no verdict follows from the answer.
+      return unresolved(
+        "Revocation endpoint reply to a delete retry that carried a wrong secret or none",
+        `A refusal of the retry as failed client authentication (HTTP 401 invalid_client, RFC 6749 Section 5.2); observed ${unpinned.join("; ")} with the lifecycle record unchanged, and Core does not pin whether the AS checks client authentication before the already-ended token`
+      );
+    }
+    return settled;
   },
   [],
   undefined
@@ -5427,8 +5684,16 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   );
 });
 
+/** The suite issues two grants' credentials itself and has the run search the product's stored state for them (token-storage.ts). */
+async function inspectIssuedCredentials(family: CapturingTokenFamily) {
+  if (!family.inspectCredentialStorage) return undefined;
+  const as = await oauth(family);
+  const issued = [await issue(family, as), await issue(family, as)];
+  return family.inspectCredentialStorage(issued.flatMap(({ token, refresh }) => (refresh === undefined ? [token] : [token, refresh])));
+}
+
 const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (family) => {
-  const storage = (await family.capturedLifecycleDuties?.())?.storage;
+  const storage = (await family.capturedLifecycleDuties?.())?.storage ?? (await inspectIssuedCredentials(family));
   if (storage) family.capture.storageInspection(storage);
   return capturedTokenDigestStorage(storage);
 });
@@ -5483,9 +5748,12 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   historyCompaction,
 ].map((testCase) => {
   const assessed = judged(testCase);
-  return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
-    ? { ...assessed, verdict: "per-record" as const }
+  const flagged = CONFIDENTIAL_CLIENT_RECORDS.has(assessed.requirements[0].id)
+    ? { ...assessed, confidentialClient: true as const }
     : assessed;
+  return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
+    ? { ...flagged, verdict: "per-record" as const }
+    : flagged;
 });
 
 /** Duties the token stand-in cannot express, each Not run with the control it lacks. */

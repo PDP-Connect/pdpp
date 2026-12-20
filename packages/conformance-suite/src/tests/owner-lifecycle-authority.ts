@@ -122,7 +122,7 @@ const QUOTA_PROBE_LIMIT = 500;
 
 /**
  * The access-token lifetime the deployment is started with for the quota case. The case waits out one retry interval
- * (an hour at the Personal Server) and then queries the same grants with the same tokens, so the tokens must outlive
+ * (an hour at one reference product) and then queries the same grants with the same tokens, so the tokens must outlive
  * the wait; the caller's kit caps a real wait to follow this lifetime.
  */
 const QUOTA_TOKEN_SECONDS = 2 * 60 * 60 + 600;
@@ -133,7 +133,7 @@ const QUOTA_TOKEN_SECONDS = 2 * 60 * 60 + 600;
  * (at most QUOTA_PROBE_LIMIT times), and the other grants of both clients are then queried inside the same interval.
  * Each grant has then been admitted in the interval the 429 opened. The case then waits, in real time (no clock is
  * moved), until every grant's window has run out, and queries each grant of both clients again: the next interval must
- * admit each of them. The product's own interval is long (an hour for the Personal Server), so the case asks the
+ * admit each of them. The product's own interval is long (an hour for one reference product), so the case asks the
  * deployment for an access token that lives past the wait (QUOTA_TOKEN_SECONDS) and is the longest wait of the suite.
  */
 async function quotaWithoutControl(input: {
@@ -153,7 +153,6 @@ async function quotaWithoutControl(input: {
   const aAdmitted: PdppResponse[] = [];
   let aLimited: PdppResponse | undefined;
   for (let sent = 0; sent < QUOTA_PROBE_LIMIT && !aLimited; sent++) {
-    // biome-ignore lint/performance/noAwaitInLoops: each query is sent after the previous answer.
     const reply = await decidingRun(() => query(a));
     if (reply.status === 429) {
       aLimited = reply;

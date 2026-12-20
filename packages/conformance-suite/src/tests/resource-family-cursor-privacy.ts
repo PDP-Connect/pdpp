@@ -170,7 +170,7 @@ export const CURSOR_PRIVACY_CASE = defineCase(
       reason.control("resources.ownerToken", "The target supplies no owner credential to verify hidden writes.")
     );
     const narrowOwner = needed(
-      family.fixture.ownerQuery?.pageCursor?.narrowerScope.token,
+      (family.fixture.ownerQuery?.pageCursor?.narrowerScope ?? family.fixture.ownerQuery?.sessionScope)?.token,
       reason.fixture(
         "owner-query-page-cursor-narrower-scope-token",
         "The target supplies no restricted owner scope for the outside-instance comparison."

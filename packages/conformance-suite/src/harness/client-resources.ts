@@ -8,6 +8,7 @@ import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.
 import type { ClientFixtureSource, Detail, FixtureGrant, FixtureStreamGrant } from "./client-selection.ts";
 import { DEFAULT_SOURCE, object } from "./client-selection.ts";
 import { CORE_RESOURCE_QUERY, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
+import { fixtureIssuerDescription } from "./fixture-diagnostics.ts";
 import { compareCodePoints, compareRecordSortValues } from "./record-order.ts";
 
 export interface ClientFixtureRecord {
@@ -105,9 +106,12 @@ export function selectResourceVersion(
 }
 
 export function rejectBearer(token: string | undefined, origin: string, response: ServerResponse, error?: string) {
-  const challenge = token === undefined ? "" : 'error="invalid_token", ';
-  response.setHeader("WWW-Authenticate", `Bearer ${challenge}resource_metadata="${origin}${RESOURCE_METADATA_PATH}"`);
-  resourceError(response, 401, error ?? "authentication_error");
+  const metadata = `resource_metadata="${origin}${RESOURCE_METADATA_PATH}"`;
+  const scope = error === "insufficient_scope";
+  const challengeError = scope ? "insufficient_scope" : "invalid_token";
+  const challenge = token === undefined && !scope ? metadata : `error="${challengeError}", error_description=${JSON.stringify(fixtureIssuerDescription(origin))}, ${metadata}`;
+  response.setHeader("WWW-Authenticate", `Bearer ${challenge}`);
+  resourceError(response, scope ? 403 : 401, error ?? "authentication_error");
 }
 
 type ResourcePath =
@@ -398,7 +402,6 @@ export function createFixtureResources(
     response.end(blob.bytes);
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: query, continuation and terminal cursors share one snapshot.
   function servePage(
     url: URL,
     grant: FixtureGrant,

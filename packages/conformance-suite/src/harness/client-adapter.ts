@@ -10,12 +10,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer, request as httpRequest } from "node:http";
-import type { AccountModel } from "../report/result.ts";
+import type { BrokerModel } from "../report/result.ts";
 import type { ClientFixtureRegistration } from "./client-authentication.ts";
+import { fixtureRequestClientId, selectRegisteredClient } from "./client-authentication.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
 import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
-import { createFixtureAuthorization, FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "./client-oauth.ts";
+import { createFixtureAuthorization, createFixtureAuthorizationPool, FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "./client-oauth.ts";
 import type { AuthorizationResultSource, OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
 import type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
 import {
@@ -314,6 +315,8 @@ export interface ClientFixture {
 }
 
 export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
+  /** The legacy reference stand-in can request an empty-body seed; real kit sessions disable it. */
+  readonly allowSeedBootstrap?: boolean;
   readonly alternateResourceContract?: () => import("./client-resources.ts").FixtureAlternateContract | undefined;
   readonly blobs?: readonly ClientFixtureBlob[];
   readonly directReadHistory?: DirectReadHistory;
@@ -330,6 +333,11 @@ export interface ClientFixtureFault {
 }
 
 export interface CoreClientFixture extends ClientFixture {
+  /** Install the session kit's exact registration before any authorization is issued. */
+  readonly registerSessionClient: (client: ClientFixtureRegistration) => void;
+  readonly registerSessionClients: (clients: readonly ClientFixtureRegistration[]) => void;
+  /** Register an additional test client on the owner-history stand-in, without replacing its grants. */
+  readonly registerOwnerHistoryClient?: (client: ClientFixtureRegistration) => void;
   /** Return an override for a recorded exchange, or leave it to the peer. */
   readonly configureFault: (
     fault?: (request: ClientRequest) => ClientFixtureFault | undefined | Promise<ClientFixtureFault | undefined>
@@ -428,7 +436,7 @@ export interface ClientUnderTest {
   /** Named broker that receives the client's authorization request before the source AS exchange. */
   readonly authorizationBroker?: {
     readonly name: string;
-    readonly model?: AccountModel;
+    readonly model?: BrokerModel;
     readonly exchanges: () => readonly AuthorizationBrokerExchange[];
   };
   /** Two distinct, independently authorizable sources, each permitting a list of id and title. */
@@ -811,7 +819,6 @@ class SyntheticRsClient {
     let hops = 0;
     // At most one retry and the permitted hops, so the loop settles within this many requests.
     for (let request = 0; request <= MAX_REDIRECT_HOPS + 1; request += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: each hop or retry depends on the response before it.
       const response = await this.send(current, query, method, retried);
       this.lastStatus = response.status;
       const code = await errorCodeOf(response);
@@ -1061,26 +1068,25 @@ async function startFixture(
     }
     options.onTokenIssued?.(issued);
   };
-  const authorize = createFixtureAuthorization(registration, { ...options, clock, onTokenIssued });
+  const makeAuthorization = (client?: ClientFixtureRegistration) => createFixtureAuthorization(client, { ...options, clock, onTokenIssued });
+  let authorize = makeAuthorization(registration);
+  let sessionPool: ReturnType<typeof createFixtureAuthorizationPool> | undefined;
   const { ownerHistory, secondLifecycleClient } = options;
-  const secondAuthorization = secondLifecycleClient
-    ? createFixtureAuthorization(
-        secondLifecycleClient,
-        { ...options, clock, onTokenIssued },
-        {
-          lifecyclePath: FIXTURE_AS_PATHS.lifecycle,
-          sharedGrants: authorize.grants,
-        }
-      )
-    : undefined;
+  const primaryId = registration?.clientId ?? "fixture-client";
+  const lifecycleClients = new Map([[primaryId, authorize]]);
+  const addLifecycleClient = (client: ClientFixtureRegistration) => {
+    if (lifecycleClients.has(client.clientId)) throw new Error("owner history fixture client is already registered");
+    lifecycleClients.set(client.clientId, createFixtureAuthorization(client, { ...options, clock, onTokenIssued }, {
+      lifecyclePath: FIXTURE_AS_PATHS.lifecycle,
+      sharedGrants: authorize.grants,
+    }));
+  };
+  if (secondLifecycleClient) addLifecycleClient(secondLifecycleClient);
 
-  const authorizationFor = (target: URL, body?: unknown) => {
-    if (!secondAuthorization) {
-      return authorize;
-    }
-    const clientId =
-      typeof body === "string" ? new URLSearchParams(body).get("client_id") : target.searchParams.get("client_id");
-    return clientId === secondLifecycleClient?.clientId ? secondAuthorization : authorize;
+  const authorizationFor = (target: URL, body?: unknown, authentication?: string) => {
+    if (sessionPool) return sessionPool.select(target, body, authentication);
+    if (lifecycleClients.size === 1) return authorize;
+    return selectRegisteredClient(lifecycleClients, authorize, fixtureRequestClientId(target, body, authentication));
   };
   const handleOwnerHistory =
     ownerHistory && options.ownerHistoryToken
@@ -1133,7 +1139,6 @@ async function startFixture(
     }
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one fixture handler must expose each protocol response mode so the request log remains the single independent observation.
   const server: Server = createServer(async (request, response) => {
     const origin = `http://127.0.0.1:${request.socket.localPort}`;
     const url = new URL(request.url ?? "/", origin);
@@ -1196,7 +1201,7 @@ async function startFixture(
       return;
     }
 
-    if (tokenResponse && request.method === "POST" && url.pathname === "/token") {
+    if (options.allowSeedBootstrap !== false && tokenResponse && request.method === "POST" && url.pathname === "/token") {
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("Pragma", "no-cache");
       const form = new URLSearchParams(typeof body === "string" ? body : "");
@@ -1227,7 +1232,12 @@ async function startFixture(
     if (handleOwnerHistory?.(captured.method, url, body, response, request.headers.authorization)) {
       return;
     }
-    const handled = authorizationFor(url, body).handle(
+    const targetAuthorization = authorizationFor(url, body, request.headers.authorization);
+    if (!targetAuthorization) {
+      writeJson(response, 401, { error: "invalid_client" });
+      return;
+    }
+    const handled = targetAuthorization.handle(
       captured.method,
       url,
       body,
@@ -1485,7 +1495,7 @@ async function startFixture(
       ownerLifecycleFault = probe;
     },
     approve: (authorizationUrl, choice) =>
-      authorizationFor(new URL(authorizationUrl)).decideAs(choice ?? {}, async () => {
+      (sessionPool ?? authorizationFor(new URL(authorizationUrl)) ?? authorize).decideAs(choice ?? {}, async () => {
         const response = await fetch(authorizationUrl, { redirect: "manual" });
         return response.status === 302 ? response.headers.get("location") : null;
       }),
@@ -1534,6 +1544,14 @@ async function startFixture(
     fault: authorize.grants.fault,
   };
 
+  function registerSessionClients(clients: readonly ClientFixtureRegistration[]) {
+    if (registration || sessionPool || ownerHistory || secondLifecycleClient || observedTokenIssuance.size || authorize.issuedAuthorizations().length) {
+      throw new Error("session registration requires an unused fixture without other registrations");
+    }
+    sessionPool = createFixtureAuthorizationPool(clients, { ...options, clock, onTokenIssued });
+    authorize = sessionPool.primary;
+  }
+
   return {
     close: stop,
     configure: (response) => {
@@ -1541,9 +1559,12 @@ async function startFixture(
       scriptedReads = true;
       respondedWithExpiry = false;
     },
-    configureAuthorizationServer: authorize.configureMetadata,
-    configureSourceKind: authorize.configureSourceKind,
-    configureOwner: authorize.configureOwner,
+    registerSessionClient: (client) => registerSessionClients([client]),
+    registerSessionClients,
+    ...(ownerHistory && { registerOwnerHistoryClient: addLifecycleClient }),
+    configureAuthorizationServer: (metadata) => (sessionPool ?? authorize).configureMetadata(metadata),
+    configureSourceKind: (kind) => (sessionPool ?? authorize).configureSourceKind(kind),
+    configureOwner: (choice) => (sessionPool ?? authorize).configureOwner(choice),
     configureFault: (next) => {
       fault = next;
     },
@@ -1553,11 +1574,11 @@ async function startFixture(
     reopenOwnerInstructions: authorize.grants.owner.reopenInstructions,
     replaceRecords: resources.replaceRecords,
     replaceSource(source) {
-      authorize.replaceSource(source);
+      (sessionPool ?? authorize).replaceSource(source);
       resources.replaceSource(source);
     },
     accessToken,
-    issuedAuthorizations: authorize.issuedAuthorizations,
+    issuedAuthorizations: () => (sessionPool ?? authorize).issuedAuthorizations(),
     ...(refreshResponse ? { issuedRefresh: () => refreshIssued } : {}),
     requestLog: () => requests.slice(),
     url,
@@ -1684,7 +1705,6 @@ export async function createPdppClientUnderTest(
         return { errorCode: "protocol_error", ok: false, status: response.status };
       }
       pageCursors.add(cursor);
-      // biome-ignore lint/performance/noAwaitInLoops: each response supplies the cursor for the next page.
       response = await getPage(stream, {
         ...(defectSet.has("omit-sync-context-on-continuation") ? {} : query),
         cursor,
@@ -1738,7 +1758,6 @@ export async function createPdppClientUnderTest(
       readStreamMetadata: async (stream) =>
         actionResult(await client.getJson(`/v1/streams/${encodeURIComponent(stream)}`)),
     },
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one synthetic authorization flow carries each seeded defect switch.
     authorize: async (selection) => {
       const selectedStreams = Array.isArray(selection.streams) ? (selection.streams as Record<string, unknown>[]) : [];
       if (options.selectsByView === false && selectedStreams.some((row) => row.view !== undefined)) {
@@ -1870,7 +1889,6 @@ export async function createPdppClientUnderTest(
     fixture,
     surfacesPeerOutcome: true,
     storedCopy: async (stream) => [...(syncStates.get(stream)?.records.values() ?? [])],
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one stand-in page read carries each seeded client defect switch and validates the list envelope as sync does.
     readPage: async (stream, cursor) => {
       const sentCursor =
         cursor === undefined || !defectSet.has("construct-cursor") ? cursor : `${cursor}-constructed-by-client`;

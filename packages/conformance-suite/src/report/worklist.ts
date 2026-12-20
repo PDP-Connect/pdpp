@@ -219,7 +219,7 @@ function assignCauses(open: ReadonlyMap<string, Selected>) {
   for (const row of open.values()) {
     const codes = reasonCodes(row);
     const productUnavailable = codes.some(
-      (code) => code === `input:${INPUT.deployedAccount}` || code === `input:${INPUT.httpTarget}`
+      (code) => code === `input:${INPUT.deployedBroker}` || code === `input:${INPUT.httpTarget}`
     );
     if (row.verdict === "fail") {
       add(row.id, ["fix-fail", row.id]);

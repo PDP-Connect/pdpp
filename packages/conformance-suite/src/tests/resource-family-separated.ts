@@ -535,6 +535,9 @@ const kinds = defineCase("separated-introspection-selects-token-kind", ["8.L1958
   return { byRecord: { "8.L1958a": distinction, "RS-4": joinOutcomes([distinction, onlyCore]) } };
 });
 
+/** RFC 6750 Section 2.1: `b64token = 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="`. */
+const BEARER_TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/u;
+
 const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2028b"], async (family) => {
   const facet = await openOrLocal(family);
   const probe = (kind: "owner" | "client") => {
@@ -544,7 +547,14 @@ const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2
       const token = grant ? grant.token : ownerToken(family, facet);
       // Core 2183: a client token names the grant's handle for the instance; an owner token names the owner's.
       const instance = grant ? servedHandle(grant, family.fixture.cast.instances.first) : undefined;
-      // Core 2028 asks that the Bearer request is served; it does not say what the server does with another scheme.
+      // Core 2028: "Both token types use RFC 6750 Bearer Token format." Two things show that. The credential the product issued
+      // has the syntax RFC 6750 Section 2.1 gives a bearer credential (b64token), so it can ride in `Authorization: Bearer`; and
+      // the product serves the read made that way. Core does not say what a server does with another scheme, so none is probed.
+      seen.expect(
+        BEARER_TOKEN.test(token),
+        `The issued ${kind} credential has RFC 6750 b64token syntax.`,
+        `The issued ${kind} credential does not have RFC 6750 b64token syntax, so it cannot be a Bearer credential.`
+      );
       const valid = await read(family, facet, seen, token, instance ? { instance } : {});
       check(
         seen,

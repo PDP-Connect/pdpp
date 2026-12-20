@@ -8,7 +8,7 @@
 // requirement's fault changes one observed behavior and nothing else.
 
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { startClientFixture } from "../client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../client-oauth.ts";
@@ -99,7 +99,11 @@ export type ProducerFault =
   | "sorts-lexically"
   | "sorts-by-key"
   | "sync-orders-by-update"
-  | "sync-reveals-hidden-edit";
+  | "sync-reveals-hidden-edit"
+  /** The receipt names other members than records_accepted and records_rejected; the store is correct. */
+  | "receipt-other-names"
+  /** The receipt says the record was accepted; nothing is stored. */
+  | "acknowledges-without-storing";
 
 export type OwnerFilterFault = "intersects-client-window" | "drops-upper-bound";
 
@@ -395,7 +399,6 @@ export async function startResourceStandIn(
     return cached;
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one linear request rewrite (headers, body, authorization-server pointer); splitting it would scatter a single exchange across helpers.
   async function forward(exchange: Exchange): Promise<Reply> {
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(exchange.headers)) {
@@ -491,8 +494,7 @@ export async function startResourceStandIn(
     return { status: 204, headers: common, body: undefined };
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: HTTP admission, forwarding and reply-side faults share the same exchange.
-  const server = createServer(async (request, response) => {
+  const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const url = new URL(request.url ?? "/", frontUrl);
     if (signBlobs && signed.serve(url, request.method ?? "GET", introspection.now(), response)) {
       return;
@@ -854,6 +856,18 @@ export async function startResourceStandIn(
     }
     response.writeHead(reply.status, reply.headers);
     response.end(reply.body);
+  };
+  // A lookup the stand-in could not finish (its introspection peer closed mid-request) is a 502 to the caller, never a
+  // rejection nobody handles: the exchange then ends where the case can see it.
+  const server = createServer((request, response) => {
+    serve(request, response).catch(() => {
+      if (response.headersSent) {
+        response.end();
+        return;
+      }
+      response.writeHead(502, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "temporarily_unavailable" }));
+    });
   });
 
   const address = await listenLoopback(server).catch(async (error: unknown) => {
@@ -863,7 +877,6 @@ export async function startResourceStandIn(
   frontUrl = `http://127.0.0.1:${address.port}`;
   void FIXTURE_AS_PATHS;
 
-  // biome-ignore lint/suspicious/useAwait: the stand-in interface types `write` as returning a Promise.
   async function write(change: ResourceWrite): Promise<void> {
     const same = (row: ClientFixtureRecord) =>
       row.stream === change.stream && row.instance_id === change.instanceId && row.id === change.id;
@@ -936,7 +949,9 @@ export async function startResourceStandIn(
     const instanceId = exchange.query.get("connector_instance_id");
     const streamFixture = seeded.streamFixtures.find(({ name }) => name === stream);
     const data = object(envelope.data);
-    const rejected = () => jsonReply(200, { records_accepted: 0, records_rejected: 1 });
+    const receipt = (accepted: number, rejected: number) =>
+      jsonReply(200, producerFault === "receipt-other-names" ? { ok: accepted, refused: rejected } : { records_accepted: accepted, records_rejected: rejected });
+    const rejected = () => receipt(0, 1);
     if (
       !(instanceId && streamFixture?.instanceIds.includes(instanceId)) ||
       type !== "RECORD" ||
@@ -959,6 +974,9 @@ export async function startResourceStandIn(
         return jsonReply(409, { records_conflicted: 1 });
       }
     }
+    if (producerFault === "acknowledges-without-storing") {
+      return receipt(1, 0);
+    }
     await write(
       op === "delete"
         ? { kind: "remove", stream, instanceId, id: key }
@@ -970,7 +988,7 @@ export async function startResourceStandIn(
             data,
           }
     );
-    return jsonReply(200, { records_accepted: 1, records_rejected: 0 });
+    return receipt(1, 0);
   }
 
   function submitRecord(instanceId: string, record: Parameters<NonNullable<ResourceStandIn["submitRecord"]>>[1]) {

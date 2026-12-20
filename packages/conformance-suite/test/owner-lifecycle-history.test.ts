@@ -102,6 +102,12 @@ const mutations: readonly {
   { fault: "apply-one-choice-to-all", fails: ["7.15-9b", "AS-41a", "P1-2", "P1-3", "AS-41b"], unverified: ["P1-5"] },
   { fault: "ignore-erasure-after-keep", fails: ["P1-5"] },
   { fault: "hide-security-reason", fails: ["P7-2"] },
+  // The reason code and the operator's text apart, and the choice on the review: the same owner display, judged the same.
+  { fault: "split-security-display", fails: [] },
+  // The same split display, but the owner is never given the operator's text: the reason is missing, so P7-2 fails.
+  { fault: "split-security-no-reason", fails: ["P7-2"] },
+  // The same split display, but the review the ending leads to offers no choice: nothing is offered, so P7-2 fails.
+  { fault: "split-security-no-choices", fails: ["P7-2"] },
   // 7.15-4b is judged on the ending the client makes by revoking its own credential, not on the security ending.
   { fault: "hide-client-ending-reason", fails: ["7.15-4b"] },
   // P7-3 no longer fails here: it decided from a clock moved between the ending and the choice, which the case no longer does.
@@ -294,14 +300,18 @@ test("a partial ending-interface inventory cannot pass the every-interface claus
   assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
 });
 
-test("a deployment that serves no ending-interface inventory is judged on the interfaces it exercised", async () => {
+test("a deployment that serves no ending-interface inventory cannot pass the every-interface clause", async () => {
   const outcomes = await runWithOwnerFixture("AS-41a", (fixture) => {
     const history = fixture.ownerHistory;
     assert.ok(history);
     const { endingInventory: _served, ...captures } = history.captures ?? { endpoints: {} };
     return { ...fixture, ownerHistory: { ...history, captures } };
   });
-  assert.equal(outcomes["AS-41a"]?.outcome, "pass");
+  assert.equal(outcomes["AS-41a"]?.outcome, "not-verified");
+  assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
+  assert.equal(outcomes["7.15-9b"]?.outcome, "not-verified");
+  // The programmatic interface was exercised and judged on its own; only the "every interface" clauses wait.
+  assert.equal(outcomes["P1-2"]?.outcome, "pass");
 });
 
 test("a deployment that cannot wait out a single-use window still gets its affected-set verdict", async () => {
@@ -361,6 +371,11 @@ test("without a stored-instruction readback, a retained report shown as complete
   assert.equal(outcomes["C9-4"]?.outcome, "fail");
   assert.equal(outcomes["AS-42e"]?.outcome, "fail");
   assert.equal(outcomes["C9-6"]?.outcome, "pass");
+});
+
+test("without a stored-instruction readback, a correction that overwrites the earlier retained report fails 7-1748-3", async () => {
+  const outcomes = await runWithOwnerFixture("C9-4", withoutLedger, "overwrite-retained");
+  assert.equal(outcomes["7-1748-3"]?.outcome, "fail");
 });
 
 test("without a stored-instruction readback, a deletion date shown after redelivery fails C4-4", async () => {
@@ -681,7 +696,7 @@ test("AS-42a without a restart is not run for the restart, never passed", async 
   assert.equal(outcomes["AS-42a"]?.outcome, "not-verified");
 });
 
-// A target with no control for its quota keeps one of its own (the Personal Server's is an hour long). The case waits for
+// A target with no control for its quota keeps one of its own (one reference product's is an hour long). The case waits for
 // the next interval in real time and queries every grant again. The stand-in admits five queries per interval, has no
 // quota control to give, and runs on a clock the wait moves.
 async function quotaWithoutControl(fault?: OwnerLifecycleFault) {

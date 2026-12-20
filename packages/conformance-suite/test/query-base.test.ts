@@ -26,7 +26,7 @@ import { CaseStop } from "../src/harness/case-stop.ts";
 import { requestCoreBytes } from "../src/harness/http.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { HttpTargetAdapter } from "../src/targets/http-target.ts";
+import { HttpTargetAdapter, sameOriginQueryBasePath } from "../src/targets/http-target.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -202,4 +202,22 @@ describe("ordinary RS behavior must be observed under the locked Core HTTP contr
       assert.deepEqual(requests.slice(2), [undefined, "0.1", '"0.1"']);
     });
   }
+});
+
+describe("an advertised query base given as an absolute URL", () => {
+  const base = "http://127.0.0.1:4100";
+  it("is taken when it names the resource server's own origin", () => {
+    assert.equal(sameOriginQueryBasePath("http://127.0.0.1:4100/v1", base), "/v1");
+  });
+  it("is taken when it names the same loopback server by another loopback name, scheme and port equal", () => {
+    assert.equal(sameOriginQueryBasePath("http://localhost:4100/v1", base), "/v1");
+    assert.equal(sameOriginQueryBasePath("http://[::1]:4100/v1", base), "/v1");
+    assert.equal(sameOriginQueryBasePath("http://127.0.0.1:4100/v1", "http://localhost:4100"), "/v1");
+  });
+  it("is refused on another port, another scheme, or a host that is not loopback", () => {
+    assert.equal(sameOriginQueryBasePath("http://localhost:4101/v1", base), undefined);
+    assert.equal(sameOriginQueryBasePath("https://localhost:4100/v1", base), undefined);
+    assert.equal(sameOriginQueryBasePath("http://data.example.test:4100/v1", base), undefined);
+    assert.equal(sameOriginQueryBasePath("http://localhost:4100/v1", "http://data.example.test:4100"), undefined);
+  });
 });

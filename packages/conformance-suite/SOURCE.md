@@ -82,18 +82,20 @@ The package's [source suite test](test/source-suite.test.ts) starts a loopback f
 
 ## Reproduce a saved Source run
 
-Use the same runner checkout, manifest and source-scoped test owner. The rerun compares the normalized manifest and the deployment, declaration, suite and Core pins before sending any request. Use a new output file so the original result remains available.
+A Source run cannot be reproduced exactly yet. An exact rerun needs a deployment revision the runner observed from the deployment itself, and the Source suite records only the revision the operator declared in the manifest. For that reason `--match-report <original-report.json>` always stops with exit 2 and the message "Exact reruns require an observed immutable deployment revision", before any request is sent. It first checks that the original is a Source report, that its suite and Core revision match this checkout, and that it identifies the same Source target. Those checks only decide which refusal message you see.
+
+To check a saved result again, use the same runner checkout, the same manifest and the same source-scoped test owner, and write a new report. Keep the original unchanged and compare the two.
 
 ```sh
 pnpm --silent --filter @pdpp/conformance-suite conformance:source \
   --target source-target.json --allow-target-reads \
-  --match-report source-report.json --json source-rerun.json
+  --json source-rerun.json
 ```
 
-If the declaration or deployment changed, run with the new manifest and save a new result. The manifest identifies the declared setup. Keep the fixture and owner account information with the evidence needed to arrange that setup again.
+The new report carries the same pins as the original when the suite, Core revision, manifest and declaration are unchanged. If the declaration or deployment changed, the pins differ: save the new result as a new run. The manifest identifies the declared setup. Keep the fixture and owner account information with the evidence needed to arrange that setup again.
 
 ### Hand off a Source run
 
-Keep the manifest as run, the exact declaration bytes and the shareable report together. Record SHA-256 checksums for the declaration and report files. Use the manifest to map probe indexes to endpoints and the exact rerun command to verify the normalized manifest pin. The pin hashes the runner's normalized manifest, so a file checksum can differ.
+Keep the manifest as run, the exact declaration bytes and the shareable report together. Record SHA-256 checksums for the declaration and report files. Use the manifest to map probe indexes to endpoints. The report's target pin hashes the runner's normalized manifest, so a file checksum of the manifest can differ from it.
 
 Use a [deployment receipt](REVIEW.md#pin-the-deployment-and-fixture) to establish which build served the declared origin. The report records the revision the operator supplied. Include the synthetic fixture recipe and describe credential requirements by role or environment variable name.

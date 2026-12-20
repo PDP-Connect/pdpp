@@ -302,7 +302,6 @@ function resolveStream(request: Detail, stream: ClientFixtureStream): CandidateS
   };
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: owner choices must preserve each independent bound.
 function narrowStream(candidate: CandidateStream, choice: ClientFixtureOwnerChoice): FixtureStreamGrant | undefined {
   const { grant, eligibleInstances, minimumFields, minimumTime, consentTime } = candidate;
   const fields = choice.fields ?? grant.fields;
@@ -497,3 +496,6 @@ export function approveDetail(
   }
   return streams.length ? { ...detail.terms, streams } : undefined;
 }
+
+/** The `state` the suite's client sends on every authorization request, and expects back on the callback. */
+export const CLIENT_REQUEST_STATE = "synthetic-authorization-state";

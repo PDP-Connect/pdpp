@@ -156,7 +156,6 @@ async function run(
 describe("4.2-4 unrecognized stream semantics", () => {
   it("is credited when the unrecognized stream refuses the rewrite and keeps the record", async () => {
     for (const unrecognized of ["refuse", "refuse-rewrite-only"] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run({ unrecognized });
       assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     }
@@ -182,7 +181,6 @@ describe("4.2-4 unrecognized stream semantics", () => {
 
   it("skips when a known-semantics control does not show its behavior", async () => {
     for (const control of ["append_only", "mutable_state"] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run({ [control]: "ignore-rewrite" });
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${control}: ${legacyDetail(result)}`);
       assert.ok(legacyDetail(result).includes("controls did not show"), legacyDetail(result));
@@ -191,7 +189,6 @@ describe("4.2-4 unrecognized stream semantics", () => {
 
   it("skips when the fixture's value is one Core recognizes", async () => {
     for (const semantics of ["append_only", "mutable_state", ""]) {
-      // biome-ignore lint/performance/noAwaitInLoops: each value needs a fresh loopback RS.
       const result = await run({}, { semantics });
       assert.equal(legacyOutcomeName(result.outcome), "not-verified");
       assert.ok(legacyDetail(result).includes("empty or one that Core recognizes"), legacyDetail(result));
@@ -218,7 +215,6 @@ describe("4.2-4 an observed behavior is not hidden by a broken control or credit
         "like mutable_state",
       ],
     ] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run(treatments);
       assert.equal(legacyOutcomeName(result.outcome), "fail", `${JSON.stringify(treatments)}: ${legacyDetail(result)}`);
       assert.ok(legacyDetail(result).includes(expected), legacyDetail(result));
@@ -233,7 +229,6 @@ describe("4.2-4 an observed behavior is not hidden by a broken control or credit
 
   it("stays not verified when a control is wrong and the unrecognized stream shows neither behavior", async () => {
     for (const unrecognized of ["refuse", "refuse-rewrite-only", "ignore-rewrite"] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run({ append_only: "mutable_state", unrecognized });
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${unrecognized}: ${legacyDetail(result)}`);
     }

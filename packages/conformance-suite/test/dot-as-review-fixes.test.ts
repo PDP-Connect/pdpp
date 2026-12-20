@@ -89,10 +89,11 @@ function reviewFrom(_family, observation) { return observation; }
 const tokenModule = await observedCase<typeof import("../src/tests/token-family.ts")>(
   "../src/tests/token-family.ts",
   (source) => {
-    const start = source.indexOf("async function oauth(family: CapturingTokenFamily");
+    const signature = "export async function oauth(\n  family: CapturingTokenFamily,";
+    const start = source.indexOf(signature);
     const end = source.indexOf("/** A form body:", start);
-    assert.ok(start >= 0 && end > start, "Inert credential-evidence seam");
-    return `${source.slice(0, start)}async function oauth(family) {
+    assert.ok(start >= 0 && end > start && start === source.lastIndexOf(signature), "Inert credential-evidence seam");
+    return `${source.slice(0, start)}export async function oauth(family) {
   return family.observedClient(family.capture);
 }
 
@@ -328,9 +329,12 @@ test("dot AS review fixes: a renewed grant cannot verify expiry without a succes
     assert.equal(verdict(unknown[record]), "not-verified", record);
   }
   const positive = await observeRenewal({ ...response, expires_in: 120 });
-  for (const record of ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b"]) {
+  for (const record of ["AS-35", "7-1484-4", "7-1484-4b"]) {
     assert.equal(verdict(positive[record]), "pass", record);
   }
+  // AS-35b passes only when the token's own introspected expiry agrees with the stated lifetime: a lifetime that is only
+  // stated never passes (token-family.ts, "AS-35b: a stated expires_in ..."), and this fixture introspects nothing.
+  assert.equal(verdict(positive["AS-35b"]), "not-verified", "AS-35b");
   const nondecision = await observeRenewal({ error: "temporarily_unavailable" }, 503);
   // AS-35 states the whole Core 2551 sentence (expiry and renewal), so an unobserved renewal leaves it Not verified
   // too (12741e70e5), even though the initial token's own expiry was observed.

@@ -73,7 +73,6 @@ test("AS-8 is not decided by supplied lifecycle observations, whatever they repo
     { ...closed, companion },
   ]) {
     for (const record of ["AS-8", "S10-revocation-20"]) {
-      // biome-ignore lint/performance/noAwaitInLoops: each offline observation is classified on its own.
       const outcome = await tokenCase("AS-8", record, evidence);
       assert.equal(outcome.outcome, "not-run", record);
       assert.equal(outcome.reason.code, "control:tokens.controls.endGrant", record);

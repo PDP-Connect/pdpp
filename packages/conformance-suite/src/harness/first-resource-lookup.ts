@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
+import { judgeLookupWire, type LookupWireReceipt } from "./lookup-order-wire.ts";
 
 export type LookupCategory =
   | "list-expand"
@@ -67,6 +68,8 @@ export interface LookupOrderCapture {
   readonly fixtureAlias: string;
   readonly legs: readonly LookupOrderLeg[];
   readonly clientFanInRefusal?: ClientFanInRefusal;
+  /** Why the two-instance client grant could not be made when the product did not answer it with a typed refusal. */
+  readonly clientFanInUnavailable?: string;
 }
 
 export const LOOKUP_GROUPS = {
@@ -164,6 +167,14 @@ export function judgeFirstLookupOrder(
     return { outcome: "not-run", reason: need };
   }
   const seen = required.map((category) => matchingLeg(capture, category));
+  // Name what is missing, so a reader sees which leg the capture lacks and not only that the capture is short.
+  const lacking = required.filter((_, index) => !seen[index]);
+  const complete = (leg: LookupOrderLeg | undefined): boolean => Boolean(leg) && completeControl(leg as LookupOrderLeg, capture);
+  const incomplete = required.filter((_, index) => seen[index] && !complete(seen[index]));
+  const needNaming = reason.control(
+    "reviewReceipts.firstLookupOrder",
+    `${need.text} Missing a matched leg: ${lacking.join(", ") || "none"}. Present without a complete control: ${incomplete.join(", ") || "none"}.${lacking.includes("client-detail-missing-instance") && capture.clientFanInUnavailable ? ` The two-instance client grant could not be made: ${capture.clientFanInUnavailable}` : ""}`
+  );
   const requestAliases = capture.legs
     .flatMap((leg) => [leg?.refusal?.requestAlias, leg?.control?.requestAlias])
     .filter((alias) => Boolean(alias));
@@ -191,14 +202,22 @@ export function judgeFirstLookupOrder(
       ],
     };
   }
-  return { outcome: "not-run", reason: need };
+  return { outcome: "not-run", reason: needNaming };
 }
 
-/** The same captured filter decision supplies both labels; no different case or synthetic fallback is created. */
+/**
+ * The same captured filter decision supplies both labels; no different case or synthetic fallback is created. What the
+ * suite saw on the wire of a record read (`wire`) can add a failure the internal trace did not show, and can say that the
+ * only part left is the internal order; it never passes the labels.
+ */
 export function reviewFirstLookupOrder(
-  capture: LookupOrderCapture | undefined
+  capture: LookupOrderCapture | undefined,
+  wire?: LookupWireReceipt
 ): Readonly<Record<string, AssertionOutcome>> {
-  const filter = judgeFirstLookupOrder(LOOKUP_GROUPS.filterOrder, capture);
+  const captured = judgeFirstLookupOrder(LOOKUP_GROUPS.filterOrder, capture);
+  const seen = judgeLookupWire(wire);
+  const remainderIsInternal = seen?.outcome === "not-run" && seen.reason.code === `input:${INPUT.statementList}`;
+  const filter = seen?.outcome === "fail" || (remainderIsInternal && captured.outcome === "not-run") ? (seen as AssertionOutcome) : captured;
   return {
     "8.12-11": judgeFirstLookupOrder([...LOOKUP_GROUPS.listExpansion, ...LOOKUP_GROUPS.detailExpansion], capture),
     "8.13-3": judgeFirstLookupOrder([...LOOKUP_GROUPS.clientSelector, ...LOOKUP_GROUPS.ownerSelector], capture),

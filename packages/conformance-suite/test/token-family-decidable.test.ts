@@ -81,7 +81,6 @@ test("a disposition that moves an ended grant's ending fails the first-ending re
   try {
     for (const fault of ["S10-revocation-12a", "7-1731-0"] as const) {
       fixture.tokenLifecycle.fault(fault);
-      // biome-ignore lint/performance/noAwaitInLoops: the two faults share one fixture and run in order.
       const moved = await run(LIFECYCLE, fixture.tokenLifecycle);
       assert.equal(moved["7-1720-0"], "pass", fault);
       assert.equal(moved["7-1731-0"], "fail", fault);
@@ -197,6 +196,20 @@ test("refresh eligibility reads the observed grant mode without imposing unrelat
     const missingControl = await run(REFRESH, fixture.tokenLifecycle);
     assert.equal(missingControl["S10-token-security-18"], "pass");
     assert.equal(legacyOutcomeName(missingControl["AS-20"]), "not-verified");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a public client's family asks about two grants as the confidential client the target offers", async () => {
+  const fixture = await startClientFixture(undefined, confidential, undefined, undefined, { clock: () => CLOCK });
+  try {
+    const { controls: _unavailable, ...noControls } = fixture.tokenLifecycle;
+    const confidentialClient = noControls.client;
+    const publicOnly = { ...noControls, client: { ...confidentialClient, authentication: "public" as const } };
+    assert.equal((await run(LIFECYCLE, publicOnly))["7-1720-1"], "inconclusive");
+    const offered = await run(LIFECYCLE, { ...publicOnly, confidentialClient: async () => confidentialClient });
+    assert.equal(offered["7-1720-1"], "pass");
   } finally {
     await fixture.close();
   }

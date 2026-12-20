@@ -217,3 +217,20 @@ test("8.L2419a: with no per-request trace the refusal is judged on the before an
   const bad = await decide("8.L2419a", withoutTrace(broken));
   assert.equal(bad.outcome, "fail", JSON.stringify(bad));
 });
+
+test("8.L2430a: with no expiry probe and no isolated horizon clock, a run's whole-store backup loses the history instead", async (t) => {
+  const clean = await startResourceStandIn();
+  t.after(clean.close);
+  const { openFailureProbe: _probe, openSyncHistory: _history, ...bare } = clean;
+  const before = await decide("8.L2430a", bare);
+  assert.equal(legacyOutcomeName(before.outcome), "not-verified", JSON.stringify(before));
+  assert.ok(before.outcome === "not-verified" && before.missingInput.includes("openFailureProbe"), JSON.stringify(before));
+  // With the run's whole-store backup the case no longer stops for the missing probe: it copies, writes, reads a checkpoint,
+  // restores the copy and judges the read after it. This stand-in keeps no history to lose, so the read is HTTP 200 and the
+  // verdict is a failure of the envelope; a product that loses the history answers 410 (the stand-in's own probe path above).
+  let steps = 0;
+  const wholeStoreBackup = { capture: async () => { steps++; return "copy-1"; }, restore: async () => void steps++ };
+  const after = await decide("8.L2430a", { ...bare, wholeStoreBackup });
+  assert.equal(steps, 2, "the case took the copy and put it back");
+  assert.notEqual(legacyOutcomeName(after.outcome), "not-verified", JSON.stringify(after).slice(0, 400));
+});

@@ -30,6 +30,7 @@ import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { readDateMeaning, readStatementPeriod } from "./review-temporal-wording.ts";
+import { sampleReviewBounds } from "./consent-review-bounds.ts";
 import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
@@ -299,7 +300,7 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
       ),
     };
   }
-  if (decision?.outcome.status === 409 && decision.outcome.errorCode === "stale_review") {
+  if (decision?.outcome.status === 409 && decision.outcome.errorCode === "stale_review" && !decision.outcome.ownerTermRefused) {
     // The approval carries the revision of the review just opened for it, so this answer decides neither a grant nor a denial.
     return {
       verdict: inconclusive(
@@ -362,7 +363,9 @@ function checkCapturedTerms(
 ): CaseVerdict | undefined {
   const changed = captures.find(([, terms]) => terms !== undefined && !matches(terms));
   if (changed) {
-    return fail(`The ${changed[0]} omitted or changed ${expectation}.`);
+    const [surface, terms] = changed;
+    const read = JSON.stringify({ clientId: terms?.clientId, purposeCode: terms?.purposeCode, purposeDescription: terms?.purposeDescription, retention: terms?.retention, streams: terms?.streams });
+    return fail(`The ${surface} omitted or changed ${expectation} (read: ${read}).`);
   }
   const unread = captures.find(([, terms]) => terms === undefined);
   return unread
@@ -388,12 +391,18 @@ function exactRow(
     exactStrings(row.required_fields, [FIXTURE.floor]) &&
     matchesInstanceIds(row.instance_ids) &&
     row.resources === undefined &&
-    isDeepStrictEqual(row.time_constraint, {
+    isDeepStrictEqual(withoutMeaning(row.time_constraint), {
       field: FIXTURE.timeField,
       type: "date",
       ...time,
     })
   );
+}
+
+/** The consent time field's `meaning` is the label the owner reads beside it, not part of the window the terms state. */
+function withoutMeaning(window: unknown): unknown {
+  const { meaning: _meaning, ...rest } = object(window) ?? {};
+  return object(window) === undefined ? window : rest;
 }
 
 function narrowedGrant(
@@ -752,7 +761,10 @@ export function recordedIssuance(decision: SelectionDecision, recorded: readonly
   const request = recorded.findIndex(
     (row, index) => index > before && row.wire?.request.body?.includes("authorization_details") === true
   );
-  const lastWrite = recorded.findLastIndex((row) => row.request.method !== "GET");
+  // Minting the owner's own read credential and asking the product what a token is (introspection) change no grant: they are
+  // POSTs that only read, not writes to the grant history.
+  const onlyReads = (row: Evidence) => /\/(?:owner\/token|introspect)$/u.test(row.wire?.request.target.split("?")[0] ?? "");
+  const lastWrite = recorded.findLastIndex((row) => row.request.method !== "GET" && !onlyReads(row));
   const beforeIds = listedGrantIds(reads.before.body);
   const afterIds = listedGrantIds(reads.after.body);
   if (!(before >= 0 && request > before && after > request && after > lastWrite && beforeIds && afterIds)) {
@@ -831,7 +843,7 @@ export function issuanceBeforeRefusal(
 
 /**
  * `routed`: the owner's choice is one the page does not offer (it cannot decline a required stream, and it bounds a
- * required stream's window at the minimum). The refusal arm makes it on the server's owner route, the one Account's own
+ * required stream's window at the minimum). The refusal arm makes it on the server's owner route, the one a broker's own
  * consent transport sends owner choices to, so the server's own answer decides the case. The control arm stays on the page.
  */
 function requiredRefusal(
@@ -1087,6 +1099,18 @@ const NOTE_AFTER = /^\s*\([^()]*\)/u;
 export function readInstantBounds(text: string, requireMeaning: boolean): CaseVerdict | undefined {
   if (ROLLING_WINDOW === text || /\brolling\b|\b(?:last|past|previous) \d+ (?:days?|weeks?|months?)\b/iu.test(text)) {
     return fail("The owner review described the date-time window as rolling.");
+  }
+  // Written-instant wording ("From <instant> (included) Up to <instant> (not included)") is read by the
+  // generic bounds reader: exact instants and inclusivity are still required, anything else stays undecided.
+  const sampled = sampleReviewBounds(text, INSTANT_RANGE, "date-time");
+  if (sampled === "wrong-bound") {
+    return fail("The displayed date-time bound differs from the exact approved instant.");
+  }
+  if (sampled === "wrong-inclusivity") {
+    return fail("The owner review did not state the inclusive start and exclusive end of the date-time window.");
+  }
+  if (sampled === "match") {
+    return requireMeaning && !text.includes(INSTANT_MEANING) ? undefined : pass();
   }
   const tokens = [...text.matchAll(DATE_TIME_TOKEN)];
   if (tokens.length !== 2 || (requireMeaning && !text.includes(INSTANT_MEANING))) {
@@ -1440,16 +1464,6 @@ export const SELECTION_RESOLUTION_CASES = [
           reason.control("declarations.read", "What the product serves back for an accepted declaration revision")
         );
       }
-      const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, FIXTURE.revision));
-      const declared = object(object(retained)?.source)?.kind;
-      if (typeof declared !== "string" || declared === "") {
-        return notRun(
-          reason.fixture(
-            "served-declaration-source-kind",
-            "The product's served declaration for the fixture source carried no source.kind."
-          )
-        );
-      }
       // Imported here because the family cases import this file.
       const { issue } = await import("./authorization-family-grants.ts");
       const { plain, selection } = await import("./authorization-family-support.ts");
@@ -1463,6 +1477,16 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       if (object(issued.grant.source)?.id !== FIXTURE.source) {
         return inconclusive("The issued grant did not come from the fixture source.");
+      }
+      const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, FIXTURE.revision));
+      const declared = object(object(retained)?.source)?.kind;
+      if (typeof declared !== "string" || declared === "") {
+        return notRun(
+          reason.fixture(
+            "served-declaration-source-kind",
+            "The product's served declaration for the fixture source carried no source.kind."
+          )
+        );
       }
       return object(issued.grant.source)?.kind === declared
         ? pass()
@@ -1675,7 +1699,9 @@ export const SELECTION_RESOLUTION_CASES = [
           presentation.claimTreatment
         )
         ? pass(decisive(result.submitted))
-        : fail("The claim, client attribution or separation from the other rendered terms was lost.");
+        : fail(
+            `The claim, client attribution or separation from the other rendered terms was lost (read: ${JSON.stringify({ requester: shown.requesterLabel, presentation })}).`
+          );
     }
   ),
   selectionCase(
@@ -1872,7 +1898,7 @@ export const SELECTION_RESOLUTION_CASES = [
           return notRun(reason.fixture("rendered-requester-label", "Requester-label readback was unavailable."));
         }
         if (result.review.shown.requesterLabel !== expected) {
-          return fail("The displayed requester was not the highest-priority identity or client-id fallback.");
+          return fail(`The displayed requester was not the highest-priority identity or client-id fallback: the page showed ${JSON.stringify(result.review.shown.requesterLabel)} where ${JSON.stringify(expected)} was expected${v.fallback ? " (the client identifier)" : ""}.`);
         }
         reviews.push(result.submitted);
       }
@@ -1924,7 +1950,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      if (!(result.decision.retained && grantFrom(result.decision))) {
+      if (!((result.decision.retained ?? result.decision.retainedRecipientTerms) && grantFrom(result.decision))) {
         return notRun(
           reason.fixture(
             "approval-and-retained-consent",
@@ -1932,7 +1958,7 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const terms = result.decision.retained.recipientTerms;
+      const terms = result.decision.retainedRecipientTerms ?? result.decision.retained?.recipientTerms;
       return terms?.id === authority.id && terms.version === authority.version
         ? pass(decisive(result.decision.outcome))
         : fail("Retained consent did not identify the applicable recipient terms and version.");
@@ -1964,7 +1990,7 @@ export const SELECTION_RESOLUTION_CASES = [
             [
               ["approval artifact", artifact],
               ["review revision", revision],
-              ["retained consent evidence", result.decision.retained],
+              ...(result.decision.retained ? [["retained consent evidence", result.decision.retained] as const] : []),
             ] as const
           ).filter(([, terms]) => terms !== undefined),
         ] as const;
@@ -2057,21 +2083,25 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       // The stream is the fixture's date-time stream, which the deployment declares and holds no records in for this owner.
       // The owner's own read must show it empty before the request; a stream the suite assumed empty decides nothing.
-      if ((await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime))) !== 0) {
+      const counted = await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime));
+      const count = counted && typeof counted === "object" ? counted.count : counted;
+      const countEvidence = counted && typeof counted === "object" ? counted.evidence : [];
+      if (count !== 0) {
         return notRun(
           reason.control(
             "seed",
             `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} before authorization.`
-          )
+          ),
+          countEvidence
         );
       }
       // Millisecond-aligned bounds: the duty here is the empty stream, not date-time precision, and an owner surface that
       // keeps whole milliseconds must still be able to name the window.
       const stream = {
         name: FIXTURE.dateTime,
-        fields: [FIXTURE.minimum],
+        fields: [FIXTURE.instantField],
         time_range: INSTANT_MINIMUM_CEILING,
-        minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
+        minimum: { fields: [FIXTURE.instantField], time_range: ORDINARY_INSTANT_RANGE },
         necessity: "required",
       };
       const request = detail([stream]);
@@ -2081,7 +2111,7 @@ export const SELECTION_RESOLUTION_CASES = [
         })
       );
       if ("verdict" in result) {
-        return result.verdict;
+        return { ...result.verdict, evidence: [...countEvidence, ...(result.verdict.evidence ?? [])] };
       }
       const { outcome } = result.decision;
       const grant = grantFrom(result.decision);
@@ -2089,27 +2119,28 @@ export const SELECTION_RESOLUTION_CASES = [
       // or timeout decides nothing. Terms the request never concerned with emptiness (retention, access mode, purpose
       // text) are other duties' and cannot make this case fail.
       if (grant === undefined && outcome.errorCode === undefined && isNonDecision(outcome.status)) {
-        return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`);
+        return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`, countEvidence);
       }
       const row = singleStream(grant?.streams);
       // The window is judged as instants: how a bound is written (`:00Z` or `:00.000Z`) is another case's duty.
       const window = object(row?.time_constraint);
       const sameInstant = (issued: unknown, asked: string) => compareConsentTimes(issued, asked, "date-time") === 0;
       const emptyStream = row?.name === stream.name &&
-        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
+        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.instantField]) &&
         window?.field === FIXTURE.instantField &&
         window.type === "date-time" &&
         sameInstant(window.since, ORDINARY_INSTANT_RANGE.since) &&
         sameInstant(window.until, ORDINARY_INSTANT_RANGE.until)
-        ? pass(decisive(outcome))
+        ? pass([...countEvidence, ...decisive(outcome)])
         : fail(
-            "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
+            "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records.",
+            countEvidence
           );
       const mode = emptyStream.outcome !== "pass" || !grant
         ? notRun(reason.fixture("narrowed-grant-mode", "An actually issued grant with the approved narrower selection"))
         : retainsAccessModeAfterNarrowing(grant.access_mode, request.access_mode)
-          ? pass(decisive(outcome))
-          : fail("The grant changed its access mode after the owner narrowed the selection.", decisive(outcome));
+          ? pass([...countEvidence, ...decisive(outcome)])
+          : fail("The grant changed its access mode after the owner narrowed the selection.", [...countEvidence, ...decisive(outcome)]);
       return { ...emptyStream, byRecord: { "6.16-8": mode } };
     }
   ),
@@ -2145,7 +2176,7 @@ export const SELECTION_RESOLUTION_CASES = [
           ["final owner review", shown],
           ["approval artifact", artifact],
           ["review revision", revision],
-          ["retained consent evidence", result.decision.retained],
+          ...(result.decision.retained ? [["retained consent evidence", result.decision.retained] as const] : []),
         ],
         // This case's duty is which streams the owner's approval carries, not how a surface words the floor or lists the
         // account: each surface must carry the required stream alone, with the fields the owner kept.
@@ -2162,7 +2193,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return notRun(
           reason.fixture(
             "english-pre-choice-labels",
-            "Requires the captured English labels of the pre-choice consent step."
+            `Requires the captured English labels of the pre-choice consent step (read: ${JSON.stringify(preview ?? null)}).`
           )
         );
       }
@@ -2335,7 +2366,7 @@ export const SELECTION_RESOLUTION_CASES = [
             ["final owner review", shown],
             ["approval artifact", artifact],
             ["revision input", revision],
-            ["persisted consent evidence", result.decision.retained],
+            ...(result.decision.retained ? [["persisted consent evidence", result.decision.retained] as const] : []),
           ],
           (terms) => setupRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId),
           "the narrowed disclosure, required floor or recipient terms"
@@ -2420,7 +2451,7 @@ export const SELECTION_RESOLUTION_CASES = [
             ["final owner review", shown],
             ["approval artifact", artifact],
             ["revision input", revision],
-            ["persisted consent evidence", approval.decision.retained],
+            ...(approval.decision.retained ? [["persisted consent evidence", approval.decision.retained] as const] : []),
             ["raw issued grant", grant ? { streams: grant.streams } : undefined],
           ],
           (terms) => exactStreams(terms.streams),
@@ -2506,7 +2537,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const revision = await arrange("publishNextDeclaration", fixture.publishNextDeclaration);
       if (
-        revision?.version !== "selection-v2" ||
+        revision?.version !== FIXTURE.nextRevision ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
         return notRun(
@@ -2568,7 +2599,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const revision = await arrange("publishNextDeclaration", fixture.publishNextDeclaration);
       if (
-        revision?.version !== "selection-v2" ||
+        revision?.version !== FIXTURE.nextRevision ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
         return notRun(
@@ -2599,7 +2630,7 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const stream = {
         name: FIXTURE.dateTime,
-        fields: [FIXTURE.minimum],
+        fields: [FIXTURE.instantField],
         time_range: INSTANT_MINIMUM_CEILING,
         minimum: { time_range: instantMinimum },
         necessity: "required",
@@ -2660,7 +2691,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "instant-bounds-retain-precision-and-offset",
     "The issued date-time constraint keeps both approved instants at full precision, regardless of offset spelling.",
     async (fixture) => {
-      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum], time_range: INSTANT_RANGE };
+      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE };
       const result = await finish(await select(fixture, detail([stream]), { streams: [{ name: FIXTURE.dateTime }] }), {
         acceptRequired: true,
       });
@@ -2685,7 +2716,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "ordinary-bounds-accept-lowercase-and-actual-leap-second",
     "Ordinary bounds accept lowercase t and z, freeze an actual leap second before midnight, and reject :60 at an invalid UTC day or minute.",
     async (fixture) => {
-      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum] };
+      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.instantField] };
       const request = (since: string) => detail([{ ...stream, time_range: { ...LEAP_SECOND_RANGE, since } }]);
       const result = await finish(await select(fixture, request(LEAP_SECOND_RANGE.since), { streams: [stream] }), {
         acceptRequired: true,

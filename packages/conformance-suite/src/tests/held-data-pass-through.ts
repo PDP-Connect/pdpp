@@ -935,7 +935,7 @@ export const invalidRetentionScenario =
 // ---------------------------------------------------------------------------
 
 const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
-const CLOCK_SLACK_MS = 2000;
+export const CLOCK_SLACK_MS = 2000;
 const REDELIVERY_GAP_MS = 1500;
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const unanswered = () => delay(2500, undefined, { ref: false });

@@ -25,6 +25,9 @@ const HTTP_REPLY = /HTTP 200/u;
 const LOOKUP = /RS-to-AS introspection|peer authorization server served/u;
 const PROTECTED_READ = /GET .* → HTTP/u;
 const MISSING_SEPARATED = /Target exposes no separated resource fixture/u;
+// RS-3b asks for a local equivalent when it is not shown separated; its missing input names that, not the separated fixture.
+const MISSING_LOCAL_EQUIVALENT = /Target exposes no correlated local-equivalent lookup and resource reply/u;
+const isRs3b = (caseId: string) => caseId.endsWith("@RS-3b") || caseId.startsWith("RS-3b/");
 const MISSING_GRANT_LIST = /owner's own list of the client grants/u;
 
 test("the resource plan judges omitted owner bindings on the list response", () => {
@@ -123,7 +126,7 @@ test("the separated capability gives every record a case and evidence from the p
   try {
     const decisions = await runSeparated(fixture);
     for (const result of decisions) {
-      if (result.caseId.endsWith("@RS-3b")) {
+      if (isRs3b(result.caseId)) {
         assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
         assert.equal(result.condition.coreLine, 2581);
         continue;
@@ -151,7 +154,7 @@ test("a target without separated controls names the missing input and a known co
         continue;
       }
       assert.equal(result.outcome, "not-verified");
-      assert.match(result.missingInput, MISSING_SEPARATED);
+      assert.match(result.missingInput, isRs3b(result.caseId) ? MISSING_LOCAL_EQUIVALENT : MISSING_SEPARATED);
       assert.notEqual(result.cause, "suite");
     }
     const decisions = await runSeparated(
@@ -172,7 +175,7 @@ test("a target without separated controls names the missing input and a known co
     assert.ok(
       decisions.some(
         (result) =>
-          result.caseId.endsWith("@RS-3b") &&
+          isRs3b(result.caseId) &&
           result.outcome === "not-verified" &&
           result.missingInput.includes("local-equivalent")
       )
@@ -194,12 +197,14 @@ test("only manifested or actually captured separation excludes the local-equival
   const fixture = await startResourceStandIn();
   try {
     const authority = SEPARATED_RESOURCE_CASES.filter(({ requirements }) =>
-      requirements.some(({ id }) => id === "RS-3b")
+      requirements.some(({ id }) => id === "RS-3a" || id === "RS-3b")
     );
     const { openSeparatedResources: _open, ...absent } = fixture;
     const declared = await runSeparated({ ...absent, resourceTopology: "separated" }, authority);
     assert.equal(resultFor(declared, "RS-3b").outcome, "not-verified");
-    const evidenced = await runSeparated(absent, authority, roleManifest("separated"));
+    // A manifest counts when the target also takes the separated route (declared topology); with neither a fixture nor that
+    // declaration the case judges the local equivalent and the manifest is not consulted (resource-family-separated.ts:342).
+    const evidenced = await runSeparated({ ...absent, resourceTopology: "separated" }, authority, roleManifest("separated"));
     assert.equal(resultFor(evidenced, "RS-3b").outcome, "not-applicable");
     assert.equal(resultFor(declared, "RS-3a").outcome, "not-verified");
 

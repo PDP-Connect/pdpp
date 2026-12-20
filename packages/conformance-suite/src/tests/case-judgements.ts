@@ -71,6 +71,7 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-22/separated-date-window-uses-introspected-constraint",
   "RS-28/served-evidence-stays-inside-record-envelope",
   "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
+  "RS-26/projection-meaning-read-discloses-no-withheld-member",
   // Each deadline judges its RS-18 statement (Core 2597) and the 2376 sentence for the same deadline, each under its
   // own Core condition (signed-blob-expiry.ts DEADLINE_RECORDS).
   "RS-18/loopback-signed-url-expires-by-cache-deadline",
@@ -78,6 +79,22 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-18/loopback-signed-url-expires-by-token-deadline",
   "RS-18/loopback-signed-url-expires-by-grant-deadline",
 ]);
+
+/**
+ * Legacy cases that observe a record a family case already decides, and judge it in a state the family case does not stage. The
+ * record keeps its family case and its verdict. The legacy case can only fail it: a pass, a not-applicable, an inconclusive or a
+ * not-run result of the legacy case changes nothing, so a deployment that cannot stage its fixture keeps the family verdict
+ * (AssertionPlanItem.failsOnly). Use one only for an observation no family case makes; the duty is the same, so its fail is a fail
+ * of the record.
+ */
+export const LEGACY_RECORD_ALONGSIDE_FAMILY: Readonly<Record<string, { caseIds: readonly string[] }>> = {
+  // The declaration revised to omit a member an issued grant names (record-disclosure-meaning.ts): the grant is still enforced
+  // as issued, read with a selection that leaves the member out (Core 1969), and its stream metadata does not show the change
+  // (Core 2110, 2594).
+  "8.L1969a": { caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"] },
+  "8.L2110g": { caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"] },
+  "RS-15c": { caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"] },
+};
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
@@ -167,7 +184,15 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Token and grant expiration as the binding signed-URL deadlines.",
   },
-  // RS-26b has no case: maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26). See SKIPPED_RECORD_DISCLOSURE_CASES.
+  // One staged amount whose unit the grant withholds (record-disclosure-meaning.ts). The case answers each record separately.
+  "RS-26b": {
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
+    sample: "One amount whose unit the grant withholds.",
+  },
+  "8.L2427a": {
+    caseIds: ["RS-26/projection-meaning-read-discloses-no-withheld-member"],
+    sample: "One amount whose unit the grant withholds.",
+  },
   "RS-25d": {
     caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
     sample: "A sync continuation after collection, with a separately opened session that shows the new freshness.",

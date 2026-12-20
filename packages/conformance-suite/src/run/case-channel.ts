@@ -1,0 +1,376 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The case channel: how a case, running in the executor's child process, asks the run command to act on the product.
+// The run command owns the product's processes (lifecycle.ts); a case only asks. Every action is performed here, in the
+// run's own process, through the `ExecContext` the run built, and every result the channel reports is one this side
+// observed itself: after a crash or a stop the health address must not answer, after a start it must, and a clock move is
+// read back from the product's HTTP `Date` header by the run's own `clock` (lifecycle.ts). Nothing the kit says is taken
+// as a result. A clock move the product did not make refuses the run, as it does when the run itself moves the clock.
+//
+// Transport: HTTP on a Unix socket in the executor's private folder (0700), each request carrying the run token as a
+// bearer credential. One action at a time. The protocol is in docs/run-command.md, "The case channel".
+
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { join } from "node:path";
+import type { CaseChannelAbilities } from "../harness/case-channel-client.ts";
+import { STORED_CHANGES } from "../harness/case-channel-client.ts";
+import type { ExecContext, InstanceView } from "./executor.ts";
+
+/** The variable the executor's child reads the channel's address from. */
+export { CASE_CHANNEL_VARIABLE } from "../harness/case-channel-client.ts";
+const PROBE_MS = 1500;
+/** Section 4.12: the faults and what state the instance is in when the run calls them. */
+const STOPPED_FAULTS: ReadonlySet<string> = new Set(["history-loss", "database-copy", "database-restore", "wall-clock-offset", "store-version-unsupported", "store-shape-malformed", "store-emptied", "store-binding-absent"]);
+const RUNNING_FAULTS: ReadonlySet<string> = new Set(["operator-receipt", "record-store-fault", "record-store-repair", "child-write-arm", "child-write-observe", "pending-action-write-arm", "pending-action-write-observe", "evidence-write-arm", "evidence-write-release", "serving-instance", "outbound-mark", "outbound-since", "stream-completeness", "stream-complete"]);
+const ANY_STATE_FAULTS: ReadonlySet<string> = new Set(["history-devices"]);
+const MAX_BODY = 64 * 1024;
+const MAX_SEARCH_VALUES = 64;
+const MAX_SEARCH_LENGTH = 512;
+
+/** Every regular file under a folder, links not followed. */
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(path) : entry.isFile() ? [path] : [];
+  });
+}
+const UNIX_PATH_MAX = 100;
+
+/** What the run offers a case. Read by the child before it builds a member, so a missing verb stays a missing input. */
+export type ChannelAbilities = CaseChannelAbilities;
+
+/** The parts of the run's context the channel acts through. */
+export type ChannelContext = Pick<
+  ExecContext,
+  "clock" | "crash" | "endSecond" | "instance" | "parameters" | "restoreState" | "saveState" | "startAgain" | "startAgainMayRefuse" | "startSecond" | "stopProduct" | "token"
+> &
+  Partial<Pick<ExecContext, "fault">>;
+
+export interface CaseChannel {
+  /** `unix:<path>` or `http://127.0.0.1:<port>`: the value of {@link CASE_CHANNEL_VARIABLE}. */
+  readonly address: string;
+  readonly close: () => Promise<void>;
+  /** Set when a case asked for a clock move the product did not make: the run is refused, as section 4.8 says. */
+  readonly refusal: () => string | undefined;
+}
+
+class ChannelError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string, options?: { readonly cause?: unknown }) {
+    super(message, options);
+    this.status = status;
+  }
+}
+
+/** A run control that refused: 409 with the run's own words, keeping the refusal as the cause. */
+const refusedBy = (error: unknown): ChannelError => new ChannelError(409, (error as Error).message, { cause: error });
+
+/** Does anything answer HTTP at `url` now? A refused or timed-out connection is no. */
+export async function answers(url: string): Promise<{ readonly up: boolean; readonly date?: number }> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(PROBE_MS) });
+    await response.arrayBuffer().catch(() => undefined);
+    const header = response.headers.get("date");
+    const date = header ? Date.parse(header) : Number.NaN;
+    return Number.isFinite(date) ? { up: true, date } : { up: true };
+  } catch {
+    return { up: false };
+  }
+}
+
+export function channelAbilities(context: ChannelContext): ChannelAbilities {
+  const version3 = context.instance().operatorEvents !== undefined;
+  return {
+    crash: true,
+    startAgain: true,
+    stopProduct: version3,
+    state: true,
+    clock: version3 && (context.parameters.launcher?.verbs.includes("clock") ?? false),
+    lifetimes: !version3 || (((context.parameters as { configurations?: { builds?: readonly string[] } }).configurations?.builds ?? []).includes("lifetimes")),
+    secondInstance: version3,
+    fault: version3 && context.fault !== undefined && (context.parameters.launcher?.verbs.includes("fault") ?? false),
+  };
+}
+
+/** Open the channel for one executor child. `dir` is a private folder of this run; the socket is made there. */
+export async function openCaseChannel(context: ChannelContext, dir: string): Promise<CaseChannel> {
+  const saved = new Map<string, string>();
+  const seconds = new Map<string, InstanceView>();
+  let refusal: string | undefined;
+  /** True only between a clean stop and the next start or crash: when the operator events file is complete. */
+  let stoppedClean = false;
+  let queue: Promise<unknown> = Promise.resolve();
+  let made = 0;
+
+  const expectDown = async (what: string) => {
+    const { health } = context.instance();
+    if ((await answers(health)).up) {
+      throw new ChannelError(409, `${what}, but the product's health address ${health} still answers: the server is up`);
+    }
+  };
+  const expectUp = async (what: string, health = context.instance().health) => {
+    if (!(await answers(health)).up) {
+      throw new ChannelError(409, `${what}, but the product's health address ${health} does not answer`);
+    }
+  };
+
+  const actions: Record<string, (body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
+    abilities: async () => ({ ...channelAbilities(context) }),
+    crash: async () => {
+      stoppedClean = false;
+      const killed = await context.crash();
+      await expectDown(`the suite crashed the product (${killed} process(es) killed)`);
+      return { killed };
+    },
+    "start-again": async (body) => {
+      const configuration = body.configuration;
+      if (configuration !== undefined && (configuration === null || typeof configuration !== "object" || Array.isArray(configuration))) {
+        throw new ChannelError(400, "configuration is a JSON object");
+      }
+      stoppedClean = false;
+      if (body.mayRefuse === true) {
+        if (!context.startAgainMayRefuse) throw new ChannelError(409, "this run cannot start a product that may refuse");
+        const answer = await context.startAgainMayRefuse(configuration as Readonly<Record<string, unknown>> | undefined);
+        if (!answer.started) return { started: false, diagnostic: answer.diagnostic };
+        await expectUp("the suite started the product again");
+        return { started: true };
+      }
+      await context.startAgain(configuration as Readonly<Record<string, unknown>> | undefined);
+      await expectUp("the suite started the product again");
+      return {};
+    },
+    stop: async () => {
+      const { clean } = await context.stopProduct();
+      await expectDown("the suite stopped the product");
+      stoppedClean = clean;
+      return { clean };
+    },
+    "save-state": async () => {
+      await expectDown("the suite was asked to copy the state folder");
+      made += 1;
+      const handle = `state-${made}`;
+      saved.set(handle, context.saveState());
+      return { handle };
+    },
+    "restore-state": async (body) => {
+      const from = typeof body.handle === "string" ? saved.get(body.handle) : undefined;
+      if (!from) {
+        throw new ChannelError(400, "restore-state takes a handle save-state returned in this run");
+      }
+      await expectDown("the suite was asked to restore the state folder");
+      context.restoreState(from);
+      return {};
+    },
+    "search-state": async (body) => {
+      // Read only: whether each value occurs in any file of the instance's state folder. Counts and booleans come back, never bytes.
+      const values = body.values;
+      if (!Array.isArray(values) || values.length === 0 || values.length > MAX_SEARCH_VALUES || !values.every((value) => typeof value === "string" && value.length > 0 && value.length <= MAX_SEARCH_LENGTH)) {
+        throw new ChannelError(400, `search-state takes 1 to ${MAX_SEARCH_VALUES} non-empty strings of at most ${MAX_SEARCH_LENGTH} characters`);
+      }
+      const files = filesUnder(context.instance().stateDir);
+      const found = values.map(() => false);
+      for (const file of files) {
+        const bytes = readFileSync(file);
+        values.forEach((value, index) => {
+          if (!found[index] && bytes.includes(value as string)) {
+            found[index] = true;
+          }
+        });
+      }
+      return { files: files.length, found };
+    },
+    "operator-events": async () => {
+      const file = context.instance().operatorEvents;
+      if (!file) {
+        throw new ChannelError(409, "the operator events file is a version 3 kit's (departure A22); this run has none");
+      }
+      if (!stoppedClean) {
+        throw new ChannelError(409, "the operator events file is read only after a clean stop of the product (departure A22)");
+      }
+      return { text: readFileSync(file, "utf8") };
+    },
+    clock: async (body) => {
+      const advance = body.advance;
+      const setBack = body.setBack;
+      const amount = advance ?? setBack;
+      if ((advance === undefined) === (setBack === undefined) || !(Number.isInteger(amount) && (amount as number) > 0)) {
+        throw new ChannelError(400, "clock takes one of advance or setBack, a whole number of seconds above 0");
+      }
+      let moved: "moved" | "not-offered";
+      try {
+        moved = await context.clock(advance === undefined ? "set-back" : "advance", amount as number);
+      } catch (error) {
+        refusal ??= (error as Error).message;
+        throw refusedBy(error);
+      }
+      if (moved === "not-offered") {
+        throw new ChannelError(409, "the launcher offers no `clock` verb");
+      }
+      return {};
+    },
+    fault: async (body) => {
+      const change = body.change;
+      if (change !== undefined) {
+        // A change to the stored record of one grant, made while the instance is up (section 6.4, `fault --change`).
+        const grant = body.grant;
+        const selector = body.selector;
+        if (typeof change !== "string" || !STORED_CHANGES.has(change) || typeof grant !== "string" || grant === "" || (selector !== undefined && typeof selector !== "string")) {
+          throw new ChannelError(400, `fault takes a change from the closed list (${[...STORED_CHANGES].join(", ")}), a grant id, and optionally a selector`);
+        }
+        if (!context.fault) {
+          throw new ChannelError(409, "this run has no launcher `fault` verb");
+        }
+        const done = await context.fault(["--change", change, "--grant", grant, ...(selector === undefined ? [] : ["--selector", selector])]);
+        if (done.outcome === "not-offered") {
+          throw new ChannelError(409, `the launcher offers no stored-state fault ${change} (no \`fault\` verb, or it exited 3)`);
+        }
+        if (done.outcome === "failed") {
+          throw new ChannelError(409, done.message ?? "the launcher's `fault` failed");
+        }
+        await expectUp("the launcher made a stored-state fault and brought the product back");
+        return { stdout: done.stdout };
+      }
+      const name = body.name;
+      const argument = body.argument;
+      if (typeof name !== "string" || !/^[a-z][a-z-]{0,40}$/u.test(name) || (argument !== undefined && typeof argument !== "string")) {
+        throw new ChannelError(400, "fault takes a name (lower case and hyphens) and optionally an argument string");
+      }
+      // Section 4.12: a fault on stored state is made on a stopped instance; a fault that reads or arms is made on a running one.
+      if (STOPPED_FAULTS.has(name)) {
+        await expectDown(`the suite was asked for the stored-state fault ${name}`);
+      } else if (RUNNING_FAULTS.has(name)) {
+        await expectUp(`the suite was asked for the live fault ${name}`);
+      } else if (!ANY_STATE_FAULTS.has(name)) {
+        throw new ChannelError(400, `fault ${name} is not in the closed list of section 4.12`);
+      }
+      const made = await context.fault?.([name, ...(argument === undefined ? [] : ["--arg", argument])]);
+      if (made === undefined || made.outcome === "not-offered") {
+        throw new ChannelError(409, `the launcher offers no fault ${name}`);
+      }
+      if (made.outcome === "failed") {
+        throw new ChannelError(409, made.message ?? `the launcher's fault ${name} failed`);
+      }
+      return { stdout: made.stdout };
+    },
+    "second-instance": async (body) => {
+      const restoreFrom = body.restoreFrom === undefined ? undefined : typeof body.restoreFrom === "string" ? saved.get(body.restoreFrom) : undefined;
+      if (body.restoreFrom !== undefined && !restoreFrom) {
+        throw new ChannelError(400, "restoreFrom takes a handle save-state returned in this run");
+      }
+      const configuration = body.configuration as Readonly<Record<string, unknown>> | undefined;
+      const view = await context.startSecond({ ...(configuration && { configuration }), ...(restoreFrom && { restoreFrom }) });
+      await expectUp("the suite started the second instance", view.health);
+      const id = `instance-${view.n}`;
+      seconds.set(id, view);
+      // Addresses and credentials are read from the instance's private context file, never sent over the channel.
+      return { id, contextFile: view.contextFile, health: view.health, instance: view.n };
+    },
+    "second-instance-stop": async (body) => {
+      const view = typeof body.id === "string" ? seconds.get(body.id) : undefined;
+      if (!view) {
+        throw new ChannelError(400, "second-instance-stop takes an id second-instance returned in this run");
+      }
+      seconds.delete(body.id as string);
+      const { clean } = await context.endSecond(view);
+      if ((await answers(view.health)).up) {
+        throw new ChannelError(409, `the suite stopped the second instance, but its health address ${view.health} still answers`);
+      }
+      return { clean };
+    },
+  };
+
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
+    const reply = (status: number, value: Record<string, unknown>) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(value));
+    };
+    if (!authorized(request.headers.authorization, context.token)) {
+      reply(401, { error: "the case channel takes the run token as a bearer credential" });
+      return;
+    }
+    const name = (request.url ?? "/").replace(/^\//u, "");
+    const action = Object.hasOwn(actions, name) ? actions[name] : undefined;
+    if (!(action && request.method === "POST")) {
+      reply(404, { error: `no action ${name}: POST one of ${Object.keys(actions).join(", ")}` });
+      return;
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = await readBody(request);
+    } catch (error) {
+      reply(400, { error: (error as Error).message });
+      return;
+    }
+    // One action at a time: a crash during a start, or two clock moves, would make each observation meaningless.
+    const turn = queue.then(() => action(body));
+    queue = turn.catch(() => undefined);
+    try {
+      reply(200, { ok: true, ...(await turn) });
+    } catch (error) {
+      reply(error instanceof ChannelError ? error.status : 500, { error: (error as Error).message });
+    }
+  };
+
+  const server = createServer((request, response) => {
+    void handle(request, response);
+  });
+  // A name of its own: one executor may open more than one channel in the same folder.
+  const socket = join(dir, `case-channel-${randomBytes(6).toString("hex")}.sock`);
+  const address = socket.length <= UNIX_PATH_MAX ? await listen(server, socket).then(() => `unix:${socket}`) : await listenLoopback(server);
+  return {
+    address,
+    refusal: () => refusal,
+    close: async () => {
+      for (const view of seconds.values()) {
+        await context.endSecond(view).catch(() => undefined);
+      }
+      seconds.clear();
+      await new Promise<void>((done) => server.close(() => done()));
+    },
+  };
+}
+
+function authorized(header: string | undefined, token: string): boolean {
+  const given = Buffer.from(header ?? "");
+  const wanted = Buffer.from(`Bearer ${token}`);
+  return given.length === wanted.length && timingSafeEqual(given, wanted);
+}
+
+async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) {
+      throw new Error("the request body is too large");
+    }
+    chunks.push(chunk as Buffer);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (text === "") {
+    return {};
+  }
+  const value: unknown = JSON.parse(text);
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("the request body is one JSON object");
+  }
+  return value as Record<string, unknown>;
+}
+
+const listen = (server: Server, path: string) =>
+  new Promise<void>((done, fail) => {
+    server.once("error", fail);
+    server.listen(path, () => done());
+  });
+
+const listenLoopback = (server: Server) =>
+  new Promise<string>((done, fail) => {
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const at = server.address();
+      done(typeof at === "object" && at ? `http://127.0.0.1:${at.port}` : "");
+    });
+  });

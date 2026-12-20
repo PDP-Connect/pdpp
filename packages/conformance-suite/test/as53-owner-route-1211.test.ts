@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // AS-53, a choice the owner's page does not offer (declining a required stream). The case makes that choice on the server's
-// owner route (`chooseRouted`), the route Account's own consent transport sends owner choices to, and the server's own answer
+// owner route (`chooseRouted`), the route a broker's own consent transport sends owner choices to, and the server's own answer
 // decides it. The control arm still goes through the page's `choose`.
 
 import assert from "node:assert/strict";

@@ -4,6 +4,7 @@
 import type { MeasuredBuild } from "../harness/answering-build.ts";
 import { comparisonNote, measureAnsweringBuild } from "../harness/answering-build.ts";
 import { withExchangeLog } from "../harness/case-exchanges.ts";
+import { caseTimeLeftMs, nextSweepPointFits } from "../harness/case-time-limit.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -76,7 +77,6 @@ const revokeCurrent = (reportReceipt: boolean) =>
     reportReceipt ? "P4-current-family-token-records-owner-delete" : "P4-family-delete-without-owner-receipt-date",
     "P4. Current family revocation records an effective erasure and preserves an earlier owner receipt only when supplied.",
     "adapter-observed",
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Revocation, lifecycle answer and owner receipt are one ordered protocol observation and stay local to the case.
     async (fixture, query) => {
       if (!(fixture.revokeToken && fixture.ownerReview)) {
         return lifecycleControlGap(
@@ -338,11 +338,14 @@ const crashAndRetry = lifecycleCase(
       if (decision === "fail") dispositionOrder = fail("The independent log showed a mismatched or post-revocation disposition.", bound.evidence);
     }
     return {
-      ...verdict,
+      ...boundToBuild(verdict, build),
       byRecord: crashRecords(
         // P4-7 (Core 2670 variant): retention durable before effects is what the in-request kills read; the final reply
         // and receipt alone cannot show it.
-        isolatedControl(boundToBuild(both(verdict, sweep.retention), build)),
+        withRevocationStageOutcomes(isolatedControl(boundToBuild(both(verdict, sweep.retention), build)), {
+          retry: verdict,
+          sweep: sweep.retention,
+        }),
         isolatedControl(boundToBuild(retention, build)),
         // The independent log can still fail the order; a pass rests on the kills inside the request.
         dispositionOrder.outcome === "fail"
@@ -352,6 +355,26 @@ const crashAndRetry = lifecycleCase(
     };
   }
 );
+
+/** Report only the existing stage verdicts, not identifiers, wire messages, or timing. */
+export function withRevocationStageOutcomes(
+  verdict: CaseVerdict,
+  stages: { readonly retry: CaseVerdict; readonly sweep: CaseVerdict }
+): CaseVerdict {
+  if (verdict.outcome !== "not-run" && verdict.outcome !== "inconclusive") return verdict;
+  // Name which stage stopped, but copy no stage detail: a stage's reason text can carry what it observed.
+  const text = `${verdict.reason.text} Stage outcomes: retry=${stages.retry.outcome}; sweep=${stages.sweep.outcome}.`;
+  // Branch on the outcome so each verdict keeps the reason type its kind carries: an inconclusive
+  // verdict keeps its rerun reason, a blocked not-run its blocked-by reason and violation, and a
+  // plain not-run its need reason. A single spread over the union widens the reason code.
+  if (verdict.outcome === "inconclusive") {
+    return { ...verdict, reason: { ...verdict.reason, text } };
+  }
+  if ("violation" in verdict) {
+    return { ...verdict, reason: { ...verdict.reason, text } };
+  }
+  return { ...verdict, reason: { ...verdict.reason, text } };
+}
 
 /**
  * S10-revocation-16 and -17 pass only on product provenance for the replies that decide them: the suite holds its own
@@ -391,7 +414,7 @@ function onRecordedReplies(
  * keeps the pass and records the comparison on it; different, absent or only declared by the launcher leaves the record
  * not run with the comparison as the reason. A failure stands whatever the build: the binding only withholds a pass.
  */
-function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVerdict {
+export function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVerdict {
   if (verdict.outcome !== "pass") {
     return verdict;
   }
@@ -526,7 +549,10 @@ async function retainedNotReplaced(
 export const IN_REQUEST_KILL_MS = [0, 2, 5, 10, 20, 40, 80, 160] as const;
 
 /** Most extra kill points the crash case adds between the last untouched kill and the first answered one. */
-const REFINED_POINTS_ROOM = 6;
+export const REFINED_POINTS_ROOM = 6;
+
+/** Whether another kill point fits in the case's remaining time (case-time-limit.ts). */
+const sweepPointFits = (lastPointMs: number | undefined): boolean => nextSweepPointFits(caseTimeLeftMs(), lastPointMs);
 
 /** What one interrupted request left behind, read on the lifecycle route before any retry. */
 export interface InRequestSample {
@@ -553,6 +579,13 @@ function undecodedSample(samples: readonly InRequestSample[]): CaseVerdict | und
       `After a kill ${undecoded.afterMs} ms into the revocation request the lifecycle route answered with no decodable entry for the grant: ${undecoded.detail}.`
     )
   );
+}
+
+/** Every kill the sweep took, as the not-run reason records it: the observation that was lacked, named per kill point. */
+export function killSampleSummary(samples: readonly InRequestSample[]): string {
+  return samples.length === 0
+    ? "no kills were taken"
+    : samples.map((sample) => `${sample.afterMs} ms ${sample.state} (${sample.answered ? "answered" : "cut"})`).join("; ");
 }
 
 /**
@@ -585,7 +618,7 @@ export function judgeInRequestOrdering(samples: readonly InRequestSample[]): Cas
     return notRun(
       reason.fixture(
         "in-request-kills-straddle-commit",
-        `Kills inside the revocation request on both sides of its commit. Of ${samples.length} kills, ${before.length} unanswered left the family untouched and ${after.length} unanswered found it ended with its disposition.`
+        `Kills inside the revocation request on both sides of its commit. Of ${samples.length} kills, ${before.length} unanswered left the family untouched and ${after.length} unanswered found it ended with its disposition. Kills: ${killSampleSummary(samples)}.`
       )
     );
   }
@@ -637,7 +670,7 @@ export function judgeInRequestRetention(samples: readonly InRequestSample[]): Ca
     return notRun(
       reason.fixture(
         "in-request-kill-after-effect",
-        "An unanswered kill that found the revocation's effect, so what was retained before it could be read."
+        `An unanswered kill that found the revocation's effect, so what was retained before it could be read. Kills: ${killSampleSummary(samples)}.`
       )
     );
   }
@@ -661,14 +694,19 @@ async function inRequestSweep(
   const sent: Evidence[] = [];
   let short = false;
   const points: number[] = [...IN_REQUEST_KILL_MS];
-  let refined = false;
+  let round = 0;
+  let lastPointMs: number | undefined;
   for (let index = 0; ; index += 1) {
+    if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+      short = true;
+      break;
+    }
+    const pointStartedAt = Date.now();
     if (index === points.length) {
       // The coarse points are spent: add the milliseconds between the last untouched kill and the first answered one,
-      // once, if no unanswered kill found the delete yet.
-      if (refined) break;
-      refined = true;
-      points.push(...refineKillPoints(samples, REFINED_POINTS_ROOM));
+      // then the boundary again, until an unanswered kill found the delete.
+      points.push(...nextKillPoints(samples, round, REFINED_POINTS_ROOM));
+      round += 1;
       if (index === points.length) break;
     }
     const afterMs = points[index] as number;
@@ -713,6 +751,7 @@ async function inRequestSweep(
         detail,
       });
     }
+    lastPointMs = Date.now() - pointStartedAt;
   }
   const allPoints = (verdict: CaseVerdict): CaseVerdict =>
     short && verdict.outcome === "pass"
@@ -854,13 +893,29 @@ async function inRequestEndedSweep(
   const deciding: Evidence[][] = [];
   const sent: Evidence[] = [];
   const points: number[] = [...IN_REQUEST_KILL_MS];
-  let refined = false;
+  let round = 0;
+  let lastPointMs: number | undefined;
   for (let index = 0; ; index += 1) {
+    if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+      return shortSweep(
+        samples,
+        deciding,
+        sent,
+        judgeInRequestEndedScope,
+        notRun(
+          reason.fixture(
+            "kill-points-within-case-time",
+            `Every kill point of the sweep within the case's time limit; ${samples.length} were taken before another restart could not finish in time (the last point took ${Math.round((lastPointMs ?? 0) / 1000)} s, ${Math.round((caseTimeLeftMs() ?? 0) / 1000)} s of the case were left)`
+          )
+        )
+      );
+    }
+    const pointStartedAt = Date.now();
     if (index === points.length) {
-      // As in the crash case: once, the milliseconds where the commit lies, if no unanswered kill found the delete yet.
-      if (refined) break;
-      refined = true;
-      points.push(...refineKillPoints(samples, REFINED_POINTS_ROOM));
+      // As in the crash case: the milliseconds where the commit lies, then the boundary again, until an unanswered kill
+      // found the delete.
+      points.push(...nextKillPoints(samples, round, REFINED_POINTS_ROOM));
+      round += 1;
       if (index === points.length) break;
     }
     const afterMs = points[index] as number;
@@ -918,6 +973,7 @@ async function inRequestEndedSweep(
         : "ended-with-other-values";
     }
     samples.push({ afterMs, answered: status !== null, state, detail });
+    lastPointMs = Date.now() - pointStartedAt;
   }
   return onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent);
 }
@@ -927,10 +983,11 @@ const CONSUMED_TOKEN_SECONDS = 120;
 
 /**
  * Grants the consumed-grant sweep issues: one per kill point of the in-request sweep, and the rest for kills between the
- * last kill that found the grant untouched and the first one answered, where the request's commit lies. A consumed
- * grant's revocation is one short write, so the coarse points can all land before it or after the answer.
+ * last kill that found the grant untouched and the first one answered, where the request's commit lies, taken again
+ * round by round (`nextKillPoints`). A consumed grant's revocation is one short write, so the coarse points can all land
+ * before it or after the answer.
  */
-const CONSUMED_GRANTS = 16;
+export const CONSUMED_GRANTS = 16;
 
 /** Kill points strictly between the latest untouched kill and the earliest answered complete kill, 1 ms apart. */
 export function refineKillPoints(samples: readonly InRequestSample[], room: number): number[] {
@@ -942,6 +999,35 @@ export function refineKillPoints(samples: readonly InRequestSample[], room: numb
   if (before.length === 0 || after.length === 0) return [];
   const points: number[] = [];
   for (let at = Math.max(...before) + 1; at < Math.min(...after) && points.length < room; at += 1) points.push(at);
+  return points;
+}
+
+/** Most times the sweeps take the boundary again once the kills 1 ms apart have found no unanswered kill that saw the delete. */
+const BOUNDARY_ROUNDS = 4;
+
+/**
+ * The kill points a sweep adds after its coarse points, round by round, until an unanswered kill found the request's
+ * delete. Round 0 is `refineKillPoints`: the milliseconds between the latest untouched kill and the earliest answered
+ * one. The request's commit and its answer can lie less than a millisecond apart, and a kill lands later than asked by
+ * however long the host's timers run late, so a pass over those milliseconds can miss the gap on a busy machine. Each
+ * later round takes the boundary again, both bounds included: the same request on a fresh grant, killed at the same
+ * nominal times, meets a different delay. A kill that never lands between the commit and the answer adds nothing, so the
+ * rounds end when one does or after `BOUNDARY_ROUNDS`; the verdict still rests only on a kill that found the delete.
+ */
+export function nextKillPoints(samples: readonly InRequestSample[], round: number, room: number): number[] {
+  if (round >= BOUNDARY_ROUNDS) return [];
+  if (round === 0) {
+    const interior = refineKillPoints(samples, room);
+    if (interior.length > 0) return interior;
+  }
+  if (samples.some((sample) => !sample.answered && sample.state === "complete")) return [];
+  const before = samples.filter((sample) => sample.state === "untouched").map((sample) => sample.afterMs);
+  const after = samples
+    .filter((sample) => sample.answered && sample.state === "complete")
+    .map((sample) => sample.afterMs);
+  if (before.length === 0 || after.length === 0) return [];
+  const points: number[] = [];
+  for (let at = Math.max(...before); at <= Math.min(...after) && points.length < room; at += 1) points.push(at);
   return points;
 }
 
@@ -997,10 +1083,31 @@ const consumedScopeInRequest = lifecycleCase(
         const deciding: Evidence[][] = [];
         const sent: Evidence[] = [];
         const points: number[] = [...IN_REQUEST_KILL_MS];
+        let round = 0;
+        let lastPointMs: number | undefined;
         for (let index = 0; index < grants.length; index += 1) {
+          if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+            return isolatedControl(
+              shortSweep(
+                samples,
+                deciding,
+                sent,
+                judgeInRequestEndedScope,
+                notRun(
+                  reason.fixture(
+                    "kill-points-within-case-time",
+                    `Every kill point of the sweep within the case's time limit; ${samples.length} were taken before another restart could not finish in time (the last point took ${Math.round((lastPointMs ?? 0) / 1000)} s, ${Math.round((caseTimeLeftMs() ?? 0) / 1000)} s of the case were left)`
+                  )
+                )
+              )
+            );
+          }
+          const pointStartedAt = Date.now();
           if (index === points.length) {
-            // The coarse points are spent: add points where the commit lies, if no unanswered kill found the delete yet.
-            points.push(...refineKillPoints(samples, grants.length - index));
+            // The coarse points are spent: add points where the commit lies, then the boundary again, until an
+            // unanswered kill found the delete or the grants are used.
+            points.push(...nextKillPoints(samples, round, grants.length - index));
+            round += 1;
             if (index === points.length) break;
           }
           const afterMs = points[index] as number;
@@ -1046,6 +1153,7 @@ const consumedScopeInRequest = lifecycleCase(
               : "ended-with-other-values";
           }
           samples.push({ afterMs, answered: status !== null, state, detail });
+          lastPointMs = Date.now() - pointStartedAt;
         }
         const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
         return isolatedControl(
@@ -1155,7 +1263,6 @@ const durableFamilyRevocation = lifecycleCase(
     }
     const introspect = (token: string) => recorded(fixture, async () => fixture.introspect?.(token));
     let originalInstruction: ReturnType<typeof object> | undefined;
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Decide a decoded contradiction before querying the next independent witness.
     const observeStage = async (stage: string) => {
       const stateResponse = await query(grant);
       const after = entry(stateResponse, grant);

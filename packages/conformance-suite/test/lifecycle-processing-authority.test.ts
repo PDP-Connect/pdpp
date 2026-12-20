@@ -174,3 +174,6 @@ it("a superseded refresh token is refused, or fails closed beside the restore, o
     ],
     ["empty 500", arm(SUPERSEDED), targetWith(afterRestoreRefresh({ status: 500, tokenResponseBody: {} })), "not-verified"],
   ]));
+
+it("the bundled deployment records a refresh rotation, so a restored pre-rotation history cannot redeem the superseded token", () =>
+  expectOutcomes([["unpatched deployment", arm(SUPERSEDED), targetWith(() => ({})), "pass"]]));

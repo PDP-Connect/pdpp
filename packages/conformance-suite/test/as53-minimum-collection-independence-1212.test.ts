@@ -27,7 +27,7 @@ const issued: SelectionDecision = {
             streams: [
               {
                 name: FIXTURE.dateTime,
-                fields: [FIXTURE.floor, FIXTURE.minimum],
+                fields: [FIXTURE.floor, FIXTURE.instantField],
                 time_constraint: { field: FIXTURE.instantField, type: "date-time", ...ORDINARY_INSTANT_RANGE },
               },
             ],

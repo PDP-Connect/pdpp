@@ -20,6 +20,11 @@ import {
 
 type Read = (query: Record<string, string>) => Promise<PdppResponse>;
 
+/** The source id the product's own answers carry for the cast's source: its alias when the kit maps one. */
+export function sourceOnTheWire(fixture: { readonly sourceId: string; readonly productSourceId?: string }): string {
+  return fixture.productSourceId ?? fixture.sourceId;
+}
+
 function reference(reply: PdppResponse, parent?: { id: string; instanceId: string }) {
   const record = parent
     ? dataOf(reply).find(({ id, instance_id }) => id === parent.id && instance_id === parent.instanceId)
@@ -108,12 +113,12 @@ export const REFERENCE_SCOPE_CASE = defineCase(
     );
     // A client names, and is shown, the handle its grant is served (Core 439, 1429, 2183); the owner uses the cast's own.
     const resolvedFor = (instanceId: string) => ({
-      source_id: family.fixture.sourceId,
+      source_id: sourceOnTheWire(family.fixture),
       stream: localTarget.stream,
       record_id: localTarget.id,
       instance_id: instanceId,
     });
-    const localRedacted = { source_id: family.fixture.sourceId, stream: localTarget.stream, redacted: true };
+    const localRedacted = { source_id: sourceOnTheWire(family.fixture), stream: localTarget.stream, redacted: true };
     const foreignRedacted = { source_id: edge.source_id, stream: edge.stream, redacted: true };
     const parentSelection = { name: streams.primary, instanceIds: [instances.first], fields: ["id", "folder"] };
     const allowed = await grantOf(family, [

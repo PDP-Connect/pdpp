@@ -1,0 +1,9 @@
+diff a/packages/conformance-suite/src/harness/seed/flip-res-foreign-source.ts b/packages/conformance-suite/src/harness/seed/flip-res-foreign-source.ts	(rejected hunks)
+@@ -160,6 +162,7 @@ export function withForeignSource(
+         ...base,
+         ...(base.blobScope && { blobScope: { ...base.blobScope, restrictions: [...base.blobScope.restrictions, foreign.restriction] } }),
+         crossSourceReference: foreign.reference,
++        ...(base.scope && { scope: { ...base.scope, outside: [...base.scope.outside, foreign.witness] } }),
+       };
+     },
+   };

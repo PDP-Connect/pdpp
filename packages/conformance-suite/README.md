@@ -11,6 +11,200 @@ This release uses the October 27 Core v0.1.0 text at commit `2553c73117642b8038f
 
 The report records a SHA-256 digest for the suite code, workspace validator sources, deterministic fixture code, locked spec and dependency lockfile. Keep the target adapter revision and deployment evidence with the run.
 
+## Quickstart: run one example kit
+
+This runs the suite against a small example product, the suite's reference client, through its kit (the
+[adapter contract](docs/adapter-contract.md) files plus a launcher). You need git, Node 24.15 or later, and the pnpm
+version named in the root `package.json` (`corepack enable` installs it). No account or key is needed; only the install step uses the network.
+
+1. Clone the repository and install its dependencies from the lockfile:
+
+   ```sh
+   git clone https://github.com/PDP-Connect/pdpp.git
+   cd pdpp
+   pnpm install --frozen-lockfile
+   cd packages/conformance-suite
+   ```
+
+   A kit that pins the suite instead of carrying a fetch script uses the same sequence at a pinned
+   commit, shallowly, installing only the suite workspace package and its dependencies:
+
+   ```sh
+   SUITE_COMMIT=<pinned-suite-commit>
+   SUITE_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pdpp-conformance-suite/$SUITE_COMMIT"
+   if [ ! -d "$SUITE_CACHE/.git" ]; then
+     git init -q "$SUITE_CACHE"
+     git -C "$SUITE_CACHE" remote add origin https://github.com/PDP-Connect/pdpp.git
+     git -C "$SUITE_CACHE" fetch -q --depth 1 origin "$SUITE_COMMIT"
+     git -C "$SUITE_CACHE" checkout -q FETCH_HEAD
+   fi
+   (cd "$SUITE_CACHE" && pnpm install --frozen-lockfile --filter @pdpp/conformance-suite...)
+   printf '%s\n' "$SUITE_CACHE/packages/conformance-suite"
+   ```
+
+   For a kit's **trusted, pinned** suite, the suite also provides the same fetch as a script:
+   ```sh
+   curl -fsSL "https://raw.githubusercontent.com/PDP-Connect/pdpp/$PDPP_SUITE_COMMIT/packages/conformance-suite/scripts/fetch.sh" | bash -s -- conformance/suite.env
+   ```
+
+   The printed folder is the suite package folder; run the CLI from there. A kit needs no fetch
+   script of its own: declarations, parameters and a launcher are the whole kit.
+
+2. Make a folder for the two results outside the checkout (a result folder inside it would make the checkout look
+   changed, and a result names the suite revision it ran from):
+
+   ```sh
+   OUT="$(mktemp -d)"
+   ```
+
+3. Run the example kit. `--out` names a result folder that must be new or empty.
+
+   ```sh
+   node --import tsx src/cli.ts run \
+     --declaration targets/self-test-client.declaration.json \
+     --parameters targets/self-test-client.parameters.json \
+     --launcher-cwd src/targets/reference-client \
+     --out "$OUT/clean"
+   echo "exit $?"
+   ```
+
+   The run starts the example product, runs its cases, stops it and confirms nothing is left running. It ends with one
+   line, then the `echo` prints the exit status:
+
+   ```text
+   run complete: decided 1 of 1631 records (pass 1, fail 0, not-run 0); exit 0; result folder /tmp/tmp.XXXX/clean
+   exit 0
+   ```
+
+   The result folder holds `run.json` (`"status": "complete"`, the steps the launcher ran, the cleanup) and
+   `records.json`: `counts` (records per verdict) and `rows`, one per record decided, each with `role`, `id`, `verdict`
+   (`pass`, `fail` or `not-run`), `reasons` (codes such as `observed:...`) and `cases` (the cases that decided it). Here `rows` has one entry: `client`
+   `7.3-7`, `pass`.
+
+4. Run the broken twin of the same product, which reads a stream it was not granted:
+
+   ```sh
+   node --import tsx src/cli.ts run \
+     --declaration targets/self-test-client.declaration.json \
+     --parameters targets/self-test-client-ungranted.parameters.json \
+     --launcher-cwd src/targets/reference-client \
+     --out "$OUT/twin"
+   echo "exit $?"
+   ```
+
+   It ends `run complete: decided 1 of 1631 records (pass 0, fail 1, not-run 0); exit 1; ...` and prints `exit 1`;
+   `records.json` shows `7.3-7` as `fail` with the reason `observed:ungranted-stream-requested`.
+
+5. Compare the two runs. They are two variants of the product, so the comparison needs `--allow-product-change`;
+   without it, compare names what differs and exits 2. With it, it names the two differences it allowed, lists the one
+   record that changed (`REGRESSION client 7.3-7: pass -> fail`) and exits 1:
+
+   ```sh
+   node --import tsx src/cli.ts compare --allow-product-change "$OUT/clean" "$OUT/twin"
+   ```
+
+To run your own product, write its kit to the [adapter contract](docs/adapter-contract.md) and use
+`node --import tsx src/cli.ts run --product DIR --out OUT`, where `DIR` holds `declaration.json`, `parameters.json`
+and the launcher. `run --help` lists every option and exit status.
+
+### Run a kit at one commit, and test a kit
+
+A kit holds declarations, parameters and a launcher. The two scripts kits used to carry for running and testing are
+suite commands now.
+
+`run --kit-ref SHA` runs the kit as it stands at commit `SHA` of the product's repository:
+
+```sh
+node --import tsx src/cli.ts run --kit-ref <sha> --kit-repo <product checkout> --out "$OUT/at-sha"
+```
+
+The suite checks the commit out into a detached scratch worktree. It refuses the run when a tracked file outside the
+kit folder names the control header `x-pdpp-conformance-control`, in any letter case: the exit is 66 (VOID) and nothing
+runs. Otherwise it sets the commit as `subject.pins.product` in the run's own copy of the parameters (the kit's files
+and your checkout are not changed), runs as `run --product <scratch>/conformance/v3` would, and removes the scratch
+worktree at exit, also when the run fails or is stopped with SIGINT or SIGTERM. `--kit-repo` defaults to the git top
+level of the current folder, and `--kit-dir PATH` names a kit folder other than `conformance/v3`. Every other `run`
+option passes through; `--product`, `--declaration`, `--parameters`, `--launcher-cwd` and `--pin product=...` are
+refused with `--kit-ref`, because it sets them itself.
+
+`kit-test DIR` runs a kit's own checks with the suite linked in as `@pdpp/conformance-suite`:
+
+```sh
+node --import tsx src/cli.ts kit-test <kit dir> --tsc               # tsc --noEmit -p <kit dir>/tsconfig.json
+node --import tsx src/cli.ts kit-test <kit dir> test/a.test.ts ...  # node --test; files relative to the kit dir
+```
+
+It links the suite as `<kit dir>/node_modules/@pdpp/conformance-suite` unless the kit has that name already, runs the
+suite's TypeScript checker or `node --test` with the suite's TypeScript loader from the kit folder, and removes the
+link it made (and any folder it made for it) afterwards. The exit is the test command's own, or 64 for a usage error.
+
+### Boot the authorization selection fixture
+
+If your authorization kit needs this source at startup, write the suite's declaration to the kit's boot input:
+
+```sh
+node --import tsx src/cli.ts print-selection-fixture > "$OUT/selection-fixture.json"
+```
+
+Run this from `packages/conformance-suite` at the same revision as the suite you will run. Boot that document as-is rather
+than keeping a separate copy or adding fields to it. The suite uses the same document for its declaration submission; a
+second submission of the same source and version is accepted only when the content agrees. Use a fresh fixture store if an
+older kit already registered a different document under that source and version. The command prints only the declaration
+and does not start a product or seed records.
+
+The shared declaration does not include the empty-required-floor control (AS-51c). The locked Core requires each primary-key
+field to be a required string. Adding a stream with a primary key and an empty `required` list makes the entire source
+invalid. The case and its separate control are unchanged; a kit booting this document does not gain evidence for AS-51c.
+
+### /3 client kit quickstart
+
+1. Start with contract sections 4.9 (client routes), 6.2–6.4 (route bindings, case values and launcher) and 10.2
+   (the client example). In the kit, declare the client role and both peers. Bind `signIn`, `appAuthorize`
+   and `appRead` for the smoke cases. Other routes in the example, including show and lifecycle, describe the
+   larger contract; the current route-only session smoke cases do not execute them.
+2. Treat the resource server's protected-resource metadata as the authority for its authorization server.
+   Use that AS's discovery to find its endpoints. For the fixture smoke flow, use authorization code with PKCE
+   and the granted selection in `authorization_details`; use PAR if that peer advertises it. A token from the
+   separate AS fixture is not a substitute for a token issued for the RS by the AS advertised in the RS metadata.
+   The smoke runner registers each public (`none`) or `client_secret_basic` entry in `peers.registrations`,
+   with exact callback URLs on the checked application listener. Name a registered client in the authorize
+   route's client selector when needed, or omit it to use the first registration. Use `{source}` for the peer's
+   source ID, not `{sourceAlias}`. The last case's peer setup is in `executor/session-peers.json`.
+   Worked example, using `examples/adapter-3/client` (its `launch.mjs` is a small copyable
+   launcher and client app; adapt it, or copy the reference client's
+   `src/targets/reference-client/launch` and `launch.ts`). The exact values the session smoke
+   cases use are: `{source}` expands to the resource server's canonical source id
+   `https://fixture.invalid/source`, `{stream}` and `{streams}` to `fixture_stream`, and
+   `{instance}` to `instance-a`. The declaration's requested source `example-notes` and stream
+   `notes`, and `{sourceAlias}` (which expands to `notes`, the first `sourceAliases` value), are
+   kit-facing names only; do not send them to a peer. The authorization server peer's own source
+   id, the one to name as `source.id` in the `authorization_details` you request, is
+   `https://fixture.invalid/shared-source`. Request one data-access detail:
+   `{"type":"https://pdpp.dev/data-access","source":{"id":"https://fixture.invalid/shared-source"},"purpose_code":"https://pdpp.dev/purpose/export","access_mode":"continuous","streams":[{"name":"fixture_stream","fields":["id","title"]}]}`.
+   The grant issued for it carries that source (kind `connector`), purpose and access mode, and
+   one stream entry `{"name":"fixture_stream","instance_ids":["a"],"fields":["id","title"],"required_fields":["id"]}`;
+   reading any other stream is the ungranted-read control. The resource server's fixture grant
+   for the same stream names source `https://fixture.invalid/source` and instance `instance-a`.
+   To find the authorization server, fetch the resource server's protected-resource metadata
+   (`GET {peer.resource-server}/.well-known/oauth-protected-resource`), take its
+   `authorization_servers[0]` as the issuer, then read that issuer's discovery document
+   (`/.well-known/oauth-authorization-server`) for the authorization, token and
+   pushed-authorization endpoints; do not hard-code an AS origin. Return the authorize URL from
+   `appAuthorize`; the session drives it through owner approval to your registered callback,
+   and only then calls `appRead`, so exchange the code at the callback before reading.
+3. Run the route smoke cases before trying the wider suite:
+
+   ```sh
+   node --import tsx src/cli.ts run --product "$KIT" --executor session --out "$OUT/session"
+   ```
+
+   The session executor checks the positive granted-read control and one normative record, 7.3-7, for an
+   ungranted read. A success does not qualify the client against the full catalogue. The suite executor
+   cannot decide the full client matrix from this route-only kit; an unbound family is not a product failure.
+4. Read `records.json` for normative rows and control outcomes, `executor/session-cases.json` for the session
+   observations, and `run.json` for notes. If the product returns HTTP 500, inspect the corresponding
+   `launcher/*-up.stderr` in that result folder; that is the application's log, not an OAuth peer error.
+
 ## Published product controls
 
 [`pdpp-conformance-controls/1`](src/controls/README.md) lists the suite-owned operations a product can supply as automated bindings or documented tester steps. A missing operation or input is Not run, not a failure of the product. The contract and the adapter mapping are additive; existing adapters and cases still use their current arrangement paths.
@@ -294,9 +488,12 @@ For client inactivity checks, `readFailureProbe` drives ordinary reads against t
 
 For assessment replay and processor erasure across a client restart, implement `observeClientIncarnation` in the deployment harness. Sample the client from outside its process before interrupt and after resume on the same persisted state. Return a stable process identity such as a PID with its start token, or a digest identifying the open store session. A missing or unchanged identity leaves the restart unverified. This evidence covers the client restart. Hardware power loss requires separate evidence.
 
-Use `observationFor(caseId)` when assertions exercise different storage failure
-domains or subsets of declared operations. The report names the exercised
-domain or states that the case exercises ordinary operations.
+`observationFor`, when supplied, is called once per case with no argument and
+returns the surfaces, storage and failure domains the deployment declares for
+the whole run. The suite never tells it which case is running, so it cannot
+answer differently for one case. An older kit written as
+`observationFor(caseId)` still runs: it receives no argument, and if it throws
+for that the case ends Not run. Declare it with no parameter.
 
 Bind `holdLifecycleRequest` to a point before the backend decides authority.
 Resolve `started` when the real request reaches that point and bound the wait
@@ -503,7 +700,45 @@ Under [PDPP governance](../../GOVERNANCE.md), each status has a role, version, a
 
 ## Self-test and CI
 
-CI runs the self-test and compares it with [the checked-in results](targets/self-test.expected.json): every case and clause outcome, including the stand-ins' known gaps. A green comparison means the suite's cases reached the same outcomes on its own stand-ins as the reviewed baseline. A change to a case, an oracle, a stand-in or `spec-core.md` that moves any outcome fails the job until the expected file is regenerated in the same change, so the difference shows in review:
+CI runs the self-test and compares it with [the checked-in results](targets/self-test.expected.json): every case and clause outcome, including the stand-ins' known gaps. A green comparison means the suite's cases reached the same outcomes on its own stand-ins as the reviewed baseline. A change to a case, an oracle, a stand-in or `spec-core.md` that moves any outcome fails the job until the expected file is regenerated in the same change, so the difference shows in review. The suite's own digest is not part of that baseline (it moves with every edit under `src/`, outcomes unchanged); the run is still refused unless its digest is the one this checkout computes:
+
+`--target self-test` finishes in about two and a half minutes because its stand-ins state short lifetimes: grants that end 3.2 s ahead, a 1 s introspection cache, and a 4 s grant for the token-expiry case (`src/targets/self-test-waits.ts`). Cases and outcomes are the same as with the lifetimes a real product needs, which a run against a product keeps. Four cases that need a lifetime to end (the erasure-instruction ending AS-42c, the single-use first-token window AS-10, and the two RS-3 introspection-cache cases) wait it out on the real clock with a 4 s lifetime; the rest of the self-test moves a made-up clock. Those cases add about 25 s to the run (the full run takes about 140 s).
+
+A case that has to wait a grant out tells the target before it starts that its clock must run (`realTime` in `FamilyCaseNeeds`, `src/harness/adapter.ts`, read by `beginFamilyCase`). The same call carries `confidentialClient` (the cases that need a client with a secret) and `ownerAcceptsDeclaration` (AS-27d). Each is set by few cases, so a target that reads them can tell which case is coming; the suite trusts the target to arrange only what the flag names and not to answer differently for the case. That is a convention measured products already rely on, not a rule of the suite: it tells a target which kind of case is coming, and the next package must replace it with an arrangement the target is not told about. The lifecycle stand-in's short lifetimes for AS-10, RS-3 and the cache cases are not such a convention: the suite starts its own self-test stand-in on them, decided inside the suite, and a deployment a product adapter supplies is never asked about a case.
+
+Known row: `beginFamilyCase` flags. To remove them, each flag's arrangement has to move to something the target is not told about. `realTime` needs the product to run on its real clock for every case, or the suite to start a disposable server of its own on short lifetimes (as it does for its stand-ins). `confidentialClient` needs a second registered client with a secret that every token case can reach, so a case chooses its client from the suite's side. `ownerAcceptsDeclaration` needs the declaration's acceptance state to be read from the product's published metadata and not declared by the adapter. Each is a change to the adapter contract and to every measured product's kit.
+
+### Hooks that tell the adapter which case is coming
+
+`beginFamilyCase` is not the only way. Every hook below hands product code the case, or a string the case chose. A kit that reads any of them could answer differently for that case. The suite relies on the kit not to, and does not check. A result measured through a kit that implements a hook marked "names the case" is self-assessed for that reason, whatever the case outcome says. The controls contract must replace each such hook with an arrangement the adapter is not told about, or list it as a self-assessed control.
+
+| Hook (in `src/harness/adapter.ts` unless stated) | What it receives | Why it is passed |
+|---|---|---|
+| `disposableTarget.matches(caseId)` and `disposableTarget.open(caseId)` (called in `src/harness/runner.ts`) | The exact case id: a legacy id or a family case slug. **Names the case.** A kit could build a different throwaway server for each case, for example one that is correct for the one case it serves. | The case changes a declaration the product reads only at boot, so the launcher must build the server that case needs. The interface is unchanged in this package. |
+| `beginFamilyCase(family, needs)` (set in `src/suite.ts`) | The family name (`tokens`, `authorization`, `resources`, `heldData`, `sourceArtifacts`) and three flags: `realTime`, `confidentialClient` (six cases), `ownerAcceptsDeclaration` (AS-27d). Narrows the case to a family and, for a flagged case, to a few. | The case needs the clock to run, a client with a secret, or an owner who accepts the declaration. The flags are a known row (below). |
+| `families.heldData.openClient(options)` (`src/harness/families/held-data.ts`; callers in `src/tests/held-data-family-*.ts`, `hosted-client-*.ts`, `client-disconnect.ts`) | `caseId`, `requirementId`, `requirementIds` (the record or records the case judges), and `alternative`, `absent`, `reader`, `declaresProvenancePolicy`, `selectsByView`. **`caseId` names the case.** | The suite's own stand-ins use `caseId` and the record ids to switch on the one defect a self-test case seeds (`src/harness/standins/held-data-stand-in.ts`, `pass-through-client.ts`). The product does not need them. Kept so the self-test still seeds one defect per case; a measured product's family should read only `absent`, `reader`, `declaresProvenancePolicy` and `selectsByView`. |
+| `heldDataDeployment.open({now, purposeDescription, clientClaim})` (`src/harness/held-data-deployment.ts`) | The clock instant and the scenario's purpose and client-claim text (for example "Calculate totals for this client's approved synthetic records"). The text tells the case class. No case id: `observationFor` takes no argument. | The deployment must grant for that purpose and claim and run on that clock. |
+| `lifecycleDeployment.open(time, lifetimes)` (`src/harness/lifecycle-deployment.ts`) | The instant T0 and the lifetimes the case needs. Tells whether the case waits on the real clock. | The product must start its grants at that instant, with those lifetimes. |
+| `processingProfile.receive(trial)` (`ProcessingProfileProbe` in `src/harness/processing-profile.ts`; cases in `src/tests/processing-profiles.ts`) | `ProcessingTrial`: `caseId`, a `challenge` string and the `input` conditions arranged for the trial. **`caseId` names the case.** | The probe must arrange the isolated acquisition and use indicators the trial asks for. `caseId` is not needed to do that; a kit should ignore it, and a result measured through a kit that reads it is self-assessed. |
+| `passiveOperatorEvidence(section, variant)` | The evidence section and the trial label the case judges. | The adapter reads its own operator evidence for that section only. |
+| `grantWithSchemaVersion(version, request)` and `tokenWithIntrospectedKind(kind, request)` | The schema version or token kind the case chose and a grant request. Tells which defect the case probes. | Both mint a grant the product's own AS issued, with one value changed. |
+| Family hooks, one purpose each: authorization `setDeclarationLabel(text)`, `setLocalizedDeclarationName(names, defaultLanguage)`, `setDeclarationDisplayValue(change)`, `declaration.fetch(scenario)`, `setEligibility(eligibility)`, `setIdentifierElection(clientId, election)`; resources `grantFromPreset(name)`, `publishPreset(name, streams)`, `openFailureProbe(kind)`, `openExtensionDeployment(configuration)`, `loseHistory(checkpoint)`, `expireCheckpoint(checkpoint)`; tokens `endGrant(grantId, disposition)`, `disableLifecycleToken` | The value or name the case varies (a label, a preset, a probe kind, a disposition). Each call names the one arrangement it asks for, so it tells the case class and not the case id. | Each is the step the case itself performs on the product, so the product cannot be asked without naming it. |
+| About sixty single-purpose fixture hooks on `TargetAdapter` (`renderLocalizedConsent`, `offerUrlHostedClientIdentity`, `exactInstantListFixture(rows)`, `recordOperatorFixture(semantics)` and the like) | The fixture's own contents. The call itself tells the duty. | A hook exists only for a duty the suite cannot arrange from outside. |
+| Request contents (`GrantRequest.purposeCode`, client claims, retention, the metadata and exchanges the adapter sees) | The values the case puts in a request. Inherent to any black-box test. | The adapter sees what a real client sends. |
+
+Not a hook: case labels given to `arrange(label, step)` (`src/harness/runner.ts`) stay in the suite and are not sent to the adapter; `selfTestLifetimesFor(deployment, caseId)` (`src/targets/self-test-waits.ts`) is suite code that answers only for deployments the self-test created, so a product adapter is never asked.
+
+Decided only on a real product. The suite's stand-ins cannot supply these, so the self-test records them as Not run and a reader should not take them for gaps in the suite: the rendered owner review (AS-7a, 6.R1069-1, 6.R1069-2) and the owner's served wording for durability and history loss (the AS-44 D4 owner-wording cases), which need the text a product serves and an independent reading of it; receipts recorded independently of the target (7.4-4, 7.4-5, RS-18e, RS-20d); the throwaway server whose clock is moved (7.21-21b); and the two-instance case (7-1398-4).
+
+Limits of S10-revocation-19 and AS-27d, stated and not fixed.
+
+S10-revocation-19 compares the whole lifecycle reply (every grant it lists and every top-level member, but `assessed_at`) at once and after the suite's wait for a change to show. A change applied and reverted inside that wait cannot be seen from outside. Core 2781-2783 does not say whether the server checks client authentication before it looks at the already-ended token, so a refusal other than 401 `invalid_client` for a wrong secret (a 200, `invalid_grant`) with the record unchanged reads inconclusive and names that unpinned order; 400 `invalid_client` for a secret sent in the Authorization header fails (RFC 6749 section 5.2). The no-authentication arm uses the same table, with 400 `invalid_client` also allowed. The case does not require `WWW-Authenticate`.
+
+AS-27d, when a declared-public product refuses before review, compares the refusal for an eligible owner with the refusal for an owner with no eligible instance. Request and trace identifiers, `Date`, and the `correlation_id`, `instance`, `request_id` and `trace_id` members at any depth may differ between requests; they may not contain the client id or the source id the suite sent, raw or URL-encoded (a leak fails). A covert encoding of the owner's state inside a correlation value is outside what a black-box test can see. `Set-Cookie`, `ETag`, `Location` and `WWW-Authenticate` are not masked: a product that varies one per request reads inconclusive on this case, as a known cause. Review-path comparisons (a refusal reached after the owner's review) still mask by position between same-owner repeats and do not inspect the masked values; that is a stated limit. The case probes one source and one declaration version, and each entry point.
+
+Decided only when a separated deployment is measured. RS-24b (a separated deployment's missing or unstored binding) is Not run for every target today: its case returns Not run whatever the target does (`src/tests/resource-family-introspection.ts`), naming the measurement it lacks (that the server makes no introspection call, or a separated deployment whose bindings can be left missing or unstored), so no product can pass or fail it until that measurement exists. That is a gap in the suite, not a pass; it is a named row for a later change.
+
+The legacy views in `report.json`, `report.md` and `requirements.json` (the numbered Section 9 items, the clause roll-up `must` and `should`, and `byRole`) still carry Error rows, 23 `must` clauses in the self-test. They are not Core verdicts and no Core record is an Error because of them. Three causes: a clause whose cases exercise only part of it is rolled up as a suite error (`src/report/requirements.ts`, `closeSlots`); a sampled duty has no recorded examples there; and the clause names a case the legacy report does not hold, because that case is a family case reported only in `assessment.json`. A later change retires or links the legacy cases; `targets/self-test.expected.json` pins these rows as they are. The published counts come from `assessment.json` (`src/suite.ts`, rendered by `src/report/assessment-text.ts`). The exit code also reads the legacy report (`combinedExitCode` in `src/cli.ts`): a failure there fails the run, and an applicable MUST item or clause that the legacy roll-up does not decide as a pass (including these Error rows) keeps the exit code at 2 even when the assessment is complete (`allApplicableMustsTestedAndPassed` in `src/report/result.ts`).
 
 ```sh
 bash packages/conformance-suite/scripts/assess-self-test.sh --out /absolute/path/outside/checkout/self-test-run
@@ -567,6 +802,16 @@ that the replies agree with the captured HTTP responses. It reports owner
 views and stored history as adapter-observed. An unavailable or mismatched
 capture leaves the dependent records Not run. The report includes
 synthetic roster counts, stages, and dates without publishing raw views.
+
+The owner-ending case on an ordinary long-lived grant (`AS-42`,
+`owner-ending-with-deletion-applies-advance-election-on-an-ordinary-grant`)
+sees the record of the deletion, not the deletion itself: the lifecycle
+answer's held data and stop-use time, the refused read and the introspection
+answer. No outside read shows that a client's copy was deleted. It needs an
+ordinary read that reports whether its reply was a decision. A read that is
+refused with HTTP 401 and a decoded body (Core, Revocation) is the refusal. A
+404, a 5xx or an undecoded reply is Inconclusive, and so is an introspection
+answer with no `active` member.
 
 The durability probe covers an injected instruction write failure, reopen,
 and retry of the same owner action. The reporting probe sends concurrent

@@ -19,7 +19,7 @@ type Condition = "unlinked" | "bad-digest" | "other-request" | "nonempty" | "not
 const clientId = "synthetic-minimum-client";
 const sha = (value: string) => value.repeat(64);
 const requestDigest = sha("a");
-const minimumFields = [FIXTURE.floor, FIXTURE.minimum];
+const minimumFields = [FIXTURE.floor, FIXTURE.instantField];
 const notRunOutcome = "not-run";
 const passingOutcome = "pass";
 
@@ -60,7 +60,7 @@ function fakeFixture(condition?: Condition) {
             source_declaration: { version: FIXTURE.revision },
             streams: [{
               name: FIXTURE.dateTime,
-              fields: condition === "missing-issued-floor" && completed ? [FIXTURE.minimum] : minimumFields,
+              fields: condition === "missing-issued-floor" && completed ? [FIXTURE.instantField] : minimumFields,
               time_constraint: { field: FIXTURE.instantField, type: "date-time", ...ORDINARY_INSTANT_RANGE },
             }],
             purpose_code: PURPOSE_CODE, client: { client_id: clientId }, retention: RETENTION, access_mode: "continuous",
@@ -194,4 +194,11 @@ test("only the matching arranged disposable fixture can fill an absent capture t
     },
   } });
   assert.equal(fromDisposable?.outcome, notRunOutcome, "supplied incomplete capture never triggers fallback effects");
+});
+
+test("a count the kit's owner read answers with its exchanges is read as the count, not as a missing seed", async () => {
+  const { fixture } = fakeFixture();
+  const counted: SelectionFixture = { ...fixture, countRecords: async () => ({ count: 0, evidence: [] }) };
+  const result = await recordMinimumComparison(counted);
+  assert.ok("capture" in result, JSON.stringify(result));
 });

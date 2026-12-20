@@ -18,6 +18,7 @@ import type {
   DeclarationFetchTrace,
   DeclarationPointerProbe,
   DeclarationLabel,
+  DisclosureStatement,
   IdentifierElection,
   IdentityClient,
   IdentityState,
@@ -27,6 +28,10 @@ import type {
 export type OwnerEligibility = "eligible" | "no-instance" | "optional-ineligible" | PrivateSelectionVariant;
 
 export interface AuthorizationOwnerChoice {
+  /** A condition the owner proposes on the review, in the owner's words; a route carries it as `{ownerCondition}`. */
+  readonly condition?: string;
+  /** A retention the owner proposes on the review; a route carries it as `{ownerConditions}` and on the review read's query. */
+  readonly retention?: { readonly max_duration: string; readonly on_expiry: "delete" };
   readonly expiresAt?: string;
   readonly language?: string;
   readonly representativeSessions?: readonly string[];
@@ -43,6 +48,11 @@ export interface AuthorizationReviewTerms extends SelectionReviewTerms {
 
 export interface AuthorizationReview {
   readonly artifact: AuthorizationReviewTerms | null;
+  /**
+   * The statements the owner's pages showed about held data and onward disclosure, for a review whose other terms were not
+   * read from the page (`shown` is null). Omit when the target does not read them; an empty list is an observed absence.
+   */
+  readonly disclosureStatements?: readonly DisclosureStatement[];
   /** Semantic observation of visible AS-authored prose, not an echo of the grant fields. */
   readonly displayedAccessMode?: {
     readonly language: string | null;
@@ -111,6 +121,11 @@ export interface AuthorizationReview {
   readonly retained: () => Promise<AuthorizationReviewTerms | null>;
   /** Separate owner evidence read, not populated from the rendered view or grant. */
   readonly retainedBinding?: () => Promise<ConsentBindingReceipt | null>;
+  /**
+   * The same owner evidence read again after the authorization server was stopped and started on its stored state.
+   * Absent when the target cannot restart its server; the retained-binding case then cannot show retention.
+   */
+  readonly retainedBindingAfterRestart?: () => Promise<ConsentBindingReceipt | null>;
   /** Independently captured actual request or authorized standing terms, not inferred from the issued grant. */
   readonly resolvedRecipientTerms?: ExpectedTerms;
   /**
@@ -207,6 +222,8 @@ export interface AuthorizationControls extends FamilyControls {
    * handles as the owner's own routes list them (not the consent review), which the suite reads as the independent count.
    */
   readonly setSecondInstance: () => Promise<void | readonly string[]>;
+  /** End the second connection `setSecondInstance` made, so the owner's one connection is the only choice again. */
+  readonly dropSecondInstance?: () => Promise<void>;
 }
 
 export interface AuthorizationPrivacyFinding {
@@ -287,6 +304,11 @@ export interface RepresentativeIdentityEvidence {
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
   /** Already-captured, matched owner and approval receipts; no target calls. */
   readonly minimumCollectionEvidence?: MinimumCollectionReceipt;
+  /**
+   * Only a kit target: the selection fixture of the throwaway instance the suite itself started from the kit's launcher.
+   * A case that needs a disposable instance may use it when the target offers no disposable server of its own.
+   */
+  readonly throwawaySelectionFixture?: () => Promise<import("../selection-fixture.ts").SelectionFixture | null>;
   /** Existing approved readback only; not permission to collect another observation. */
   readonly minimumCollectionCapture?: MinimumCollectionCapture;
   /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
@@ -430,6 +452,11 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly view: string;
     readonly close: () => Promise<void>;
   }>;
+  /**
+   * Returns the deployment to its starting state before each case (the owner's connection back, a second one removed),
+   * as `ResourcesFamily.beforeCase` does. Nothing is called when no case changed it.
+   */
+  readonly beforeCase?: () => Promise<void>;
   readonly otherClient?: AuthorizationFamily["client"];
   /**
    * A client the deployment's operator has given a grant lifetime, offered only by a target whose ordinary `client` has

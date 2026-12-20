@@ -1,0 +1,346 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pdpp.org/schemas/conformance/adapter-declaration-3.schema.json",
+  "title": "PDPP product declaration (PICS), adapter contract pdpp-conformance-controls/3",
+  "description": "What a product is: the roles it claims, its answers to the suite's closed list of Core-conditioned capability items (each with a source intake can resolve), its limits, and the slot actions it does not offer. Modelled on the ISO/IEC 9646 PICS. It names no test case: the suite holds the selection expressions. See docs/adapter-contract.md section 7.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "kind",
+    "schemaVersion",
+    "coreRevision",
+    "product",
+    "roles",
+    "items"
+  ],
+  "properties": {
+    "contract": {
+      "const": "pdpp-conformance-controls/3"
+    },
+    "kind": {
+      "const": "declaration"
+    },
+    "schemaVersion": {
+      "const": 3
+    },
+    "coreRevision": {
+      "type": "string",
+      "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]*$"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "repository": {
+          "description": "Where repo: sources resolve, at the product pin in parameters.json.",
+          "type": "string",
+          "pattern": "^https://\\S+$"
+        }
+      }
+    },
+    "roles": {
+      "description": "The roles the product claims. Core section 9 deployment roles, and the actors outside section 9 whose duties are checked on what they publish or run.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "authorization-server",
+          "resource-server",
+          "client",
+          "source-declaration",
+          "declaration-publisher",
+          "profile-publisher",
+          "registry-maintainer",
+          "conformance-report-publisher",
+          "collection-runtime",
+          "specification-publisher"
+        ]
+      }
+    },
+    "topology": {
+      "description": "Server roles only: one service or two. Intake checks it against the discovery documents.",
+      "enum": ["separate", "co-located"]
+    },
+    "items": {
+      "description": "Answers to the suite's closed list of capability items (contract section 7.1). Every item that applies to a claimed role must be answered; intake refuses a missing one and an item that applies to no claimed role. `true` never narrows selection. `false` narrows it only where the suite checks the answer (discovery, probe or binding); an unchecked `false` leaves the item's records not-run, so the claim reads incomplete.",
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "separated-topology",
+          "multi-instance",
+          "views",
+          "localized-review",
+          "processing-permissions",
+          "representative-approval",
+          "confidential-clients",
+          "refresh-tokens",
+          "token-revocation",
+          "extension-profiles",
+          "evidence-profiles",
+          "provider-actions",
+          "live-passthrough",
+          "multiple-http-contracts",
+          "non-expiring-tokens",
+          "multi-grant-credentials",
+          "expansions",
+          "multi-resource",
+          "signed-blob-redirect",
+          "owner-narrowing",
+          "declaration-retrieval",
+          "freshness-metadata"
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/answer"
+      }
+    },
+    "limits": {
+      "description": "Numeric limits the product states, each with a source. A limit never removes a record from selection; it only sizes the suite's requests (contract section 7.2).",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][A-Za-z0-9]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "unit", "source"],
+        "properties": {
+          "value": {
+            "type": "number",
+            "minimum": 0
+          },
+          "unit": {
+            "enum": ["records", "seconds", "bytes", "requests"]
+          },
+          "source": {
+            "$ref": "#/$defs/source"
+          }
+        }
+      }
+    },
+    "notOffered": {
+      "description": "Slot actions the product does not provide, each with a reason. Every record that needs one is not-run with this reason; a not-run MUST record of a claimed role makes the claim incomplete (contract section 3.3). An action may not be both listed here and bound in parameters.json, and may be listed once.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "reason"],
+        "properties": {
+          "action": {
+            "$ref": "#/$defs/slotAction"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "profiles": {
+      "description": "Identifiers of the extension and evidence profiles the product installs. Intake refuses a list that differs, in either direction, from the profiles the product's discovery documents name (contract section 7.2).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "client": {
+      "description": "Client role only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestedSelection", "source"],
+      "properties": {
+        "requestedSelection": {
+          "description": "What the product asks for. The suite compares it with the authorization request its peer received; the observed request decides.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "streams"],
+            "properties": {
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "streams": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "fields": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        }
+      }
+    },
+    "recommendationDepartures": {
+      "description": "Core SHOULD lines the product departs from, with the product's reason. The report shows them as the product's word; they select no test and close no record.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["coreLine", "reason"],
+        "properties": {
+          "coreLine": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "roles": {
+            "contains": {
+              "const": "client"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": ["client"]
+      },
+      "else": {
+        "not": {
+          "required": ["client"]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "roles": {
+            "contains": {
+              "enum": ["authorization-server", "resource-server"]
+            }
+          }
+        }
+      },
+      "then": {
+        "required": ["topology"]
+      },
+      "else": {
+        "not": {
+          "required": ["topology"]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "source": {
+      "description": "Where an answer comes from, in a form intake resolves: an https document address, repo:<path>#L<n> (or #L<n>-L<m>) at the product pin, or a discovery: JSON pointer into a document the suite reads itself. A statement id is not a source.",
+      "type": "string",
+      "pattern": "^(https://[^\\s@\\\\]+|repo:(?![/.])(?!.*\\.\\./)[^\\s#\\\\]+#L[1-9][0-9]*(-L[1-9][0-9]*)?|discovery:(authorization-server|resource-server)#(/[^\\s/]+)+)$"
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer", "source"],
+      "properties": {
+        "answer": {
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "slotAction": {
+      "description": "A slot and one of its actions, joined by a dot. The closed list (52) is in docs/adapter-contract.md section 4.",
+      "enum": [
+        "deployment.up",
+        "identities.owner",
+        "identities.secondOwner",
+        "identities.grantor",
+        "identities.appUser",
+        "identities.operator",
+        "clients.client",
+        "clients.client2",
+        "clients.trust",
+        "declare.submit",
+        "declare.withdraw",
+        "declare.eligibility",
+        "seed.ingest",
+        "seed.delete",
+        "seed.upload",
+        "owner-review.show",
+        "owner-review.approve",
+        "owner-review.deny",
+        "owner-review.narrow",
+        "owner-review.set-expiry",
+        "owner-review.set-language",
+        "owner-review.elect-identifier",
+        "owner-review.approve-as-grantor",
+        "lifecycle.end",
+        "lifecycle.narrow",
+        "lifecycle.erase",
+        "lifecycle.withdraw-stream",
+        "lifecycle.disable-token",
+        "lifecycle.security-end",
+        "lifecycle.client-end",
+        "lifecycle.decommission",
+        "lifecycle.show-ending",
+        "lifecycle.history",
+        "lifecycle.pending-actions",
+        "lifecycle.recover",
+        "clock.advance",
+        "clock.set-back",
+        "app-driver.authorize",
+        "app-driver.sync",
+        "app-driver.read",
+        "app-driver.show",
+        "app-driver.held",
+        "app-driver.disconnect",
+        "app-driver.lifecycle-query",
+        "app-driver.lifecycle-report",
+        "app-driver.revoke",
+        "app-driver.recover",
+        "collect.run",
+        "procedures.attest",
+        "procedures.verify",
+        "procedures.acquire",
+        "procedures.cease"
+      ]
+    }
+  }
+}

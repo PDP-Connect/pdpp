@@ -214,7 +214,7 @@ describe("transport errors while arranging a case", () => {
   it("an arrangement hook that throws a bare transport error reports skip", async () => {
     const result = await runCase(caseCalling("ownerToken"), makeContext(throwingAdapter, []));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(legacyDetail(result), "ownerToken failed while arranging the case.");
+    assert.equal(legacyDetail(result), "ownerToken failed while arranging the case: TypeError: fetch failed");
   });
 
   it("an oracle hook that throws the same error is unjudged, not a failure", async () => {
@@ -253,7 +253,7 @@ describe("transport errors while arranging a case", () => {
       assert.ok(consentCase);
       const result = await runCase(consentCase, makeContext(staging, streams));
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-      assert.equal(legacyDetail(result), "staged.approve failed while arranging the case.");
+      assert.equal(legacyDetail(result), "staged.approve failed while arranging the case: TypeError: fetch failed");
     } finally {
       await adapter.teardown();
     }
@@ -300,7 +300,7 @@ describe("transport errors while arranging a case", () => {
     );
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-    assert.equal(legacyDetail(result), "genuine-revision approval (positive control) failed while arranging the case.");
+    assert.equal(legacyDetail(result), "genuine-revision approval (positive control) failed while arranging the case: TypeError: fetch failed");
   });
 
   it("a transport error from the AS-14 ordinary selection control reads skip", async () => {
@@ -308,7 +308,7 @@ describe("transport errors while arranging a case", () => {
     assert.ok(as14);
     const result = await runCase(as14, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.equal(legacyDetail(result), "ordinary selection (positive control) failed while arranging the case.");
+    assert.equal(legacyDetail(result), "ordinary selection (positive control) failed while arranging the case: TypeError: fetch failed");
   });
 
   // The negative oracle calls are the judgement itself. A transport error there

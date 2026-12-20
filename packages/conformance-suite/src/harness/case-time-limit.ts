@@ -10,6 +10,8 @@
 // makes fails at once. Work a case starts outside `fetch` (a child process, a browser, a bare timer) is not reached
 // here; it keeps running until it ends on its own.
 
+import { resetProductClock, restoreProductClock } from "./browser/product-clock.ts";
+import { caseChannelFromEnv } from "./case-channel-client.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync } from "node:fs";
 import { stop } from "./stop.ts";
@@ -20,7 +22,7 @@ import { stop } from "./stop.ts";
  */
 export const CASE_TIME_LIMIT_MS = 400_000;
 
-const caseSignals = new AsyncLocalStorage<AbortSignal>();
+const caseSignals = new AsyncLocalStorage<{ readonly signal: AbortSignal; readonly deadlineAt: number }>();
 let timedOutCount = 0;
 
 /**
@@ -33,7 +35,29 @@ export function casesTimedOut(): number {
 
 /** The abort signal of the case running in this async context, if any. */
 export function caseAbortSignal(): AbortSignal | undefined {
-  return caseSignals.getStore();
+  return caseSignals.getStore()?.signal;
+}
+
+/**
+ * Milliseconds left before this case's limit stops it, in this async context; undefined outside a case. A step whose
+ * cost the suite can measure (a crash and restart, say) reads this before starting another one it cannot finish:
+ * the samples already taken are judged, instead of the case ending as a suite-error timeout with none of them read.
+ */
+export function caseTimeLeftMs(now: number = Date.now()): number | undefined {
+  const held = caseSignals.getStore();
+  return held === undefined ? undefined : Math.max(0, held.deadlineAt - now);
+}
+
+/**
+ * Whether another measured step fits in the time left, at the last step's cost plus a quarter and ten seconds to
+ * judge what was taken. A crash-and-restart is a whole product boot on some kits, so a sweep that keeps taking kill
+ * points until the case limit stops it loses every sample to a suite-error timeout; stopping here judges the
+ * samples taken (a pass that needed every point reads as the missing input). No deadline or no measured step yet:
+ * the step is taken, as before.
+ */
+export function nextSweepPointFits(leftMs: number | undefined, lastPointMs: number | undefined): boolean {
+  if (leftMs === undefined || lastPointMs === undefined) return true;
+  return leftMs > lastPointMs * 1.25 + 10_000;
 }
 
 /** `init` with the running case's abort signal joined to the request's own signal. */
@@ -44,6 +68,18 @@ export function withCaseSignal(input: Parameters<typeof fetch>[0], init?: Reques
   }
   const own = init?.signal ?? (input instanceof Request ? input.signal : undefined);
   return { ...init, signal: own ? AbortSignal.any([own, caseSignal]) : caseSignal };
+}
+
+/** The environment variable naming the instant (epoch ms) by which the whole run must have its verdicts. */
+export const RUN_DEADLINE_VARIABLE = "PDPP_RUN_DEADLINE_MS";
+
+/**
+ * The run's own deadline, when its operator or executor set one. A run killed from outside at its time budget writes no
+ * assessment, so every case in it is lost; a run that knows its deadline records the cases it cannot reach as Error.
+ */
+export function runDeadlineMs(env: Readonly<Record<string, string | undefined>> = process.env): number | undefined {
+  const set = Number(env[RUN_DEADLINE_VARIABLE]);
+  return Number.isFinite(set) && set > 0 ? set : undefined;
 }
 
 /** One case's time budget, shared by every step run `within` it (open, arrange, the case body). */
@@ -85,27 +121,57 @@ export function startCaseTimeLimit(
   kind: "legacy" | "family" = "legacy"
 ): CaseTimeLimit {
   const startedAt = Date.now();
-  const limitMs = declaredMs ?? caseTimeLimitMs();
+  const ownLimitMs = declaredMs ?? caseTimeLimitMs();
+  const deadline = runDeadlineMs();
+  // The case never runs past the run's deadline: a case that would is stopped there, and a case that starts after it
+  // is stopped before it runs. Each is an Error of its own; the cases the run can still reach keep their verdicts.
+  const runLeftMs = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - startedAt);
+  const runOut = runLeftMs < ownLimitMs;
+  const limitMs = runOut ? runLeftMs : ownLimitMs;
   const controller = new AbortController();
   const seconds = Math.round(limitMs / 100) / 10;
-  const timer = setTimeout(() => {
+  const expire = () => {
     timedOutCount += 1;
     controller.abort(
       stop.suiteError(
-        `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
+        runOut
+          ? `Case ${caseId} was not decided: the run's time budget ended (${RUN_DEADLINE_VARIABLE}) ${limitMs === 0 ? "before it started" : `${seconds} s after it started`}; the runner recorded it as an Error and did the same for the cases after it.`
+          : `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
       )
     );
-  }, limitMs);
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (limitMs === 0) {
+    expire();
+  } else {
+    timer = setTimeout(expire, limitMs);
+  }
   const { signal } = controller;
   return {
-    within<T>(run: () => Promise<T>): Promise<T> {
+    async within<T>(run: () => Promise<T>): Promise<T> {
       if (signal.aborted) {
-        return Promise.reject(signal.reason);
+        throw signal.reason;
       }
       const timedOut = new Promise<never>((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
-      return Promise.race([caseSignals.run(signal, run), timedOut]);
+      resetProductClock();
+      const finished = Promise.race([caseSignals.run({ signal, deadlineAt: startedAt + limitMs }, run), timedOut]);
+      // Whatever the case did to the product's clock is undone when it ends, so a case that shares the instance after it is not judged on a moved clock.
+      const restore = async () => await restoreProductClock(caseChannelFromEnv());
+      let value: T;
+      try {
+        value = await finished;
+      } catch (error) {
+        try {
+          await restore();
+        } catch {
+          // Keep the original case error when cleanup also fails.
+        }
+        throw error;
+      }
+      await restore();
+      return value;
     },
     end() {
       clearTimeout(timer);

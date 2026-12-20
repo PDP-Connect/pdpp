@@ -16,6 +16,8 @@ import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
+import { request } from "../src/harness/http.ts";
+import { withExchangeLog } from "../src/harness/case-exchanges.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { PER_RECORD_LEGACY_CASES } from "../src/tests/case-judgements.ts";
 import { dateTimeStream, detail, mainStream, SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-shape.ts";
@@ -45,6 +47,7 @@ import {
   UNSUPPORTED,
   withoutAcceptance,
 } from "./declaration-deferral-kit.ts";
+import { standIn } from "./fixtures/kit-stand-in.ts";
 import { legacyCaseVerdict } from "./legacy-view.ts";
 
 test("the stand-in states the acceptance it implements: public by default, per owner when asked", () => {
@@ -311,6 +314,39 @@ const PRIVATE_FIELD = ["6.15-3", "6.15-16"] as const;
 const FIELD_RECORDS = [...PUBLIC_FIELD, ...PRIVATE_FIELD] as const;
 const outcomeOf = (byRecord: Readonly<Record<string, { outcome?: string } | undefined>>, ids: readonly string[]) =>
   Object.fromEntries(ids.map((id) => [id, byRecord[id]?.outcome]));
+
+test("a deciding minimum refusal keeps its own wire evidence when another variant is pending", async (t) => {
+  const product = await standIn();
+  t.after(() => product.close());
+  product.refusing.value = true;
+  const { value } = await withExchangeLog(() =>
+    legacyCase(FIELD_MINIMA).run({
+      adapter: {
+        selectionFixture: async () => ({
+          async submit(details: readonly unknown[]) {
+            const pending = VALID.has(JSON.stringify(details)) || dependentVariant(details);
+            const reply = await request(product.origin, pending ? "/par" : "/authorize", {
+              method: "POST",
+              headers: { cookie: "session=ok" },
+              body: JSON.stringify(details),
+            });
+            return {
+              outcome: {
+                status: reply.status,
+                body: reply.json,
+                ...(reply.status === 400 && { errorCode: "invalid_authorization_details" }),
+              },
+            };
+          },
+        }),
+      },
+    } as never)
+  );
+  assert.equal(value.outcome, "inconclusive");
+  assert.equal(value.byRecord?.["6.15-1"]?.outcome, "pass");
+  assert.deepEqual(value.byRecord?.["6.15-1"]?.evidence?.map(({ response }) => response.status), [400]);
+  assert.equal(value.byRecord?.["6.15-2"]?.outcome, "inconclusive");
+});
 
 test("legacy field minima: an honest deferral of the undeclared field and the field outside the ceiling passes: it ends like an owner decline", async () => {
   const { byRecord } = await legacyRecords(FIELD_MINIMA, legacyFixture("defers-and-refuses", { acceptance: "owner" }));

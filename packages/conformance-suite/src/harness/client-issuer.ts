@@ -12,7 +12,7 @@ import type { ClientActionResult, ClientRequest } from "./client-adapter.ts";
 import { registerCapturedClientSession, requestHeaders, responseVersionShape } from "./client-adapter.ts";
 import type { ClientFixtureRegistration } from "./client-authentication.ts";
 import { oauthJson } from "./client-grants.ts";
-import { createFixtureAuthorization, FIXTURE_AS_PATHS } from "./client-oauth.ts";
+import { createFixtureAuthorization, createFixtureAuthorizationPool, FIXTURE_AS_PATHS } from "./client-oauth.ts";
 import { createFixtureResources, rejectBearer, resourcePath, selectResourceVersion } from "./client-resources.ts";
 import type { ClientFixtureSource, FixtureGrant } from "./client-selection.ts";
 import { CORE_QUERY_BASE, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
@@ -25,12 +25,22 @@ export interface IssuerFixture {
   readonly acceptedLifecycleReports: () => number;
   readonly answeredLifecycleQueries: () => number;
   close: () => Promise<void>;
+  /** What this issuer itself registered and issued, read from its own state and never from a client request. */
+  readonly issuance: () => IssuerIssuance;
   readonly label: string;
   readonly lifecyclePath: string;
   readonly refreshToken: string;
   /** Requests received so far, with form bodies parsed. */
   readonly requestLog: () => readonly ClientRequest[];
   readonly url: string;
+}
+
+/** The registration and grants of one issuer, as the issuer holds them. */
+export interface IssuerIssuance {
+  readonly clientId: string;
+  readonly grantIds: readonly string[];
+  /** The token endpoint method the issuer registered the client for; absent for a public client. */
+  readonly registeredAuthMethod?: string;
 }
 
 export interface LiveIssuerFixture {
@@ -41,6 +51,8 @@ export interface LiveIssuerFixture {
 
 interface LiveIssuerSetup {
   readonly registration: ClientFixtureRegistration;
+  readonly registrations?: readonly ClientFixtureRegistration[];
+  readonly keepSelfTestBootstrap?: boolean;
   readonly source: ClientFixtureSource;
 }
 
@@ -54,7 +66,7 @@ export function useLiveIssuer(url: string, setup: LiveIssuerSetup): LiveIssuerFi
 const LIVE_ACCESS_SECONDS = 120;
 
 const CLIENT_ID = "fixture-client";
-const LIFECYCLE_CLIENT_SECRET = "fixture-lifecycle-secret";
+export const LIFECYCLE_CLIENT_SECRET = "fixture-lifecycle-secret";
 const STREAM = {
   name: "fixture_stream",
   fields: ["id"],
@@ -73,14 +85,16 @@ function claimShapedToken(issuerClaim: string): string {
  */
 export async function startIssuerFixture(
   label: string,
-  options: { readonly accessTokenIssuerClaim?: string; readonly erasureReportTrial?: boolean } = {}
+  options: { readonly accessTokenIssuerClaim?: string; readonly erasureReportTrial?: boolean; readonly allowSeedBootstrap?: boolean } = {}
 ): Promise<IssuerFixture> {
   const refreshToken = `refresh-${label}-${randomUUID()}`;
   const lifecyclePath = `/lifecycle/${randomUUID()}`;
   const requests: ClientRequest[] = [];
   registerCapturedClientSession(() => requests.slice());
-  let bootstrap = true;
+  let bootstrap = options.allowSeedBootstrap !== false;
+  let registeredPool: ReturnType<typeof createFixtureAuthorizationPool> | undefined;
   let mintSeedRefresh = false;
+  const seededGrantIds: string[] = [];
   const mintToken = (kind: "access" | "refresh") => {
     if (kind === "refresh" && mintSeedRefresh) {
       mintSeedRefresh = false;
@@ -100,15 +114,15 @@ export async function startIssuerFixture(
   );
   let resources: ReturnType<typeof createFixtureResources> | undefined;
 
-  function configureLive({ registration, source }: LiveIssuerSetup): LiveIssuerFixture {
-    if (!(bootstrap && source.id === SHARED_SOURCE_ID)) {
+  function configureLive({ registration, registrations, source, keepSelfTestBootstrap }: LiveIssuerSetup): LiveIssuerFixture {
+    if (registeredPool || seededGrantIds.length > 0 || source.id !== SHARED_SOURCE_ID) {
       throw new Error("Live issuer registration requires an unused fixture and the shared source.");
     }
-    bootstrap = false;
+    bootstrap = keepSelfTestBootstrap === true && options.allowSeedBootstrap === true;
     let offsetMs = 0;
     let issuedFirstGrant = false;
-    authorization = createFixtureAuthorization(
-      registration,
+    registeredPool = createFixtureAuthorizationPool(
+      registrations ?? [registration],
       {
         accessTokenSeconds: LIVE_ACCESS_SECONDS,
         clock: () => Date.now() + offsetMs,
@@ -123,6 +137,7 @@ export async function startIssuerFixture(
       },
       { lifecyclePath, mintToken }
     );
+    authorization = registeredPool.primary;
     resources = createFixtureResources(
       CORE_QUERY_BASE,
       [source],
@@ -141,7 +156,7 @@ export async function startIssuerFixture(
       expireAccess: () => {
         offsetMs += (LIVE_ACCESS_SECONDS + 1) * 1000;
       },
-      issuedGrantIds: () => authorization.issuedAuthorizations().map(({ grant }) => grant.grant_id),
+      issuedGrantIds: () => (registeredPool ?? authorization).issuedAuthorizations().map(({ grant }) => grant.grant_id),
     };
   }
 
@@ -207,6 +222,7 @@ export async function startIssuerFixture(
     if (!result) {
       throw new Error("The seeded grant's window has already closed.");
     }
+    seededGrantIds.push(grant.grant_id);
     bootstrap = false;
     if (options.erasureReportTrial) {
       authorization.grants.endGrant(grant.grant_id, "delete");
@@ -250,7 +266,12 @@ export async function startIssuerFixture(
       oauthJson(response, 200, seedGrant());
       return;
     }
-    const handled = authorization.handle(
+    const forRequest = registeredPool ? registeredPool.select(url, body, request.headers.authorization) : authorization;
+    if (!forRequest) {
+      oauthJson(response, 401, { error: "invalid_client" });
+      return;
+    }
+    const handled = forRequest.handle(
       method,
       url,
       body,
@@ -276,6 +297,13 @@ export async function startIssuerFixture(
       liveIssuers.delete(fixtureUrl);
       return closeLoopback(server);
     },
+    issuance: () => ({
+      clientId: CLIENT_ID,
+      grantIds: [
+        ...new Set([...seededGrantIds, ...authorization.issuedAuthorizations().map(({ grant }) => grant.grant_id)]),
+      ],
+      ...(options.erasureReportTrial ? { registeredAuthMethod: "client_secret_basic" } : {}),
+    }),
     label,
     lifecyclePath,
     refreshToken,

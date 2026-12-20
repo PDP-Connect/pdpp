@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeDisclosureJudgement } from "../src/tests/authorization-family-grants.ts";
 
-// The notices the first product's Account page showed the owner (consent page for a time-bounded continuous request).
+// The notices the first product's consent page showed the owner (consent page for a time-bounded continuous request).
 const FIRST_PRODUCT_OUTSIDE =
   "A matching record can include data from outside these dates. Records are matched only by their `event_date` value.";
 const FIRST_PRODUCT_LEAVING =

@@ -12,14 +12,14 @@ const outcomeWords = (outcome: string) => outcome.replaceAll("-", " ").toUpperCa
 
 function findingLabel(item: Finding): string {
   // A case result under a record that is settled otherwise is never printed as that record's verdict.
-  if (item.recordOutcome !== undefined && item.recordOutcome !== item.outcome && !item.accountModel) {
+  if (item.recordOutcome !== undefined && item.recordOutcome !== item.outcome && !item.brokerModel) {
     return `CASE ${outcomeWords(item.outcome)} (record: ${outcomeWords(item.recordOutcome)})`;
   }
-  if (item.outcome === "pass" && item.accountModel === "account-data-access-check") {
-    return "PASS (conditional on Account change)";
+  if (item.outcome === "pass" && item.brokerModel === "broker-data-access-check") {
+    return "PASS (conditional on broker change)";
   }
-  if (item.accountModel && (item.outcome === "pass" || item.outcome === "fail")) {
-    return `${outcomeWords(item.outcome)} (Account model)`;
+  if (item.brokerModel && (item.outcome === "pass" || item.outcome === "fail")) {
+    return `${outcomeWords(item.outcome)} (broker model)`;
   }
   if (item.outcome === "pass" && item.remainingDuty) {
     return "PASS (service part)";
@@ -29,7 +29,7 @@ function findingLabel(item: Finding): string {
 
 export function findingLines(item: Finding): string[] {
   const inline = [
-    item.modelMode && `Suite Account model: ${item.modelMode}`,
+    item.modelMode && `Suite broker model: ${item.modelMode}`,
     item.outcome === "pass" && item.remainingDuty,
     item.staleStatement,
   ].filter(Boolean);
@@ -84,7 +84,7 @@ export function findingLines(item: Finding): string[] {
       lines.push(`  Evidence: ${evidence.observation} (source: ${evidence.source})`);
     }
   }
-  if (item.outcome === "fail" && !item.accountModel) {
+  if (item.outcome === "fail" && !item.brokerModel) {
     lines.push("  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.");
   }
   return lines;
@@ -161,11 +161,16 @@ function suiteLines(suite: ReturnType<typeof assessmentView>["suite"]): string[]
   ];
 }
 
+/** Beside a not-run count: how many of those the product refused a setup step for, rather than the run lacking something. */
+function answeredNote(count: number): string {
+  return count > 0 ? ` (${count} of them where the product refused a setup step)` : "";
+}
+
 function roleLines(role: View["roles"][number]): string[] {
   const c = role.counts;
   return [
     "",
-    `${role.role}: pass ${c.pass}, scoped pass ${c.scopedPass}, warning ${c.warning}, fail ${c.fail}, inconclusive ${c.inconclusive}, not run ${c.notRun}, error ${c.error}, not applicable ${c.notApplicable}, other party ${c.otherParty}, uncovered ${c.uncovered}, attested ${c.attested}`,
+    `${role.role}: pass ${c.pass}, scoped pass ${c.scopedPass}, warning ${c.warning}, fail ${c.fail}, inconclusive ${c.inconclusive}, not run ${c.notRun}${answeredNote(c.notRunProductAnswered)}, error ${c.error}, not applicable ${c.notApplicable}, other party ${c.otherParty}, uncovered ${c.uncovered}, attested ${c.attested}`,
     ...role.assertions.flatMap(findingLines),
     ...role.declaredInapplicable.flatMap(declaredInapplicableLines),
     ...role.gaps.flatMap(gapLines),
@@ -214,7 +219,7 @@ function headerLines(view: View): string[] {
     ...suiteLines(view.suite),
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
-    `Records: ${view.scope.records} in the catalogue; ${view.scope.selected.pass} pass, ${view.scope.selected.warning} warning, ${view.scope.selected.fail} fail, ${view.scope.selected.inconclusive} inconclusive, ${view.scope.selected["not-run"]} not run, ${view.scope.selected.error} error`,
+    `Records: ${view.scope.records} in the catalogue; ${view.scope.selected.pass} pass, ${view.scope.selected.warning} warning, ${view.scope.selected.fail} fail, ${view.scope.selected.inconclusive} inconclusive, ${view.scope.selected["not-run"]} not run${answeredNote(view.scope.selectedNotRunProductAnswered)}, ${view.scope.selected.error} error`,
     `Record passes: ${view.scope.pass} whole, ${view.scope.scopedPass} scoped (service part)`,
     `Record fails: ${view.scope.requiredFail}; warnings: ${view.scope.recommendedWarning} recommended (SHOULD; a missed recommendation does not decide the verdict)`,
     ...(view.scope.scopedPass > 0

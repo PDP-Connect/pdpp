@@ -18,7 +18,7 @@ const PICS_FIELDS = [
   "roles",
   "deployment",
   "topology",
-  "separateAccountService",
+  "separateAuthorizationBroker",
   "hostedAppService",
   "items",
   "recommendationDepartures",
@@ -36,7 +36,7 @@ const PIXIT_FIELDS = [
   "resourceFixture",
   "clientFixture",
   "authorizationResourceBoundary",
-  "accountService",
+  "authorizationBroker",
   "dataHolder",
   "holdsRecordPayload",
 ] as const;
@@ -131,7 +131,7 @@ function checkSetupFields(row: Record<string, unknown>, issues: string[]) {
   if (topology !== undefined && topology !== null && topology !== "separate" && topology !== "co-located") {
     issues.push(`${PICS}: topology must be separate, co-located or null.`);
   }
-  for (const key of ["separateAccountService", "hostedAppService"] as const) {
+  for (const key of ["separateAuthorizationBroker", "hostedAppService"] as const) {
     if (row[key] !== undefined && row[key] !== null && typeof row[key] !== "boolean") {
       issues.push(`${PICS}: ${key} must be true, false or null.`);
     }
