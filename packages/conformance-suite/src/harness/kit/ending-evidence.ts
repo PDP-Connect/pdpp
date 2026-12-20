@@ -11,6 +11,27 @@ import type { KitRun } from "./kit-config.ts";
 
 type Declared = NonNullable<KitRun["parameters"]["ownerEndings"]>;
 
+export interface EndingInventoryTestRun {
+  readonly test: string;
+  readonly name: string;
+  readonly product: string;
+  readonly status: "pass" | "fail";
+  readonly outputSha256: string;
+}
+
+export function endingInventoryRunProblem(
+  evidence: Declared["evidence"], pin: unknown, run: EndingInventoryTestRun | undefined
+): string | undefined {
+  if (!run) return "no executed inventory test was recorded";
+  if (typeof pin !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(pin) || run.product !== pin) {
+    return "the inventory test was not run against the pinned product revision";
+  }
+  if (run.test !== evidence.test || run.name !== evidence.name || !/^[0-9a-f]{64}$/u.test(run.outputSha256)) {
+    return "the executed inventory test does not match the declaration or lacks an output digest";
+  }
+  if (run.status !== "pass") return "the inventory test did not pass";
+}
+
 /** Why the declared inventory is not pinned to the product's code, or undefined when its evidence resolves. */
 export function endingsEvidenceProblem(declared: Declared, read: ReadRepoFile | undefined, components: readonly string[]): string | undefined {
   if (read === undefined) return "the run has no read of the product's files, so the inventory's evidence cannot be found";

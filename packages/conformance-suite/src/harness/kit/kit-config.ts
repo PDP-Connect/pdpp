@@ -298,6 +298,7 @@ export interface KitParameters {
 
 /** The parameters, the product's own base addresses, and the private values (`${NAME}` by name) of one run. */
 export interface KitRun {
+  readonly endingInventoryTest?: import("./ending-evidence.ts").EndingInventoryTestRun;
   /** `as`, `rs`: the product's own discovery bases, as the launcher reported them. `callback`: the suite's own client listener, when the kit names a listener CALLBACK. */
   readonly bases: Readonly<Record<string, string>>;
   /** Whether the product stores more than one instance of a source (declaration item `multi-instance`). */

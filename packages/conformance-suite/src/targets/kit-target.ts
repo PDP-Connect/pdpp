@@ -32,6 +32,7 @@ const str = (value: unknown): string | undefined => (typeof value === "string" &
 export interface KitHandoff {
   readonly declaration: Json;
   readonly parameters: Json;
+  readonly endingInventoryTest?: import("../harness/kit/ending-evidence.ts").EndingInventoryTestRun;
   /** The product's files at its pin, the root `repo:` citations are read under. */
   readonly productRoot: string;
   /** The signed subject the run screens statements for; present only when it carries this run's pins (run/subject-pins.ts). */
@@ -92,6 +93,7 @@ export function kitTargetConfig(kit: KitHandoff, context: RunContext): HttpTarge
     bases,
     multiInstance: answered(declaration, "multi-instance"),
     parameters,
+    ...(kit.endingInventoryTest && { endingInventoryTest: kit.endingInventoryTest }),
     secrets: { ...context.env },
     // flip:pages — the owner's signer from identities.owner.signerKey (flip-pages-owner-browser.ts), before the lists are checked.
     ...ownerSignerEntry(parameters, context.env),

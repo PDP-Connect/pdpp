@@ -15,7 +15,7 @@ import { requestUrlOnWire } from "../http.ts";
 import type { LifecycleFixture, LifecycleOwnerView } from "../lifecycle-deployment.ts";
 import { declarationFor, decodeOwnerView } from "../owner-view-decoder.ts";
 import { DATABASE_ONLY_RESTORE, type DatabaseOnlyRestore, type DatabaseOnlyStep, type OwnerEndingSurface, type OwnerHistoryView, type OwnerLifecycleFixture, type OwnerLifecycleHistory } from "../owner-lifecycle.ts";
-import { endingsEvidenceProblem } from "../kit/ending-evidence.ts";
+import { endingInventoryRunProblem, endingsEvidenceProblem } from "../kit/ending-evidence.ts";
 import type { ReadRepoFile } from "../../run/citations-3.ts";
 import { ownerEndingsFromKit } from "../seed/owner-ending-routes.ts";
 import { DEFAULT_NAMES } from "../standins/resources-data.ts";
@@ -109,11 +109,13 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     : [endings.programmatic, endings.interactive && { ...endings.interactive, ...submitBinding }].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined);
   // The inventory names every interface the kit declares, drivable or not (`endingSurfaces` leaves out the ones the kit cannot
   // drive), so the case finds the inventory does not match what it was given to exercise.
-  const pinned = (run.parameters as { readonly subject?: { readonly pins?: { readonly components?: Record<string, unknown> } } }).subject?.pins?.components;
-  const evidenceProblem = declared && endingsEvidenceProblem(declared, parts.readRepoFile, Object.keys(pinned ?? {}));
+  const pinned = (run.parameters as { readonly subject?: { readonly pins?: { readonly product?: unknown; readonly components?: Record<string, unknown> } } }).subject?.pins;
+  const evidenceProblem = declared && (endingsEvidenceProblem(declared, parts.readRepoFile, Object.keys(pinned?.components ?? {})) ??
+    endingInventoryRunProblem(declared.evidence, pinned?.product, run.endingInventoryTest));
   const inventoryBody = declared && listed && !evidenceProblem ? JSON.stringify({
     served_by: "the conformance kit, from the product's routes at its pinned revision",
     evidence: declared.evidence,
+    test_run: run.endingInventoryTest,
     interfaces: listed.map(({ entry }) => ({ id: entry.id, kind: entry.kind, route: entry.route, source: entry.source })),
     separate: declared.separate,
   }) : undefined;

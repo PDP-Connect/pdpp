@@ -18,6 +18,7 @@ import { RUN_DEADLINE_VARIABLE } from "../harness/case-time-limit.ts";
 import { CASE_CHANNEL_VARIABLE, openCaseChannel } from "./case-channel.ts";
 import { DOCUMENT_HOST_ENV } from "./flip-hosted-document-host.ts";
 import { writePrivate } from "./output.ts";
+import { executeEndingInventoryTest } from "./ending-inventory-test.ts";
 import { statementScreening } from "./subject-pins.ts";
 import type { SubjectPins } from "../report/subject.ts";
 import type { RecordRow } from "./result-folder.ts";
@@ -223,7 +224,9 @@ function handOverKit(context: ExecContext, work: string, suiteDir: string, subje
     return { failed: `the suite builds its own target only from a ${V3} kit; give --target for this one` };
   }
   const kit = join(work, `${randomBytes(8).toString("hex")}-kit.json`);
-  writePrivate(kit, JSON.stringify({ declaration: context.declaration, parameters: context.parameters, productRoot: productRootOf(context.kitDir), ...(subject && { subject }) }));
+  const productRoot = productRootOf(context.kitDir);
+  const endingInventoryTest = executeEndingInventoryTest(productRoot, context.parameters);
+  writePrivate(kit, JSON.stringify({ declaration: context.declaration, parameters: context.parameters, productRoot, ...(subject && { subject }), ...(endingInventoryTest && { endingInventoryTest }) }));
   return { target: join(suiteDir, "src/targets/kit-target.ts"), env: { ...SUITE_BUILT, PDPP_RUN_KIT: kit } };
 }
 
