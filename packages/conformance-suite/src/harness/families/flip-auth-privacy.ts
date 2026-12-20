@@ -195,6 +195,41 @@ async function reviewExplanation(run: KitRun, owner: PushedOwner, url: string): 
   return value !== undefined && value.trim() !== "" ? value : undefined;
 }
 
+
+/**
+ * The owner's denial on the authorization server itself, when the kit declares an `ownerDecision` address: the
+ * suite builds the decision address from that declared base plus its own known suffix, so the recorded answer
+ * comes from the authorization endpoint's origin (the recorded-client-answers gate names that origin), not from
+ * a broker origin the metadata does not name. No product path is named here; the base is the kit's declaration.
+ * Undefined when the kit declares no such address, so the caller falls back to the declared decision route.
+ */
+export function ownerDecisionDenyUrl(address: string | undefined, bases: Readonly<Record<string, string>>, sessionId: string): string | undefined {
+  if (address === undefined) return undefined;
+  return `${expandAddress(address, bases, {})}/${encodeURIComponent(sessionId)}/deny`;
+}
+
+async function denyOnOwnerDecision(
+  run: KitRun,
+  owner: Pick<PushedOwner, "ownerSession">,
+  sessionId: string
+): Promise<{ readonly reply: RouteReply; readonly arrival?: URLSearchParams } | undefined> {
+  const url = ownerDecisionDenyUrl(run.parameters.addresses?.ownerDecision, baseValues(run), sessionId);
+  if (url === undefined) return undefined;
+  const reply = await callRoute(
+    { as: "owner", method: "POST", url, headers: { "content-type": "application/json" }, body: {}, returns: { redirectUri: "$.redirect_uri" } },
+    baseValues(run),
+    routeContext(run, await owner.ownerSession())
+  );
+  const redirect = text(reply.returned.redirectUri);
+  return { reply, ...(redirect !== undefined && reply.reply.status >= 200 && reply.reply.status < 300 && { arrival: new URL(redirect).searchParams }) };
+}
+
+/** Deny through the kit-declared owner-decision address when present, else the declared decision route. */
+async function denyReview(run: KitRun, owner: PushedOwner, sessionId: string) {
+  const routed = await denyOnOwnerDecision(run, owner, sessionId).catch(() => undefined);
+  return routed?.arrival !== undefined ? routed : decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny");
+}
+
 /**
  * One paired flow: push, the owner opens the review, the owner ends it with `deny` (decline on an eligible review; the
  * page's own return control on an ineligible one), and the client's callback. Undefined when the owner's page did not get
@@ -221,7 +256,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
       const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
-      const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
+      const routed = sessionId === undefined ? undefined : await denyReview(run, owner, sessionId).catch(() => undefined);
       if (routed?.arrival !== undefined) {
         events.push({ kind: "owner-interaction-completed" });
         const callback = await callbackOf(routed.arrival, client.redirectUri, state);
@@ -244,7 +279,7 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       return { events, receipt };
     }
     const sessionId = await sessionOfPage(run, owner, opened.outcome.url).catch(() => undefined);
-    const routed = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined }, "deny").catch(() => undefined);
+    const routed = sessionId === undefined ? undefined : await denyReview(run, owner, sessionId).catch(() => undefined);
     if (routed?.arrival === undefined) {
       return { events, receipt };
     }
