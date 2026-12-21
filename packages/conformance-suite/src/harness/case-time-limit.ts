@@ -11,7 +11,7 @@
 // here; it keeps running until it ends on its own.
 
 import { resetProductClock, restoreProductClock } from "./browser/product-clock.ts";
-import { CASE_CHANNEL_VARIABLE, caseChannelFromEnv } from "./case-channel-client.ts";
+import { type CaseChannelClient, caseChannelFromEnv } from "./case-channel-client.ts";
 import { caseEpoch } from "./case-lifecycle-fence.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
@@ -23,7 +23,7 @@ import { stop } from "./stop.ts";
  */
 export const CASE_TIME_LIMIT_MS = 400_000;
 
-let quarantinedCaseChannel: string | undefined;
+const quarantinedCaseChannels = new WeakSet<CaseChannelClient>();
 let timedOutCount = 0;
 
 /**
@@ -152,10 +152,10 @@ export function startCaseTimeLimit(
   return {
     async within<T>(run: () => Promise<T>): Promise<T> {
       const channel = caseChannelFromEnv();
-      if (channel && quarantinedCaseChannel === process.env[CASE_CHANNEL_VARIABLE]) {
+      if (signal.aborted) throw signal.reason;
+      if (channel && quarantinedCaseChannels.has(channel)) {
         throw stop.suiteError("Infrastructure: the shared product is quarantined after case timeout recovery could not verify a current instance.");
       }
-      if (signal.aborted) throw signal.reason;
       const timedOut = new Promise<never>((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
@@ -177,16 +177,17 @@ export function startCaseTimeLimit(
       } catch (error) {
         if (signal.aborted && channel) {
           let recovered = false;
-          if (channel.recoverExpired) {
+          // A run-wide deadline is for recording the remaining verdicts, not for starting another boot.
+          if (!runOut && (deadline === undefined || Date.now() < deadline) && channel.recoverExpired) {
             try {
-              await channel.recoverExpired(id);
+              await channel.recoverExpired(id, deadline);
               resetProductClock();
               recovered = true;
             } catch {
               // An unverified recovery quarantines the channel below.
             }
           }
-          if (!recovered) quarantinedCaseChannel = process.env[CASE_CHANNEL_VARIABLE];
+          if (!recovered) quarantinedCaseChannels.add(channel);
         }
         throw error;
       }

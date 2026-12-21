@@ -12,10 +12,18 @@ export const caseEpoch = new AsyncLocalStorage<{
 // Separate from the case's evidence budget. Expiry never grants permission to reuse the instance.
 export const recoveryBudgetMs = 120_000;
 
+export const lifecycleMutation = (action: string): boolean =>
+  ["crash", "start-again", "stop", "clock", "fault", "restore-state", "second-instance", "second-instance-stop"].includes(action);
+
+export function recoveryTimeLeft(deadlineAt: number | undefined): number {
+  return Math.max(0, Math.min(recoveryBudgetMs, deadlineAt === undefined ? recoveryBudgetMs : deadlineAt - Date.now()));
+}
+
 export async function withRecoveryBudget<T>(
   run: (signal: AbortSignal) => Promise<T>,
   budgetMs = recoveryBudgetMs
 ): Promise<T> {
+  if (budgetMs <= 0) throw new Error("no run time left for shared product recovery");
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
@@ -38,6 +46,7 @@ export function caseLifecycleFence() {
   let queued: Promise<unknown> = Promise.resolve();
   let recovering = false;
   let quarantined = false;
+  const pending = new Map<string, number>();
 
   function append<T>(action: () => Promise<T>): Promise<T> {
     const next = queued.then(action);
@@ -45,21 +54,30 @@ export function caseLifecycleFence() {
     return next;
   }
 
-  function enqueue<T>(epoch: string | undefined, action: () => Promise<T>): Promise<T> {
+  function enqueue<T>(epoch: string | undefined, action: () => Promise<T>, mutates = true): Promise<T> {
     if (recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
       return Promise.reject(new Error("case-channel epoch is fenced"));
     }
+    const tracked = mutates && epoch !== undefined;
+    if (tracked) pending.set(epoch, (pending.get(epoch) ?? 0) + 1);
     return append(async () => {
       if (recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
         throw new Error("queued case-channel action belongs to a fenced epoch");
       }
       return await action();
+    }).finally(() => {
+      if (tracked) {
+        const remaining = (pending.get(epoch) ?? 1) - 1;
+        if (remaining) pending.set(epoch, remaining);
+        else pending.delete(epoch);
+      }
     });
   }
 
-  async function recover(epoch: string, signal: AbortSignal, verify: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  async function recover(epoch: string, signal: AbortSignal, verify: (signal: AbortSignal) => Promise<void>, unadopted = false): Promise<boolean> {
     expired.add(epoch);
     if (recovering || quarantined) throw new Error("shared product is not available for recovery");
+    if (!unadopted && !pending.has(epoch)) return false;
     recovering = true;
     const quarantine = () => { quarantined = true; };
     signal.addEventListener("abort", quarantine, { once: true });
@@ -70,6 +88,7 @@ export function caseLifecycleFence() {
         await verify(signal);
         signal.throwIfAborted();
       });
+      return true;
     } catch (error) {
       quarantine();
       throw error;
@@ -79,5 +98,5 @@ export function caseLifecycleFence() {
     }
   }
 
-  return { enqueue, recover, drain: async () => { await queued; } };
+  return { enqueue, recover, drain: async () => { await queued; }, close: () => { quarantined = true; } };
 }

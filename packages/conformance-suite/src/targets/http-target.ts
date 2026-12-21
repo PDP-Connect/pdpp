@@ -253,6 +253,8 @@ export function needsConfidentialRestart(parameters: { readonly configurations?:
 }
 
 export class HttpTargetAdapter implements TargetAdapter {
+  private readonly stopBootListener: () => void;
+  private readonly stopRecoveryListener: () => void;
   readonly targetId: string;
   readonly targetVersion: string;
   readonly baseUrl: string;
@@ -692,13 +694,12 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
-    onProductBoot(() => this.takeTheNewBoot());
-    onProductRecovery(async () => {
+    this.stopBootListener = onProductBoot(() => this.takeTheNewBoot());
+    this.stopRecoveryListener = onProductRecovery(async () => {
       const kit = this.config.kit;
-      // Use the declared owner control with the just-refreshed private values, not a retry of the failed case.
+      // No declared mint control preserves the kit's existing owner-coverage gap.
       const mint = kit && routeContext(kit).mintOwnerToken;
-      if (!mint) throw new Error("no declared owner credential readiness control");
-      await mint({});
+      if (mint) await mint({});
     });
     const kit = config.kit;
     this.members = kit
@@ -1296,6 +1297,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   async teardown(): Promise<void> {
+    this.stopBootListener();
+    this.stopRecoveryListener();
     // The suite did not create this target and does not tear it down: silently deleting data on someone else's
     // server is not a test runner's business. It only closes what it opened itself (its client listener and browser).
     await (await this.journey?.catch(() => undefined))?.close();

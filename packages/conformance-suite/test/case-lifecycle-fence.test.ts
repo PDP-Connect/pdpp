@@ -51,7 +51,7 @@ test("interrupted recovery quarantines the instance even if cleanup eventually r
   const recovered = withRecoveryBudget((signal) => fence.recover("expired", signal, async () => {
     entered.open();
     await finishCleanup.promise;
-  }), 20);
+  }, true), 20);
   const rejected = assert.rejects(recovered, /separate time budget/);
   await entered.promise;
   await rejected;

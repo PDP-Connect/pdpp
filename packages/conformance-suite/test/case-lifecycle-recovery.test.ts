@@ -57,7 +57,8 @@ for (const scenario of ["before-publish", "after-publish", "owner-refuses"] as c
       startAgain: async () => {
         assert.equal(committed, "abandoned-boot", "recovery joined the in-flight clock");
         recoveries += 1;
-        actual = committed = "recovered-boot";
+        committed = "recovered-boot";
+        actual = committed;
         up = true;
         return view();
       },

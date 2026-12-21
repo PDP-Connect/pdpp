@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { request } from "node:http";
 
 import { recordClockMove } from "./browser/product-clock.ts";
-import { caseEpoch, recoveryBudgetMs, withRecoveryBudget } from "./case-lifecycle-fence.ts";
+import { caseEpoch, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "./case-lifecycle-fence.ts";
 
 export const CASE_CHANNEL_VARIABLE = "PDPP_RUN_CHANNEL";
 
@@ -80,7 +80,7 @@ export interface SecondInstance {
 export interface CaseChannelClient {
   readonly abilities: () => Promise<CaseChannelAbilities>;
   /** Fence one expired case and verify the recovered product before another case runs. */
-  readonly recoverExpired?: (epoch: string) => Promise<void>;
+  readonly recoverExpired?: (epoch: string, deadlineAt?: number) => Promise<void>;
   /** The run kills the product by process id and confirms its health address no longer answers. */
   readonly crash: () => Promise<{ readonly killed: number }>;
   /** The run starts the same state folder and ports again and confirms the health address answers. */
@@ -168,7 +168,8 @@ export class CaseChannelError extends Error {
  */
 const bootListeners = new Set<() => Promise<void>>();
 const recoveryListeners = new Set<() => Promise<void>>();
-const bootTransitions = new Set<Promise<void>>();
+const bootTransitions = new Map<Promise<void>, string | undefined>();
+let defaultChannel: { address: string; bearer: string; client: CaseChannelClient } | undefined;
 export const onProductRecovery = (listener: () => Promise<void>): (() => void) => {
   recoveryListeners.add(listener);
   return () => recoveryListeners.delete(listener);
@@ -180,16 +181,13 @@ export const onProductBoot = (listener: () => Promise<void>): (() => void) => {
 };
 /** How many times this process saw the product boot again. */
 export const productBoots = (): number => boots;
-async function booted(strict = false): Promise<void> {
+async function booted(): Promise<void> {
   caseEpoch.getStore()?.signal.throwIfAborted();
   boots += 1;
   const transition = (async () => {
-    for (const listener of bootListeners) {
-      if (strict) await listener();
-      else await listener().catch(() => undefined);
-    }
+    for (const listener of bootListeners) await listener().catch(() => undefined);
   })();
-  bootTransitions.add(transition);
+  bootTransitions.set(transition, caseEpoch.getStore()?.id);
   try {
     await transition;
   } finally {
@@ -200,10 +198,19 @@ async function booted(strict = false): Promise<void> {
 export function caseChannelFromEnv(env: NodeJS.ProcessEnv = process.env): CaseChannelClient | undefined {
   const address = env[CASE_CHANNEL_VARIABLE];
   const token = env.PDPP_RUN_TOKEN;
-  return address && token ? caseChannelClient(address, token) : undefined;
+  if (!(address && token)) {
+    if (env === process.env) defaultChannel = undefined;
+    return undefined;
+  }
+  if (env !== process.env) return caseChannelClient(address, token);
+  if (defaultChannel?.address !== address || defaultChannel.bearer !== token) {
+    defaultChannel = { address, bearer: token, client: caseChannelClient(address, token) };
+  }
+  return defaultChannel.client;
 }
 
 export function caseChannelClient(address: string, token: string): CaseChannelClient {
+  const abandonedCalls = new Set<string>();
   const call = (action: string, body: Record<string, unknown> = {}, recoverySignal?: AbortSignal) =>
     new Promise<Record<string, unknown>>((done, fail) => {
       const active = caseEpoch.getStore();
@@ -232,23 +239,31 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
         },
       );
       sent.on("error", (error) => fail(new CaseChannelError(action, 0, error.message)));
-      const abort = () => sent.destroy(new Error("case-channel action cancelled"));
+      const abort = () => {
+        if (active && lifecycleMutation(action)) abandonedCalls.add(active.id);
+        sent.destroy(new Error("case-channel action cancelled"));
+      };
       if (signal?.aborted) abort();
       else signal?.addEventListener("abort", abort, { once: true });
       sent.once("close", () => signal?.removeEventListener("abort", abort));
       sent.end(text);
     });
   return {
-    recoverExpired: (id) => withRecoveryBudget(async (signal) => {
-      await call("recover-expired", { expiredEpoch: id }, signal);
-      await Promise.allSettled([...bootTransitions]);
-      signal.throwIfAborted();
-      await caseEpoch.run({ id: `recovery-${id}`, signal, deadlineAt: Date.now() + recoveryBudgetMs }, async () => {
-        await booted(true);
-        if (recoveryListeners.size === 0) throw new Error("no owner readiness control registered");
-        for (const verify of recoveryListeners) await verify();
-      });
-    }),
+    recoverExpired: async (id, deadlineAt) => {
+      const unadopted = abandonedCalls.delete(id) || [...bootTransitions.values()].includes(id);
+      const budget = recoveryTimeLeft(deadlineAt);
+      const expiresAt = Date.now() + budget;
+      await withRecoveryBudget(async (signal) => {
+        const result = await call("recover-expired", { expiredEpoch: id, deadlineAt, unadopted }, signal);
+        if (result.restarted !== true) return;
+        await Promise.allSettled([...bootTransitions.keys()]);
+        signal.throwIfAborted();
+        await caseEpoch.run({ id: `recovery-${id}`, signal, deadlineAt: expiresAt }, async () => {
+          await booted();
+          for (const verify of recoveryListeners) await verify();
+        });
+      }, budget);
+    },
     abilities: async () => {
       const said = await call("abilities");
       const on = (name: keyof CaseChannelAbilities) => said[name] === true;

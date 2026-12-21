@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from "node:path";
 import type { CaseChannelAbilities } from "../harness/case-channel-client.ts";
 import { STORED_CHANGES } from "../harness/case-channel-client.ts";
-import { caseLifecycleFence, withRecoveryBudget } from "../harness/case-lifecycle-fence.ts";
+import { caseLifecycleFence, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "../harness/case-lifecycle-fence.ts";
 import type { ExecContext, InstanceView } from "./executor.ts";
 
 /** The variable the executor's child reads the channel's address from. */
@@ -97,7 +97,7 @@ export function channelAbilities(context: ChannelContext): ChannelAbilities {
 }
 
 /** Open the channel for one executor child. `dir` is a private folder of this run; the socket is made there. */
-export async function openCaseChannel(context: ChannelContext, dir: string): Promise<CaseChannel> {
+export async function openCaseChannel(context: ChannelContext, dir: string, closeBudgetMs = 2_000): Promise<CaseChannel> {
   const saved = new Map<string, string>();
   const seconds = new Map<string, InstanceView>();
   let refusal: string | undefined;
@@ -330,11 +330,15 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
           throw new ChannelError(400, "recovery requires a valid expired epoch");
         }
         // Revoke before joining: a queued action cannot begin while recovery waits.
-        await withRecoveryBudget((signal) => fence.recover(body.expiredEpoch as string, signal, recover));
-        reply(200, { ok: true });
+        const deadlineAt = typeof body.deadlineAt === "number" && Number.isFinite(body.deadlineAt) ? body.deadlineAt : undefined;
+        const restarted = await withRecoveryBudget(
+          (signal) => fence.recover(body.expiredEpoch as string, signal, recover, body.unadopted === true),
+          recoveryTimeLeft(deadlineAt),
+        );
+        reply(200, { ok: true, restarted });
       } else {
         const value = await fence.enqueue(typeof body.caseEpoch === "string" ? body.caseEpoch : undefined,
-          () => action!(body));
+          () => action!(body), lifecycleMutation(name));
         reply(200, { ok: true, ...value });
       }
     } catch (error) {
@@ -352,13 +356,25 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
     address,
     refusal: () => refusal,
     close: async () => {
-      // Do not race run cleanup against a parent lifecycle operation that was already in flight.
-      await fence.drain();
-      for (const view of seconds.values()) {
-        await context.endSecond(view).catch(() => undefined);
+      fence.close();
+      const closed = new Promise<void>((done) => server.close(() => done()));
+      try {
+        await withRecoveryBudget(async (signal) => {
+          await fence.drain();
+          signal.throwIfAborted();
+          for (const view of seconds.values()) {
+            await context.endSecond(view).catch(() => undefined);
+            signal.throwIfAborted();
+          }
+          server.closeAllConnections();
+          await closed;
+        }, closeBudgetMs);
+      } catch {
+        // Native lifecycle methods have no abort parameter; leave process cleanup to the run's fence/reaper.
+        server.closeAllConnections();
+      } finally {
+        seconds.clear();
       }
-      seconds.clear();
-      await new Promise<void>((done) => server.close(() => done()));
     },
   };
 }
