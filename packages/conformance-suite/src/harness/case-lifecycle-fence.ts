@@ -45,7 +45,10 @@ export function caseLifecycleFence() {
   const expired = new Set<string>();
   let queued: Promise<unknown> = Promise.resolve();
   let recovering = false;
+  // Unverified after a failed recovery: actions stay fenced, but recovery itself may be retried (by the next
+  // case) and clears this on success. A failed recovery is never a permanent quarantine of the shared product.
   let quarantined = false;
+  let closed = false;
   const pending = new Map<string, number>();
 
   function append<T>(action: () => Promise<T>): Promise<T> {
@@ -55,13 +58,13 @@ export function caseLifecycleFence() {
   }
 
   function enqueue<T>(epoch: string | undefined, action: () => Promise<T>, mutates = true): Promise<T> {
-    if (recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
+    if (closed || recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
       return Promise.reject(new Error("case-channel epoch is fenced"));
     }
     const tracked = mutates && epoch !== undefined;
     if (tracked) pending.set(epoch, (pending.get(epoch) ?? 0) + 1);
     return append(async () => {
-      if (recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
+      if (closed || recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
         throw new Error("queued case-channel action belongs to a fenced epoch");
       }
       return await action();
@@ -76,8 +79,10 @@ export function caseLifecycleFence() {
 
   async function recover(epoch: string, signal: AbortSignal, verify: (signal: AbortSignal) => Promise<void>, unadopted = false): Promise<boolean> {
     expired.add(epoch);
-    if (recovering || quarantined) throw new Error("shared product is not available for recovery");
-    if (!unadopted && !pending.has(epoch)) return false;
+    if (closed || recovering) throw new Error("shared product is not available for recovery");
+    // A quarantined (unverified) product is recovered again even when the expired epoch left nothing pending:
+    // returning false here would report a recovery nobody verified.
+    if (!quarantined && !unadopted && !pending.has(epoch)) return false;
     recovering = true;
     const quarantine = () => { quarantined = true; };
     signal.addEventListener("abort", quarantine, { once: true });
@@ -88,6 +93,7 @@ export function caseLifecycleFence() {
         await verify(signal);
         signal.throwIfAborted();
       });
+      quarantined = false;
       return true;
     } catch (error) {
       quarantine();
@@ -98,5 +104,10 @@ export function caseLifecycleFence() {
     }
   }
 
-  return { enqueue, recover, drain: async () => { await queued; }, close: () => { quarantined = true; } };
+  return {
+    enqueue,
+    recover,
+    drain: async () => { await queued; },
+    close: () => { closed = true; quarantined = true; },
+  };
 }

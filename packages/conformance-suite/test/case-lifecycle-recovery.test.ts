@@ -18,8 +18,14 @@ function gate() {
   return { promise, open };
 }
 
-for (const scenario of ["before-publish", "after-publish", "owner-refuses"] as const) {
-  test(`timeout transport: ${scenario}`, { timeout: 8000 }, async (t) => {
+for (const scenario of [
+  "before-publish",
+  "after-publish",
+  "owner-refuses",
+  "owner-refuses-once",
+  "recovery-fails-once",
+] as const) {
+  test(`timeout transport: ${scenario}`, { timeout: 20000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "pdpp-fence-"));
     const bearer = randomUUID();
     const oldAddress = process.env[CASE_CHANNEL_VARIABLE];
@@ -32,8 +38,11 @@ for (const scenario of ["before-publish", "after-publish", "owner-refuses"] as c
     let committed = "initial";
     let used = "initial";
     let recoveries = 0;
+    let probes = 0;
     const server = createServer((req, res) => {
       if (!up) { req.socket.destroy(); return; }
+      // A hosted health address may answer with no Date header; that alone must not fail recovery.
+      res.sendDate = false;
       res.end("up");
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -59,7 +68,8 @@ for (const scenario of ["before-publish", "after-publish", "owner-refuses"] as c
         recoveries += 1;
         committed = "recovered-boot";
         actual = committed;
-        up = true;
+        // The first recovery boot never answers health; the retry before the next case must restore it.
+        up = !(scenario === "recovery-fails-once" && recoveries === 1);
         return view();
       },
       endSecond: async () => ({ clean: true }),
@@ -74,7 +84,9 @@ for (const scenario of ["before-publish", "after-publish", "owner-refuses"] as c
     const dropBoot = onProductBoot(async () => { used = committed; });
     const dropProbe = onProductRecovery(async () => {
       assert.equal(used, actual, "owner probe must use credentials read from the recovered boot");
-      if (scenario === "owner-refuses") throw new Error("synthetic owner control did not verify");
+      if (scenario === "owner-refuses" || (scenario === "owner-refuses-once" && ++probes === 1)) {
+        throw new Error("synthetic owner control did not verify");
+      }
     });
     t.after(async () => {
       finishClock.open();
@@ -108,9 +120,24 @@ for (const scenario of ["before-publish", "after-publish", "owner-refuses"] as c
     const next = startCaseTimeLimit("next-test", 750);
     t.after(() => next.end());
     if (scenario === "owner-refuses") {
-      await assert.rejects(next.within(async () => assert.fail("next case used a quarantined product")), /quarantined/);
+      // Only the case whose own recovery retry still cannot verify is a suite-error, naming the exact error;
+      // the case after it retries recovery again instead of inheriting a permanent quarantine.
+      await assert.rejects(
+        next.within(async () => assert.fail("next case used an unverified product")),
+        /could not verify a current instance \(synthetic owner control did not verify\); recovery is retried/
+      );
+      const after = startCaseTimeLimit("after-test", 750);
+      t.after(() => after.end());
+      await assert.rejects(
+        after.within(async () => assert.fail("later case used an unverified product")),
+        /could not verify a current instance \(synthetic owner control did not verify\); recovery is retried/
+      );
+      assert.equal(recoveries, 1, "re-verifying a restarted boot does not restart it again");
     } else {
+      // owner-refuses-once: the next case re-adopts and re-verifies the restarted boot, no second restart.
+      // recovery-fails-once: the next case retries the restart itself, inside its own (paused) time limit.
       assert.equal(await next.within(async () => used), "recovered-boot");
+      assert.equal(recoveries, scenario === "recovery-fails-once" ? 2 : 1);
     }
   });
 }

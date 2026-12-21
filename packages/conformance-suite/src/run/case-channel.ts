@@ -132,9 +132,18 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
     signal.throwIfAborted();
     const view = context.instance();
     if (view.contextFile !== current.contextFile) throw new ChannelError(409, "recovery changed the shared context path");
-    const ready = await answers(view.health);
-    if (!ready.up || ready.date === undefined || Math.abs(ready.date - Date.now()) > 5_000) {
-      throw new ChannelError(409, "recovered product did not answer on its default clock");
+    // Health answering is the verification; the HTTP Date header is not. A hosted product may serve health
+    // through a proxy that strips or skews Date, and a moved product clock is restored separately, so requiring
+    // Date within 5 s failed recovery behind a product that was up and errored every later case. Poll briefly:
+    // a hosted health address may lag the launcher's start-again answer.
+    const readyBy = Date.now() + 5_000;
+    for (;;) {
+      signal.throwIfAborted();
+      if ((await answers(view.health)).up) break;
+      if (Date.now() >= readyBy) {
+        throw new ChannelError(409, `recovered product's health address ${view.health} does not answer`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
     }
   };
 

@@ -217,6 +217,8 @@ export function caseChannelFromEnv(env: NodeJS.ProcessEnv = process.env): CaseCh
 
 export function caseChannelClient(address: string, token: string): CaseChannelClient {
   const abandonedCalls = new Set<string>();
+  // Expired epochs whose product restarted but whose new boot was not yet adopted and verified here.
+  const unverifiedRecoveries = new Set<string>();
   const call = (action: string, body: Record<string, unknown> = {}, recoverySignal?: AbortSignal) =>
     new Promise<Record<string, unknown>>((done, fail) => {
       const active = caseEpoch.getStore();
@@ -261,13 +263,18 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       const expiresAt = Date.now() + budget;
       await withRecoveryBudget(async (signal) => {
         const result = await call("recover-expired", { expiredEpoch: id, deadlineAt, unadopted }, signal);
-        if (result.restarted !== true) return;
+        if (result.restarted !== true && !unverifiedRecoveries.has(id)) return;
+        // Adoption or verification of a restarted boot can fail after the parent already restarted it. That boot
+        // stays unverified: a retry re-adopts and re-verifies it even when the parent need not restart it again,
+        // instead of reporting a recovery nobody checked and leaving later cases on the previous boot's values.
+        unverifiedRecoveries.add(id);
         await Promise.allSettled([...bootTransitions.keys()]);
         signal.throwIfAborted();
         await caseEpoch.run({ id: `recovery-${id}`, signal, deadlineAt: expiresAt }, async () => {
           await booted();
           for (const verify of recoveryListeners) await verify();
         });
+        unverifiedRecoveries.delete(id);
       }, budget);
     },
     abilities: async () => {

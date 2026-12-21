@@ -24,7 +24,17 @@ import { stop } from "./stop.ts";
  */
 export const CASE_TIME_LIMIT_MS = 400_000;
 
-const quarantinedCaseChannels = new WeakSet<CaseChannelClient>();
+/**
+ * A channel whose timeout recovery has not verified yet: the expired case's id and the exact recovery error. This
+ * is pending work, not a permanent quarantine. The next case retries recovery before it runs, and only a case whose
+ * own retry still cannot verify the product is a suite-error, naming that error; one unverified recovery must
+ * never error every later case in the slice without trying to restore the product again.
+ */
+const pendingRecovery = new WeakMap<
+  CaseChannelClient,
+  { readonly id: string; readonly error: string; attemptedFor?: string }
+>();
+const recoveryErrorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 let timedOutCount = 0;
 
 /**
@@ -143,10 +153,13 @@ export function startCaseTimeLimit(
     );
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (ms: number) => {
+    timer = setTimeout(expire, ms);
+  };
   if (limitMs === 0) {
     expire();
   } else {
-    timer = setTimeout(expire, limitMs);
+    arm(limitMs);
   }
   const { signal } = controller;
   const id = randomUUID();
@@ -154,8 +167,35 @@ export function startCaseTimeLimit(
     async within<T>(run: () => Promise<T>): Promise<T> {
       const channel = caseChannelFromEnv();
       if (signal.aborted) throw signal.reason;
-      if (channel && quarantinedCaseChannels.has(channel)) {
-        throw stop.suiteError("Infrastructure: the shared product is quarantined after case timeout recovery could not verify a current instance.");
+      const pending = channel ? pendingRecovery.get(channel) : undefined;
+      if (channel && pending) {
+        // Steps of one case share its limit, so a case whose recovery retry already failed is not retried step by
+        // step; the next case retries. A run-wide deadline is for recording verdicts, not for starting another boot.
+        if (runOut || !channel.recoverExpired || pending.attemptedFor === `${kind}:${caseId}`) {
+          throw stop.suiteError(
+            `Infrastructure: case timeout recovery could not verify a current instance (${pending.error}); recovery is retried before the next case.`
+          );
+        }
+        pending.attemptedFor = `${kind}:${caseId}`;
+        // Restoring the product is the suite's work, not this case's evidence: its clock does not run meanwhile.
+        const remainingMs = Math.max(0, startedAt + limitMs - Date.now());
+        clearTimeout(timer);
+        try {
+          await channel.recoverExpired(pending.id, deadline);
+        } catch (error) {
+          if (isBootCredentialAdoptionError(error)) throw error;
+          const text = recoveryErrorText(error);
+          pendingRecovery.set(channel, { id: pending.id, error: text, attemptedFor: pending.attemptedFor });
+          arm(remainingMs);
+          throw stop.suiteError(
+            `Infrastructure: case timeout recovery could not verify a current instance (${text}); recovery is retried before the next case.`
+          );
+        }
+        pendingRecovery.delete(channel);
+        resetProductClock();
+        if (remainingMs === 0) expire();
+        else arm(remainingMs);
+        if (signal.aborted) throw signal.reason;
       }
       const timedOut = new Promise<never>((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -182,6 +222,7 @@ export function startCaseTimeLimit(
         if (isBootCredentialAdoptionError(error)) throw error;
         if (signal.aborted && channel) {
           let recovered = false;
+          let failure: string | undefined;
           // A run-wide deadline is for recording the remaining verdicts, not for starting another boot.
           if (!runOut && (deadline === undefined || Date.now() < deadline) && channel.recoverExpired) {
             try {
@@ -189,15 +230,16 @@ export function startCaseTimeLimit(
               resetProductClock();
               recovered = true;
             } catch (recoveryError) {
-              // The product booted with credentials no case adopted: quarantine it, then end the run (exit 70).
-              if (isBootCredentialAdoptionError(recoveryError)) {
-                quarantinedCaseChannels.add(channel);
-                throw recoveryError;
-              }
-              // An unverified recovery quarantines the channel below.
+              // The product booted with credentials no case adopted: end the run (exit 70).
+              if (isBootCredentialAdoptionError(recoveryError)) throw recoveryError;
+              // Kept as evidence for the next case, which retries recovery; never swallowed, never permanent.
+              failure = recoveryErrorText(recoveryError);
             }
           }
-          if (!recovered) quarantinedCaseChannels.add(channel);
+          if (recovered) pendingRecovery.delete(channel);
+          else if (!runOut) {
+            pendingRecovery.set(channel, { id, error: failure ?? "the channel offers no timeout recovery" });
+          }
         }
         throw error;
       }
