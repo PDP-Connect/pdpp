@@ -343,7 +343,7 @@ export async function oauth(
       for (const [name, value] of Object.entries(query)) {
         owner.searchParams.set(name, value);
       }
-      location = await family.approve(owner.href, choice);
+      location = await family.approve(owner.href, choice, { state, redirectUri: client.redirectUri });
     } else {
       established(
         !choice,

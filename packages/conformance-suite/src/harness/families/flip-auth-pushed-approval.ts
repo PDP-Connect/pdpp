@@ -17,7 +17,7 @@
 // `approvalMembersOver`), so every member a case reads is built the same way for both entries.
 
 import { createHash, randomBytes } from "node:crypto";
-import type { CapturedRegion, OwnerDecision, OwnerOutcome, PageDecision } from "../browser/owner-pages.ts";
+import type { CapturedRegion, OwnerDecision, PageDecision } from "../browser/owner-pages.ts";
 import { CaseStop, stop } from "../case-stop.ts";
 import { historyNotCurrent, reestablishHistory } from "../kit/history-recovery.ts";
 import { publishedBody, publishedFailure, textClass } from "../published-failure.ts";
@@ -30,7 +30,7 @@ import { OwnerPageRefusal, type OwnerPageNotice } from "../owner-page-notice.ts"
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
 import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, sourceAliasOf, requestDetails, reviewDifference, unredeemed } from "../journey/api-approval.ts";
 import { sessionOfLocation } from "../journey/api-approval-entry.ts";
-import { grantedHandles, type InstancePick, type OwnerPageChoice } from "../journey/authorization-journey.ts";
+import { grantedHandles, type InstancePick, type OpenedReview, type OwnerCallbackExpectation, type OwnerPageChoice } from "../journey/authorization-journey.ts";
 import { pushedStartUrl } from "../journey/pushed-request.ts";
 import type { Evidence } from "../../report/result.ts";
 
@@ -47,8 +47,8 @@ export interface PushedOwner {
   /** The endpoint the product's metadata names; read only when the kit declares no `consentEntry`. */
   authorizationEndpoint(): string;
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
-  openReview(location: string, instancePicks?: readonly InstancePick[]): Promise<{ readonly outcome: OwnerOutcome; readonly arrivedBefore: number }>;
-  decideOpenReview(decision: OwnerDecision | PageDecision, opened: { readonly outcome: OwnerOutcome; readonly arrivedBefore: number }, choice?: OwnerPageChoice): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }>;
+  openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation): Promise<OpenedReview>;
+  decideOpenReview(decision: OwnerDecision | PageDecision, opened: OpenedReview, choice?: OwnerPageChoice): Promise<Pick<OpenedReview, "outcome" | "arrival" | "arrivalUrl">>;
   lastArrival(): URLSearchParams | undefined;
   shownRefusal(): Promise<OwnerPageNotice | Readonly<Record<string, unknown>> | undefined>;
   /**
@@ -140,10 +140,9 @@ export async function sessionOfPage(run: KitRun, owner: PushedOwner, location: s
 }
 
 /** What the product showed instead of a review: its refusal of the request, or the kit's page tasks not reaching the review. */
-async function notReviewed(owner: PushedOwner, outcome: OwnerOutcome): Promise<never> {
-  if (outcome.kind === "returned") {
-    // The product sent the owner straight back to the client before any decision: its answer to the pushed request.
-    const arrival = owner.lastArrival();
+async function notReviewed(owner: PushedOwner, { outcome, arrival }: Pick<OpenedReview, "outcome" | "arrival">): Promise<never> {
+  if (outcome.kind === "returned" && arrival !== undefined) {
+    // Only this request's own captured return can answer for the push.
     throw new ProductAnswer("issueGrant", { status: 302, body: { error: arrival?.get("error") ?? "no_code", ...(arrival?.get("error_description") && { error_description: arrival.get("error_description") }) } });
   }
   const refusal = await owner.shownRefusal();
@@ -229,11 +228,11 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
   // unnamedInstancePicks. Offer the instance each stream names (namingInstance filled the unnamed ones).
   const instancePicks: readonly InstancePick[] | undefined =
     options.instanceId === undefined ? undefined : selection.flatMap((stream) => stream.instanceIds.map((instance) => ({ stream: stream.name, instance })));
-  const opened = await owner.openReview(startUrl, instancePicks).catch((error: unknown) => {
+  const opened = await owner.openReview(startUrl, instancePicks, { state, redirectUri: client.redirectUri }).catch((error: unknown) => {
     throw withObservedPush(error, pushedEvidence);
   });
   if (opened.outcome.kind !== "awaiting-decision") {
-    return notReviewed(owner, opened.outcome).catch((error: unknown) => {
+    return notReviewed(owner, opened).catch((error: unknown) => {
       throw withObservedPush(error, pushedEvidence);
     });
   }
@@ -320,7 +319,7 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
     }
     const played = await owner.decideOpenReview(decision, opened);
     if (played.arrival === undefined) {
-      return notReviewed(owner, played.outcome);
+      return notReviewed(owner, played);
     }
     return arrived(played.arrival, decision, decideOptions);
   };

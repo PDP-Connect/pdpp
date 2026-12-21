@@ -412,6 +412,8 @@ async function realClientEntryOutcome(
 
 /** The authorization-endpoint URL each direct request was sent to, so an inline sign-in page can be followed. */
 const authorizationUrls = new WeakMap<Response, string>();
+type OwnerCallbackExpectation = NonNullable<Parameters<NonNullable<AuthorizationFamily["review"]>>[2]>;
+const authoredCallbacks = new WeakMap<Response, OwnerCallbackExpectation>();
 
 /**
  * What the suite built and asked for, by the response it got back. Only a request a case expects the product to accept
@@ -624,6 +626,12 @@ export async function oauth(
     return new URL(family.resolveMetadataEndpoint?.(address, name) ?? address);
   }
   const verifier = randomBytes(32).toString("base64url");
+  const pushedCallbacks = new Map<string, OwnerCallbackExpectation>();
+  const expectedCallback = (query: URLSearchParams): OwnerCallbackExpectation | undefined => {
+    const state = query.get("state");
+    return state && query.getAll("state").length === 1 && query.get("redirect_uri") === client.redirectUri
+      ? { state, redirectUri: client.redirectUri } : undefined;
+  };
   const fields = (details: readonly unknown[], changes: Readonly<Record<string, string>>) =>
     new URLSearchParams({
       client_id: client.id,
@@ -631,7 +639,7 @@ export async function oauth(
       response_type: "code",
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      state: CLIENT_REQUEST_STATE,
+      state: family.bindsBrowserCallback === true ? randomBytes(16).toString("base64url") : CLIENT_REQUEST_STATE,
       authorization_details: JSON.stringify(details),
       ...changes,
     });
@@ -678,6 +686,9 @@ export async function oauth(
       family.realClientEntry && intent === "signed-out" ? request : undefined
     );
     authorizationUrls.set(response, location.href);
+    const requestUri = query.get("request_uri");
+    const expected = requestUri === null ? expectedCallback(query) : pushedCallbacks.get(requestUri);
+    if (expected) authoredCallbacks.set(response, expected);
     return recorded(response, query, built);
   };
   /** An unmarked valid request that names a declared preset or view is marked, so a refusal at review can be attributed. */
@@ -687,7 +698,16 @@ export async function oauth(
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request
-  ) => post("pushed_authorization_request_endpoint", fields(details, changes), await named(details, built));
+  ) => {
+    const body = fields(details, changes);
+    const response = await post("pushed_authorization_request_endpoint", body, await named(details, built));
+    const expected = expectedCallback(body);
+    if (expected !== undefined && response.status === 201) {
+      const uri = text(record(await response.clone().json().catch(() => undefined)).request_uri);
+      if (uri !== undefined) pushedCallbacks.set(uri, expected);
+    }
+    return response;
+  };
   // A normal PAR arrival is made by the client before owner sign-in. Only a kit's declared API review
   // may make an ordinary follow the owner's own entry. Explicitly signed-out probes override both.
   const follow = (
@@ -724,7 +744,7 @@ export async function oauth(
     if (directAllowed) {
       return directRaw(details, changes, marked, intent);
     }
-    const pushed = await post("pushed_authorization_request_endpoint", fields(details, changes), marked);
+    const pushed = await push(details, changes, marked);
     // A 201 whose body is not JSON carries no request URI: the push answer itself is returned.
     const uri =
       pushed.status === 201
@@ -948,7 +968,7 @@ export async function attributedReview<T>(
 }
 
 /** The owner-interaction location of each request whose owner review the product refused (4xx), to conclude it by deny. */
-const refusedReviewEntries = new WeakMap<ProductAnswer, string>();
+const refusedReviewEntries = new WeakMap<ProductAnswer, { readonly location: string; readonly callback?: OwnerCallbackExpectation }>();
 
 /**
  * Conclude a request whose owner review the product refused. The owner is then offered one action, to deny (a broker's
@@ -960,13 +980,16 @@ export async function concludeRefusedReview(
   family: Pick<AuthorizationFamily, "client" | "observeReviewEntry">,
   refusal: ProductAnswer
 ): Promise<Response | undefined> {
-  const location = refusedReviewEntries.get(refusal);
-  if (!(location && family.observeReviewEntry)) {
+  const entry = refusedReviewEntries.get(refusal);
+  if (!(entry && family.observeReviewEntry)) {
     return undefined;
   }
   const { observeReviewEntry } = family;
-  const reply = await decidingRun(() => observeReviewEntry(location)).catch(() => undefined);
-  return reply instanceof Response ? observeExchange(reply, "owner decision", undefined, family.client) : undefined;
+  const reply = await decidingRun(() => observeReviewEntry(entry.location, entry.callback)).catch(() => undefined);
+  if (!(reply instanceof Response)) return undefined;
+  const observedReply = observeExchange(reply, "owner decision", undefined, family.client);
+  if (entry.callback) authoredCallbacks.set(observedReply, entry.callback);
+  return observedReply;
 }
 
 export async function reviewFrom(
@@ -1021,9 +1044,10 @@ export async function reviewFrom(
   }
   const review = requiredObservation(family.review, reason.control("review", "Authenticated owner review control"));
   const result = requiredObservation(
-    await attributedReview(() => review(location, choice), receipt).catch((error: unknown) => {
+    await attributedReview(() => review(location, choice, authoredCallbacks.get(response)), receipt).catch((error: unknown) => {
       if (error instanceof ProductAnswer && error.member === "authorization.review") {
-        refusedReviewEntries.set(error, location);
+        const expected = authoredCallbacks.get(response);
+        refusedReviewEntries.set(error, { location, ...(expected && { callback: expected }) });
       }
       throw error;
     }),
@@ -1036,8 +1060,12 @@ export async function reviewFrom(
   }
   return {
     ...result,
-    finish: async (decision: "approve" | "decline", revision: string) =>
-      observeExchange(await result.finish(decision, revision), "owner decision", undefined, family.client),
+    finish: async (decision: "approve" | "decline", revision: string) => {
+      const responseOfDecision = observeExchange(await result.finish(decision, revision), "owner decision", undefined, family.client);
+      const expected = authoredCallbacks.get(response);
+      if (expected) authoredCallbacks.set(responseOfDecision, expected);
+      return responseOfDecision;
+    },
   };
 }
 
@@ -1049,7 +1077,8 @@ export function callback(response: Response, client: AuthorizationFamily["client
     url &&
     url.origin === expected.origin &&
     url.pathname === expected.pathname &&
-    url.searchParams.get("state") === CLIENT_REQUEST_STATE
+    url.searchParams.getAll("state").length === 1 &&
+    url.searchParams.get("state") === (authoredCallbacks.get(response)?.state ?? CLIENT_REQUEST_STATE)
     ? url.searchParams
     : undefined;
 }
@@ -1064,7 +1093,8 @@ export function callbackNote(response: Response, client: AuthorizationFamily["cl
   const where = url.origin === expected.origin && url.pathname === expected.pathname ? "the registered callback" : `${url.origin}${url.pathname}`;
   const names = [...url.searchParams.keys()].join(", ") || "no query";
   const error = url.searchParams.get("error");
-  const state = url.searchParams.get("state") === CLIENT_REQUEST_STATE ? "the client's state" : url.searchParams.has("state") ? "another state" : "no state";
+  const state = url.searchParams.getAll("state").length === 1 &&
+    url.searchParams.get("state") === (authoredCallbacks.get(response)?.state ?? CLIENT_REQUEST_STATE) ? "the client's state" : url.searchParams.has("state") ? "another state" : "no state";
   return `answered HTTP ${response.status}, redirecting to ${where} with ${names}${error ? ` (error ${error})` : ""} and ${state}`;
 }
 
@@ -2032,7 +2062,9 @@ async function followToOwner(
   try {
     const next = location
       ? await decidingRun(async () =>
-          family.observeReviewEntry ? family.observeReviewEntry(location) : family.review?.(location)
+          family.observeReviewEntry
+            ? family.observeReviewEntry(location, sent.registeredRedirectUri === undefined ? undefined : { state: sent.state, redirectUri: sent.registeredRedirectUri })
+            : family.review?.(location, undefined, sent.registeredRedirectUri === undefined ? undefined : { state: sent.state, redirectUri: sent.registeredRedirectUri })
         )
       : undefined;
     if (next instanceof Response) {

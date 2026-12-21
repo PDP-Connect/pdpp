@@ -12,7 +12,7 @@ import { openRecovering } from "../kit/history-recovery.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
-import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import type { AuthorizationJourney, OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
 import { productSourceId } from "../journey/api-approval.ts";
@@ -71,7 +71,7 @@ const optional = <N extends string, V>(name: N, value: V | undefined) => (value 
 export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily {
   const { journey, fixture, queryBase } = parts;
   const client = journey.client();
-  const approve = async (authorizationUrl: string, choice?: TokenOwnerChoice): Promise<string | null> => {
+  const approve = async (authorizationUrl: string, choice?: TokenOwnerChoice, callback?: OwnerCallbackExpectation): Promise<string | null> => {
     if (choice?.expiresAt !== undefined && !reviewsByRoutes(parts.run)) {
       throw stop.control("owner-review.set-expiry", "A page task that sets the grant's expiry on the owner's review");
     }
@@ -79,9 +79,10 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       throw stop.control("owner-review.approve", "A page task that approves the separate processing detail");
     }
     if (reviewsByRoutes(parts.run)) return approveByRoutes(parts.run, authorizationUrl, choice?.expiresAt);
-    const opened = (parts.run === undefined ? await journey.openReview(authorizationUrl) : await openRecovering(parts.run, () => journey.openReview(authorizationUrl)));
+    const open = () => journey.openReview(authorizationUrl, undefined, callback);
+    const opened = parts.run === undefined ? await open() : await openRecovering(parts.run, open);
     if (opened.outcome.kind === "returned") {
-      return callbackOf(journey.lastArrival(), client.redirectUri);
+      return opened.arrivalUrl ?? null;
     }
     if (opened.outcome.kind === "stuck") {
       const refusal = await journey.shownRefusal();
@@ -91,7 +92,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
       throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
     }
     const decided = await journey.decideOpenReview("approve", opened);
-    return decided.arrival === undefined ? null : callbackOf(decided.arrival, client.redirectUri);
+    return decided.arrivalUrl ?? null;
   };
   /**
    * The owner's approval on the product's own routes: the client's request is sent (or played) by the shared entry, the
@@ -203,14 +204,6 @@ export function otherClientOf(journey: Pick<AuthorizationJourney, "otherClient">
   return other === undefined ? undefined : { id: other.id, redirectUri: other.redirectUri, authentication: "public" };
 }
 
-function callbackOf(arrival: URLSearchParams | undefined, redirectUri: string): string | null {
-  if (arrival === undefined) {
-    return null;
-  }
-  const callback = new URL(redirectUri);
-  callback.search = arrival.toString();
-  return callback.href;
-}
 
 /**
  * The client's own question: the suite, as the client, posts its token and its client id to the introspection endpoint

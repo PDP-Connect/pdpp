@@ -15,9 +15,10 @@ import { runFor } from "./fixtures/kit-stand-in.ts";
 
 const pushed: string[] = [];
 
-async function trace(refused: boolean, decision: "matched" | "wrong-state" | "missing" = "matched"): Promise<string> {
+async function trace(refused: boolean, decision: "matched" | "wrong-state" | "missing" | "live-review" = "matched"): Promise<string> {
   const posted: string[] = [];
   let denies = 0;
+  let notices = 0;
   const server = createServer((incoming, outgoing) => {
     let body = "";
     incoming.on("data", (chunk: Buffer) => (body += chunk.toString()));
@@ -58,12 +59,13 @@ async function trace(refused: boolean, decision: "matched" | "wrong-state" | "mi
       assert.equal(opened.outcome.kind, "stuck");
       const sent = JSON.parse(posted.at(-1) ?? "{}") as { state?: unknown };
       assert.ok(typeof sent.state === "string" && sent.state.length > 0);
+      const arrival = new URLSearchParams({
+        error: "access_denied",
+        state: decision === "wrong-state" ? "different-request" : sent.state,
+      });
       return {
         outcome: { kind: "returned", captures: [], finalOrigin: "http://127.0.0.1:9", ran: [] },
-        arrival: new URLSearchParams({
-          error: "access_denied",
-          state: decision === "wrong-state" ? "different-request" : sent.state,
-        }),
+        arrival, arrivalUrl: `http://127.0.0.1:9/callback?${arrival}`,
       };
     };
     const owner = {
@@ -71,15 +73,26 @@ async function trace(refused: boolean, decision: "matched" | "wrong-state" | "mi
       client: () => ({ id: "c1", redirectUri: "http://127.0.0.1:9/callback" }),
       authorizationEndpoint: () => `${origin}/authorize`,
       ownerSession: async () => ({ cookie: "k=v", origin }),
-      openReview: async () => ({ outcome: { kind: "stuck", reason: "no review", url: `${origin}/consent/sess-1`, captures: [], finalOrigin: origin, ran: [] }, arrivedBefore: 0 }),
+      openReview: async () => ({
+        outcome: {
+          ...(decision === "live-review"
+            ? { kind: "awaiting-decision", ran: [{ task: "show" }] }
+            : { kind: "stuck", reason: "no review", ran: [] }),
+          url: `${origin}/consent/sess-1`, captures: [], finalOrigin: origin,
+        }, arrivedBefore: 0,
+      }),
       lastArrival: () => undefined,
-      shownRefusal: async () => (refused ? { error: "access_denied" } : undefined),
+      shownRefusal: async () => {
+        notices++;
+        return decision === "live-review" ? { via: "owner-page" } : refused ? { error: "access_denied" } : undefined;
+      },
       pageWords: async () => "Something went wrong",
     } as unknown as PushedOwner;
     const members = pushedSelectionMembers({ run, owner: async () => owner, sourceId: async () => "src", selectionSource: async () => ({ instanceId: "inst" }) as never });
     const fixture = await members?.selectionFixture();
     const detail = (await fixture?.resultDelivery?.().then(() => "", (error: Error) => error.message)) ?? "";
-    assert.equal(denies, refused && decision !== "missing" ? 1 : 0);
+    assert.equal(denies, refused && decision !== "missing" && decision !== "live-review" ? 1 : 0);
+    if (decision === "live-review") assert.equal(notices, 0, "do not consult a generic notice over the live review");
     return detail;
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -106,6 +119,10 @@ it("another request's callback cannot replace the protected review diagnostic", 
   const detail = await trace(true, "wrong-state");
   assert.match(detail, /push answered HTTP 201.*the review route says HTTP 400 /u);
   assert.doesNotMatch(detail, /registered callback/u);
+});
+
+it("a live show task is not suppressed by a generic code-less notice", async () => {
+  await trace(false, "live-review");
 });
 
 it("the selection requests name the selection fixture source, not the cast source", async () => {

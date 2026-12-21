@@ -24,6 +24,9 @@ export interface OwnerNoticeAttributes {
   readonly refusalStatusAttribute?: string;
 }
 
+const OWNER_PAGE_STAGES = new Set(["authorize", "owner-token", "review"]);
+const OWNER_PAGE_KINDS = new Set(["http"]);
+
 function shortToken(value: unknown): string | undefined {
   return typeof value === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(value) && protocolValue(value) === value
     ? value : undefined;
@@ -32,8 +35,8 @@ function shortToken(value: unknown): string | undefined {
 /** Rebuild an allowlisted observation; old code-only fakes can still supply `error`. */
 export function ownerPageNotice(value: Readonly<Record<string, unknown>> | OwnerPageNotice): OwnerPageNotice {
   const code = shortToken(value.code) ?? ("error" in value ? shortToken(value.error) : undefined);
-  const stage = shortToken(value.stage);
-  const kind = shortToken(value.kind);
+  const stage = typeof value.stage === "string" && OWNER_PAGE_STAGES.has(value.stage) ? value.stage : undefined;
+  const kind = typeof value.kind === "string" && OWNER_PAGE_KINDS.has(value.kind) ? value.kind : undefined;
   const raw = value.status;
   const n = typeof raw === "string" && /^[0-9]{3}$/u.test(raw) ? Number(raw) : raw;
   const status = typeof n === "number" && Number.isInteger(n) && n >= 100 && n <= 599 ? n : undefined;
@@ -55,7 +58,9 @@ export async function readOwnerPageNotice(
   };
   const raw = await evaluate(`(() => {
     const attrs = ${JSON.stringify(names)};
-    const matched = Array.from(document.querySelectorAll(${JSON.stringify(selector)}));
+    const matched = Array.from(document.querySelectorAll(${JSON.stringify(selector)})).filter(node =>
+      node.getClientRects().length > 0 && getComputedStyle(node).visibility === "visible" &&
+      (typeof node.checkVisibility !== "function" || node.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
     const element = matched.find(node => attrs.code !== null && node.hasAttribute(attrs.code)) ??
       matched.find(node => Object.values(attrs).some(name => name !== null && node.hasAttribute(name))) ?? matched[0];
     if (!element) return null;

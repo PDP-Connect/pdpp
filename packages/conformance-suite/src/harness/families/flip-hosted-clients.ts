@@ -15,9 +15,10 @@
 // count. No error code is mapped to another. A run given no document host stops naming that input; it never falls back
 // to a client registered by another means.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { stop } from "../case-stop.ts";
-import { ownerPageNotice } from "../owner-page-notice.ts";
+import { ownerPageNotice, ownerPageNoticeText } from "../owner-page-notice.ts";
+import { matchingOwnerCallback, type OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import type { TargetAdapter } from "../adapter.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, expandAddress } from "../kit/route-template.ts";
@@ -158,33 +159,27 @@ const errorCodeOf = (body: unknown): string | undefined => {
   return typeof code === "string" ? code : undefined;
 };
 
-/**
- * The owner opens a pushed request that names a hosted identity: the product's answer to the opening is the identity decision.
- * An opened review admitted the identity (the owner then declines, so no grant is issued); a shown refusal is the product's
- * refusal, with its error code.
- */
+/** An opened review admits the identity. Only the correlated, error-only protocol callback can refuse it. */
 export async function openIdentityRequest(
-  owner: Pick<PushedOwner, "openReview" | "shownRefusal" | "decideOpenReview" | "lastArrival">,
-  start: string
+  owner: Pick<PushedOwner, "openReview" | "shownRefusal" | "decideOpenReview">,
+  start: string,
+  expected: OwnerCallbackExpectation
 ): Promise<IdentityOpening> {
-  const opened = await owner.openReview(start);
+  const opened = await owner.openReview(start, undefined, expected);
   if (opened.outcome.kind === "awaiting-decision") {
     await owner.decideOpenReview("deny", opened).catch(() => undefined);
     return { admitted: true };
   }
-  // A refusal is something the product showed: its error page on the owner's browser, or its redirect to the client that
-  // carries an error. A page the browser could not read, or a redirect with no error, is no answer to the identity.
-  const returned = opened.outcome.kind === "returned" ? owner.lastArrival()?.get("error") : undefined;
-  if (returned) return { admitted: false, refusal: { error: returned }, errorCode: returned };
-  const refusal = await owner.shownRefusal();
-  if (refusal !== undefined) {
-    const notice = ownerPageNotice(refusal);
-    const errorCode = notice.code;
-    return { admitted: false, refusal: { ...(errorCode && { error: errorCode }), ownerPage: notice }, ...(errorCode && { errorCode }) };
+  const url = opened.outcome.kind === "returned" && opened.arrivalUrl !== undefined ? URL.parse(opened.arrivalUrl) : null;
+  const arrival = url && matchingOwnerCallback([url], 0, expected)?.searchParams;
+  const errors = arrival ? arrival.getAll("error") : [];
+  const error = errors[0];
+  if (arrival && errors.length === 1 && error !== undefined && error.trim() !== "" && !arrival.has("code")) {
+    return { admitted: false, refusal: { error }, errorCode: error };
   }
-  return {
-    undecided: `the owner's page ended as "${opened.outcome.kind}" with no review and no refusal shown${opened.outcome.kind === "stuck" && opened.outcome.reason ? ` (${opened.outcome.reason})` : ""}`,
-  };
+  const refusal = await owner.shownRefusal();
+  const detail = refusal === undefined ? "" : ` ${ownerPageNoticeText(ownerPageNotice(refusal))}.`;
+  return { undecided: `The owner's page ended as "${opened.outcome.kind}" with no deciding response.${detail}` };
 }
 
 /** The product's answer to the owner's opening of a pushed request that names a hosted identity. */
@@ -224,7 +219,7 @@ export function hostedClientMembers(parts: HostedMemberParts): Pick<TargetAdapte
       ...baseValues(run),
       clientId: request.documentUrl,
       redirectUri: request.redirectUri,
-      state: "hosted-identity",
+      state: randomUUID(),
       responseType: "code",
       codeChallenge: CHALLENGE,
       codeChallengeMethod: "S256",
@@ -246,7 +241,7 @@ export function hostedClientMembers(parts: HostedMemberParts): Pick<TargetAdapte
     const entry = run.parameters.addresses?.consentEntry;
     const requestUri = pushedOk ? object(reply.json).request_uri : undefined;
     if (typeof requestUri === "string" && entry !== undefined && parts.owner !== undefined) {
-      const opening = await openIdentityRequest(await parts.owner(), declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address"));
+      const opening = await openIdentityRequest(await parts.owner(), declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address"), values);
       if ("undecided" in opening) {
         throw stop.fixture("identity-decision-shown", `A review or a refusal the product showed for the hosted identity; none was: ${opening.undecided}`);
       }

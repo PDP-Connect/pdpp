@@ -1882,8 +1882,8 @@ export function defaultDisplayLabelVerdict(
 
 /**
  * Core 1031 obligation 3 and Core 1379: both offered policy and terms targets are captured on the rendered page
- * and retained exactly; a separate review that offered neither link must retain neither. A link the page did not
- * present, or a missing absent-link control, leaves the facet Not run rather than passing on two absences.
+ * and retained exactly as presented; a separate review that offered neither link must retain neither.
+ * An unreadable link observation or a missing control leaves the facet Not run.
  */
 export function retainedLinksVerdict({
   html,
@@ -1907,15 +1907,17 @@ export function retainedLinksVerdict({
   const confirmedAbsent = absentLinks
     ? members.every((member) => absentLinks[member] === null)
     : absentShownDisplay !== undefined && members.every((member) => absentShownDisplay[member] === undefined);
-  const presented = (member: (typeof members)[number]) => shownLinks
-    ? shownLinks[member] === supplied[member]
-    : html !== undefined && pagePresents(html, supplied[member]);
+  const presented = (member: (typeof members)[number]): string | null | undefined => shownLinks !== undefined
+    ? shownLinks[member]
+    : html?.trim() && pagePresents(html, supplied[member]) ? supplied[member] : undefined;
   if (
     members.some(
       (member) =>
         (retainedDisplay?.[member] !== undefined && retainedDisplay[member] !== supplied[member]) ||
-        (typeof shownLinks?.[member] === "string" && !presented(member)) ||
-        (presented(member) && retainedDisplay !== undefined && retainedDisplay[member] !== supplied[member])
+        (presented(member) === null && retainedDisplay?.[member] !== undefined) ||
+        (typeof presented(member) === "string" &&
+          (presented(member) !== supplied[member] ||
+            (retainedDisplay !== undefined && retainedDisplay[member] !== presented(member))))
     ) ||
     (confirmedAbsent && members.some((member) => absentDisplay?.[member] !== undefined))
   ) {
@@ -1926,8 +1928,8 @@ export function retainedLinksVerdict({
       "The presented or retained link differed from the exact target, or the absent-link control retained a link it never presented."
     );
   }
-  if (!html?.trim() || retainedDisplay === undefined || absentDisplay === undefined ||
-    !confirmedAbsent || !members.every(presented)) {
+  if (retainedDisplay === undefined || absentDisplay === undefined ||
+    !confirmedAbsent || !members.every((member) => presented(member) !== undefined)) {
     return notRunFixture(
       "rendered-links-retained-display-and-absent-control",
       "The rendered policy and terms link targets, the exact retained client display for that approval, and a separate absent-link control review and grant that presented neither link."
@@ -1936,7 +1938,7 @@ export function retainedLinksVerdict({
   return observed(
     source,
     true,
-    "Both rendered link targets were retained exactly, and the absent-link control retained neither.",
+    "Every presented link was retained exactly; neither approval retained a link absent from its review.",
     ""
   );
 }

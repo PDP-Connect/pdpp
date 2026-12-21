@@ -9,9 +9,11 @@ import { AuthorizationJourney } from "../src/harness/journey/authorization-journ
 function journeyWith(refusalNotice: string | undefined, bodyText: string, present: readonly string[], code?: { readonly attribute: string; readonly value: string | null }) {
   const page = {
     evaluate: async (expression: string): Promise<unknown> => runInNewContext(expression, {
+      getComputedStyle: () => ({ visibility: "visible" }),
       document: {
         body: { innerText: bodyText },
         querySelectorAll: (selector: string) => present.includes(selector) ? [{
+          getClientRects: () => [{}],
           hasAttribute: (name: string) => code?.attribute === name && code.value !== null,
           getAttribute: (name: string) => code?.attribute === name ? code.value : null,
         }] : [],

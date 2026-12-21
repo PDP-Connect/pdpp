@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AuthorizationPrivacyTranscript, PrivateSelectionVariant } from "../adapter.ts";
+import type { OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import type { IdentifierElectionReceipt } from "../identifier-election-receipt.ts";
 import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-selection.ts";
 import type { MinimumCollectionCapture, MinimumCollectionReceipt } from "../collection-removal-receipts.ts";
@@ -322,6 +323,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly authorizationEntry?: "direct";
   /** The kit opens its API review on the owner session, unlike ordinary PAR client arrival. */
   readonly ownerFollowsPushedRequest?: true;
+  readonly bindsBrowserCallback?: true;
   readonly metadataObservation?: () => import("../http.ts").PdppResponse;
   readonly resolveMetadataEndpoint?: (address: string, member: string) => string;
   /** Already captured comparisons for this synthetic grant; no production subjects or delivered identifiers. */
@@ -458,7 +460,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * authenticated review, its terminal refusal response, or null if neither could be observed.
    * This hook does not submit a decision.
    */
-  readonly observeReviewEntry?: (location: string) => Promise<AuthorizationReview | Response | null>;
+  readonly observeReviewEntry?: (location: string, callback?: OwnerCallbackExpectation) => Promise<AuthorizationReview | Response | null>;
   /**
    * Open the paired RS that trusts this issuer and serves the same selection fixture. The case reads
    * owner stream metadata and uses this AS's actual OAuth credential on the companion's normal route.
@@ -534,7 +536,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   /** Ordinary OAuth exchanges. The adapter may connect to a deployment or dispatch in process. */
   readonly request: (request: Request, navigationIntent?: AuthorizationNavigationIntent) => Promise<Response>;
   /** Start the authenticated owner interaction through the adapter's isolated fixture. */
-  readonly review?: (location: string, choice?: AuthorizationOwnerChoice) => Promise<AuthorizationReview | null>;
+  readonly review?: (location: string, choice?: AuthorizationOwnerChoice, callback?: OwnerCallbackExpectation) => Promise<AuthorizationReview | null>;
   /**
    * Plain words, for the report, on how the owner's step for the request at this location was made when it was not made
    * on the owner's own surface (for example: the choice was sent to the deployment's own endpoint because its page does not

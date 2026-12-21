@@ -1043,10 +1043,12 @@ For an owner page that shows a refusal instead of a review, set `refusalNotice` 
 `parameters.json` to a CSS selector. Optional `refusalCodeAttribute`, `refusalStageAttribute`,
 `refusalKindAttribute`, and `refusalStatusAttribute` name attributes on that same notice
 element (for example `data-pdpp-error-code`, `data-pdpp-stage`, `data-pdpp-failure-kind`,
-and `data-pdpp-http-status`). The suite reads only those values. Code, stage and kind are
-short tokens; a status must be a three-digit integer from 100 through 599. Omit fields the
-page does not know. The suite labels them “shown on the owner's page,” never as an HTTP
-exchange, a registered client callback, or proof of a wire-level refusal.
+and `data-pdpp-http-status`). The suite reads only visible notices and labels them as
+owner-page diagnostics, never HTTP exchanges or proof of a protocol refusal. Published codes
+use the suite's protocol vocabulary. Published stages are `authorize`, `owner-token`, and
+`review`; the published kind is `http`. Other stage and kind values are omitted. The optional
+three-digit status (100–599) is reported by the page, not observed on the wire. In browser
+flows the suite attributes a callback only to the request's exact registered address and state.
 
 Tasks: `sign-in`, `show`, `choose-accounts`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`,
 `approve-as-grantor`, `end`, `erase`, `recover`, `show-ending`, `history`, `pending-actions`, `app-show`,

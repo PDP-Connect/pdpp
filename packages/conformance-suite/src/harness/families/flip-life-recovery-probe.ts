@@ -88,7 +88,7 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
       run: pushRun,
       state,
     });
-    return { client, verifier, state, opened: await owner.openReview(start) };
+    return { client, verifier, state, opened: await owner.openReview(start, undefined, { state, redirectUri: client.redirectUri }) };
   };
 
   /** The owner's approval of the page's review, as the product's route takes it; the code the redirect carries. */
@@ -125,7 +125,7 @@ export function recoveryProbeFromKit(parts: RecoveryProbeParts): LifecycleRecove
         return { status: opened.outcome.kind === "awaiting-decision" ? 200 : 401, body: undefined, request: pushed };
       }
       if (opened.outcome.kind !== "awaiting-decision") {
-        const arrival = opened.outcome.kind === "returned" ? owner.lastArrival() : undefined;
+        const arrival = opened.outcome.kind === "returned" ? opened.arrival : undefined;
         const error = arrival?.get("error");
         if (error) return { status: 302, body: { error }, request: pushed };
         const refusal = await owner.shownRefusal();
