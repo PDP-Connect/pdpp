@@ -15,6 +15,9 @@ export interface RecordRow {
   /** Case ids that decided the row. */
   readonly cases?: readonly string[];
   readonly id: string;
+  /** A closed-maker slot supplements the row, without changing its executable verdict. */
+  readonly evidenceMode?: "attested";
+  readonly attestation?: import("../report/attestation.ts").AttestationLabel;
   /** Sorted reason codes. */
   readonly reasons: readonly string[];
   readonly role: string;

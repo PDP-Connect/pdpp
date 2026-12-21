@@ -818,6 +818,8 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
     peerEnv = pendingPeers?.env ?? {};
     phase = "prepare";
     let preparedOut = "";
+    let preparedSuccessfully = false;
+    let preparedBuildVerified = false;
     if (verbs.includes("prepare")) {
       ledger.prepared = true;
       persist();
@@ -825,6 +827,7 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
       const prepared = await verb("prepare", { PDPP_STATE_DIR: scratchRoot, ...peerEnv }, wait);
       refuseUnless(prepared, "prepare", wait);
       preparedOut = prepared?.stdout ?? "";
+      preparedSuccessfully = prepared?.status === "done";
     }
     // What ran against what was pinned (section 6.4): a signed item is accepted only when the two agree.
     const pins = pinsOf(parameters.subject.pins);
@@ -832,6 +835,7 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
       const read = builtFromPrepare(preparedOut);
       const problem = read.problem ?? builtProblem(read.built, pins);
       manifest.built = { ...(read.built && { reported: read.built }), ...(problem && { problem }) };
+      preparedBuildVerified = preparedSuccessfully && read.built !== undefined && problem === undefined;
       if (problem) notes.push(`${problem}: no signed item is accepted for this run`);
     }
     // A collection runtime has no product instance to start (section 4.10): its executor calls `collect` itself.
@@ -866,6 +870,7 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
       privateDir,
       passEnv,
       ...(subjectPins && { subjectPins }),
+      preparedBuildVerified,
       protect: protectPid,
       restoreState: (from) => restoreInto(from, live().entry.stateDir),
       saveState: () => {

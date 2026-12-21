@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { declarationExecutor, isDeclarationOnlyKit } from "../src/run/declaration-executor.ts";
+import { declarationStatementCandidates, markDeclarationAttestations, screenDeclarationStatements } from "../src/run/declaration-statements.ts";
 import type { ExecContext } from "../src/run/executor.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { mixedCollectionExecutor } from "../src/run/mixed-collection-executor.ts";
 
 const declRoles = ["source-declaration", "declaration-publisher"];
@@ -77,7 +79,8 @@ test("Core kits keep their prior executor and the mixed leg uses actual declarat
   const mixed = mixedCollectionExecutor({
     name: "fixture-collect",
     needsProduct: false,
-    run: async () => ({ rows: [{ id: "4.6-1a", role: "collection-runtime", verdict: "pass", reasons: [] }], notes: [], exit: 0 }),
+    run: async () => ({ rows: [{ id: "4.6-1a", role: "collection-runtime", verdict: "pass", reasons: [] }],
+      collectionRecordCounts: { "gmail-like": 3 }, notes: [], exit: 0 }),
   }, declarationExecutor());
   assert.equal(mixed.needsProduct, false);
   const result = await mixed.run(context(JSON.stringify(gmailLike), [...declRoles, "collection-runtime"]));
@@ -85,4 +88,29 @@ test("Core kits keep their prior executor and the mixed leg uses actual declarat
   assert.equal(result.rows.find(({ id }) => id === "4.6-1a")?.verdict, "pass");
   assert.equal(result.rows.find(({ id }) => id === "4.6-3")?.verdict, "pass");
   assert.equal(result.rows.find(({ id }) => id === "5.5-4")?.role, "declaration-publisher");
+  assert.deepEqual(result.rows.find(({ id }) => id === "4.8-1")?.reasons, ["input:upstream-timestamp-availability"]);
+  assert.deepEqual(result.rows.find(({ id }) => id === "5.6-4")?.reasons, ["input:record-content-outside-consent-time"]);
+  assert.deepEqual(result.rows.find(({ id }) => id === "5.R936-1")?.reasons, ["input:authorization-server-accepted-resource"]);
+});
+
+test("only a selected open maker record can carry a checked attestation label", async () => {
+  const run = await declarationExecutor().run(context(JSON.stringify(gmailLike)));
+  const candidates = declarationStatementCandidates(run.rows, CORE_RECORDS);
+  assert.ok(candidates.some(({ record }) => record.id === "5.3-10"));
+  assert.ok(!candidates.some(({ record }) => record.id === "5.5-4" || record.id === "4.8-1" || record.id === "4.6-3"));
+  const [row] = markDeclarationAttestations(run.rows.filter(({ id }) => id === "5.3-10"), [{
+    requirementId: "5.3-10", caseId: "statement-slot:5.3-10", label: "Attested, not reviewed",
+  }]);
+  assert.equal(row?.evidenceMode, "attested");
+  assert.equal(row?.verdict, "not-run");
+  assert.deepEqual(row?.reasons, ["attested:maker"]);
+});
+
+test("declaration screening refuses unverified build evidence before opening a bundle", async () => {
+  const proposed = context(JSON.stringify(gmailLike));
+  const run = await declarationExecutor().run(proposed);
+  const candidates = declarationStatementCandidates(run.rows, CORE_RECORDS);
+  const result = screenDeclarationStatements("/nonexistent", proposed, candidates);
+  assert.deepEqual(result.slots, []);
+  assert.match(result.notes.join("\n"), /did not verify the exact pinned build/u);
 });

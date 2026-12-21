@@ -392,7 +392,9 @@ function reviewRefusal(s: AttestedStatement, context: AttestationContext): Refus
 /** The case ID prefix of a slot that waits for a statement and has no executable case. */
 const STATEMENT_SLOT_CASE = "statement-slot";
 
-const ALL = (report: AssessmentReport): readonly AssessedAssertion[] => [
+export type StatementScope = Pick<AssessmentReport, "required" | "should" | "may" | "records">;
+
+const ALL = (report: StatementScope): readonly AssessedAssertion[] => [
   ...report.required,
   ...report.should,
   ...report.may,
@@ -421,7 +423,7 @@ export function isStatementResidueOnly(items: readonly AssessedAssertion[]): boo
  * The digests of the product text the run captured for a record's open slot and could not judge (`readings` on a Not run
  * case). Empty when the slot waits for no reading.
  */
-export function neededReadings(report: AssessmentReport, requirementId: string): ReadonlySet<string> {
+export function neededReadings(report: StatementScope, requirementId: string): ReadonlySet<string> {
   return new Set(
     ALL(report)
       .filter((item) => item.requirement.id === requirementId && isUndecidedOutcome(item))
@@ -430,7 +432,7 @@ export function neededReadings(report: AssessmentReport, requirementId: string):
 }
 
 /** Per-slot rule: an open slot closes for a signed statement, or for the statement-scoped residue of an observed pass. */
-function slotRefusal(report: AssessmentReport, requirementId: string, statement: AttestedStatement): Refusal | null {
+function slotRefusal(report: StatementScope, requirementId: string, statement: AttestedStatement): Refusal | null {
   const items = ALL(report).filter(({ requirement }) => requirement.id === requirementId);
   const record = report.records.find(({ record: planned }) => planned.id === requirementId);
   if (items.length === 0 && !record) {
@@ -476,7 +478,7 @@ function slotRefusal(report: AssessmentReport, requirementId: string, statement:
 }
 
 function screenOne(
-  report: AssessmentReport,
+  report: StatementScope,
   statement: AttestedStatement,
   context: AttestationContext
 ): AcceptedStatement | RefusedStatement {
@@ -511,7 +513,7 @@ function screenOne(
  * captured for it. A statement that names some of them stays accepted for what it read, and closes nothing alone.
  */
 function withCompleteReadings(
-  report: AssessmentReport,
+  report: StatementScope,
   screened: readonly (AcceptedStatement | RefusedStatement)[]
 ): readonly (AcceptedStatement | RefusedStatement)[] {
   const accepted = screened.filter((entry): entry is AcceptedStatement => "closes" in entry);
@@ -549,7 +551,7 @@ function withCompleteReadings(
 }
 
 /** Each open slot a statement closes, with the best label any accepted statement gives it. */
-function closedSlots(report: AssessmentReport, accepted: readonly AcceptedStatement[]): readonly SlotAttestation[] {
+function closedSlots(report: StatementScope, accepted: readonly AcceptedStatement[]): readonly SlotAttestation[] {
   const best = new Map<string, SlotAttestation>();
   for (const { closes, label } of accepted) {
     for (const assertion of ALL(report)) {
@@ -585,11 +587,11 @@ function closedSlots(report: AssessmentReport, accepted: readonly AcceptedStatem
  * Check every statement against the report. A statement closes only the slots it
  * names, and only after all machine checks pass. Nothing here edits an outcome.
  */
-export function screenAttestations(
-  report: AssessmentReport,
+export function screenStatementSlots(
+  report: StatementScope,
   statements: readonly AttestedStatement[],
   context: AttestationContext
-): AttestationScreening {
+): Pick<AttestationScreening, "accepted" | "refused" | "slots"> {
   assertContext(context);
   const accepted: AcceptedStatement[] = [];
   const refused: RefusedStatement[] = [];
@@ -603,11 +605,15 @@ export function screenAttestations(
       refused.push(screened);
     }
   }
-  const attached: SignedStatement[] = accepted.map(({ statement }) => statement);
-  return {
-    accepted,
-    refused,
-    report: { ...report, signedStatements: attached, attestationScreenedAt: context.now.toISOString() },
-    slots: closedSlots(report, accepted),
-  };
+  return { accepted, refused, slots: closedSlots(report, accepted) };
+}
+
+export function screenAttestations(
+  report: AssessmentReport,
+  statements: readonly AttestedStatement[],
+  context: AttestationContext
+): AttestationScreening {
+  const screened = screenStatementSlots(report, statements, context);
+  const attached: SignedStatement[] = screened.accepted.map(({ statement }) => statement);
+  return { ...screened, report: { ...report, signedStatements: attached, attestationScreenedAt: context.now.toISOString() } };
 }

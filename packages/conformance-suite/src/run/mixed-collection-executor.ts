@@ -28,7 +28,10 @@ export function mixedCollectionExecutor(collect: Executor, declarations: Executo
     async run(context): Promise<ExecResult> {
       const runtime = await collect.run(context);
       context.signal.throwIfAborted();
-      const documents = await declarations.run(declarationContext(context));
+      const documents = await declarations.run({
+        ...declarationContext(context),
+        ...(runtime.collectionRecordCounts && { collectionRecordCounts: runtime.collectionRecordCounts }),
+      });
       const rows = [
         ...runtime.rows.filter((row) => row.role === COLLECTION),
         ...documents.rows.filter((row) => row.role !== COLLECTION),

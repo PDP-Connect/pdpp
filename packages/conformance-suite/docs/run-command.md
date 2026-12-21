@@ -23,6 +23,12 @@ not start or a result was refused as not measured (below), 75 cleanup could not 
 
 For exit 70, the terminal receipt's `failure` object and the summary's `cause PHASE/KIND` give a suite-authored classification. These codes are not product verdicts and do not contain launcher text. For example, `assessment/assessment-refused` means the child assessment was rejected, while `lifecycle-finalization/failed-lifecycle-verb` can follow an accepted assessment. Look at private diagnostics separately to find the underlying error. The cause does not guess a case when the runner cannot prove which case owned the failure. The `result folder` field is last in the run summary. A `cause` may appear before it; consumers should read structured `run.json` where available.
 
+### Declaration and mixed-collection evidence
+
+For a kit with exactly one published declaration matching the kit subject and version, `--statements-dir DIR` invokes the same maker-statement screen as the suite executor. The run must have a successful `prepare` for its exact product/component pins. The bundle must match the run's party, configuration and artifact pins. Only selected, open maker slots can close. Invalid or absent input leaves the current not-run reason. `executor/declaration-attestations.json` lists accepted slot labels (under `executor/declarations/` for a mixed run); the executable verdict remains `not-run` with `evidenceMode: "attested"`, never a measured pass.
+
+A mixed collection run forwards only provenance-checked fixture output counts, not private record bodies. Such a count alone does not establish source timestamp availability, out-of-window content, AS acceptance, selection presets, deployed consent UI or whether a request changes the stream inventory. Missing independent controls have their own reason codes.
+
 ## Joining result folders
 
 Use `pdpp-conformance run join --out OUT PART...` to combine result folders from separate runs, including disjoint

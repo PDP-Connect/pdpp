@@ -79,7 +79,7 @@ export function withoutStoredScreening(report: AssessmentReport): AssessmentRepo
 }
 
 /** Refuse unreadable entries without keeping unknown input in the public report. */
-function readableStatement(value: unknown): AttestedStatement | undefined {
+export function readableStatement(value: unknown): AttestedStatement | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const s = value as Record<string, unknown>;
   if (

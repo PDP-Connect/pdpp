@@ -1255,6 +1255,8 @@ of the exact product text; it is accepted only when `prepare` reported building 
 `attested`, never changes an observed outcome, is in no pass count, and cannot support a Registered claim (D5). How a
 closed record counts toward readiness is in section 3.3.
 
+The declaration-only and mixed collection/declaration executors also accept `--statements-dir` for one exact published declaration and a successfully prepared pinned product. They report the screened maker slot separately from the executable verdict. A fixture emission is not a substitute for an independent publication-policy, authorization, or request-variant observation.
+
 ### 8.2 Published documents
 
 `subjects` lists documents the product publishes. Kinds: `source-declaration`, `client-metadata`, `evidence-profile`,

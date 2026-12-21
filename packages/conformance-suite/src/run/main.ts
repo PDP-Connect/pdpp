@@ -234,10 +234,11 @@ async function runCommand(argv: string[]): Promise<number> {
     extraArgs: values["suite-arg"] ?? [],
     ...(values["statements-dir"] && { statementsDir: resolve(values["statements-dir"]) }),
   });
+  const declarationOptions = values["statements-dir"] ? { statementsDir: resolve(values["statements-dir"]) } : {};
   const executor: Executor =
-    collection === "mixed" ? mixedCollectionExecutor(collectExecutor(), declarationExecutor()) :
+    collection === "mixed" ? mixedCollectionExecutor(collectExecutor(), declarationExecutor(declarationOptions)) :
     collection === "collect" ? collectExecutor() :
-    declarationOnly ? declarationExecutor() :
+    declarationOnly ? declarationExecutor(declarationOptions) :
     kind === "suite" ? declarations() : sessionExecutor();
   const toMs = (value: string | undefined) => {
     const s = seconds(value);

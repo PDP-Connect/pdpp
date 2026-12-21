@@ -228,6 +228,7 @@ export function collectExecutor(): Executor {
       const summary: Json[] = [];
       let exit = 0;
       const allRecords = new Map<string, Json[]>();
+      const cleanRecordCounts = new Map<string, number>();
 
       for (const plan of plans) {
         const label = plan.name;
@@ -304,6 +305,10 @@ export function collectExecutor(): Executor {
         }
         verified.push(`provenance: ${label} ${traced.traced} of ${printed.records.length} record key(s) found in the ${clean.served.length} answer(s) the peer sent`);
         allRecords.set(plan.declaration, [...(allRecords.get(plan.declaration) ?? []), ...printed.records]);
+        if (traced.untraced.length === 0 && clean.served.length > 0 &&
+            inspected.findings.every(({ status }) => status !== "fail")) {
+          cleanRecordCounts.set(plan.declaration, (cleanRecordCounts.get(plan.declaration) ?? 0) + printed.records.length);
+        }
 
         const faults: Json[] = [];
         for (const fault of FAULTS) {
@@ -357,7 +362,8 @@ export function collectExecutor(): Executor {
       const wantedRows = rows.filter((row) => context.select.length === 0 || context.select.includes(row.id) || (row.cases ?? []).some((name) => context.select.includes(name)));
       const kept = wantedRows.filter((row) => !context.skip.includes(row.id));
       notes.push("this executor starts no product: records of roles the declaration does not claim are not applicable, and its other claimed roles are not run here");
-      return { exit: Math.max(exit, kept.some((row) => row.verdict === "fail") ? 1 : 0), notes, rows: kept, verified };
+      return { exit: Math.max(exit, kept.some((row) => row.verdict === "fail") ? 1 : 0), notes, rows: kept, verified,
+        collectionRecordCounts: Object.fromEntries(cleanRecordCounts) };
     },
   };
 }

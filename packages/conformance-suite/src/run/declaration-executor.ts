@@ -7,6 +7,7 @@ import { foldFailForLevel } from "../report/verdict.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { SOURCE_ARTIFACT_ORACLES, isObject } from "../source/family-oracles.ts";
 import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
+import { declarationStatementCandidates, markDeclarationAttestations, screenDeclarationStatements } from "./declaration-statements.ts";
 import { declarationFrom } from "./flip-collect-declaration.ts";
 import type { ExecContext, Executor } from "./executor.ts";
 import type { RecordRow } from "./result-folder.ts";
@@ -51,7 +52,16 @@ function selected(context: ExecContext, id: string, caseId?: string): boolean {
   return (context.select.length === 0 || context.select.some(matches)) && !context.skip.some(matches);
 }
 
-export function declarationExecutor(): Executor {
+const separateObservation: Readonly<Record<string, string>> = {
+  "4.8-1": "input:upstream-timestamp-availability",
+  "5.6-4": "input:record-content-outside-consent-time",
+  "5.R936-1": "input:authorization-server-accepted-resource",
+  "6.17-1": "input:selection-preset-document",
+  "S12-predicate-based-grant-scoping-2": "input:deployed-consent-ui",
+  "S12-predicate-based-grant-scoping-4-m": "input:controlled-selection-variants",
+};
+
+export function declarationExecutor(options: { readonly statementsDir?: string } = {}): Executor {
   return {
     name: "declaration",
     needsProduct: false,
@@ -100,7 +110,8 @@ export function declarationExecutor(): Executor {
             result = { ...base, verdict: "not-applicable", reasons: [] };
           } else {
             result = { ...base, verdict: "not-run",
-              reasons: [record.evidenceMethod === "signed-statement" ? "input:signed-statement" : "input:separate-record-observation"] };
+              reasons: [record.evidenceMethod === "signed-statement" ? "input:signed-statement" :
+                (separateObservation[id] ?? "input:separate-record-observation")] };
           }
           results.push(result);
           if (typeof subject.name === "string") {
@@ -111,12 +122,30 @@ export function declarationExecutor(): Executor {
           !current || (severity[next.verdict] ?? 3) > (severity[current.verdict] ?? 3) ? next : current, undefined);
         rows.push(worst ?? { ...base, verdict: "not-run", reasons: ["input:published-source-declaration"] });
       }
+      const product = context.declaration?.product;
+      const sole = artifacts.length === 1 ? artifacts[0] : undefined;
+      const exactSubject = sole?.artifact && isObject(product) && sole.subject.name === product.name &&
+        sole.subject.version === product.version && sole.subject.name === context.parameters.subject.id;
+      const screening = !options.statementsDir ? { slots: [], notes: [] } : exactSubject ?
+        screenDeclarationStatements(options.statementsDir, context, declarationStatementCandidates(rows, CORE_RECORDS)) :
+        { slots: [], notes: ["Declaration statements need one verified published declaration matching the named subject and version."] };
+      const marked = markDeclarationAttestations(rows, screening.slots);
+      if (options.statementsDir) {
+        context.put("declaration-attestations.json", JSON.stringify({ slots: screening.slots }, null, 2) + "\n");
+      }
       context.put("declaration-observations.json", JSON.stringify(observations, null, 2) + "\n");
+      if (context.collectionRecordCounts) {
+        context.put("declaration-collection-coverage.json", JSON.stringify({
+          cleanCollectionRecords: context.collectionRecordCounts,
+        }, null, 2) + "\n");
+      }
       const exit = rows.some(({ verdict }) => verdict === "fail") ? 1 :
         rows.length === 0 || rows.some(({ verdict }) => ["not-run", "error", "inconclusive"].includes(verdict)) ? 2 : 0;
-      return { exit, rows, notes: [
+      return { exit, rows: marked, notes: [
         "Declaration observations use only exact, digest-checked published subject bytes.",
+        "Clean collection counts show which fixture runs emitted records; they do not prove upstream facts or request-variant behavior.",
         "A language map's equivalence of meaning requires signed evidence; syntax does not establish it.",
+        ...screening.notes,
       ] };
     },
   };

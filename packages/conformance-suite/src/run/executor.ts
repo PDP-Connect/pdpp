@@ -35,6 +35,10 @@ export interface ExecContext {
   readonly parameters: Parameters;
   /** The pins the run computed from the kit (subject-pins.ts); undefined when the kit pins no product. */
   readonly subjectPins?: import("./subject-pins.ts").RunSubjectPins;
+  /** The launcher successfully prepared the pinned product and every named component. */
+  readonly preparedBuildVerified?: boolean;
+  /** Counts from provenance-checked collection runs. Never includes record bodies. */
+  readonly collectionRecordCounts?: Readonly<Record<string, number>>;
   /** The declaration as intake read and checked it. */
   readonly declaration?: Readonly<Record<string, unknown>>;
   /** The published subjects the suite fetched before intake, by subject name (`subject-fetch.ts`); an executor never fetches one itself. */
@@ -103,6 +107,7 @@ export interface ExecContext {
 }
 
 export interface ExecResult {
+  readonly collectionRecordCounts?: Readonly<Record<string, number>>;
   /** Observed control cases; never converted into normative catalogue rows. */
   readonly controls?: readonly ControlOutcome[];
   /** Case or record ids the executor decided without a row (a control case). A `--select` id matches a row id, a row's case, or one of these. */
