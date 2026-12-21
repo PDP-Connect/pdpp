@@ -56,6 +56,8 @@ export interface StandIn {
     detailAnswersOther?: boolean;
     /** The detail read answers with the first copy of a record in any instance, whichever the query names. */
     detailIgnoresInstance?: boolean;
+    /** The detail read refuses with 400 invalid_request when it names no instance (Core, when the owner holds several), or always. */
+    detailNeedsInstance?: boolean | "always";
     /** The media type the product serves the blob under (the one it was sent under by default). */
     blobType?: string;
     /** What the product serves for the blob it was sent. */
@@ -357,6 +359,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         }
         const bearer = String(request.headers.authorization ?? "");
         if (bearer === "Bearer bad") return json(response, 401, {});
+        if (state.flags.detailNeedsInstance === "always" || (state.flags.detailNeedsInstance && !url.searchParams.has("instance_id"))) return json(response, 400, { error: "invalid_request" });
         if (state.flags.detailRequiresCoreQuery && [...url.searchParams.keys()].some((name) => name !== "instance_id")) return json(response, 400, { error: "invalid_request" });
         if (state.flags.readsNeedSourceToken && !bearer.startsWith("Bearer scoped:") && bearer !== sourceReadBearer) {
           return json(response, 401, { error: "authentication_error" });

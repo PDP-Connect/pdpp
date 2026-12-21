@@ -114,8 +114,12 @@ export function kitResourceControls(options: {
   const writerFor = (instanceId: string): Promise<RouteContext> => (minted ? minted.writer(instanceId) : Promise.resolve(context));
   // A reply is for the record asked about only when it names that record, and, where the product keeps two instances,
   // that instance. A product that ignores the instance in the query would otherwise show another instance's copy.
+  // A product declared with one instance per source can still hold two here (the seed itself writes a second connection):
+  // once it has said so (it refused a detail read that named no instance), every reply is checked for the instance too,
+  // and a row that does not name one cannot prove which instance it came from.
+  let severalInstances = run.multiInstance;
   const isRecord = (row: Record<string, unknown>, id: string, instanceId: string) =>
-    row.id === id && (!run.multiInstance || row.instance_id === instanceId);
+    row.id === id && (!severalInstances || row.instance_id === instanceId);
   const ownerRequest = async (url: string, query: Readonly<Record<string, string>>): Promise<PdppResponse> => {
     if (readMintedOwner) return request(queryBase, url, { token: await readMintedOwner(), query });
     if (context.credentials.owner === undefined) await context.renew?.("owner");
@@ -126,12 +130,18 @@ export function kitResourceControls(options: {
   // Core detail reads accept the instance selector. Source selectors are for lists.
   const readDetail = async (stream: string, id: string, instanceId: string) => {
     const url = `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`;
-    if (run.multiInstance) return ownerRequest(url, { instance_id: instanceId });
+    if (severalInstances) return ownerRequest(url, { instance_id: instanceId });
     // Core: instance_id is required once the owner's scope covers more than one instance of the stream, and a missing one
     // is refused with 400 invalid_request. The seed itself writes a second connection, so a product that declares one
     // instance per source can still hold two here; it is asked again with the instance named.
     const plain = await ownerRequest(url, {});
-    return plain.status === 400 && registeredCode(plain.json) === "invalid_request" ? ownerRequest(url, { instance_id: instanceId }) : plain;
+    if (!(plain.status === 400 && registeredCode(plain.json) === "invalid_request")) return plain;
+    const named = await ownerRequest(url, { instance_id: instanceId });
+    // Only a read that the named instance answers shows the refusal was about the instance; a 400 for another reason
+    // stays the product's answer.
+    if (named.status === 400) return plain;
+    severalInstances = true;
+    return named;
   };
   // A product that cannot answer a detail read for one test record (a server error, or another record's data) has not
   // said the record is absent or present. The suite then reads the stream's list, which names every record by its key, to learn what the

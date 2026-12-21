@@ -42,6 +42,7 @@ import type {
   TargetReviewIdentity,
 } from "../harness/adapter.ts";
 import { CaseStop, stop } from "../harness/case-stop.ts";
+import { publishedFailure } from "../harness/published-failure.ts";
 import { isBootCredentialAdoptionError } from "../harness/boot-adoption-error.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
@@ -796,7 +797,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         this.revisions = kitMembers.revisions;
         this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, persistedState: persistedStateLoader(), missingBinding: missingBindingLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(this.queryBase && { clientViewQueryBase: new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "") }), ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
       } catch (error) {
-        process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`authorization family not built: ${publishedFailure(error)}\n`);
         this.journey = undefined;
       }
     }
@@ -839,7 +840,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         } catch (error) {
           if (isBootCredentialAdoptionError(error)) throw error;
           if (!(error instanceof ProductAnswer || error instanceof CaseStop)) throw error;
-          process.stderr.write(`absence probes not built: ${probeFailure(error)}\n`);
+          process.stderr.write(`absence probes not built: ${publishedFailure(error)}\n`);
         }
       }
       const runChannel = caseChannelFromEnv();
@@ -940,7 +941,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           };
         }
       } catch (error) {
-        process.stderr.write(`tokens family not built: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`tokens family not built: ${publishedFailure(error)}\n`);
       }
     }
     // The kit path names no streams of its own: the cases read the ones the suite's seed loaded, when it loaded them.
@@ -1057,7 +1058,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         if (error instanceof CaseStop && error.outcome.outcome === "not-run") {
           clientGrantStop = error;
         }
-        process.stderr.write(`absence probes: no grant for the client credential: ${probeFailure(error)}\n`);
+        process.stderr.write(`absence probes: no grant for the client credential: ${publishedFailure(error)}\n`);
       }
     }
     const origin = new URL(options.queryBase).origin;
@@ -1143,7 +1144,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
       return { seeded: await seedSelectionSource({ queryBase, run: kit, session: await journey.ownerSession() }) };
     } catch (error) {
-      process.stderr.write(`selection source not seeded: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(`selection source not seeded: ${publishedFailure(error)}\n`);
       return { failure: error instanceof Error ? error : new Error(String(error)) };
     }
   }
@@ -1701,31 +1702,4 @@ export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; read
     ...(typeof template === "string" && { healthUrl: template.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole) }),
     ...(commit && { declaredBuild: { commit, dirty: false } }),
   };
-}
-
-/** Registered OAuth and PDPP error codes Core names. Any other code a product sends is its own text and is not published. */
-const PUBLISHED_ERROR_CODES: ReadonlySet<string> = new Set([
-  "access_denied", "grant_expired", "grant_invalid", "grant_revoked", "grant_stream_not_allowed", "grant_time_range_exceeded",
-  "insufficient_scope", "invalid_authorization_details", "invalid_client", "invalid_cursor", "invalid_expand", "invalid_grant",
-  "invalid_request", "invalid_token", "not_found", "rate_limit_exceeded", "server_error", "temporarily_unavailable",
-  "unauthorized_client", "unknown_field", "unsupported_grant_type", "unsupported_response_type", "unsupported_version",
-]);
-
-/**
- * The published line for a setup step that stopped while probing absent features: the suite's own outcome kind, the
- * adapter member, a numeric status and a registered code only. The product's prose and unregistered codes stay out;
- * the private diagnostics keep the rest.
- */
-function probeFailure(error: unknown): string {
-  if (error instanceof ProductAnswer) {
-    const member = validProductMember(error.member) ? error.member : "unrecognized";
-    const status = Number.isSafeInteger(error.status) ? error.status : 0;
-    const code = error.errorCode !== undefined && PUBLISHED_ERROR_CODES.has(error.errorCode) ? ` ${error.errorCode}` : "";
-    return `product-answered:${member} HTTP ${status}${code}`;
-  }
-  if (error instanceof CaseStop) {
-    const kind = /^[a-z-]+/u.exec(error.outcome.reason.code)?.[0] ?? "stop";
-    return `${error.outcome.outcome} ${kind}`;
-  }
-  return "suite error (see private diagnostics)";
 }

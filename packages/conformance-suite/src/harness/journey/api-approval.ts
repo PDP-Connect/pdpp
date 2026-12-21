@@ -73,11 +73,12 @@ export function reviewDifference(
   reviewed: readonly Record<string, unknown>[],
   reviewedSource: string,
   selection: readonly ResourceStreamSelection[],
-  sourceId: string
+  sourceId: string | readonly string[]
 ): { readonly differs?: string; readonly unreadable?: string } {
   // The source is judged against the id the request named. On the route flow that is the suite's id (the kit's alias says
-  // what its templates send); a pushed request has no template, so it names the product's own id (productSourceId).
-  if (reviewedSource !== sourceId) return { differs: "the source" };
+  // what its templates send). A pushed request names the source's URI on the wire (productSourceId); its review may show
+  // that URI or the product's own key the kit binds to it (sourceAliases), and nothing else.
+  if (!(typeof sourceId === "string" ? [sourceId] : sourceId).includes(reviewedSource)) return { differs: "the source" };
   // A stream asked as "*" is shown as the streams it expands to (what it must expand to is the case's to judge, AS-3, AS-4):
   // the review then lists those and any stream the request also names, and the named ones are compared as before.
   const wildcardStreams = selection.some(({ name }) => name === "*");

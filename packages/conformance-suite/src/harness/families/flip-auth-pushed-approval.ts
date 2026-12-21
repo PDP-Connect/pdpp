@@ -192,7 +192,8 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(12).toString("base64url");
   const sourceAlias = sourceAliasOf(run, sourceId);
-  const details = requestDetails(selection, productSourceId(run, sourceId), options.terms);
+  const wireSource = productSourceId(run, sourceId);
+  const details = requestDetails(selection, wireSource, options.terms);
   const codeChallenge = createHash("sha256").update(verifier).digest("base64url");
   const base = {
     ...options.values,
@@ -256,7 +257,7 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
   if (reviewed === undefined || reviewedSource === undefined) {
     throw kitFault("returns", "mapping for route reviewRead found no non-empty list of named streams, or no source, in the product's well-formed reply. Fix the JSON paths; the suite does not guess.");
   }
-  const { differs, unreadable } = reviewDifference(reviewed, reviewedSource, options.shows ?? selection, sourceAlias);
+  const { differs, unreadable } = reviewDifference(reviewed, reviewedSource, options.shows ?? selection, [wireSource, sourceAlias]);
   if (unreadable !== undefined) {
     throw stop.control("owner-review", `a review that shows ${unreadable}, as the request names it`);
   }
