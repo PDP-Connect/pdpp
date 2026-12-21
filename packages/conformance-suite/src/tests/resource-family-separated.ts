@@ -1203,8 +1203,8 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   );
 });
 
-const unknownExtension = defineCase("unknown-extension-does-not-change-core-read", ["7-1391-5"], async (family) => {
-  const absent = await whenNoExtensionValue(family);
+const unknownExtension = defineCase("unknown-extension-does-not-change-core-read", ["7-1391-5"], async (family, context) => {
+  const absent = await whenNoExtensionValue(family, topologyEvidence(context, "co-located"));
   if (absent) {
     return absent;
   }

@@ -22,6 +22,12 @@ test("a co-located target whose ordinary grant has no extensions member is Not a
     assert.equal(outcome.condition.coreLine, 1391);
     assert.match(outcome.evidence[0].observation, COLOCATED_ABSENCE);
 
+    // Discovery documents that show one co-located server are the same evidence as a declared topology.
+    const documents = [{ source: "discovery documents", observation: "Observed co-located deployment." }] as const;
+    const documented = await whenNoExtensionValue(withoutIssuer, documents);
+    assert.equal(documented?.outcome, "not-applicable", JSON.stringify(documented));
+    assert.ok(documented.evidence.some(({ source }) => source === "discovery documents"));
+
     const carrying: ResourcesFamily = {
       ...colocated,
       grant: async (streams) => {

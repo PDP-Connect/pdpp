@@ -10,6 +10,7 @@ export type OwnerLifecycleFault =
   | "negate-deletion-duty"
   | "extra-history-metadata"
   | "extra-decommission-grant"
+  | "extra-disconnect-grant"
   | "malformed-owner-review"
   | "preselect-disposition"
   | "omit-single-use"

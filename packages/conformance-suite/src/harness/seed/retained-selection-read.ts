@@ -45,13 +45,16 @@ export async function bindRetainedSelectionRead(options: {
       return null;
     }
   };
-  // Capture only the real independently read base snapshot; a later response cannot invent it.
-  const baseline = await read();
-  return async () => {
-    if (!baseline) return null;
-    const current = await read();
-    return current && current.declaration_version === baseline.declaration_version && isDeepStrictEqual(current, baseline)
-      ? current
-      : null;
+  // A request is judged against the declaration the product holds now, so a later revision (the suite publishes some
+  // itself) is read as it stands. One version has one content: a version that comes back changed is refused.
+  const contents = new Map<unknown, Readonly<Record<string, unknown>>>();
+  const current = async () => {
+    const held = await read();
+    if (!held) return null;
+    const known = contents.get(held.declaration_version) ?? held;
+    contents.set(held.declaration_version, known);
+    return isDeepStrictEqual(held, known) ? held : null;
   };
+  await current();
+  return current;
 }

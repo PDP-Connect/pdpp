@@ -209,7 +209,10 @@ async function undefinedViewInReview(adapter: TargetAdapter): Promise<CaseVerdic
   }
   return decision.outcome.ownerPageRefusal !== undefined ||
     (decision.outcome.status >= 400 && !isProductAnswerNonDecision(decision.outcome.status)) ||
-    terminalSelectionRefusal(decision.outcome, SELECTION_ERROR)
+    terminalSelectionRefusal(decision.outcome, SELECTION_ERROR) ||
+    // The owner approved and the client still received access_denied and no code: the AS refused. Core 1228 has the AS
+    // give the client that answer when the reason depends on the owner.
+    terminalSelectionRefusal(decision.outcome, "access_denied")
     ? pass(shown)
     : inconclusive(`The review ended with HTTP ${decision.outcome.status}, which neither refuses nor issues the request.`, shown);
 }

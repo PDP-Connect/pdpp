@@ -10,7 +10,7 @@ import { bindRetainedSelectionRead } from "../src/harness/seed/retained-selectio
 import { SELECTION_FIXTURE as F } from "../src/harness/selection-fixture.ts";
 import { retainedPresetName, retainedViewName } from "../src/tests/retained-selection-names.ts";
 
-test("a kit uses a product-held opaque declaration and cannot fall back after the read changes", async (t) => {
+test("a kit uses the declaration the product holds now and refuses a changed or unreadable one", async (t) => {
   const held = {
     source: { id: F.source },
     declaration_version: "opaque-product-revision-9",
@@ -51,7 +51,6 @@ test("a kit uses a product-held opaque declaration and cannot fall back after th
   assert.equal(await retainedPresetName(family), "read-only-preset");
   assert.equal(await retainedViewName(family, F.stream, [F.minimum]), "read-only-view");
   for (const invalid of [
-    { ...held, declaration_version: "another-revision" },
     { ...held, selection_presets: [] },
     { ...held, source: { id: "https://other.invalid/source" } },
     undefined,
@@ -61,7 +60,10 @@ test("a kit uses a product-held opaque declaration and cannot fall back after th
     await assert.rejects(retainedPresetName(family));
   }
   assert.equal(legacyReads, 0);
-  const missingBaseline = await bind();
+  // A declaration that becomes readable only after setup, and a later revision, are both what the product holds.
+  const late = await bind();
   current = held;
-  assert.equal(await missingBaseline?.(), null);
+  assert.deepEqual(await late?.(), held);
+  current = { ...held, declaration_version: "another-revision", selection_presets: [{ id: "later-preset", streams: [{ name: F.stream, fields: [F.minimum] }] }] };
+  assert.equal(await retainedPresetName(family), "later-preset");
 });

@@ -158,6 +158,18 @@ const needsClosedWindow = {
   ),
 } as const;
 
+/** What is wrong with one known grant's row in the affected set, in the suite's own words. */
+function rosterRowFault(name: string, row: Record<string, unknown>, expected: string | undefined): string[] {
+  if (expected === undefined) {
+    return [`no role is known for the ${name} grant, because its read state was not observed`];
+  }
+  if (row.effect === expected) {
+    return [];
+  }
+  const shown = row.effect === "end-grant" || row.effect === "record-disposition" ? `is shown as ${row.effect}` : "is not listed with a known role";
+  return [`the ${name} grant ${shown}, expected ${expected}`];
+}
+
 /** The access-token lifetime the owner-disconnect case asks its deployment to start with. */
 const OWNER_CHOICES_TOKEN_SECONDS = 120;
 
@@ -289,18 +301,22 @@ const ownerChoices = ownerCase(
     const c = ownerRow(extendedReview, ended.grantId);
     const liveRow = ownerRow(extendedReview, active.grantId);
     const consumedRow = ownerRow(extendedReview, consumed.grantId);
+    // The affected set holds every grant of this client with held data (Core 1566). On a shared server that includes grants
+    // earlier cases made, so the number of rows is not judged: each grant this case knows must be listed in its role.
+    const rosterFaults = [
+      ...(successfulRead(earlierRead) && status(endedAnswer, ended.grantId, "revoked", "permitted")
+        ? []
+        : ["the separately ended grant was not read before its end, or does not read as revoked with keep"]),
+      ...rosterRowFault("live", liveRow, observedRoles.live),
+      ...rosterRowFault("consumed", consumedRow, observedRoles.consumed),
+      ...rosterRowFault("separately ended", c, "record-disposition"),
+      ...(c.effect === undefined || c.readState === "revoked"
+        ? []
+        : ["the separately ended grant is not shown as revoked"]),
+    ];
     const roleRoster = observed(
-      successfulRead(earlierRead) &&
-        status(endedAnswer, ended.grantId, "revoked", "permitted") &&
-        // Setup can stop after issuing a processing grant. Its absence from our evidence is not a bad roster.
-        ("outcome" in processing || list(body(extendedReview).grants).length === 3 + processing.grants.length) &&
-        observedRoles.live !== undefined &&
-        liveRow.effect === observedRoles.live &&
-        observedRoles.consumed !== undefined &&
-        consumedRow.effect === observedRoles.consumed &&
-        c.effect === "record-disposition" &&
-        c.readState === "revoked",
-      "Disconnect includes a live grant, a consumed grant and a separately ended grant with held data",
+      rosterFaults.length === 0,
+      `Disconnect includes a live grant, a consumed grant and a separately ended grant with held data${rosterFaults.length > 0 ? ` (${rosterFaults.join("; ")})` : ""}`,
       [earlierRead, endedAnswer, extendedReview],
       decodedOwner(extendedReview)
     );

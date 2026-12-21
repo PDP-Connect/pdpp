@@ -66,3 +66,22 @@ it("AS-13 does not decide on a review that ends without a decision", async () =>
   assert.equal(await outcomeOf(target(reviewDecides({ status: 200, body: {} }))), "not-verified");
   assert.equal(await outcomeOf(target(reviewDecides({ status: 503 }))), "not-verified");
 });
+
+const REGISTERED = "https://client.example/callback";
+const returnedToClient = (query: string): SelectionOutcome => ({
+  status: 302,
+  errorCode: "access_denied",
+  redirect: { location: `${REGISTERED}?${query}`, registeredUri: REGISTERED },
+});
+
+it("AS-13 passes when the approved review sends the client access_denied and no code", async () => {
+  assert.equal(await outcomeOf(target(reviewDecides(returnedToClient("error=access_denied&state=s")))), "pass");
+});
+
+it("AS-13 does not read a refusal from a callback that also carries a code or lacks the state", async () => {
+  assert.equal(
+    await outcomeOf(target(reviewDecides(returnedToClient("error=access_denied&state=s&code=c")))),
+    "not-verified"
+  );
+  assert.equal(await outcomeOf(target(reviewDecides(returnedToClient("error=access_denied")))), "not-verified");
+});

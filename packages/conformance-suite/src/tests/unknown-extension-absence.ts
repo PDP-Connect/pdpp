@@ -9,7 +9,7 @@
 
 import { withExchangeLog } from "../harness/case-exchanges.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
-import type { AssertionOutcome, Evidence } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { measuredCoLocation } from "./resource-family-introspection.ts";
 import { grantOf, object, rows } from "./resource-family-kit.ts";
@@ -37,13 +37,16 @@ function grantsInReply(exchange: Evidence): readonly Readonly<Record<string, unk
   }
 }
 
-export async function whenNoExtensionValue(family: ResourcesFamily): Promise<AssertionOutcome | undefined> {
+export async function whenNoExtensionValue(
+  family: ResourcesFamily,
+  documented?: readonly [AssertionEvidence, ...AssertionEvidence[]]
+): Promise<AssertionOutcome | undefined> {
   if (family.openSeparatedResources || family.resourceTopology === "separated") {
     return undefined;
   }
-  // Without a declared co-located topology, the connect trace (the same measurement that closes the separated-only
+  // `documented` is the co-located topology the product's own discovery documents show. Without it, the connect trace (the same measurement that closes the separated-only
   // records) must show that the server consults no introspection endpoint, so its grant is the one its issuance froze.
-  const colocation = family.resourceTopology === "co-located" ? undefined : await measuredCoLocation(family);
+  const colocation = family.resourceTopology === "co-located" ? undefined : (documented ?? (await measuredCoLocation(family)));
   if (family.resourceTopology !== "co-located" && colocation === undefined) {
     return undefined;
   }

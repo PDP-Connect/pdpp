@@ -52,6 +52,8 @@ export function contributesJoinedRow(row: RecordResult, assertions: readonly Ass
   if (row.state === "uncovered") return false;
   if (row.state === "not-applicable") return row.basis.code.startsWith("capability:");
   if (row.verdict !== "not-run" || row.declaredAnswer !== undefined) return true;
+  // A part that only measured an absent path says that the deciding observation is made elsewhere. Another part made it.
+  if ((row.absentPaths?.length ?? 0) > 0 && row.reasons.every(({ code }) => code === "fixture:deciding-observation")) return false;
   // This report may have selected only non-deciding sibling cases. Preserve a real failure or missing-result error;
   // only the placeholder from a complete set of non-adverse, alongside-only assertions must not overrule another part.
   const besideOnly = row.caseIds.length > 0 && row.caseIds.every((caseId) => {

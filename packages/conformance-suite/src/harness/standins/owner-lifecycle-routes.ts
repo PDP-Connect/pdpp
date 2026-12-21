@@ -319,15 +319,17 @@ export function ownerLifecycleRoutes(
           (!hasFault("omit-single-use") || grant.access_mode !== "single_use") &&
           !(clientId && hasFault("processing-omit-roster") && grant.processing_permissions?.length)
       );
-      ownerAnswer(response, 200, {
-        grants: visible.map((state) => ({
-          ...withoutChoices(endingRow(state, hasFault), state.securityReason !== undefined && hasFault("split-security-no-choices")),
-          ...(selectsDelete && {
-            selected: "delete",
-            delete: deleteNotice(hasFault, !!state.grant.processing_permissions?.length),
-          }),
-        })),
-      });
+      const rows = visible.map((state) => ({
+        ...withoutChoices(endingRow(state, hasFault), state.securityReason !== undefined && hasFault("split-security-no-choices")),
+        ...(selectsDelete && {
+          selected: "delete",
+          delete: deleteNotice(hasFault, !!state.grant.processing_permissions?.length),
+        }),
+      }));
+      const [first] = rows;
+      // A grant of the same client that an earlier case made on a shared server.
+      const extra = first && clientId && hasFault("extra-disconnect-grant") ? [{ ...first, grantId: "synthetic-extra-grant" }] : [];
+      ownerAnswer(response, 200, { grants: [...rows, ...extra] });
     } else if (method === "GET" && ["erasure", "security", "decommission", "unrequested"].includes(route)) {
       const visible = route === "decommission" && hasFault("omit-decommission-grant") ? grants.slice(1) : grants;
       const rows = visible.map((state) => {

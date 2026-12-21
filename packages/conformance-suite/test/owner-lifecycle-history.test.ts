@@ -84,6 +84,9 @@ const mutations: readonly {
   { fault: "extra-history-metadata", fails: [] },
   // Core P9 checks coverage of held copies without prescribing the roster's size.
   { fault: "extra-decommission-grant", fails: [] },
+  // Core 1566: the affected set holds every grant of the client, those of earlier cases on a shared server included.
+  // The cases that end a whole client stop first, because their owner cannot answer for a grant they did not make.
+  { fault: "extra-disconnect-grant", fails: [], unverified: ["7.15-9b", "AS-41a", "P1-2"] },
   // A notice the suite cannot read is Not verified; only a contradiction or an observed empty section fails (Core 1652).
   {
     fault: "malformed-owner-review",
