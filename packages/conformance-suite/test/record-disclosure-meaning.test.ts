@@ -253,7 +253,9 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
         afterRevision: (reply) => reply(403, refusal({ type: "permission_error", code: "forbidden" })),
       });
       assert.deepEqual(outcomes(result), { "4.3-7": "fail", "4.3-8": "pass", "8.L2427a": "fail", "RS-26b": "fail" });
-      assert.match(result.byRecord?.["4.3-7"]?.detail ?? "", /forbidden/u);
+      // "forbidden" is the product's own code, not Core's: the public detail withholds it.
+      assert.match(result.byRecord?.["4.3-7"]?.detail ?? "", /403 and code an unregistered code/u);
+      assert.doesNotMatch(result.byRecord?.["4.3-7"]?.detail ?? "", /forbidden/u);
     });
 
     it("decides nothing from a 204, a 206 or a 200 without the record", async () => {

@@ -45,12 +45,22 @@ export class SuiteStepError extends Error {
   }
 }
 
-/** Registered OAuth and PDPP error codes Core names. Any other code a product sends is its own text and is not published. */
+/**
+ * Error codes Core names (spec-core.md) and the OAuth error codes IANA registers for the flows Core uses. Any other code
+ * a product sends is its own text and is not published.
+ */
 const PUBLISHED_ERROR_CODES: ReadonlySet<string> = new Set([
-  "access_denied", "grant_expired", "grant_invalid", "grant_revoked", "grant_stream_not_allowed", "grant_time_range_exceeded",
+  // Core
+  "access_denied", "authentication_error", "blob_not_found", "cursor_expired", "disclosure_unavailable", "field_not_granted",
+  "grant_expired", "grant_invalid", "grant_revoked", "grant_stream_not_allowed", "grant_time_range_exceeded",
   "insufficient_scope", "invalid_authorization_details", "invalid_client", "invalid_cursor", "invalid_expand", "invalid_grant",
-  "invalid_request", "invalid_token", "not_found", "rate_limit_exceeded", "server_error", "temporarily_unavailable",
-  "unauthorized_client", "unknown_field", "unsupported_grant_type", "unsupported_response_type", "unsupported_version",
+  "invalid_request", "invalid_token", "not_found", "permission_error", "rate_limit_exceeded", "server_error",
+  "temporarily_unavailable", "unauthorized_client", "unknown_field", "unsupported_grant_type", "unsupported_response_type",
+  "unsupported_version",
+  // OAuth registry (RFC 6749, 7009, 8628, 8707, 9101, 9126, 9449; OpenID Connect Core)
+  "account_selection_required", "authorization_pending", "consent_required", "expired_token", "interaction_required",
+  "invalid_dpop_proof", "invalid_request_object", "invalid_request_uri", "invalid_scope", "invalid_target", "login_required",
+  "request_not_supported", "slow_down", "unsupported_token_type", "use_dpop_nonce",
 ]);
 
 /**

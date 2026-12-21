@@ -41,6 +41,8 @@ test("public protocol and error fields accept only bounded printable values", ()
   assert.equal(protocolValue("caf\u00e9"), "a protocol value (4 characters)");
   assert.equal(protocolValue({ value: PROSE }), "a non-text protocol value");
   assert.equal(publishedCode("access_denied"), "access_denied");
+  assert.equal(publishedCode("disclosure_unavailable"), "disclosure_unavailable");
+  assert.equal(publishedCode("use_dpop_nonce"), "use_dpop_nonce");
   // Shaped like a code but not on Core's list: a product's own code is withheld.
   assert.equal(publishedCode("transport_unavailable"), "an unregistered code");
   assert.equal(publishedCode("bad code"), "an unregistered code");
