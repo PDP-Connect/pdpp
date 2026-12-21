@@ -24,12 +24,17 @@ import { describe, it } from "node:test";
 import type { SeededStream } from "../src/harness/adapter.ts";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { requestCoreBytes } from "../src/harness/http.ts";
+import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { kitIntrospect } from "../src/harness/seed/token-introspect.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { HttpTargetAdapter, sameOriginQueryBasePath } from "../src/targets/http-target.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+
+/** The kit contract writes a credential reference as ${NAME}. */
+const credentialRef = (name: string): string => `${"$"}{${name}}`;
 
 const STREAMS: readonly SeededStream[] = [
   {
@@ -220,4 +225,75 @@ describe("an advertised query base given as an absolute URL", () => {
     assert.equal(sameOriginQueryBasePath("http://data.example.test:4100/v1", base), undefined);
     assert.equal(sameOriginQueryBasePath("http://localhost:4100/v1", "http://data.example.test:4100"), undefined);
   });
+});
+
+it("generic direct token questions do not create a local-equivalent resource facet", async () => {
+  const seen: { authorization: string | undefined; body: string }[] = [];
+  const server = createServer(async (request, response) => {
+    if (request.method !== "POST" || request.url !== "/introspect") {
+      response.writeHead(404).end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    seen.push({ authorization: request.headers.authorization, body: Buffer.concat(chunks).toString("utf8") });
+    response.writeHead(200, { "content-type": "application/json" }).end('{"active":true}');
+  });
+  const address = await listenLoopback(server);
+  const origin = `http://127.0.0.1:${address.port}`;
+  const mode = process.env.PDPP_CONFORMANCE_SUITE_RESOURCES;
+  process.env.PDPP_CONFORMANCE_SUITE_RESOURCES = "suite";
+  try {
+    async function observe(actor: "none" | "owner", explicit = false) {
+      const kit: KitRun = {
+        bases: { as: origin, rs: origin },
+        multiInstance: false,
+        secrets: { RS_ID: "fixture-rs", RS_SECRET: "fixture-proof", OWNER_TOKEN: "fixture-owner" },
+        parameters: {
+          ...(actor === "none"
+            ? { introspectionCaller: { clientId: credentialRef("RS_ID"), secret: credentialRef("RS_SECRET") } }
+            : { identities: { owner: { credential: credentialRef("OWNER_TOKEN"), presentation: { kind: "bearer" as const } } } }),
+          routes: { introspect: actor === "none"
+            ? { method: "POST", url: "{as}/introspect", as: "none", body: "token={token}" }
+            : { method: "POST", url: "{as}/introspect", as: "owner", body: "token={token}", headers: { "content-type": "application/x-www-form-urlencoded" } } },
+        },
+      };
+      const target = new HttpTargetAdapter({
+        targetId: "regression", targetVersion: "1", baseUrl: origin, queryBase: "/v1",
+        roles: ["resource-server"], streams: [], kit,
+        ...(explicit && { localResourceResolution: { source: "independent fixture declaration" } }),
+        capabilities: { separatedDeployment: false, ownerTokens: false, selfExport: false, incrementalSync: false, views: false, singleUseGrants: false },
+      });
+      try {
+        await target.setup();
+        const resources = target.families?.resources;
+        assert.ok(resources, actor);
+        if (explicit) {
+          assert.equal(resources.introspection?.localEquivalent, true);
+        } else {
+          assert.equal(resources.introspection, undefined, actor);
+          assert.equal(resources.capturedLocalTokenValidation, undefined, actor);
+        }
+        const ask = kitIntrospect(kit);
+        assert.ok(ask);
+        const reply = await ask("fixture-client-token");
+        assert.equal(reply.status, 200);
+        assert.deepEqual(reply.body, { active: true });
+      } finally {
+        await target.teardown();
+      }
+    }
+    await observe("none");
+    await observe("owner");
+    await observe("owner", true);
+    assert.deepEqual(seen, [
+      { authorization: `Basic ${Buffer.from("fixture-rs:fixture-proof").toString("base64")}`, body: "token=fixture-client-token" },
+      { authorization: "Bearer fixture-owner", body: "token=fixture-client-token" },
+      { authorization: "Bearer fixture-owner", body: "token=fixture-client-token" },
+    ]);
+  } finally {
+    if (mode === undefined) delete process.env.PDPP_CONFORMANCE_SUITE_RESOURCES;
+    else process.env.PDPP_CONFORMANCE_SUITE_RESOURCES = mode;
+    await closeLoopback(server);
+  }
 });

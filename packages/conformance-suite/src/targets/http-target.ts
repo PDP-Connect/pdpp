@@ -121,6 +121,8 @@ export interface PreprovisionedGrant extends GrantRequest {
 }
 
 export interface HttpTargetConfig {
+  /** Independent, reviewed target description of in-process resolution; never inferred from a kit token route. */
+  readonly localResourceResolution?: { readonly source: string };
   readonly baseUrl: string;
   readonly capabilities: TargetCapabilities;
   /** A token whose grant has already expired. Without it, expiry is not demonstrable. */
@@ -506,8 +508,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   /**
-   * The co-located introspection facet, when the kit declares a way to ask the product about a token (`routes.introspect`).
-   * Stored changes need the run's launcher `fault` verb; a run without it still gets the ending and the observation.
+   * Resource-local evidence is a separate target fact; a direct token question says nothing about
+   * whether the RS used a local equivalent or made an AS call. Launcher fault controls are independent.
    */
   private async localIntrospection(
     kit: KitRun,
@@ -521,14 +523,18 @@ export class HttpTargetAdapter implements TargetAdapter {
       instance: fixture?.cast.instances.first,
       instanceId: fixture?.cast.instances.first,
     });
-    const introspect = kitIntrospect(kit, mintValues);
     const channel = caseChannelFromEnv();
     const abilities = await channel?.abilities().catch(() => undefined);
-    // Generic operator-diagnostic control through the case channel, independent of the introspection route.
     const operatorDiagnostic = channel && abilities?.fault ? operatorDiagnosticControl(channel) : undefined;
-    if (!introspect) return { ...(operatorDiagnostic && { operatorDiagnostic }) };
     const storedFault = abilities?.fault === true ? channel?.storedFault : undefined;
     this.storedKindFault = storedFault;
+    const diagnostics = {
+      ...(storedFault && { installLegacyAuthorization: async (grantId: string) => void (await storedFault("floor-absent", grantId)) }),
+      ...(operatorDiagnostic && { operatorDiagnostic }),
+    };
+    if (!this.config.localResourceResolution?.source.trim()) return diagnostics;
+    const introspect = kitIntrospect(kit, mintValues);
+    if (!introspect) return diagnostics;
     const ending = kitEndGrant(kit, mintValues);
     const mint = kit.parameters.routes?.ownerTokenMint;
     const aliases = kit.parameters.sourceAliases;
@@ -560,8 +566,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         capturedLocalTokenValidation: (family: () => ResourcesFamily) =>
           capturedLocalLifetime(family, { introspect, queryBase, startShortLived: shortLived }),
       }),
-      ...(storedFault && { installLegacyAuthorization: async (grantId: string) => void (await storedFault("floor-absent", grantId)) }),
-      ...(operatorDiagnostic && { operatorDiagnostic }),
+      ...diagnostics,
       introspection: kitLocalIntrospection({
         introspect,
         ...(ownerContexts && { ownerContexts }),
@@ -1411,9 +1416,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   /**
-   * What the product itself says of a token, asked through the kit's `introspect` route with a credential minted for the
-   * seeded source (Core Section 8's local equivalent, for a product that publishes no introspection endpoint the suite can
-   * authenticate to). Absent when the kit declares no such route, so the cases keep their reason.
+   * Legacy adapter name for the direct product token question. The kit's HTTP answer is an AS observation,
+   * not evidence that a protected resource read used local resolution.
    */
   async coLocatedIntrospect(accessToken: string): Promise<PdppResponse | InProcessResponse | null> {
     const kit = this.config.kit;

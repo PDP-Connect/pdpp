@@ -80,6 +80,7 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
 /** The stored changes of a token's own kind, which an owner's bearer (no grant) can take too. */
 const TOKEN_KIND_CHANGES: ReadonlySet<string> = new Set(["kind-unknown", "kind-case"]);
 
+/** Only for callers with independent local-resolution evidence; never infer that from routes.introspect. */
 export function kitLocalIntrospection(parts: LocalIntrospectionParts): ResourceIntrospectionFacet {
   const sleep = parts.sleep ?? wait;
   const now = parts.now ?? Date.now;
