@@ -1943,6 +1943,19 @@ export function retainedLinksVerdict({
   );
 }
 
+/** A retained read is tied to the observed grant binding, which exists only after redemption. */
+export async function observeRetainedApproval(
+  review: Pick<AuthorizationReview, "finish" | "retained" | "revision">,
+  client: AuthorizationFamily["client"],
+  redeem: (code: string) => Promise<Response>
+) {
+  const finished = await decidingRun(() => review.finish("approve", review.revision));
+  const code = callback(finished, client)?.get("code");
+  const reply = code ? await decidingRun(() => redeem(code)) : undefined;
+  const retained = await decidingRun(() => review.retained());
+  return { finished, code, reply, retained };
+}
+
 // One exchange decides these records: the requester, the claims and their categories on the final review, and the retained record.
 /**
  * The deployment's registered client in a requester identity state, and the family that asks as it. The client is the
@@ -2214,9 +2227,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const bareState = requiredObservation(await decorate(bare), noIdentity);
     const { family, client } = bareState;
     const review = bareState.review;
-    const finished = await decidingRun(() => review.finish("approve", review.revision));
+    const { finished, code, reply, retained } = await observeRetainedApproval(review, family.client, (value) => client.redeem(value));
     const { shown, artifact } = review;
-    const retained = await decidingRun(() => review.retained());
     const presentation = shown?.claimPresentation;
     const expectedClaims = claims.map((claim) => claim.normalize("NFC"));
     // Core 7.2-10: a review that rendered claims has an artifact and a revision that bind them, attributed to the client.
@@ -2249,8 +2261,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
         need: "An approval artifact for a review that rendered client claims, with their client attribution",
       }
     );
-    const code = callback(finished, family.client)?.get("code");
-    const reply = code ? await decidingRun(() => client.redeem(code)) : undefined;
     const issued = reply?.status === 200 ? record(await reply.json()) : undefined;
     const grant = issued ? dataAccessGrant(issued.authorization_details) : undefined;
     // AS-7c's last arm: the claims stay out of the resolved grant and of what the RS enforces. The RS enforces the grant
