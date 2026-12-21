@@ -291,6 +291,8 @@ export interface KitParameters {
     }[];
   };
   readonly instanceRemoval?: "restorable" | "retires-handle";
+  /** The product's own statement, with its source, that its resource server resolves tokens in process (adapter-parameters-3). */
+  readonly localResourceResolution?: { readonly source: string };
   /** The product keeps sync history with no clock that prunes it (`syncRetention`, adapter-parameters-3). */
   readonly syncRetention?: "unbounded";
   /**

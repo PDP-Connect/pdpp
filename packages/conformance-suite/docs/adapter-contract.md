@@ -528,6 +528,8 @@ that hold records and so still lists a withdrawn stream whose records the produc
 
 `internalSubject` (`${NAME}`) names the launcher value holding the subject the product keeps the owner under, which the launcher computes outside the product; the cases that judge what a product's introspection says of a client or owner token compare it with that value, never with the answer itself.
 
+`localResourceResolution` (`{ "source": "..." }`) is the product's own statement that its resource server resolves resource tokens in process, beside a co-located authorization server, with `source` citing where. With it, the co-located local-resolution cases run against the product's introspection answers; there is no RS-to-AS exchange to capture. Without it, those cases stay Not run: the suite never infers in-process resolution from a kit route.
+
 `recipientTerms` (`{ id, source }`) is the id the product names recipient terms with when it keeps no standing terms and the request's own terms stand (Core 1274); the suite takes the version from the declaration revision it last sent, and compares both with the `recipient_terms` of the retained consent record read through `grantConsent` (case AS-45). `source` says where the id comes from.
 
 `declarationAcceptance` (`{ scope, source }`) says whose state the acceptance of a source's declaration is: `public` (every

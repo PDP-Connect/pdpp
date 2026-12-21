@@ -728,6 +728,20 @@
         "retires-handle"
       ]
     },
+    "localResourceResolution": {
+      "description": "The product's own statement that its resource server resolves resource tokens in process, beside a co-located authorization server, so no RS-to-AS introspection exchange exists to observe. `source` cites where the product does it. The suite never infers this from a kit route.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "syncRetention": {
       "description": "How long the product keeps the history a sync checkpoint names: `unbounded` means no clock ever prunes it, so the suite never advances a horizon, and the only history loss it arranges is the operator's whole-store restore (Core 315, 2599). A product with a finite window declares none and gives the suite a clock instead.",
       "enum": [

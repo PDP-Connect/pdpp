@@ -121,6 +121,9 @@ export function kitTargetConfig(kit: KitHandoff, context: RunContext): HttpTarge
     declaration,
     readRepoFile: repoFileReader(kit.productRoot),
     ...(ownerToken && { ownerToken }),
+    ...(parameters.localResourceResolution?.source.trim() && {
+      localResourceResolution: { source: parameters.localResourceResolution.source },
+    }),
     ...(kit.subject !== undefined && { subject: readSubjectPins(kit.subject) }),
   };
 }
