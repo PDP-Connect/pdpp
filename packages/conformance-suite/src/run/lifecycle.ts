@@ -42,7 +42,9 @@ import { MIN_SECRET, Redactor, ResultFolder, writePrivate } from "./output.ts";
 import {
   countVerdicts,
   coverage,
+  failureSummary,
   isEmptyDirectory,
+  type FailurePhase,
   type RecordRow,
   type RunManifest,
   type RunStatus,
@@ -218,8 +220,10 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   const started = new Date().toISOString();
   if (!HAS_PROC) {
     const reason = "This platform has no /proc, so the suite could not find and stop what a product leaves behind, and could not prove cleanup. The run command runs on Linux only.";
-    folder.putJson("run.json", { format: "pdpp-run/1", status: "refused", started, finished: new Date().toISOString(), reasons: [reason] });
-    say(`${reason}\n`);
+    const failure = { phase: "platform", kind: "unsupported-platform" } as const;
+    folder.putJson("run.json", { format: "pdpp-run/1", status: "refused", started, finished: new Date().toISOString(),
+      exit: EXIT.refused, failure, reasons: [reason] });
+    say(`${reason} (exit ${EXIT.refused}${failureSummary(failure)}).\n`);
     return EXIT.refused;
   }
   const revision = readSuiteRevision();
@@ -337,6 +341,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   }
   let status: RunStatus = "failed";
   let exit: number = EXIT.refused;
+  let phase: FailurePhase = "watchdog";
+  let deadlineExpired = false;
   const peerSets = new Map<number, PeerSet>();
   let pendingPeers: PeerSet | undefined;
   let caught: NodeJS.Signals | undefined;
@@ -351,6 +357,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   }
   const runTimer = options.runTimeoutMs
     ? setTimeout(() => {
+        deadlineExpired = true;
         notes.push(`the run did not finish within ${options.runTimeoutMs} ms and was stopped`);
         abort.abort();
       }, options.runTimeoutMs)
@@ -806,8 +813,10 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     manifest.watchdogPid = watchdog.pid;
     folder.putJson("run.json", manifest);
 
+    phase = "peer-setup";
     pendingPeers = await options.executor.peers?.(parameters);
     peerEnv = pendingPeers?.env ?? {};
+    phase = "prepare";
     let preparedOut = "";
     if (verbs.includes("prepare")) {
       ledger.prepared = true;
@@ -826,6 +835,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       if (problem) notes.push(`${problem}: no signed item is accepted for this run`);
     }
     // A collection runtime has no product instance to start (section 4.10): its executor calls `collect` itself.
+    phase = "product-start";
     const first = options.executor.needsProduct === false ? undefined : await bringUp();
     const execDir = folder.dir("executor");
     const live = () => {
@@ -834,6 +844,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       }
       return { view: current, entry: currentLedger };
     };
+    phase = "executor";
     result = await options.executor.run({
       caseTimeoutMs: options.caseTimeoutMs,
       crash: async () => {
@@ -986,6 +997,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   } catch (error) {
     status = abort.signal.aborted ? "interrupted" : "failed";
     exit = EXIT.refused;
+    manifest.failure = { phase, kind: deadlineExpired ? "run-deadline" : "runner-exception" };
     const message = error instanceof Refusal || error instanceof Error ? error.message : String(error);
     notes.push(message);
     say(`${message}\n`);
@@ -1015,6 +1027,10 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     if (problem) {
       status = abort.signal.aborted ? "interrupted" : "failed";
       exit = rowProblem ? EXIT.refused : Math.max(result.exit, 2);
+      if (exit === EXIT.refused) {
+        manifest.failure = rowProblem ? { phase: "assessment", kind: "invalid-records" } :
+          (result.failure ?? { phase: "executor", kind: "suite-exit" });
+      }
       notes.push(problem);
     } else {
       rows = result.rows;
@@ -1057,6 +1073,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   if (status === "complete" && brokenSteps.length > 0) {
     status = "failed";
     exit = EXIT.refused;
+    manifest.failure = { phase: "lifecycle-finalization", kind: "failed-lifecycle-verb" };
     for (const step of brokenSteps) {
       notes.push(`the launcher's \`${String(step.verb)}\` (step ${String(step.n)}) ended ${String(step.status)} with exit ${String(step.exit)}: a run with a failed lifecycle verb is not complete`);
     }
@@ -1070,6 +1087,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   manifest.status = status;
   manifest.finished = new Date().toISOString();
   manifest.exit = exit;
+  if (exit === EXIT.refused) manifest.failure ??= { phase, kind: deadlineExpired ? "run-deadline" : "suite-exit" };
+  else delete manifest.failure;
   manifest.counts = countVerdicts(rows);
   if (result && status !== "failed") {
     const offered = new Set(verbs);
@@ -1121,6 +1140,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       manifest.status = "failed";
       if (exit !== EXIT.cleanupUnconfirmed) {
         exit = EXIT.refused;
+        manifest.failure = { phase: "result-seal", kind: "unsealed-results" };
       }
       manifest.exit = exit;
     }
@@ -1144,7 +1164,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     ? "; for a route-only /3 client kit use --executor session for the supported smoke cases (see the client-kit quickstart)"
     : "";
   say(
-    `run ${String(manifest.status)}: decided ${decidedRecords} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")})${controlSummary}; exit ${exit}; result folder ${outDir}${clientKitHint}\n`
+    `run ${String(manifest.status)}: decided ${decidedRecords} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")})${controlSummary}; exit ${exit}${failureSummary(manifest.failure)}; result folder ${outDir}${clientKitHint}\n`
   );
   return exit;
 }

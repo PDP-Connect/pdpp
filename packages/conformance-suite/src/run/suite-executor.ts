@@ -21,7 +21,7 @@ import { writePrivate } from "./output.ts";
 import { executeEndingInventoryTest } from "./ending-inventory-test.ts";
 import { statementScreening } from "./subject-pins.ts";
 import type { SubjectPins } from "../report/subject.ts";
-import type { RecordRow } from "./result-folder.ts";
+import type { FailureKind, RecordRow } from "./result-folder.ts";
 
 const SUITE_DIR = new URL("../../", import.meta.url).pathname;
 const V3 = "pdpp-conformance-controls/3";
@@ -93,7 +93,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         return { exit: 2, rows: [], notes: [own.failed], failed: own.failed };
       }
       const target = own?.target ?? (options.target as string);
-      const startedAt = Date.now();
+      // The case-run budget starts when the child is ready to be spawned, not when creating its channel.
       const args = [
         "--import", "tsx", join(suiteDir, "src/cli.ts"),
         ...options.extraArgs,
@@ -109,6 +109,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       const channel = await openCaseChannel(context, work);
       const stdout = openSync(join(work, "suite.stdout"), "w");
       const stderr = openSync(join(work, "suite.stderr"), "w");
+      const startedAt = Date.now();
       const child = spawn(process.execPath, args, {
         cwd: suiteDir,
         detached: true,
@@ -146,21 +147,36 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       };
       const onAbort = () => stop("the suite's command line was stopped because the run was told to stop");
       context.signal.addEventListener("abort", onAbort, { once: true });
+      let childFailure: FailureKind | undefined;
       const timer = context.caseTimeoutMs
-        ? setTimeout(() => stop(`the suite's command line did not finish within ${context.caseTimeoutMs} ms and was stopped`), context.caseTimeoutMs)
+        ? setTimeout(() => {
+            childFailure = "run-deadline";
+            stop(`the suite's command line did not finish within ${context.caseTimeoutMs} ms and was stopped`);
+          }, Math.max(0, context.caseTimeoutMs - (Date.now() - startedAt)))
         : undefined;
-      const code = await new Promise<number>((resolve) => {
-        child.on("error", (error) => {
-          notes.push(`could not start the suite's command line: ${error.message}`);
-          resolve(70);
+      let code: number;
+      try {
+        const settled = new Promise<number>((resolve) => {
+          child.once("error", (error) => {
+            notes.push(`could not start the suite's command line: ${error.message}`);
+            childFailure = "suite-spawn";
+            resolve(70);
+          });
+          child.once("exit", (exit, signal) => {
+            if (signal) childFailure ??= "suite-signalled";
+            else if (exit === null || exit >= 64) childFailure ??= "suite-exit";
+            resolve(exit ?? (signal ? 128 : 70));
+          });
         });
-        child.on("exit", (exit, signal) => resolve(exit ?? (signal ? 128 : 70)));
-      });
-      clearTimeout(timer);
-      await channel.close();
-      context.signal.removeEventListener("abort", onAbort);
-      closeSync(stdout);
-      closeSync(stderr);
+        if (context.signal.aborted) onAbort();
+        code = await settled;
+      } finally {
+        clearTimeout(timer);
+        context.signal.removeEventListener("abort", onAbort);
+        closeSync(stdout);
+        closeSync(stderr);
+        await channel.close();
+      }
       // What the child printed and wrote is published through the run's own writer, which hides secrets as it writes.
       const published = publishChildFiles(context, work, evidence);
       notes.push(...published.notes);
@@ -169,7 +185,7 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
         // Section 4.8: a clock move the product did not make refuses the run, whichever side asked for it.
         const reason = `a case asked the run to move the product's clock, and the run refused it: ${refused}`;
         notes.push(reason);
-        return { exit: 70, rows: [], notes, failed: reason };
+        return { exit: 70, rows: [], notes, failed: reason, failure: { phase: "executor", kind: "clock-refused" } };
       }
       let parsed: unknown;
       try {
@@ -178,14 +194,16 @@ export function suiteExecutor(options: SuiteExecutorOptions): Executor {
       } catch (error) {
         const reason = `the suite wrote no usable assessment (exit ${code}): ${(error as Error).message}; see executor/suite.stderr`;
         notes.push(reason);
-        return { exit: 70, rows: [], notes, failed: reason };
+        return { exit: 70, rows: [], notes, failed: reason, failure: childFailure ?
+          { phase: "executor", kind: childFailure } : { phase: "assessment", kind: "assessment-unreadable" } };
       }
       // The file is a claim until it is checked against what the suite itself holds (see assessment-check.ts).
       const checked = await checkAssessment(parsed, { exit: code, revision: readSuiteRevision(), partial: context.select.length > 0 });
       if ("problems" in checked) {
         const reason = `the assessment was refused, so nothing in it is reported as measured: ${checked.problems.join("; ")}`;
         notes.push(reason);
-        return { exit: 70, rows: [], notes, failed: reason };
+        return { exit: 70, rows: [], notes, failed: reason, failure: childFailure ?
+          { phase: "executor", kind: childFailure } : { phase: "assessment", kind: "assessment-refused" } };
       }
       // The published assessment is the one that was checked, not a file someone may have changed since.
       context.put("assessment.json", `${JSON.stringify(parsed, null, 2)}\n`);

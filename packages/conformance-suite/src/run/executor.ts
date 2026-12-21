@@ -5,7 +5,7 @@
 // the product; the executor only judges: the harness owns the lifecycle, the executor owns the verdicts.
 
 import type { Parameters } from "./intake.ts";
-import type { ControlOutcome, RecordRow } from "./result-folder.ts";
+import type { ControlOutcome, RecordRow, RunFailure } from "./result-folder.ts";
 import type { Values } from "./fill.ts";
 
 /** The product instance a case runs against. A reset gives a new one, with a new state folder and new ports. */
@@ -109,6 +109,8 @@ export interface ExecResult {
   readonly decided?: readonly string[];
   /** Set when the executor produced no verdicts at all (for example the suite refused to start): the run did not complete. */
   readonly failed?: string;
+  /** Suite-authored codes safe to copy into a public failure receipt. */
+  readonly failure?: RunFailure;
   /** Exit in the suite's own words: 0 complete pass, 1 a failure, 2 evidence incomplete. */
   readonly exit: number;
   readonly notes: readonly string[];

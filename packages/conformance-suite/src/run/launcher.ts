@@ -277,16 +277,18 @@ export function startForeground(call: Omit<VerbCall, "timeoutMs">): ForegroundVe
       resolve(result("spawn-failed", null));
     });
     child.on("exit", (code, signal) => {
+      // Draining output takes time. A later stop/kill must not rewrite why an already exited child ended.
+      const interventionAtExit = ending;
       setTimeout(() => {
         child?.stdout?.destroy();
         child?.stderr?.destroy();
         if (code === null) {
           stderr.addText(`ended by ${signal}\n`);
         }
-        const stopped = ending === "stop" && (code === 0 || code === SIGTERM_EXIT || signal === "SIGTERM");
+        const stopped = interventionAtExit === "stop" && (code === 0 || code === SIGTERM_EXIT || signal === "SIGTERM");
         const status: VerbStatus =
-          ending === "forced" ? "killed" : stopped ? "stopped" : code === 0 ? "done" : code === NOT_OFFERED ? "not-offered" : "error";
-        resolve({ ...result(status, code), ...(ending && { endedBy: ending }) });
+          interventionAtExit === "forced" ? "killed" : stopped ? "stopped" : code === 0 ? "done" : code === NOT_OFFERED ? "not-offered" : "error";
+        resolve({ ...result(status, code), ...(interventionAtExit && { endedBy: interventionAtExit }) });
       }, DRAIN_MS);
     });
   });

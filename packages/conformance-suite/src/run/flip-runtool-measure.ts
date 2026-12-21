@@ -16,7 +16,7 @@ import { combineExitCodes } from "../report/result.ts";
 import { joinAssessments } from "./assessment-join.ts";
 import { CATALOGUE_SIZE } from "./catalog-view.ts";
 import { findResults, readResults } from "./flip-runtool-group.ts";
-import { coverage, RECORDS_FORMAT, type RecordRow, recordsDocument, rowsFromAssessment } from "./result-folder.ts";
+import { coverage, RECORDS_FORMAT, type RecordRow, type RunFailure, recordsDocument, rowsFromAssessment } from "./result-folder.ts";
 import { printOut } from "./output.ts";
 
 export const UNFINISHED = new Set(["not-run", "inconclusive", "error"]);
@@ -178,7 +178,7 @@ export async function joinFolders(
   out: string,
   slotDirs: readonly string[],
   planned?: readonly string[]
-): Promise<{ readonly exit: number; readonly status: string }> {
+): Promise<{ readonly exit: number; readonly status: string; readonly failure?: RunFailure }> {
   const offline = planned === undefined;
   const notes: string[] = [];
   const publicFile = (dir: string, name: string): Json | undefined => {
@@ -269,6 +269,9 @@ export async function joinFolders(
     : !cleanupOk ? 75
     : combineExitCodes(diagnostic, assessment?.exitCode ?? derived);
   const status = different || assessmentRefused ? "failed" : incomplete.length === 0 ? "complete" : (["killed", "interrupted", "failed", "refused"].find((s) => manifests.some((m) => m?.status === s)) ?? "failed");
+  const failure: RunFailure | undefined = exit === 70 ? {
+    phase: "join", kind: different ? "incompatible-parts" : assessmentRefused ? "assessment-refused" : "incomplete-parts",
+  } : undefined;
   const unoffered = {
     absent: (base?.coverage?.unofferedActions?.absent ?? []) as string[],
     exit3: [...new Set(manifests.flatMap((m) => (m?.coverage?.unofferedActions?.exit3 ?? []) as string[]))],
@@ -299,11 +302,13 @@ export async function joinFolders(
   delete joined.instances;
   delete joined.flooredWaits;
   delete joined.verified;
+  delete joined.failure;
+  if (failure) joined.failure = failure;
   if (assessment) {
     writeFileSync(join(out, "assessment.json"), `${JSON.stringify(assessment, null, 2)}\n`);
     writeFileSync(join(out, "assessment.md"), renderAssessmentMarkdown(assessment));
   }
   writeFileSync(join(out, "records.json"), `${JSON.stringify(recordsDocument(folded), null, 2)}\n`);
   writeFileSync(join(out, "run.json"), `${JSON.stringify(joined, null, 2)}\n`);
-  return { exit, status };
+  return { exit, status, ...(failure && { failure }) };
 }

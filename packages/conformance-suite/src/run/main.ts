@@ -25,7 +25,7 @@ import { mixedCollectionExecutor } from "./mixed-collection-executor.ts";
 import { runAtKitRef, wantsKitRef } from "./kit-ref.ts";
 import { kitTest } from "./kit-test.ts";
 import { printErr, printOut, writePinsOutput } from "./output.ts";
-import { isEmptyDirectory } from "./result-folder.ts";
+import { failureSummary, isEmptyDirectory } from "./result-folder.ts";
 import { sessionExecutor } from "./session-executor.ts";
 import { suiteExecutor } from "./suite-executor.ts";
 
@@ -118,7 +118,7 @@ async function joinCommand(argv: string[]): Promise<number> {
   }
   mkdirSync(out, { recursive: true });
   const result = await joinFolders(out, positionals.map((dir) => resolve(dir)));
-  printOut(`join: ${result.status}; exit ${result.exit}\n`);
+  printOut(`join: ${result.status}; exit ${result.exit}${failureSummary(result.failure)}\n`);
   return result.exit;
 }
 

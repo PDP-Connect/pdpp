@@ -27,7 +27,24 @@ export interface ControlOutcome {
   readonly detail?: string;
 }
 
+export type FailurePhase = "platform" | "watchdog" | "peer-setup" | "prepare" | "product-start" |
+  "executor" | "assessment" | "lifecycle-finalization" | "result-seal" | "join";
+export type FailureKind = "unsupported-platform" | "runner-exception" | "run-deadline" |
+  "suite-spawn" | "suite-signalled" | "suite-exit" | "assessment-unreadable" | "assessment-refused" |
+  "clock-refused" | "invalid-records" | "failed-lifecycle-verb" | "unsealed-results" |
+  "incompatible-parts" | "incomplete-parts";
+
+export interface RunFailure {
+  readonly phase: FailurePhase;
+  readonly kind: FailureKind;
+}
+
+export function failureSummary(failure: RunFailure | undefined): string {
+  return failure === undefined ? "" : `; cause ${failure.phase}/${failure.kind}`;
+}
+
 export interface RunManifest {
+  failure?: RunFailure;
   [key: string]: unknown;
   readonly format: typeof RUN_FORMAT;
   status: RunStatus;
