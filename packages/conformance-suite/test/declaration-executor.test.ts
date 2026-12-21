@@ -17,6 +17,7 @@ import { mixedCollectionExecutor } from "../src/run/mixed-collection-executor.ts
 
 const declRoles = ["source-declaration", "declaration-publisher"];
 const gmailLike = {
+  source: { kind: "connector", id: "https://example.invalid/mail" },
   display: { name: "Mail" },
   streams: [{
     name: "messages",
@@ -51,7 +52,7 @@ test("plain published declaration: observed records pass, condition and signed g
   assert.equal(result.exit, 2);
   const rows = new Map(result.rows.filter(({ role }) => declRoles.includes(role)).map((row) => [row.id, row]));
   const passIds = [...rows.values()].filter(({ verdict }) => verdict === "pass").map(({ id }) => id).sort();
-  assert.deepEqual(passIds, ["4.6-3", "4.6-4", "5.3-3", "5.3-5", "5.4-1", "5.4-4-sd", "5.R875-1", "5.R798-1", "5.R798-4"].sort());
+  assert.deepEqual(passIds, ["4.6-3", "4.6-4", "5.3-3", "5.3-5", "5.4-1", "5.4-4-sd", "5.R875-1", "5.R798-1", "5.R798-4", "6.17-1"].sort());
   assert.equal(rows.get("5.5-4")?.verdict, "not-applicable");
   assert.equal(rows.get("5.5-2")?.verdict, "not-applicable");
   assert.deepEqual(rows.get("5.3-10")?.reasons, ["input:signed-statement"]);
@@ -94,10 +95,59 @@ test("Core kits keep their prior executor and the mixed leg uses actual declarat
   assert.equal(result.rows.find(({ id }) => id === "4.6-1a")?.verdict, "pass");
   assert.equal(result.rows.find(({ id }) => id === "4.6-3")?.verdict, "pass");
   assert.equal(result.rows.find(({ id }) => id === "5.5-4")?.role, "declaration-publisher");
-  assert.deepEqual(result.rows.find(({ id }) => id === "4.8-1")?.reasons, ["input:upstream-timestamp-availability"]);
-  assert.deepEqual(result.rows.find(({ id }) => id === "5.6-4")?.reasons, ["input:record-content-outside-consent-time"]);
-  assert.deepEqual(result.rows.find(({ id }) => id === "5.R936-1")?.reasons, ["input:authorization-server-accepted-resource"]);
+  assert.deepEqual(result.rows.find(({ id }) => id === "4.8-1")?.reasons, ["input:platformFieldNames"]);
+  assert.deepEqual(result.rows.find(({ id }) => id === "5.6-4")?.reasons, ["control:observedPeriodRecords"]);
+  assert.equal(result.rows.find(({ id }) => id === "5.R936-1")?.verdict, "not-applicable");
 });
+
+test("declaration-only connector runs route the six formerly stranded duties separately", async () => {
+  const executor = declarationExecutor();
+  const run = await executor.run(context(JSON.stringify(gmailLike)));
+  const rows = new Map(run.rows.map((row) => [row.id, row]));
+  assert.equal(rows.get("5.R936-1")?.verdict, "not-applicable");
+  assert.deepEqual(rows.get("5.R936-1")?.cases, ["5.R936-1/provider-native-source-id-is-the-accepted-resource"]);
+  assert.equal(rows.get("6.17-1")?.verdict, "pass");
+  assert.deepEqual(rows.get("6.17-1")?.cases, ["6.17-1/unique-stream-names-per-published-preset"]);
+  for (const [id, code] of [
+    ["4.8-1", "input:platformFieldNames"],
+    ["5.6-4", "control:observedPeriodRecords"],
+    ["S12-predicate-based-grant-scoping-2", "input:deployed-consent-ui"],
+    ["S12-predicate-based-grant-scoping-4-m", "control:observedDerivedDeclarations"],
+  ] as const) {
+    assert.equal(rows.get(id)?.verdict, "not-run", id);
+    assert.deepEqual(rows.get(id)?.reasons, [code], id);
+  }
+});
+
+test("a duplicate preset fails only its own record, and a native source cannot attest its own accepted identifier", async () => {
+  const executor = declarationExecutor();
+  const declaration = {
+    ...gmailLike,
+    source: { kind: "provider_native", id: "https://example.invalid/resource" },
+    selection_presets: [
+      { id: "unreadable", streams: [null] },
+      { id: "summary", label: "Summary", streams: [{ name: "messages" }, { name: "messages" }] },
+    ],
+  };
+  const run = await executor.run(context(JSON.stringify(declaration)));
+  const rows = new Map(run.rows.map((row) => [row.id, row]));
+  assert.equal(run.exit, 1);
+  assert.equal(rows.get("6.17-1")?.verdict, "fail");
+  assert.equal(rows.get("5.R936-1")?.verdict, "not-run");
+  assert.deepEqual(rows.get("5.R936-1")?.reasons, ["input:acceptedResourceIdentifier"]);
+  assert.deepEqual(rows.get("5.6-4")?.reasons, ["control:observedPeriodRecords"]);
+  const sameBetweenPresets = await executor.run(context(JSON.stringify({
+    ...gmailLike,
+    selection_presets: [
+      { id: "first", streams: [{ name: "messages" }] },
+      { id: "second", streams: [{ name: "messages" }] },
+    ],
+  })));
+  assert.equal(sameBetweenPresets.rows.find(({ id }) => id === "6.17-1")?.verdict, "pass");
+  const unreadable = await executor.run(context(JSON.stringify({ ...gmailLike, selection_presets: null })));
+  assert.equal(unreadable.rows.find(({ id }) => id === "6.17-1")?.verdict, "not-run");
+});
+
 
 test("only a selected open maker record can carry a checked attestation label", async () => {
   const run = await declarationExecutor().run(context(JSON.stringify(gmailLike)));

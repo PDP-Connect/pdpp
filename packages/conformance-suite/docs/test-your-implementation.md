@@ -50,3 +50,9 @@ node --import tsx src/cli.ts sign-statements --run "$OUT" --slots "$SLOTS" \
 ```
 
 `--party-name` labels the signer’s organisation default; it does not replace the subject ID recorded by the run. Use `--dry-run` to preview with a discarded throwaway key and a dry-run bundle, or `--accept-all` to skip individual prompts while keeping the final confirmation. The key for real signing stays in the signer’s config directory (mode 0600); use `--config-dir` to choose a separate one. The command checks the bundle using the suite’s own screening. A verified maker statement is **Attested**, never **Pass**; it changes no measured result. Run again with `--statements-dir "$SIGNED"` using an executor that supports maker-statement screening.
+
+### What holds a declaration-only result open
+
+The suite reads the complete, digest-checked published declaration. It can check duplicate names inside a selection preset (including observing no presets) and identify a connector as outside the provider-native source check. A provider-native declaration cannot prove what resource identifier the authorization server separately accepted.
+
+Platform timestamp availability, records whose contents extend beyond their consent time, consent UI wording, and derived names across two distinct requests require independent observations. An ordinary declaration or a count of collected records cannot supply those observations. The result names the missing input or control rather than reporting a pass.

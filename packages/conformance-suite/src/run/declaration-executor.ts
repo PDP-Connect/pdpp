@@ -7,6 +7,10 @@ import { foldFailForLevel } from "../report/verdict.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { SOURCE_ARTIFACT_ORACLES, isObject } from "../source/family-oracles.ts";
 import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
+import { OBSERVED_SOURCE_SNAPSHOT_CASES } from "../tests/source-observed-snapshots.ts";
+import { PROVIDER_NATIVE_SOURCE_CASES } from "../tests/source-provider-native.ts";
+import { RESERVED_SOURCE_NAME_CASES } from "../tests/source-reserved-names.ts";
+import { V1_10_SOURCE_ARTIFACT_CASES } from "../tests/v1-10-migrate-sourceartifacts.ts";
 import { declarationStatementCandidates, markDeclarationAttestations, screenDeclarationStatements } from "./declaration-statements.ts";
 import { declarationFrom } from "./flip-collect-declaration.ts";
 import type { ExecContext, Executor } from "./executor.ts";
@@ -14,7 +18,17 @@ import type { RecordRow } from "./result-folder.ts";
 import type { FetchedSubject } from "./subject-fetch.ts";
 
 const DECLARATION_ROLES = new Set(["source-declaration", "declaration-publisher"]);
-const cases = new Map(SOURCE_ARTIFACT_CASES.flatMap((check) => check.requirements.map(({ id }) => [id, check] as const)));
+// These single-record cases already run in the general family registry. A
+// declaration executor has just the published artifact, not the separate
+// platform, AS, owner-read or request-context captures some cases require.
+const declarationCases = [
+  ...SOURCE_ARTIFACT_CASES,
+  ...RESERVED_SOURCE_NAME_CASES,
+  ...PROVIDER_NATIVE_SOURCE_CASES,
+  ...OBSERVED_SOURCE_SNAPSHOT_CASES,
+  ...V1_10_SOURCE_ARTIFACT_CASES,
+];
+const cases = new Map(declarationCases.flatMap((check) => check.requirements.map(({ id }) => [id, check] as const)));
 const severity: Readonly<Record<string, number>> = { "not-applicable": 0, pass: 1, warning: 2, "not-run": 3, error: 4, fail: 5 };
 
 export function isDeclarationOnlyKit(declaration: unknown): boolean {
@@ -53,12 +67,7 @@ function selected(context: ExecContext, id: string, caseId?: string): boolean {
 }
 
 const separateObservation: Readonly<Record<string, string>> = {
-  "4.8-1": "input:upstream-timestamp-availability",
-  "5.6-4": "input:record-content-outside-consent-time",
-  "5.R936-1": "input:authorization-server-accepted-resource",
-  "6.17-1": "input:selection-preset-document",
   "S12-predicate-based-grant-scoping-2": "input:deployed-consent-ui",
-  "S12-predicate-based-grant-scoping-4-m": "input:controlled-selection-variants",
 };
 
 export function declarationExecutor(options: { readonly statementsDir?: string } = {}): Executor {

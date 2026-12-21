@@ -21,7 +21,7 @@ export const PROVIDER_NATIVE_SOURCE_CASES: readonly FamilyCase<"sourceArtifacts"
     run(family) {
       const { declaration, acceptedResourceIdentifier } = family;
       const source = isObject(declaration) ? declaration.source : undefined;
-      if (!(isObject(source) && typeof source.kind === "string")) {
+      if (!(isObject(source) && typeof source.kind === "string" && source.kind.trim() !== "")) {
         return Promise.resolve({
           outcome: "not-run",
           reason: reason.input(
@@ -36,7 +36,7 @@ export const PROVIDER_NATIVE_SOURCE_CASES: readonly FamilyCase<"sourceArtifacts"
         return Promise.resolve({
           outcome: "not-applicable",
           condition: { condition, coreLine },
-          evidence: [{ source: evidenceSource, observation: "The declared source kind is not provider_native." }],
+          evidence: [{ source: "Captured declaration object", observation: "The declared source kind is not provider_native." }],
         });
       }
       if (acceptedResourceIdentifier === undefined) {
