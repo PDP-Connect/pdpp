@@ -178,10 +178,10 @@ function parametersJson(file: string | undefined): unknown {
   }
 }
 
-export async function run(options: RunOptions): Promise<number> {
+export async function run(options: RunOptions, platform = { hasProc: HAS_PROC }): Promise<number> {
   const redact = new Redactor();
   try {
-    return await runWith(options, redact);
+    return await runWith(options, redact, HAS_PROC && platform.hasProc);
   } catch (error) {
     const cause = error instanceof Error ? error : new Error(String(error));
     const masked = new Error(redact.text(cause.message));
@@ -190,7 +190,7 @@ export async function run(options: RunOptions): Promise<number> {
   }
 }
 
-async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
+async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean): Promise<number> {
   const outDir = resolve(options.outDir);
   const passEnv = [...new Set(options.passEnv ?? [])];
   // Everything this command writes into the result folder, and everything it prints, goes through these.
@@ -218,11 +218,11 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   mkdirSync(outDir, { recursive: true });
   const folder = new ResultFolder(outDir, redact);
   const started = new Date().toISOString();
-  if (!HAS_PROC) {
+  if (!hasProc) {
     const reason = "This platform has no /proc, so the suite could not find and stop what a product leaves behind, and could not prove cleanup. The run command runs on Linux only.";
     const failure = { phase: "platform", kind: "unsupported-platform" } as const;
     folder.putJson("run.json", { format: "pdpp-run/1", status: "refused", started, finished: new Date().toISOString(),
-      exit: EXIT.refused, failure, reasons: [reason] });
+      failure, reasons: [reason] });
     say(`${reason} (exit ${EXIT.refused}${failureSummary(failure)}).\n`);
     return EXIT.refused;
   }

@@ -35,6 +35,31 @@ test("ranks the primary reasons by distinct selected record and shows the failed
   assert.match(text, /adapter-contract\.md#62-routes/u);
 });
 
+test("mixed reason codes retain distinct sub-causes and identify the preceding blocker", () => {
+  const reasons = [
+    ["fixture:completed-observation", "No fixture."],
+    ["fixture:completed-observation", "HTTP 500."],
+    ["fixture:completed-observation", "HTTP 500."],
+    ["fixture:completed-observation", "Lifecycle discovery missing."],
+    ["fixture:completed-observation", "Topology gap."],
+    ["input:statement-list", "Statement A missing."],
+    ["input:statement-list", "Statement B missing."],
+    ["blocked-by:7.22-4", "A prerequisite lacks a decided verdict."],
+  ];
+  const report = {
+    subject: { id: "example", version: "measurement" },
+    records: reasons.map(([code, text], index) => ({
+      state: "selected", verdict: "not-run", record: { role: "authorization-server", id: String(index) },
+      reasons: [{ code, text }],
+    })),
+  } as unknown as AssessmentReport;
+  const summary = assessmentSummary(report, "incomplete");
+  assert.ok(summary.some((line) => line.startsWith("| 5 | Your adapter | Fixture or observation gaps (fixture:completed-observation)<br>2: HTTP 500.<br>1: Lifecycle discovery missing.<br>1: No fixture.<br>and 1 more (see record detail) |")));
+  assert.ok(summary.some((line) => line.startsWith("| 2 | Your adapter | Input or evidence gaps (input:statement-list)<br>1: Statement A missing.<br>1: Statement B missing. |")));
+  assert.ok(summary.some((line) => line.startsWith("| 1 | Resolve 7.22-4 first | A prerequisite lacks a decided verdict. (blocked-by:7.22-4) |")));
+  assert.deepEqual(assessmentSummary({ ...report, records: [...report.records].reverse() }, "incomplete"), summary);
+});
+
 test("identical detail evidence is shown once with its count without collapsing different sources", () => {
   const same = "  Evidence: One exchange (source: first)";
   const other = "  Evidence: One exchange (source: second)";

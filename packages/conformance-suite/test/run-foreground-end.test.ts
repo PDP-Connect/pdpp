@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import type { Executor } from "../src/run/executor.ts";
-import { EXIT } from "../src/run/lifecycle.ts";
+import { EXIT, run } from "../src/run/lifecycle.ts";
 import { fixtureProduct3, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
@@ -18,6 +18,21 @@ after(removeFixtureRoots);
 const passes: Executor = { name: "passes", run: async () => ({ exit: 0, notes: [], rows: [passRow()] }) };
 const ups = (out: string) =>
   (JSON.parse(readFileSync(join(out, "run.json"), "utf8")) as { steps: { verb: string; status: string }[] }).steps.filter((step) => step.verb === "up").map((step) => step.status);
+
+test("unsupported platform adds typed failure without changing the rest of the refusal receipt", async () => {
+  const product = fixtureProduct3();
+  const outDir = join(product.root, "unsupported");
+  const exit = await run({
+    declarationFile: join(product.root, "unused-declaration.json"),
+    parametersFile: join(product.root, "unused-parameters.json"),
+    outDir, executor: passes, select: [], skip: [],
+  }, { hasProc: false });
+  assert.equal(exit, EXIT.refused);
+  const receipt = JSON.parse(readFileSync(join(outDir, "run.json"), "utf8")) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(receipt).sort(), ["failure", "finished", "format", "reasons", "started", "status"]);
+  assert.equal(receipt.status, "refused");
+  assert.deepEqual(receipt.failure, { phase: "platform", kind: "unsupported-platform" });
+});
 
 test("an `up` that ends on the suite's SIGTERM is recorded as stopped, and the run is complete", async () => {
   const captured = await runCaptured(fixtureProduct3(), passes);

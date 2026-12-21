@@ -13,9 +13,9 @@ Use the suite against a test deployment of your server, client, or connector. Th
 
 3. **Copy the closest kit.** Keep the parts that match your role and replace the parts that describe the example product.
 
-   - **Authorization and resource server:** The [server example](../examples/adapter-3/server) supplies both roles and shows the launcher, listeners, routes, and fixture bindings.
+   - **Authorization and resource server:** The [server configuration template](../examples/adapter-3/server) shows both roles, listeners, routes, and fixture bindings. Supply an executable `./launch` (or change `launcher.command`) implementing the listed `prepare`, `up`, `down`, `release`, and `clock` verbs, boot your own server on the suite's HTTP listener, and provide the declared fixture credentials at runtime. Replace the example pin and tag anchor, routes, and capabilities with ones that match your product.
    - **Client:** Start with the [client example](../examples/adapter-3/client) and [client smoke steps](../README.md#3-client-kit-quickstart). The suite provides the peers and drives the client's sign-in, authorization, and read routes.
-   - **Connector or declaration publisher:** The [runtime example](../examples/adapter-3/runtime) shows collection through a fixture; the [publisher example](../examples/adapter-3/publisher) shows declaration publishing. A declaration check does not execute a connector.
+   - **Connector or declaration publisher:** The [runtime configuration template](../examples/adapter-3/runtime) needs an executable `./run-connector` implementing `prepare`, `collect`, and `release`, plus a `fixtures/notes-basic` fixture directory (or update `collect.runs[].inputs`). Bind the supplied upstream and resource-server peers, and replace the example declaration URL, digest and pins with your published declaration and product's pins. The [publisher template](../examples/adapter-3/publisher) shows declaration publishing; a declaration check does not execute a connector.
 
 4. **Run your kit.** You need Git, Node 24.15 or later, and the pnpm version specified by the suite checkout. Replace the four example values below. `SUITE_SHA` must match the kit's `subject.pins.suite`; `PRODUCT_SHA` is the exact commit the launcher must build. Pick a new or empty output directory outside both checkouts.
 

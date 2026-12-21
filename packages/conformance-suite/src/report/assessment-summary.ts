@@ -5,6 +5,7 @@ import { assessmentText } from "./assessment-view.ts";
 import { type AssessmentReport, statementMismatchText } from "./result.ts";
 
 const LIMIT = 10;
+const SUB_CAUSE_LIMIT = 3;
 const gapVerdicts = new Set(["not-run", "inconclusive", "error"]);
 const byText = (a: string, b: string) => {
   if (a < b) return -1;
@@ -16,10 +17,32 @@ export function markdownInline(value: string): string {
 }
 
 function actor(code: string): string {
+  if (code.startsWith("blocked-by:")) return `Resolve ${code.slice("blocked-by:".length)} first`;
   if (code.startsWith("product-answered:") || code.startsWith("input:decision:")) return "Your server";
   if (code.startsWith("control:") || code.startsWith("fixture:") || code.startsWith("input:") || code === "adapter-error") return "Your adapter";
   if (code === "suite-error") return "The suite";
   return "Rerun";
+}
+
+function mixedCause(code: string): string {
+  if (code.startsWith("input:")) return "Input or evidence gaps";
+  if (code.startsWith("fixture:")) return "Fixture or observation gaps";
+  if (code.startsWith("control:")) return "Control unavailable or unsuccessful";
+  if (code.startsWith("product-answered:")) return "Product setup replies";
+  if (code.startsWith("blocked-by:")) return "Blocked by another record";
+  if (code === "suite-error") return "Suite errors";
+  if (code === "adapter-error") return "Adapter errors";
+  if (code === "rerun") return "Records to rerun";
+  return "Distinct causes under this reason";
+}
+
+function causeCell(code: string, texts: ReadonlyMap<string, number>): string {
+  const codeLabel = code ? ` (${markdownInline(code)})` : "";
+  const ranked = [...texts].sort(([a, ac], [b, bc]) => bc - ac || byText(a, b));
+  if (ranked.length === 1) return `${markdownInline(ranked[0]?.[0] ?? "")}${codeLabel}`;
+  const subCauses = ranked.slice(0, SUB_CAUSE_LIMIT).map(([text, count]) => `${count}: ${markdownInline(text)}`);
+  if (ranked.length > SUB_CAUSE_LIMIT) subCauses.push(`and ${ranked.length - SUB_CAUSE_LIMIT} more (see record detail)`);
+  return [`${mixedCause(code)}${codeLabel}`, ...subCauses].join("<br>");
 }
 
 function contractLink(code: string, revision: string | null | undefined): string {
@@ -33,7 +56,7 @@ function contractLink(code: string, revision: string | null | undefined): string
 
 export function assessmentSummary(report: AssessmentReport, verdict: string): string[] {
   const roles = new Map<string, { pass: number; fail: number; "not-run": number; inconclusive: number; error: number }>();
-  const causes = new Map<string, { count: number; text: string }>();
+  const causes = new Map<string, { count: number; texts: Map<string, number> }>();
   const failures: string[][] = [];
   for (const row of report.records) {
     if (row.state !== "selected") continue;
@@ -56,9 +79,11 @@ export function assessmentSummary(report: AssessmentReport, verdict: string): st
       const primary = row.reasons[0];
       // One cause per record: repeated cases must not multiply the count.
       const key = primary?.code ?? "";
-      const entry = causes.get(key);
-      if (entry) entry.count += 1;
-      else causes.set(key, { count: 1, text: primary?.text ?? "No reason was recorded." });
+      const detail = primary?.text ?? "No reason was recorded.";
+      const entry = causes.get(key) ?? { count: 0, texts: new Map<string, number>() };
+      entry.count += 1;
+      entry.texts.set(detail, (entry.texts.get(detail) ?? 0) + 1);
+      causes.set(key, entry);
     }
   }
   const subjectRevision = report.statementMismatch?.assessedRevision ?? report.implementationStatement?.revision;
@@ -85,7 +110,7 @@ export function assessmentSummary(report: AssessmentReport, verdict: string): st
     ...(ranked.length ? [
       "| Records | Who acts | Reason | Where to look |", "| ---: | --- | --- | --- |",
       ...ranked.slice(0, LIMIT).map(([code, entry]) =>
-        `| ${entry.count} | ${actor(code)} | ${markdownInline(entry.text)}${code ? ` (${markdownInline(code)})` : ""} | ${contractLink(code, report.suite?.revision) || "—"} |`),
+        `| ${entry.count} | ${markdownInline(actor(code))} | ${causeCell(code, entry.texts)} | ${contractLink(code, report.suite?.revision) || "—"} |`),
       ...(ranked.length > LIMIT ? ["", `Showing the ${LIMIT} most common causes. See record detail for the remaining ${ranked.length - LIMIT}.`] : []),
     ] : ["No selected record was not run, inconclusive, or in error."]),
     "",
