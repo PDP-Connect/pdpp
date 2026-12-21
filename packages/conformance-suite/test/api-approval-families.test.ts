@@ -213,7 +213,7 @@ describe("the authorization family for a product whose owner approves by its own
   it("plays the client's entry on the request route, names it played, and says what it sent", () =>
     withFamily({}, {}, async (family, live, journey) => {
       const asked = clientRequest(`${live.origin}/authorize`, journey.client().redirectUri);
-      const entered = await family.request(new Request(asked.url));
+      const entered = await family.request(new Request(asked.url), "owner");
       assert.equal(entered.status, 302);
       assert.equal(entered.headers.get("location"), `${live.origin}/review/s-1`);
       assert.match(family.playedEntry?.exchangeOf(entered) ?? "", /played in place of a client entry/u);
@@ -226,7 +226,7 @@ describe("the authorization family for a product whose owner approves by its own
   it("reads the review from the routes and hands back the product's redirect, whose code the case redeems itself", () =>
     withFamily({}, {}, async (family, live, journey) => {
       const asked = clientRequest(`${live.origin}/authorize`, journey.client().redirectUri);
-      const location = (await family.request(new Request(asked.url))).headers.get("location") ?? "";
+      const location = (await family.request(new Request(asked.url), "owner")).headers.get("location") ?? "";
       const review = await family.review?.(location);
       assert.ok(review);
       assert.deepEqual(review.artifact?.streams, [{ name: "notes", fields: ["id"], instance_ids: [] }]);
@@ -243,7 +243,7 @@ describe("the authorization family for a product whose owner approves by its own
 
   it("hands the product's refusal of the request to the case as it answered, still named played", () =>
     withFamily({ refusesRequest: true }, {}, async (family, live, journey) => {
-      const entered = await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url));
+      const entered = await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url), "owner");
       assert.equal(entered.status, 400);
       assert.deepEqual(await entered.clone().json(), { error: "invalid_request", error_description: "refused by the product" });
       assert.ok(family.playedEntry?.exchangeOf(entered));
@@ -251,7 +251,7 @@ describe("the authorization family for a product whose owner approves by its own
 
   it("does not play a product's own entry, and reads its own review location back to the session", () =>
     withFamily({ ownEntry: true }, {}, async (family, live, journey) => {
-      const entered = await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url));
+      const entered = await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url), "owner");
       assert.equal(entered.status, 302);
       assert.equal(family.playedEntry?.exchangeOf(entered), undefined);
       assert.equal(live.seen.requests.length, 0);
@@ -263,7 +263,7 @@ describe("the authorization family for a product whose owner approves by its own
     withFamily({}, {}, async (family, live, journey) => {
       await assert.rejects(family.review?.(`${live.origin}/elsewhere/s-1`) ?? Promise.resolve(), stopsOn("control:owner-review"));
       const without = clientRequest(`${live.origin}/authorize`, journey.client().redirectUri, ["code_challenge"]);
-      await assert.rejects(family.request(new Request(without.url)), stopsOn("control:authorization-entry"));
+      await assert.rejects(family.request(new Request(without.url), "owner"), stopsOn("control:authorization-entry"));
       assert.equal(live.seen.requests.length, 0);
     }));
 
@@ -339,7 +339,7 @@ describe("the token family for a product whose owner approves by its own routes"
 describe("a representative's approval on the decision route", () => {
   it("is sent as the grantor, and its redirect ends the review", () =>
     withFamily({}, { grantor: true }, async (family, live, journey, run) => {
-      const location = (await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url))).headers.get("location") ?? "";
+      const location = (await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url), "owner")).headers.get("location") ?? "";
       const review = await reviewBySession({ run, sessionId: location.split("/").at(-1) ?? "", choice: { representativeSessions: ["grantor"] } });
       assert.equal(await review.representative?.approve("grantor", review.revision), true);
       assert.deepEqual(review.representative?.events, [{ phase: "approval", session: "grantor" }]);
@@ -358,7 +358,7 @@ describe("a representative's approval on the decision route", () => {
 
   it("reports an outsider's refused approval as refused, and the owner sends no decision of their own", () =>
     withFamily({}, { grantor: true, second: true }, async (family, live, journey, run) => {
-      const location = (await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url))).headers.get("location") ?? "";
+      const location = (await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url), "owner")).headers.get("location") ?? "";
       const review = await reviewBySession({ run, sessionId: location.split("/").at(-1) ?? "", choice: { representativeSessions: ["secondOwner"] } });
       assert.equal(await review.representative?.approve("secondOwner", review.revision), false);
       const finished = await review.finish("approve", review.revision);
@@ -368,7 +368,7 @@ describe("a representative's approval on the decision route", () => {
 
   it("reports an outsider's approval the product accepted as accepted", () =>
     withFamily({ outsiderApproves: true }, { grantor: true, second: true }, async (family, live, journey, run) => {
-      const location = (await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url))).headers.get("location") ?? "";
+      const location = (await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url), "owner")).headers.get("location") ?? "";
       const review = await reviewBySession({ run, sessionId: location.split("/").at(-1) ?? "", choice: { representativeSessions: ["secondOwner"] } });
       assert.equal(await review.representative?.approve("secondOwner", review.revision), true);
       assert.equal((await review.finish("approve", review.revision)).status, 302);
@@ -376,7 +376,7 @@ describe("a representative's approval on the decision route", () => {
 
   it("ends no representatives' review that saw no representative decision", () =>
     withFamily({}, { grantor: true }, async (family, live, journey, run) => {
-      await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url));
+      await family.request(new Request(clientRequest(`${live.origin}/authorize`, journey.client().redirectUri).url), "owner");
       const review = await reviewBySession({ run, sessionId: "s-1", choice: { representativeSessions: ["grantor"] } });
       await assert.rejects(review.finish("approve", review.revision), stopsOn("fixture:representative-review-events"));
     }));

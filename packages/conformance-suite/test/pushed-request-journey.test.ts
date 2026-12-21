@@ -93,7 +93,7 @@ describe("a grant for a product that takes the request by push", () => {
     product.flags.consentOmits = true;
     const journey = await AuthorizationJourney.open(pushedRun(product));
     try {
-      await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), (error: unknown) => error instanceof CaseStop && /does not show what the case asked for/u.test(error.message));
+      await assert.rejects(journey.grant(SELECTION, { sourceId: SOURCE }), (error: unknown) => error instanceof CaseStop && /final decision page did not show a label for every requested stream/u.test(error.message));
     } finally {
       await journey.close();
       await product.close();

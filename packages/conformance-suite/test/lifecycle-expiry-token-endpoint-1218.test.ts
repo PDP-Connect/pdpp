@@ -24,39 +24,55 @@ describe("grantEndOf", () => {
   });
 });
 
+function metadataServer(members: Record<string, string>) {
+  const server = createServer((request, response) => {
+    if (request.url !== "/.well-known/oauth-authorization-server") {
+      response.writeHead(404).end();
+      return;
+    }
+    const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ issuer, ...members }));
+  });
+  return server;
+}
+
 describe("discoveredTokenEndpoint", () => {
   it("returns the discovery document's token endpoint without its query", async () => {
-    const server = createServer((_q, r) => r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token_endpoint: "https://as.example/token?x=1" })));
+    const server = metadataServer({ token_endpoint: "https://as.example/token?x=1" });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     try {
-      assert.equal(await discoveredTokenEndpoint(`http://127.0.0.1:${(server.address() as AddressInfo).port}/.well-known/x`), "https://as.example/token");
+      const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      assert.equal(await discoveredTokenEndpoint(`${issuer}/.well-known/oauth-authorization-server`, issuer), "https://as.example/token");
     } finally {
       server.close();
     }
   });
   it("names both the token and revocation endpoints, each without its query", async () => {
-    const server = createServer((_q, r) => r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token_endpoint: "https://as.example/token?x=1", revocation_endpoint: "https://as.example/revoke?y=2" })));
+    const server = metadataServer({ token_endpoint: "https://as.example/token?x=1", revocation_endpoint: "https://as.example/revoke?y=2" });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     try {
-      assert.deepEqual(await discoveredEndpoints(`http://127.0.0.1:${(server.address() as AddressInfo).port}/.well-known/x`), { issuance: "https://as.example/token", unrequestedEnd: "https://as.example/revoke" });
+      const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      assert.deepEqual(await discoveredEndpoints(`${issuer}/.well-known/oauth-authorization-server`, issuer), { issuance: "https://as.example/token", unrequestedEnd: "https://as.example/revoke" });
     } finally {
       server.close();
     }
   });
   it("leaves an endpoint discovery does not name undefined (broken twin)", async () => {
-    const server = createServer((_q, r) => r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token_endpoint: "https://as.example/token" })));
+    const server = metadataServer({ token_endpoint: "https://as.example/token" });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     try {
-      assert.deepEqual(await discoveredEndpoints(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`), { issuance: "https://as.example/token" });
+      const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      assert.deepEqual(await discoveredEndpoints(`${issuer}/.well-known/oauth-authorization-server`, issuer), { issuance: "https://as.example/token" });
     } finally {
       server.close();
     }
   });
   it("is undefined when discovery names none (broken twin)", async () => {
-    const server = createServer((_q, r) => r.writeHead(200, { "content-type": "application/json" }).end("{}"));
+    const server = metadataServer({});
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     try {
-      assert.equal(await discoveredTokenEndpoint(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`), undefined);
+      const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      assert.equal(await discoveredTokenEndpoint(`${issuer}/.well-known/oauth-authorization-server`, issuer), undefined);
     } finally {
       server.close();
     }

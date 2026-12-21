@@ -69,10 +69,10 @@ describe("the authorization family built from a product's parameters", () => {
     try {
       const { journey } = journeyAt(product.origin);
       const family = authorizationFamilyFromKit({ journey, metadataUrl: `${product.origin}/m` });
-      await family.request(new Request(`${product.origin}/authorize?client_id=c`));
-      await family.request(new Request(`${product.origin}/par`, { method: "POST", body: "a=b" }));
-      await family.request(new Request(`${product.origin}/other`));
-      await family.request(new Request(`${elsewhere.origin}/authorize?client_id=c`));
+      await family.request(new Request(`${product.origin}/authorize?client_id=c`), "owner");
+      await family.request(new Request(`${product.origin}/par`, { method: "POST", body: "a=b" }), "owner");
+      await family.request(new Request(`${product.origin}/other`), "owner");
+      await family.request(new Request(`${elsewhere.origin}/authorize?client_id=c`), "owner");
       assert.equal(product.seen[0]?.cookie, "session=owner");
       assert.equal(product.seen[1]?.cookie, undefined, "a push is a back-channel request and carries no browser session");
       assert.equal(product.seen[2]?.cookie, undefined, "only the authorization endpoint receives the session");
@@ -185,7 +185,7 @@ describe("the authorization family built from a product's parameters", () => {
       // The issuer publishes metadata on its own origin; the owner signs in, and is asked, on the account origin.
       const { journey } = journeyAt(account.origin);
       const family = authorizationFamilyFromKit({ journey, metadataUrl: `${issuer.origin}/.well-known/oauth-authorization-server` });
-      await family.request(new Request(`${account.origin}/authorize?client_id=c`));
+      await family.request(new Request(`${account.origin}/authorize?client_id=c`), "owner");
       assert.equal(account.seen[0]?.cookie, "session=owner");
     } finally {
       await account.close();
@@ -199,7 +199,7 @@ describe("the authorization family built from a product's parameters", () => {
       const { journey } = journeyAt(product.origin);
       const opened = { ...journey, signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin: "http://127.0.0.1:1" }) } as AuthorizationJourney;
       const family = authorizationFamilyFromKit({ journey: opened, metadataUrl: `${product.origin}/m` });
-      await family.request(new Request(`${product.origin}/authorize?client_id=c`));
+      await family.request(new Request(`${product.origin}/authorize?client_id=c`), "owner");
       assert.equal(product.seen[0]?.cookie, undefined, "a session goes back only to the origin it was opened on");
     } finally {
       await product.close();

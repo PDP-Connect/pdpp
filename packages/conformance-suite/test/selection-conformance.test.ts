@@ -200,7 +200,9 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
   const statement = { ...DECLARATION.period, format: "date", contentMayExceed: true };
   let trusted = false;
   let newDeclaration = false;
+  let newDeclarationGrantCount = 0;
   const submit: Submit = async (details, options) => {
+    const stagedAfterDeclarationChange = newDeclaration;
     const canStage = requestAccepted(details);
     if (!canStage && defect !== "accept-invalid" && defect !== "accept-noncanonical-compound-resource") {
       return { outcome: INVALID };
@@ -247,7 +249,7 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
         const twoStreamApproval =
           choice.streams.some(({ name }) => name === FIXTURE.stream) &&
           choice.streams.some(({ name }) => name === DECLARATION.fieldFloor.stream);
-        const streams = choice.streams.flatMap<Json>((stream) => {
+        const selectedStreams = choice.streams.flatMap<Json>((stream) => {
           const ordered = orderingDeclarations.find(({ stream: name }) => stream.name === name);
           if (ordered) {
             return [
@@ -388,6 +390,15 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
             requestedWindow ? { ...base, time_constraint: { ...base.time_constraint, ...requestedWindow } } : base,
           ];
         });
+        const streams = stagedAfterDeclarationChange
+          ? selectedStreams.map((stream) => stream.name === FIXTURE.stream
+            ? {
+              ...stream,
+              fields: [...new Set([...(Array.isArray(stream.fields) ? stream.fields : []), FIXTURE.removable])],
+              required_fields: [FIXTURE.floor, FIXTURE.removable],
+            }
+            : stream)
+          : selectedStreams;
         const retains = (name: unknown) => streams.some((stream) => stream.name === name);
         const requiredMissing = request.streams.some(
           (stream) => stream.necessity === "required" && !retains(stream.name)
@@ -481,7 +492,12 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
               }),
             },
             async approve(): Promise<SelectionDecision> {
-              let result: Json = { ...grant(refused ? [row] : streams), source_declaration: { version: issuedRevision }, access_mode: request.access_mode };
+              let result: Json = {
+                ...grant(refused ? [row] : streams),
+                ...(stagedAfterDeclarationChange && { grant_id: `synthetic-grant-after-declaration-${++newDeclarationGrantCount}` }),
+                source_declaration: { version: stagedAfterDeclarationChange ? FIXTURE.nextRevision : issuedRevision },
+                access_mode: request.access_mode,
+              };
               if (twoStreamApproval && defect === "omit-second-floor-stream") {
                 result = { ...result, streams: streams.filter(({ name }) => name !== DECLARATION.fieldFloor.stream) };
               }

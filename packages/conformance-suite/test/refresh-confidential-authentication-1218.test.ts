@@ -20,8 +20,9 @@ describe("clientRefresh", () => {
       incoming.resume();
       incoming.on("end", () => {
         outgoing.setHeader("content-type", "application/json");
-        if (incoming.url === "/meta") {
-          outgoing.end(JSON.stringify({ token_endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/token` }));
+        if (incoming.url === "/.well-known/oauth-authorization-server") {
+          const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+          outgoing.end(JSON.stringify({ issuer, token_endpoint: `${issuer}/token` }));
           return;
         }
         seen.push(incoming.headers.authorization);
@@ -32,8 +33,9 @@ describe("clientRefresh", () => {
     try {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const run = runFor(base);
-      await clientRefresh(run, `${base}/meta`, "r1", "confidential_probe", "Basic abc");
-      await clientRefresh(run, `${base}/meta`, "r2", "public_client");
+      const metadataUrl = `${base}/.well-known/oauth-authorization-server`;
+      await clientRefresh(run, metadataUrl, "r1", "confidential_probe", "Basic abc");
+      await clientRefresh(run, metadataUrl, "r2", "public_client");
       assert.deepEqual(seen, ["Basic abc", undefined]);
     } finally {
       server.close();

@@ -20,6 +20,7 @@ function family(): AuthorizationFamily {
     kind: "authorization",
     client,
     metadataUrl: `${ORIGIN}/.well-known/oauth-authorization-server`,
+    metadataIssuer: ORIGIN,
     request: async (request: Request) => {
       const { pathname } = new URL(request.url);
       if (pathname.endsWith("oauth-authorization-server")) {

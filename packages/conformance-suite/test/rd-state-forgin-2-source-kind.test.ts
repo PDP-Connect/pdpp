@@ -22,12 +22,12 @@ function run(family: AuthorizationFamily | undefined) {
 }
 
 test("a grant whose source.kind matches the served declaration passes", async () => {
-  const authorization = createAuthorizationStandIn();
+  const authorization = createAuthorizationStandIn(undefined, { reportsReviewedRevision: true });
   assert.equal(legacyOutcomeName((await run(authorization)).outcome), "pass");
 });
 
 test("a grant whose source.kind differs from the served declaration fails", async () => {
-  const standIn = createAuthorizationStandIn();
+  const standIn = createAuthorizationStandIn(undefined, { reportsReviewedRevision: true });
   const read = standIn.declarations?.read;
   assert.ok(read);
   const authorization: AuthorizationFamily = {

@@ -704,7 +704,7 @@ describe("the owner's decision, and what the suite kept of it", () => {
     product.flags.consentHidesNames = true;
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
-      await assert.rejects(journey.grant(select, { sourceId: SOURCE }), (error: unknown) => kitFault(error, "pages", /does not show what the case asked for/u));
+      await assert.rejects(journey.grant(select, { sourceId: SOURCE }), (error: unknown) => kitFault(error, "pages", /final decision page did not show a label for every requested stream/u));
     } finally {
       await journey.close();
       await product.close();
@@ -736,7 +736,7 @@ describe("the owner's decision, and what the suite kept of it", () => {
     product.flags.consentOmits = true;
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
-      await assert.rejects(journey.grant(select, { sourceId: SOURCE }), (error: unknown) => kitFault(error, "pages", /does not show what the case asked for/u));
+      await assert.rejects(journey.grant(select, { sourceId: SOURCE }), (error: unknown) => kitFault(error, "pages", /final decision page did not show a label for every requested stream/u));
     } finally {
       await journey.close();
       await product.close();
