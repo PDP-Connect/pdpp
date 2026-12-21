@@ -16,6 +16,7 @@
 //     body never runs, so it cannot accidentally report success
 //   - a case that cannot arrange its precondition is `not-verified`, naming the input
 
+import { guardedFamilySource } from "./declaration-snapshot-revisions.ts";
 import type {
   AssertionOutcome,
   AssertionPlanItem,
@@ -857,7 +858,7 @@ function guardFamily<Family extends object>(family: Family | undefined): Family 
   if (family === undefined) {
     return;
   }
-  return new Proxy(family, {
+  const guarded = new Proxy(family, {
     get(target, property) {
       const value = Reflect.get(target, property, target) as unknown;
       if (typeof value !== "function") {
@@ -878,6 +879,8 @@ function guardFamily<Family extends object>(family: Family | undefined): Family 
       };
     },
   });
+  guardedFamilySource.set(guarded, family);
+  return guarded;
 }
 
 function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): boolean {

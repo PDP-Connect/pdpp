@@ -181,7 +181,7 @@ function requestAccepted(details: readonly unknown[]): boolean {
   });
 }
 
-function fixture(defect?: string): SelectionFixture {
+function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): SelectionFixture {
   let names: { registration?: string; statement?: string; binding?: string } = {};
   const authority = { id: "urn:fixture:terms:catalogue", version: "revision-2", expiresAt: "2028-01-01T00:00:00Z" };
   const label = { member: "streams.fixture_items.display.label", text: "Catalogue" };
@@ -481,7 +481,7 @@ function fixture(defect?: string): SelectionFixture {
               }),
             },
             async approve(): Promise<SelectionDecision> {
-              let result: Json = { ...grant(refused ? [row] : streams), access_mode: request.access_mode };
+              let result: Json = { ...grant(refused ? [row] : streams), source_declaration: { version: issuedRevision }, access_mode: request.access_mode };
               if (twoStreamApproval && defect === "omit-second-floor-stream") {
                 result = { ...result, streams: streams.filter(({ name }) => name !== DECLARATION.fieldFloor.stream) };
               }
@@ -980,8 +980,9 @@ it("two-stream approval reads back the revision a restoring deployment names, no
     caseId.endsWith("/two-stream-floors-bind-owner-approval")
   );
   assert.ok(testCase);
-  const restored = (declarationRevision?: string): SelectionFixture => {
-    const base = fixture();
+  const restoredRevision = "selection-base-9";
+  const restored = (declarationRevision?: string, issuedRevision = restoredRevision): SelectionFixture => {
+    const base = fixture(undefined, issuedRevision);
     const read = base.readTwoStreamFloorDeclaration;
     assert.ok(read);
     return {
@@ -989,18 +990,24 @@ it("two-stream approval reads back the revision a restoring deployment names, no
       ...(declarationRevision ? { declarationRevision } : {}),
       readTwoStreamFloorDeclaration: async () => {
         const declaration = await read();
-        return declaration && { ...declaration, revision: "selection-base-9" };
+        return declaration && { ...declaration, revision: restoredRevision };
       },
     };
   };
   const adapter: TargetAdapter = new SelfTestAdapter();
-  adapter.selectionFixture = async () => restored("selection-base-9");
+  adapter.selectionFixture = async () => restored(restoredRevision);
   const named = await runCase(testCase, makeContext(adapter, []));
-  assert.ok(!legacyDetail(named).includes("independent readback of the retained declaration"), legacyDetail(named));
+  assert.equal(legacyOutcomeName(named.outcome), "pass", legacyDetail(named));
   adapter.selectionFixture = async () => restored();
   const unnamed = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(legacyOutcomeName(unnamed.outcome), "not-verified", legacyDetail(unnamed));
-  assert.ok(legacyDetail(unnamed).includes("retained declaration"), legacyDetail(unnamed));
+  assert.equal(legacyOutcomeName(unnamed.outcome), "pass", legacyDetail(unnamed));
+  adapter.selectionFixture = async () => restored(restoredRevision, FIXTURE.revision);
+  const stale = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(stale.outcome), "fail", legacyDetail(stale));
+  assert.match(legacyDetail(stale), /raw issued grant/u);
+  adapter.selectionFixture = async () => restored(FIXTURE.revision);
+  const conflictingReadback = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(conflictingReadback.outcome), "not-verified", legacyDetail(conflictingReadback));
 });
 
 it("a missing approval artifact does not hide a contradictory required-field revision", async () => {

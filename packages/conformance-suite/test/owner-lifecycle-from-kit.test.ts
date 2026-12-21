@@ -27,7 +27,7 @@ async function product(declare: { readonly listing: boolean; readonly securityEn
     });
     incoming.on("end", () => {
       seen.push({ method: incoming.method, url: incoming.url, authorization: incoming.headers.authorization, body });
-      const json = (incoming.url ?? "").startsWith("/affected") ? { grants: [{ grantId: "grt_1", choices: { keep: {}, delete: {} } }] } : declare.flat ? { data: [{ id: "grt_1" }] } : incoming.url === "/.well-known/oauth-authorization-server" ? { revocation_endpoint: `${origin}/revoke` } : {
+      const json = (incoming.url ?? "").startsWith("/affected") ? { grants: [{ grantId: "grt_1", choices: { keep: {}, delete: {} } }] } : declare.flat ? { data: [{ id: "grt_1" }] } : incoming.url === "/.well-known/oauth-authorization-server" ? { issuer: origin, revocation_endpoint: `${origin}/revoke` } : {
         grants: [
           { grant_id: "grt_1", erasure: { latest_stage: "receipt_reported", receipt: "2027-01-02T03:04:05.000Z" } },
           { grant_id: "grt_2", erasure: { latest_stage: "sent" } },

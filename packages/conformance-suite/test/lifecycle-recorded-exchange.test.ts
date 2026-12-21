@@ -8,12 +8,14 @@ import type { LifecycleScenario } from "../src/tests/lifecycle-case.ts";
 import { lifecycleCase } from "../src/tests/lifecycle-case.ts";
 
 const grant = { grantId: "g", accessToken: "t" };
+const issuer = "https://as.example";
+const metadataUrl = `${issuer}/.well-known/oauth-authorization-server`;
 
 async function exercise(scenario: LifecycleScenario): Promise<CaseVerdict> {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request) =>
-    String(input).endsWith("/meta")
-      ? Response.json({ pdpp_grant_lifecycle_endpoint: "https://as.example/lifecycle" })
+    (input instanceof Request ? input.url : String(input)) === metadataUrl
+      ? Response.json({ issuer, pdpp_grant_lifecycle_endpoint: `${issuer}/lifecycle` })
       : Response.json({ grants: [] })) as typeof fetch;
   try {
     const testCase = lifecycleCase("LC-1", "recorded", "Recorded exchange", "adapter-observed", scenario);
@@ -24,7 +26,7 @@ async function exercise(scenario: LifecycleScenario): Promise<CaseVerdict> {
           operationSurfaces: ["operation"],
           storageSurfaces: ["storage"],
           failureDomains: ["domain"],
-          open: async () => ({ metadataUrl: "https://as.example/meta", close: async () => undefined }),
+          open: async () => ({ metadataIssuer: issuer, metadataUrl, close: async () => undefined }),
         },
       },
     } as unknown as Parameters<typeof testCase.run>[0]);

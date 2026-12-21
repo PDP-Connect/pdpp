@@ -579,7 +579,11 @@ export async function clientRefresh(run: KitRun, metadataUrl: string, refreshTok
     throw stop.control("clients.client", "The public client's id (parameters.clients[client].clientId), which a refresh names");
   }
   const metadata = await request(metadataUrl, "");
-  const endpoint = text(plainObject(metadata.json).token_endpoint);
+  const document = rfc8414Document(run.bases.as, metadataUrl, {
+    status: metadata.status, headers: metadata.headers, body: metadata.json,
+  });
+  if (!document) throw stop.input("issuer-bound-metadata", "An RFC 8414 JSON document for the exact configured issuer.");
+  const endpoint = text(document.token_endpoint);
   if (endpoint === undefined) {
     throw stop.control("lifecycleDeployment.open.exchangeRefresh", "A token_endpoint in the authorization server's discovery document");
   }

@@ -50,10 +50,14 @@ test("the next declaration adds one required field to the fixture stream, under 
     assert.ok(revisions);
     const next = await revisions.controls.publishNextDeclaration();
     const again = await revisions.controls.publishNextDeclaration();
-    assert.equal(next.addedField, "next_revision_field");
-    assert.notEqual(next.version, again.version);
-    assert.equal(server.documents[0]?.declaration_version, next.version);
-    assert.ok(requiredOf(server.documents[0] as Json).includes(next.addedField));
+    assert.deepEqual(next, { addedField: "next_revision_field" });
+    assert.deepEqual(again, next);
+    const firstSent = server.documents[0] as Json;
+    const secondSent = server.documents[1] as Json;
+    assert.equal(typeof firstSent.declaration_version, "string");
+    assert.equal(typeof secondSent.declaration_version, "string");
+    assert.notEqual(firstSent.declaration_version, secondSent.declaration_version);
+    assert.ok(requiredOf(firstSent).includes(next.addedField));
   } finally {
     await server.close();
   }
@@ -100,7 +104,7 @@ test("the selection fixture publishes its next revision with the removable field
     const revisions = declarationRevisionsFromKit({ run: kitWith(server.origin, ROUTE) });
     assert.ok(revisions?.selectionHooks.publishNextDeclaration);
     const next = await revisions.selectionHooks.publishNextDeclaration();
-    assert.deepEqual(next, { version: SELECTION_FIXTURE.nextRevision, required: [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable] });
+    assert.deepEqual(next, { required: [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable] });
     const sent = server.documents[0] as Json;
     assert.equal(sent.declaration_version, SELECTION_FIXTURE.nextRevision);
     assert.deepEqual(requiredOf(sent), [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable]);
@@ -123,9 +127,11 @@ test("the request-carried recipient terms are the kit's id with the declaration 
     const revisions = declarationRevisionsFromKit({ run });
     const first = await revisions?.selectionHooks.recipientAuthority?.();
     assert.equal(first?.id, "urn:test:terms");
-    const next = await revisions?.selectionHooks.publishNextDeclaration?.();
-    assert.deepEqual(await revisions?.selectionHooks.recipientAuthority?.(), { id: "urn:test:terms", version: next?.version });
-    assert.notEqual(first?.version, next?.version);
+    await revisions?.selectionHooks.publishNextDeclaration?.();
+    const sentVersion = server.documents.at(-1)?.declaration_version;
+    assert.equal(typeof sentVersion, "string");
+    assert.deepEqual(await revisions?.selectionHooks.recipientAuthority?.(), { id: "urn:test:terms", version: sentVersion });
+    assert.notEqual(first?.version, sentVersion);
   } finally {
     await server.close();
   }

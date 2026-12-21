@@ -301,6 +301,8 @@ export interface RepresentativeIdentityEvidence {
   readonly idToken?: { readonly authenticatedSession: string; readonly subject: string };
 }
 
+export type AuthorizationNavigationIntent = "signed-out" | "owner";
+
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
   /** Already-captured, matched owner and approval receipts; no target calls. */
   readonly minimumCollectionEvidence?: MinimumCollectionReceipt;
@@ -519,7 +521,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly approvalExpiresAt?: () => string;
   };
   /** Ordinary OAuth exchanges. The adapter may connect to a deployment or dispatch in process. */
-  readonly request: (request: Request) => Promise<Response>;
+  readonly request: (request: Request, navigationIntent?: AuthorizationNavigationIntent) => Promise<Response>;
   /** Start the authenticated owner interaction through the adapter's isolated fixture. */
   readonly review?: (location: string, choice?: AuthorizationOwnerChoice) => Promise<AuthorizationReview | null>;
   /**

@@ -158,6 +158,8 @@ describe("starting the owner on the declared address", () => {
   it("broken twin: a page that stays blank still stops on the null origin", async () => {
     const outcome = await play(fakePage(false));
     assert.equal(outcome.kind, "stuck");
-    assert.match(outcome.kind === "stuck" ? outcome.reason : "", /browser is on null/u);
+    assert.equal(outcome.finalOrigin, "null");
+    assert.deepEqual(outcome.ran, []);
+    assert.match(outcome.kind === "stuck" ? outcome.reason : "", /browser is not on an origin the product declared\. No command ran and no secret was typed there\./u);
   });
 });

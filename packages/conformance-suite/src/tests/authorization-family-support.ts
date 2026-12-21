@@ -11,6 +11,7 @@ import { rfc8414Document } from "../harness/evidence-routes.ts";
 import { capturedExchangeEvidence } from "../harness/http.ts";
 import type {
   AuthorizationFamily,
+  AuthorizationNavigationIntent,
   AuthorizationFault,
   AuthorizationOwnerChoice,
   AuthorizationReview,
@@ -602,7 +603,13 @@ export async function oauth(
   client = family.client,
   request: BuiltRequest["request"] = VALID_REQUEST
 ) {
-  const metadata = await discovery(family);
+  const metadata = await discovery(family).catch((error: unknown) => {
+    if (error instanceof SyntaxError) throw stop.input("issuer-bound-metadata", "An RFC 8414 JSON document for the exact configured issuer.");
+    throw error;
+  });
+  if (!issuerBoundMetadata(metadata)) {
+    throw stop.input("issuer-bound-metadata", "An RFC 8414 JSON document for the exact configured issuer.");
+  }
   function endpoint(name: string) {
     const address = metadata[name];
     if (typeof address !== "string") {
@@ -648,17 +655,21 @@ export async function oauth(
       body,
       built
     );
-  const authorize = async (query: URLSearchParams, built: BuiltRequest["request"] | null = null) => {
+  const authorize = async (
+    query: URLSearchParams,
+    built: BuiltRequest["request"] | null = null,
+    intent: AuthorizationNavigationIntent = "signed-out"
+  ) => {
     const location = endpoint("authorization_endpoint");
     location.search = query.toString();
     const request = new Request(location, { redirect: "manual" });
     const response = observeExchange(
-      await family.request(request),
+      await family.request(request, intent),
       "authorization",
       "GET",
       client,
       family.playedEntry,
-      family.realClientEntry ? request : undefined
+      family.realClientEntry && intent === "signed-out" ? request : undefined
     );
     authorizationUrls.set(response, location.href);
     return recorded(response, query, built);
@@ -672,7 +683,7 @@ export async function oauth(
     built: BuiltRequest["request"] | null = request
   ) => post("pushed_authorization_request_endpoint", fields(details, changes), await named(details, built));
   const follow = (requestUri: string, built: BuiltRequest["request"] | null = request) =>
-    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built);
+    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built, "signed-out");
   const directAllowed = metadata.require_pushed_authorization_requests !== true;
   /**
    * Sends the request to the authorization endpoint directly, whatever the metadata says. Only a case whose subject is the
@@ -682,8 +693,9 @@ export async function oauth(
   const directRaw = async (
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
-    built: BuiltRequest["request"] | null = request
-  ) => authorize(fields(details, changes), await named(details, built));
+    built: BuiltRequest["request"] | null = request,
+    intent: AuthorizationNavigationIntent = "signed-out"
+  ) => authorize(fields(details, changes), await named(details, built), intent);
   /**
    * Sends a request and answers with the authorization endpoint's reply that opens its owner interaction. The suite sends
    * on the entry points the metadata allows (RFC 8414 / RFC 9126 Section 5): the request goes to the authorization
@@ -694,11 +706,12 @@ export async function oauth(
   const direct = async (
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
-    built: BuiltRequest["request"] | null = request
+    built: BuiltRequest["request"] | null = request,
+    intent: AuthorizationNavigationIntent = "signed-out"
   ) => {
     const marked = await named(details, built);
     if (directAllowed) {
-      return directRaw(details, changes, marked);
+      return directRaw(details, changes, marked, intent);
     }
     const pushed = await post("pushed_authorization_request_endpoint", fields(details, changes), marked);
     // A 201 whose body is not JSON carries no request URI: the push answer itself is returned.
@@ -727,7 +740,8 @@ export async function oauth(
     changes: Readonly<Record<string, string>> = {},
     usePar = stagesViaPar,
     /** What the suite knows of this request. `null` is a deliberate probe: its refusal is the case's to judge. */
-    marked: BuiltRequest["request"] | null = request
+    marked: BuiltRequest["request"] | null = request,
+    intent: AuthorizationNavigationIntent = "signed-out"
   ) => {
     const built = await named(details, marked);
     const registeredRedirectUri =
@@ -751,7 +765,7 @@ export async function oauth(
     if (!(directAllowed || advertisesPar || family.authorizationEntry === "direct")) {
       throw stop.input(INPUT.httpTarget, NO_ENTRY_POINT);
     }
-    const response = await directRaw(details, changes, built);
+    const response = await directRaw(details, changes, built, intent);
     const shaped = pushedShape(response, client);
     const capture = exchanges.get(response);
     if (capture) {

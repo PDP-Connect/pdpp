@@ -130,7 +130,9 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
         SELECTION_SOURCE.streams.find(({ name }) => name === stream.name)?.resourceSelection !== false,
     },
   }));
-  const presets = Object.entries(SELECTION_SOURCE.presets ?? {}).map(([id, members]) => ({ id, streams: members }));
+  const presets = Object.entries(SELECTION_SOURCE.presets ?? {}).map(([id, members]) => ({
+    id, label: "Basic selection", streams: members,
+  }));
   const document = {
     protocol_version: "0.1.0",
     source: { kind: SELECTION_SOURCE.kind, id: SELECTION_SOURCE.id },
@@ -159,7 +161,7 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
       ...(stream.views.length > 0 && { views: stream.views }),
       };
     }),
-    ...(presets.length > 0 && { selection_presets: presets.map((preset) => ({ ...preset, label: "Basic selection" })) }),
+    ...(presets.length > 0 && { selection_presets: presets }),
   };
   return { document, presets, streams: declared };
 }

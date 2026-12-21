@@ -388,7 +388,7 @@ for (const [label, swap] of Object.entries(swaps)) {
   });
 }
 
-for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["stated-mismatch", "fail"]] as const) {
+for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-case-drift", "pass"], ["stated-mismatch", "fail"]] as const) {
   test("AS-3a binds the product's opaque declaration revision: " + mode, async () => {
     const stand = createAuthorizationStandIn();
     let grants = 0;
@@ -402,7 +402,7 @@ for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["stated-
         const grant = body.authorization_details?.[0]?.grant;
         if (!grant) return response;
         grants++;
-        grant.source_declaration = { version: mode === "drift" && grants > 1 ? "as-snapshot-b" : "as-snapshot-a" };
+        grant.source_declaration = { version: (mode === "drift" && grants > 1) || (mode === "cross-case-drift" && grants > 2) ? "as-snapshot-b" : "as-snapshot-a" };
         return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
       },
     };
@@ -411,6 +411,11 @@ for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["stated-
     const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
     assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome, expected, JSON.stringify(results));
     if (mode !== "stated-mismatch") assert.ok(grants >= 2);
+    if (mode === "cross-case-drift") {
+      const next = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
+      assert.equal(next.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome, "fail");
+      assert.ok(grants >= 4);
+    }
   });
 }
 

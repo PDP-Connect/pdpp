@@ -8,12 +8,13 @@
 // There is no approval shortcut inside the product, and a product whose pages cannot be driven gets "not run", never
 // a verdict.
 
+import { SuiteStepError } from "../published-failure.ts";
 import { recordProductExchange } from "../case-exchanges.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
-import { type CapturedRegion, REGION_READER, type OwnerDecision, type OwnerOutcome, type PageCapture, type PageDecision, type PageLists, type RanTask, playOwner } from "../browser/owner-pages.ts";
+import { type CapturedRegion, REGION_READER, type OwnerDecision, type OwnerOutcome, type FinalDecisionPage, type PageDecision, type PageLists, type RanTask, playOwner } from "../browser/owner-pages.ts";
 import { signOwnerIn } from "../browser/owner-sign-in.ts";
 import { installOwnerSigner } from "../browser/owner-signer.ts";
 // flip:pages — the owner's page session, presented before the owner is taken to a request.
@@ -74,7 +75,6 @@ export interface OpenedReview {
 }
 
 /** The page tasks that carry the owner's decision on the review: the plain ones and the ones that take a choice first. */
-const DECISION_TASKS: ReadonlySet<string> = new Set(["approve", "deny", "narrow", "set-expiry", "set-language", "elect-identifier", "approve-as-grantor"]);
 
 /** What one authorization request asks of the owner's pages besides its streams. */
 export interface AuthorizeOptions {
@@ -651,6 +651,7 @@ export class AuthorizationJourney {
         : `${this.authorizeUrl}?${parameters}`;
     // The review the product's own page asks for is the one a refusal can be read back from: note each session it names.
     const observedSessions: string[] = [];
+    let observedFinalDecision = false;
     const outcome = await this.asOwner(async (page) => {
       await page.send("Network.enable").catch(() => undefined);
       const stopListening = page.onEvent((method, params) => {
@@ -664,6 +665,19 @@ export class AuthorizationJourney {
       origins: declaredOrigins(run),
       page,
       returned: () => this.arrivals.has(state),
+      ...(decision !== "deny" && {
+        decisionEvidence: {
+          streams: selection.map(({ name }) => name),
+          check: (shown: FinalDecisionPage) => {
+            const issue = finalConsentProblem(
+              shown, selection.map(({ name }) => name), options.sourceId,
+              run.parameters.sourceAliases?.[options.sourceId] ?? options.sourceId,
+            );
+            if (issue !== undefined) throw new SuiteStepError(issue);
+            observedFinalDecision = true;
+          },
+        },
+      }),
       lists: { ...instancePickLists(options.instancePicks), ...options.choice?.lists },
       script: run.parameters.pages ?? [],
       secrets: run.secrets,
@@ -711,7 +725,7 @@ export class AuthorizationJourney {
       }
       // Otherwise the kit's page tasks did not take the decision on the product's own pages: an arrangement fault.
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
-      throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason} (browser ended on ${outcome.finalOrigin}${outcome.finalPath ?? ""}).`);
+      throw kitFault("pages", `page tasks did not take the owner's decision on the product's own pages: ${reason}.`);
     }
     const error = arrival.get("error");
     const code = arrival.get("code");
@@ -720,9 +734,8 @@ export class AuthorizationJourney {
       // approve it is the product refusing. The caller knows which it asked for.
       return { kind: "refused", error: error ?? "no_code", ran: outcome.ran, ...(arrival.get("error_description") && { description: arrival.get("error_description") as string }) };
     }
-    const shown = this.consentShows(outcome.captures, selection, options.sourceId);
-    if (shown !== undefined) {
-      throw kitFault("pages", `page tasks approved a page that does not show what the case asked for: ${shown}`);
+    if (!observedFinalDecision) {
+      throw kitFault("pages", "No final approval control was observed before the product issued a code.");
     }
     const issued = await request(this.tokenUrl, "", {
       method: "POST",
@@ -757,29 +770,6 @@ export class AuthorizationJourney {
         ownerPages: { captures: outcome.captures, finalOrigin: outcome.finalOrigin, ran: outcome.ran },
       },
     };
-  }
-
-  /**
-   * The consent page the owner decided on must show each stream the case asked for. A page that does not is one the
-   * suite cannot tell the decision on, so the approval is not used. Returns what was missing, or undefined.
-   */
-  private consentShows(captures: readonly PageCapture[], selection: readonly ResourceStreamSelection[], sourceId: string): string | undefined {
-    const decided = captures.find(({ phase, task }) => phase === "before" && DECISION_TASKS.has(task));
-    if (decided === undefined) {
-      return "no capture of the consent page was taken";
-    }
-    const page = visibleText(decided.html).toLowerCase();
-    const missing = selection.map(({ name }) => name).filter((name) => !namesWord(page, name));
-    const alias = this.run.parameters.sourceAliases?.[sourceId] ?? sourceId;
-    if (missing.length > 0) {
-      return `the page does not name the stream${missing.length > 1 ? "s" : ""} ${missing.join(", ")}`;
-    }
-    // A product often shows the source by a display name the suite cannot know, and binds the decision to the source
-    // itself in an attribute of its own markup (`data-source-id`). That binding counts; a script, a comment or text that
-    // merely contains the name does not.
-    const bound = new Set(attributeValues(decided.html).map((value) => value.toLowerCase()));
-    const named = namesWord(page, sourceId) || namesWord(page, alias) || bound.has(sourceId.toLowerCase()) || bound.has(alias.toLowerCase());
-    return named ? undefined : `the page names neither the source ${alias} nor its id`;
   }
 
   /** The product's refusal as its own page shows it: the kit's refusal notice is on the page, (refusalNotice). Answered with the error code the notice carries in the kit's `refusalCodeAttribute`, else with no body members. The selector is a comma list of selectors; each is given the attribute. */
@@ -920,4 +910,18 @@ export function grantedHandles(
   }
   const named = [...found].filter((entry): entry is [string, string] => entry[1] !== null);
   return named.length === 0 ? undefined : Object.fromEntries(named);
+}
+
+/** Evaluate the page just before the final approval action, never the first screen. */
+export function finalConsentProblem(
+  decided: FinalDecisionPage, streams: readonly string[], sourceId: string, alias: string,
+): string | undefined {
+  const page = decided.visible.toLowerCase();
+  const labels = decided.boundLabels;
+  if (streams.some((name) => labels !== undefined ? !labels.includes(name) : !namesWord(page, name))) {
+    return "The final decision page did not show a label for every requested stream.";
+  }
+  const bound = new Set(attributeValues(decided.html).map((value) => value.toLowerCase()));
+  return namesWord(page, sourceId) || namesWord(page, alias) || bound.has(sourceId.toLowerCase()) || bound.has(alias.toLowerCase())
+    ? undefined : "The final decision page did not identify the requested source.";
 }

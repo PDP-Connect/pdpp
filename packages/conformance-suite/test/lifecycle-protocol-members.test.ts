@@ -31,7 +31,7 @@ async function product(noTokenEndpoint = false, revocationExtension?: { disposit
       const reply = (status: number, json: unknown) => {
         outgoing.writeHead(status, { "content-type": "application/json", "pdpp-version": "0.1" }).end(JSON.stringify(json));
       };
-      if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { revocation_endpoint: `${origin}/revoke`, ...(noTokenEndpoint ? {} : { token_endpoint: `${origin}/token` }) });
+      if (incoming.url === "/.well-known/oauth-authorization-server") reply(200, { issuer: origin, revocation_endpoint: `${origin}/revoke`, ...(noTokenEndpoint ? {} : { token_endpoint: `${origin}/token` }) });
       else if (incoming.url === "/token") reply(200, { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 3600 });
       else if (incoming.url?.startsWith("/streams/") && incoming.headers.authorization === "Bearer live") reply(200, { data: [] });
       else if (incoming.url?.startsWith("/streams/")) reply(401, { error: "invalid_token" });

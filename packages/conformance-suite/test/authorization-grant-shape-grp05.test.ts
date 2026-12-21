@@ -6,6 +6,7 @@
 // record and leave a neighbouring record passing, so a record is never filed under a fault it did
 // not cause.
 
+import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
@@ -219,7 +220,9 @@ test("7-1381-4 fails when the grant issued before a later declaration names anot
     },
     { firstOnly: true }
   );
-  assert.equal(await outcomeOf("AS-16a", "7-1381-4", family), "fail");
+  assert.equal(await outcomeOf("AS-16a", "7-1381-4", {
+    ...family, declarationRevision: () => SELECTION_FIXTURE.revision,
+  }), "fail");
 });
 
 test("AS-16a fails when the pending review shows a stream other than the request-time snapshot", async () => {

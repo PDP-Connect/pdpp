@@ -257,6 +257,7 @@ export function needsConfidentialRestart(parameters: { readonly configurations?:
 }
 
 export class HttpTargetAdapter implements TargetAdapter {
+  private readonly seededDeclarationIdentity = {};
   private readonly stopBootListener: () => void;
   private readonly stopRecoveryListener: () => void;
   readonly targetId: string;
@@ -736,7 +737,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             return { instanceId, countRecords, declaredFields: declaredFieldsOfDeclaration(declaration as { streams?: unknown }), declarationFacts: () => (this.declaredFacts ??= declarationFacts(streamMetadata, declaration)) };
           },
           legacy: () => this.legacy(),
-          revisionHooks: () => (this.revisions === undefined ? undefined : { setDeclarationLabel: this.revisions.controls.setDeclarationLabel, setLocalizedDeclarationName: this.revisions.controls.setLocalizedDeclarationName, setLocalizedStreamLabel: this.revisions.controls.setLocalizedStreamLabel, setStreamDescription: this.revisions.controls.setStreamDescription, ...this.revisions.selectionHooks, restore: this.revisions.restore }),
+          revisionHooks: () => (this.revisions === undefined ? { declarationSnapshot: () => this.seededDeclarationIdentity } : { setDeclarationLabel: this.revisions.controls.setDeclarationLabel, setLocalizedDeclarationName: this.revisions.controls.setLocalizedDeclarationName, setLocalizedStreamLabel: this.revisions.controls.setLocalizedStreamLabel, setStreamDescription: this.revisions.controls.setStreamDescription, ...this.revisions.selectionHooks, restore: this.revisions.restore }),
           wholeStore: () => this.wholeStore,
           grant: async (selection, options) => (await this.openJourney(kit)).grant(selection, options),
           // flip:passive — the query base discovery found, so the passive capture skips its own metadata read.
@@ -826,7 +827,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const selection = await this.selectionSeed(journey);
         const kitMembers = await authorizationKitMembers(journey, this.config.kit, selection !== undefined && "seeded" in selection);
         this.revisions = kitMembers.revisions;
-        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), ...kitMembers, persistedState: persistedStateLoader(), missingBinding: missingBindingLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(this.queryBase && { clientViewQueryBase: new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "") }), ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
+        this.families = { ...this.families, authorization: { ...authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl(), declarationSnapshot: () => this.seededDeclarationIdentity, ...kitMembers, persistedState: persistedStateLoader(), missingBinding: missingBindingLoader(), ...(selection && { selection }), ...(this.config.kit.parameters.authorizationEntry && this.config.kit.parameters.authorizationEntry.flow !== "api-approval" && { entryFlow: this.config.kit.parameters.authorizationEntry.flow }), run: this.config.kit, ...(this.queryBase && { clientViewQueryBase: new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "") }), ...(declaresNotOffered(this.config.declaration, "owner-review.set-language") && { ownerLanguageUnsupported: true }) }), throwawaySelectionFixture: async () => (await this.selectionFixture?.()) ?? null } };
       } catch (error) {
         process.stderr.write(`authorization family not built: ${publishedFailure(error)}\n`);
         this.journey = undefined;
@@ -1552,8 +1553,8 @@ export class HttpTargetAdapter implements TargetAdapter {
 }
 
 /** The `token_endpoint` of the AS's discovery document, without its query; undefined when discovery does not answer one. */
-export async function discoveredTokenEndpoint(metadataUrl: string): Promise<string | undefined> {
-  return (await discoveredEndpoints(metadataUrl)).issuance;
+export async function discoveredTokenEndpoint(metadataUrl: string, metadataIssuer?: string): Promise<string | undefined> {
+  return (await discoveredEndpoints(metadataUrl, metadataIssuer)).issuance;
 }
 
 /**
@@ -1564,9 +1565,8 @@ export async function discoveredTokenEndpoint(metadataUrl: string): Promise<stri
 export async function discoveredEndpoints(metadataUrl: string, metadataIssuer?: string): Promise<{ readonly issuance?: string; readonly unrequestedEnd?: string }> {
   const answer = await fetch(metadataUrl, { redirect: "manual" }).catch(() => undefined);
   const body: unknown = await answer?.json().catch(() => undefined);
-  const metadata = metadataIssuer === undefined
-    ? body as { token_endpoint?: unknown; revocation_endpoint?: unknown } | undefined
-    : answer && rfc8414Document(metadataIssuer, metadataUrl, { status: answer.status, headers: answer.headers, body });
+  const metadata = answer && rfc8414Document(metadataIssuer, metadataUrl, { status: answer.status, headers: answer.headers, body });
+  if (!metadata) throw stop.input("issuer-bound-metadata", "An RFC 8414 JSON document for the exact configured issuer.");
   const endpoint = (value: unknown): string | undefined => {
     const url = typeof value === "string" ? URL.parse(value) : null;
     return url ? `${url.origin}${url.pathname}` : undefined;

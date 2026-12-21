@@ -29,7 +29,7 @@ import { declarationControls } from "../seed/declaration-facts.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
-import type { AuthorizationControls, AuthorizationFamily, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
+import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigationIntent, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
 import { declaredFieldsOfDeclaration, isUnplayable, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { CLIENT_REQUEST_STATE } from "../client-selection.ts";
@@ -67,6 +67,7 @@ export interface KitAuthorizationParts {
   /** Open, with the suite's client registered. */
   readonly journey: AuthorizationJourney;
   readonly metadataUrl: string;
+  readonly declarationSnapshot?: () => object;
   /** What seeding the suite's fixture source did: the source in the product, or the product's own answer that kept it out. */
   readonly selection?: { readonly failure: Error } | { readonly seeded: SeededSelection };
   /** The kit's `authorizationEntry.flow`: the entry the product's client requests take. */
@@ -153,6 +154,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const disclosureDeclaration = parts.run?.parameters.disclosure;
   const pageTasks: ReadonlySet<string> = new Set((parts.run?.parameters.pages ?? []).map(({ task }) => task));
   const target = journey.client();
+  const initialDeclarationSnapshot = {};
   const authorizationEndpoint = new URL(journey.authorizationEndpoint());
   // The source the client's latest request named: the review it opens is the owner's for that source, and the product
   // scopes the owner's credential to one source.
@@ -191,7 +193,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }
     return undefined;
   };
-  const request = async (outbound: Request): Promise<Response> => {
+  const request = async (outbound: Request, intent: AuthorizationNavigationIntent = "signed-out"): Promise<Response> => {
     const namedNow = await sourceNamedBy(outbound);
     if (namedNow !== undefined) requestedOrder = nextRequestOrder();
     requestedSource = namedNow ?? requestedSource;
@@ -201,15 +203,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     }
     const url = new URL(outbound.url);
     const atEndpoint = outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname;
-    if (atEndpoint && reviewsByRoutes(parts.run)) {
-      const entered = await enterByApi({ run: parts.run, request: outbound, session: await journey.signedInOwner(), direct: send });
+    if (atEndpoint && intent === "owner" && reviewsByRoutes(parts.run)) {
+      const entered = await enterByApi({ run: parts.run, request: outbound, session: await journey.signedInOwner(), direct: (original) => send(original, intent) });
       if (entered.played !== undefined) played.set(entered.response, { played: entered.played, sent: entered.sent ?? {} });
       return entered.response;
     }
     const isExchange = outbound.method === "POST" && url.href === journey.discoveredTokenAddress();
     const form = isExchange ? await outbound.clone().formData().catch(() => undefined) : undefined;
     const code = form?.get("grant_type") === "authorization_code" ? form.get("code") : null;
-    const sent = await send(outbound);
+    const sent = await send(outbound, intent);
     if (isExchange && sent.status === 200) {
       const issued = plainObject(await sent.clone().json().catch(() => undefined));
       const nested = text(grantOfToken(sent.status, issued)?.grant_id);
@@ -226,29 +228,20 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   };
   /** Played client entries: what the suite sent in place of the product's entry, by the response it answered the case with. */
   const played = new WeakMap<Response, { readonly played: string; readonly sent: SentParameters }>();
-  const send = async (outbound: Request): Promise<Response> => {
+  const send = async (outbound: Request, intent: AuthorizationNavigationIntent): Promise<Response> => {
     const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const url = new URL(outbound.url);
-    // The authorization endpoint is reached by the owner's browser, which carries the owner's session when the product's
-    // owner is signed in (the product's sign-in page set it). A back-channel request (a push, a token request) carries none.
-    // The session goes back only to the origin it was opened on, as a browser sends it. That origin and the endpoint are
-    // both ones the kit declared, and need not be the issuer's: a product may serve its authorization page elsewhere.
-    // A pushed request's address is the client's own arrival, made before any owner signs in: what the product answers it
-    // (a redirect to its sign-in page, say) is what a client's browser sees, and it must not depend on who the owner is.
-    // The owner's own browser, which the journey drives, carries the session when the case follows to the review.
-    // A request the suite sends to the endpoint in full (a direct request, as a probe of an invalid detail is) is not that
-    // arrival: it is the owner's browser reaching the endpoint, as under the authorization-code entry.
-    const clientArrival =
-      parts.run?.parameters.authorizationEntry?.flow === "pushed-authorization-request" && url.searchParams.has("request_uri");
+    // Only an explicitly marked owner navigation may add the owner's same-origin session.
     const navigation = outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname;
     // A browser navigation asks for a page: a product that answers API callers and browsers differently (a JSON 401 for
     // one, a redirect to its sign-in page for the other) gives the suite the answer a browser gets.
     const headers = new Headers(outbound.headers);
     if (navigation && !headers.has("accept")) headers.set("accept", BROWSER_NAVIGATION_ACCEPT);
-    if (!clientArrival && navigation) {
-      const session = await journey.signedInOwner();
-      if (session !== undefined && session.origin === url.origin) {
-        headers.set("cookie", session.cookie);
+    if (navigation) {
+      headers.delete("cookie");
+      if (intent === "owner") {
+        const session = await journey.signedInOwner();
+        if (session !== undefined && session.origin === url.origin) headers.set("cookie", session.cookie);
       }
     }
     return fetch(new Request(outbound, { headers, redirect: "manual", signal }));
@@ -550,7 +543,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
-    ...(parts.revisions && { declarationSnapshot: parts.revisions.declarationSnapshot }),
+    declarationSnapshot: parts.revisions?.declarationSnapshot ?? parts.declarationSnapshot ?? (() => initialDeclarationSnapshot),
     ...(parts.run?.bases.as !== undefined && { metadataIssuer: parts.run.bases.as }),
     ...(declarations !== undefined && { declarations }),
     // Whose state the acceptance of the fixture source's declaration is, as the product states it (parameters.declarationAcceptance).

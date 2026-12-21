@@ -14,15 +14,13 @@ import { stop } from "../harness/stop.ts";
 
 type DeclarationReader = Pick<AuthorizationFamily, "declarations">;
 
-/** The declaration as an input to a request. `input` is the publisher's copy; `read` is only the fallback of a target that has no `input`. */
-function declarationInput(family: DeclarationReader): Promise<unknown> | undefined {
-  const { declarations } = family;
-  const reader = declarations?.input ?? declarations?.read;
-  return reader?.(FIXTURE.source, FIXTURE.revision);
+/** The assessed product must read back the declaration it retained. Submission is not readback. */
+function retainedDeclarationRead(family: DeclarationReader): Promise<unknown> | undefined {
+  return family.declarations?.read?.(FIXTURE.source, FIXTURE.revision);
 }
 
 async function selectionDeclaration(family: DeclarationReader): Promise<unknown> {
-  const declaration = await declarationInput(family);
+  const declaration = await retainedDeclarationRead(family);
   if (!isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision)) {
     throw stop.fixture(
       "retained-selection-declaration",
@@ -73,7 +71,7 @@ export async function declaredSelectionRequest(
   request: unknown,
   fieldWildcardCounts = false
 ): Promise<Extract<SentRequest, { kind: "valid" }> | undefined> {
-  const declaration = await declarationInput(family)?.catch(() => undefined);
+  const declaration = await retainedDeclarationRead(family)?.catch(() => undefined);
   return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
     namesOnlyDeclaredSelections(declaration, request, fieldWildcardCounts)
     ? { kind: "valid", reviewResolution: "declared-selection", ...declaredName(request) }
@@ -95,9 +93,8 @@ function declaredName(detail: unknown): { readonly declaredName?: "preset" | "vi
 
 /**
  * What the suite knows about a request that names a preset or a view: proved against the retained declaration, so an
- * undeclared name is left unmarked. The declaration is read once per family.
+ * undeclared name is left unmarked. Read each time so a revised snapshot cannot be mistaken for an earlier one.
  */
-const declarationReads = new WeakMap<object, Promise<unknown>>();
 export async function declaredNameRequest(
   family: DeclarationReader,
   details: readonly unknown[]
@@ -109,12 +106,7 @@ export async function declaredNameRequest(
   if (kind === undefined) {
     return undefined;
   }
-  let read = declarationReads.get(family);
-  if (!read) {
-    read = Promise.resolve(declarationInput(family)).catch(() => undefined);
-    declarationReads.set(family, read);
-  }
-  const declaration = await read;
+  const declaration = await retainedDeclarationRead(family)?.catch(() => undefined);
   return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
     details.every(
       (detail, at) => named[at]?.declaredName === undefined || namesOnlyDeclaredSelections(declaration, detail)

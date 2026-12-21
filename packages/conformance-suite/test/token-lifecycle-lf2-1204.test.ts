@@ -207,11 +207,11 @@ it("AS-25 treats a revocation service error as unavailable", async () => {
   let stubUrl = "";
   let lifecycleUrl = "";
   const stub = await withServer((request, response) => {
-    if (request.url === "/metadata") {
+    if (request.url === "/.well-known/oauth-authorization-server") {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(
         JSON.stringify({
-          revocation_endpoint: `${stubUrl}/revoke`,
+          issuer: stubUrl, revocation_endpoint: `${stubUrl}/revoke`,
           pdpp_grant_lifecycle_endpoint: lifecycleUrl,
         })
       );
@@ -225,7 +225,7 @@ it("AS-25 treats a revocation service error as unavailable", async () => {
     "revocation-validates-disposition",
     target(undefined, (fixture) => {
       lifecycleUrl = new URL("/lifecycle", fixture.metadataUrl).href;
-      return { metadataUrl: `${stub.url}/metadata`, revocationUrl: `${stub.url}/revoke` };
+      return { metadataIssuer: stub.url, metadataUrl: `${stub.url}/.well-known/oauth-authorization-server`, revocationUrl: `${stub.url}/revoke` };
     })
   );
   await stub.close();
@@ -258,11 +258,11 @@ it("AS-25 fails an acknowledged invalid disposition despite an unavailable state
     });
   });
   const stub = await withServer((incoming, response) => {
-    if (incoming.url === "/metadata") {
+    if (incoming.url === "/.well-known/oauth-authorization-server") {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(
         JSON.stringify({
-          revocation_endpoint: `${stubUrl}/revoke`,
+          issuer: stubUrl, revocation_endpoint: `${stubUrl}/revoke`,
           pdpp_grant_lifecycle_endpoint: lifecycle.url,
         })
       );
@@ -285,7 +285,7 @@ it("AS-25 fails an acknowledged invalid disposition despite an unavailable state
   stubUrl = stub.url;
   const result = await run(
     "revocation-validates-disposition",
-    target(undefined, () => ({ metadataUrl: `${stub.url}/metadata`, revocationUrl: `${stub.url}/revoke` }))
+    target(undefined, () => ({ metadataIssuer: stub.url, metadataUrl: `${stub.url}/.well-known/oauth-authorization-server`, revocationUrl: `${stub.url}/revoke` }))
   );
   await stub.close();
   if (!lifecycleClosed) {

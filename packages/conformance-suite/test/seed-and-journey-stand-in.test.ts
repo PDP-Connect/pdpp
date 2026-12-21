@@ -243,13 +243,16 @@ describe("the owner's approval, on the product's own pages", () => {
 
   it("stops, never approves for the owner, when no page task matches the page the owner is on", { skip: !browserInstalled }, async () => {
     const product = await standIn();
-    const run = { ...runFor(product.origin), parameters: { ...parametersFor(), pages: [] } };
+    const parameters = parametersFor();
+    const run = { ...runFor(product.origin), parameters: { ...parameters, pages: (parameters.pages ?? []).filter(({ task }) => task === "sign-in") } };
     const journey = await AuthorizationJourney.open(run);
     try {
       await assert.rejects(
         journey.grant([{ name: "notes", fields: ["id"], instanceIds: [] }], { sourceId: SOURCE }),
-        (error: unknown) => error instanceof CaseStop && error.message.includes(`the page the owner is on, ${product.origin}/`) && error.message.includes("The browser sends")
+        (error: unknown) => error instanceof CaseStop && error.outcome.reason.code === "control:kit.pages" &&
+          /No page of the browser script matches the page the owner is on\./u.test(error.message)
       );
+      assert.equal(product.logins.length, 1, "sign-in completed before the missing review task");
       assert.equal(product.redirects.length, 0);
     } finally {
       await journey.close();

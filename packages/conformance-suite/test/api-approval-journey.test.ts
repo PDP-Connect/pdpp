@@ -456,9 +456,9 @@ describe("a grant for a product whose owner approves by its own routes", () => {
   });
 
   describe("the authorization server's address", () => {
-    it("is not offered as observed when the kit declares no metadata address", () =>
-      withJourney({}, {}, async (journey) => {
-        assert.throws(() => journey.metadataUrl(), (error: unknown) => error instanceof CaseStop);
+    it("derives the metadata address without treating a missing document as an observed endpoint", () =>
+      withJourney({}, {}, async (journey, live) => {
+        assert.equal(journey.metadataUrl(), `${live.origin}/.well-known/oauth-authorization-server`);
         assert.throws(() => journey.authorizationEndpoint(), (error: unknown) => error instanceof CaseStop);
       }));
   });

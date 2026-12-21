@@ -305,6 +305,7 @@ function targetWithWriteAnswer(rewrite: Rewrite): TargetAdapter {
             // Both discovery and its advertised write must travel through the proxy.
             text = JSON.stringify({
               ...JSON.parse(text),
+              issuer: `http://${req.headers.host}`,
               pdpp_grant_lifecycle_endpoint: `http://${req.headers.host}/lifecycle`,
             });
           }
@@ -327,6 +328,7 @@ function targetWithWriteAnswer(rewrite: Rewrite): TargetAdapter {
     const { port } = await listenLoopback(server);
     return {
       metadataUrl: `http://127.0.0.1:${port}/.well-known/oauth-authorization-server`,
+      metadataIssuer: `http://127.0.0.1:${port}`,
       close: async () => {
         await fixture.close();
         await closeLoopback(server);

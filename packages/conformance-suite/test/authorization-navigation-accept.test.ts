@@ -36,7 +36,7 @@ for (const flow of ["authorization-code", "pushed-authorization-request"] as con
         authorizationEndpoint: () => authorize,
         client: () => ({ id: "navigation-fixture", redirectUri: `${origin}/callback` }),
         discoveredTokenAddress: () => token,
-        signedInOwner: async () => { ownerSessionReads++; return undefined; },
+        signedInOwner: async () => { ownerSessionReads++; return { origin, cookie: "fixture_owner=owner" }; },
       };
       const family = authorizationFamilyFromKit({
         journey: journey as AuthorizationJourney,
@@ -62,7 +62,14 @@ for (const flow of ["authorization-code", "pushed-authorization-request"] as con
       assert.equal(wire[1]?.accept, "application/json");
       for (const row of wire.slice(2)) assert.doesNotMatch(row.accept, /text\/html/u);
       assert.ok(wire.every(({ cookie }) => cookie === ""));
-      assert.equal(ownerSessionReads, flow === "pushed-authorization-request" ? 0 : 2);
+      assert.equal(ownerSessionReads, 0);
+      const full = new URL(authorize);
+      full.searchParams.set("prompt", "none");
+      await family.request(new Request(full), "signed-out");
+      await family.request(new Request(authorize), "owner");
+      await family.request(new Request(token), "owner");
+      assert.deepEqual(wire.slice(-3).map(({ cookie }) => cookie), ["", "fixture_owner=owner", ""]);
+      assert.equal(ownerSessionReads, 1);
     } finally {
       await closeLoopback(server);
     }

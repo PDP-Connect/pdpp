@@ -96,7 +96,7 @@ describe("a confidential lifecycle grant", () => {
       });
       incoming.on("end", () => {
         if (incoming.url === "/.well-known/oauth-authorization-server") {
-          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ revocation_endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/revoke` }));
+          outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ issuer: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, revocation_endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/revoke` }));
           return;
         }
         revoked.push({ authorization: incoming.headers.authorization, clientId: new URLSearchParams(body).get("client_id") ?? "" });

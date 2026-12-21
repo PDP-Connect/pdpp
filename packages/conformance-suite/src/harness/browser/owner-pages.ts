@@ -117,6 +117,41 @@ export function fillSelector(selector: string, values: Readonly<Record<string, s
   });
 }
 
+export interface FinalDecisionPage {
+  readonly html: string;
+  readonly visible: string;
+  /** If the kit binds per-stream rows, these are the requested streams whose row's own label is visible. */
+  readonly boundLabels?: readonly string[];
+}
+
+async function readFinalDecisionPage(
+  page: BrowserPage, script: BrowserScript, streams: readonly string[], values: Readonly<Record<string, string>>,
+): Promise<FinalDecisionPage> {
+  const displayTasks = script.filter(({ task }) => task === "show");
+  const namesBoundRows = displayTasks.some(({ commands }) => commands.some((command) =>
+    command[0] === "capture" && command[1] === "stream.{stream}.label" && isStreamRegion(command[2])
+  ));
+  const templates = displayTasks.flatMap(({ commands }) =>
+    commands.flatMap((command) => command[0] === "capture" && command[1] === "stream.{stream}.label" &&
+      isStreamRegion(command[2]) && !command[2].includes(",") ? [command[2]] : []));
+  const bindings = streams.map((stream) => ({
+    stream,
+    selectors: templates.map((template) => fillSelector(template, { ...values, stream })),
+  }));
+  return page.evaluate<FinalDecisionPage>(`(() => {
+    const bindings = ${JSON.stringify(bindings)};
+    const shown = (el) => el instanceof HTMLElement && el.getClientRects().length > 0 &&
+      (!el.checkVisibility || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) &&
+      el.innerText.trim() !== "";
+    return {
+      html: document.documentElement.outerHTML,
+      visible: document.body?.innerText ?? "",
+      ...(${namesBoundRows} ? { boundLabels: bindings.filter(({selectors}) => selectors
+        .some(selector => Array.from(document.querySelectorAll(selector)).some(shown))).map(({stream}) => stream) } : {}),
+    };
+  })()`);
+}
+
 /** Why the owner stops when every task for the page ran and the page stayed: the page offered no way to take the decision. */
 export const PAGE_DID_NOT_MOVE = "Every task for this page ran and the page did not move on.";
 
@@ -409,7 +444,8 @@ async function runCommand(
   secrets: Readonly<Record<string, string>>,
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion>,
-  settled = false
+  settled = false,
+  beforeClick?: () => Promise<void>
 ): Promise<void> {
   if (command[0] === "capture-render") {
     captured[command[1]] = { found: true, pageRender: await page.evaluate<PageRender>(renderReaderScript(command[2])) };
@@ -517,6 +553,7 @@ async function runCommand(
       if (after !== wanted) throw new SuiteStepError(`The page did not keep the declared control ${wanted ? "ticked" : "unticked"} after the owner pressed it.`, ` Selector: ${selector}.`);
     }
   } else if (action === "click") {
+    await beforeClick?.();
     await page.evaluate(`${find}.click()`);
   }
 }
@@ -534,10 +571,12 @@ export async function runCommands(
   origins: ReadonlySet<string>,
   secrets: Readonly<Record<string, string>>,
   values: Readonly<Record<string, string>>,
-  captured: Record<string, CapturedRegion> = {}
+  captured: Record<string, CapturedRegion> = {},
+  beforeFinalClick?: () => Promise<void>,
 ): Promise<void> {
   let settled = false;
-  for (const command of commands) {
+  const final = beforeFinalClick ? commands.findLastIndex(([action]) => action === "click") : -1;
+  for (const [index, command] of commands.entries()) {
     const url = await page.url().catch(() => "");
     if (!onDeclared(url, origins)) {
       const origin = originOf(url);
@@ -547,7 +586,7 @@ export async function runCommands(
       );
     }
     const startedAt = Date.now();
-    await runCommand(page, command, secrets, values, captured, settled);
+    await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined);
     // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
     const took = Date.now() - startedAt;
     if (took >= 1000) console.error(`[owner-pages] ${command[0]} took ${took} ms`);
@@ -592,6 +631,7 @@ export async function playOwner(options: Parameters<typeof playOwnerInner>[0]): 
 async function playOwnerInner(options: {
   /** `none`: sign in and open the review, then stop before the decision. */
   readonly decision: PageDecision | "none";
+  readonly decisionEvidence?: { readonly streams: readonly string[]; readonly check: (page: FinalDecisionPage) => void };
   /** The origins the product declared. A page on any other origin gets no command and no secret. */
   readonly origins: ReadonlySet<string>;
   readonly page: BrowserPage;
@@ -605,7 +645,7 @@ async function playOwnerInner(options: {
   /** Case values a task may name: `actor.login`, `actor.secret`, and the addresses the task `match` patterns use. */
   readonly values: Readonly<Record<string, string>>;
 }): Promise<OwnerOutcome> {
-  const { decision, origins, page, returned, script, secrets, startUrl, values } = options;
+  const { decision, decisionEvidence, origins, page, returned, script, secrets, startUrl, values } = options;
   const lists = ownerLists(options.lists);
   const captures: PageCapture[] = [];
   const ran = new Map<string, number>();
@@ -684,7 +724,16 @@ async function playOwnerInner(options: {
       captures.push({ url, task: task.task, phase: "before", html });
     }
     try {
-      await runCommands(page, commands, origins, secrets, values, captured);
+      await runCommands(page, commands, origins, secrets, values, captured,
+        task.task === decision && decisionEvidence
+          ? async () => {
+              if (!onDeclared(await page.url().catch(() => ""), origins)) {
+                throw new SuiteStepError("The browser left a declared origin before the final approval control.");
+              }
+              decisionEvidence.check(await readFinalDecisionPage(page, script, decisionEvidence.streams, values));
+            }
+          : undefined,
+      );
     } catch (error) {
       return stuck(url, `${publishedFailure(error)}${await said(page)}`);
     }

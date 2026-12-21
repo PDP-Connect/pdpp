@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
 import { observedDeclarationRevisions } from "../harness/declaration-snapshot-revisions.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
@@ -564,6 +565,28 @@ const setupRow = (value: unknown, fixture: SelectionFixture) => exactRow(value, 
  * choice. Core 1250 lets an AS offer narrowing but never requires it, so a case whose duty is not narrowing runs here.
  */
 const plainRequest = detail([required]);
+
+/** A declared write is setup, not proof of a new AS revision. Observe a separate issuance after it. */
+async function observeChangedSelectionRevision(
+  fixture: SelectionFixture, previous: string | undefined,
+  replacement: { readonly version?: string; readonly required: readonly string[] },
+): Promise<CaseVerdict | undefined> {
+  const later = await finish(await select(fixture, plainRequest, undefined));
+  if ("verdict" in later) return notRun(reason.fixture("changed-declaration-revision", "A later issuance from the changed declaration."));
+  const grant = grantFrom(later.decision);
+  const revision = issuedDeclarationRevision(grant);
+  const stream = singleStream(grant?.streams);
+  if (object(grant?.source)?.id !== FIXTURE.source || stream?.name !== FIXTURE.stream ||
+    !exactStrings(stream.required_fields, replacement.required) || revision === undefined || previous === undefined) {
+    return notRun(reason.fixture("changed-declaration-revision", "A later grant with the revised floor and a bound declaration revision."));
+  }
+  if (revision === previous || (replacement.version !== undefined && revision !== replacement.version)) {
+    return fail("A different declaration snapshot did not receive a different bound revision.");
+  }
+  return undefined;
+}
+
+
 const PLAIN_FIELDS = [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable] as const;
 // The subject here is not which instance the owner selected, so the stream carries one client-facing instance handle.
 const plainGrant = (grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture) =>
@@ -1481,18 +1504,30 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("kind" in (object(request.source) ?? { kind: true })) {
         return suiteError("The selection request itself must carry no source.kind.");
       }
-      const issued = await issue(family, request);
+      const { value: issued, exchanges } = await withExchangeLog(() => issue(family, request));
       if (!issued.issued) {
         return inconclusive("The product issued no grant for the selection, so no source.kind could be compared.");
       }
       if (object(issued.grant.source)?.id !== FIXTURE.source) {
         return inconclusive("The issued grant did not come from the fixture source.");
       }
-      const revision = issuedDeclarationRevision(issued.grant);
-      if (revision === undefined || (family.declarationRevision?.() ?? revision) !== revision) {
-        return inconclusive("The issued grant did not identify the fixture declaration revision.");
+      const key = family.declarationSnapshot?.();
+      const learned = key ? observedDeclarationRevisions.get(key) : undefined;
+      const stated = family.declarationRevision?.();
+      const independentlyReviewed = reviewedDeclarationRevision(exchanges);
+      const revision = stated ?? learned ?? independentlyReviewed;
+      if (revision === undefined) {
+        return notRun(reason.fixture("reviewed-declaration-revision", "An independent current declaration revision for the fixture."));
       }
+      if ((independentlyReviewed !== undefined && independentlyReviewed !== revision) ||
+        issuedDeclarationRevision(issued.grant) !== revision) {
+        return fail("The issued grant did not name the independently bound declaration revision.");
+      }
+      if (key) observedDeclarationRevisions.set(key, revision);
       const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, revision));
+      if (object(retained)?.declaration_version !== revision) {
+        return notRun(reason.fixture("served-declaration-revision", "A served declaration bound to the independently observed revision."));
+      }
       const declared = object(object(retained)?.source)?.kind;
       if (typeof declared !== "string" || declared === "") {
         return notRun(
@@ -2578,7 +2613,10 @@ export const SELECTION_RESOLUTION_CASES = [
             );
       }
       const original = issuedDeclarationRevision(grantFrom(control.decision));
-      return original !== undefined && plainGrant(grantFrom(decision), { ...fixture, declarationRevision: original })
+      const unprovenChange = await observeChangedSelectionRevision(fixture, original, revision);
+      if (unprovenChange) return unprovenChange;
+      const originalFixture = { ...fixture, declarationSnapshot: () => ({}), ...(original !== undefined && { declarationRevision: original }) };
+      return original !== undefined && plainGrant(grantFrom(decision), originalFixture)
         ? pass(decisive(decision.outcome))
         : fail("The grant did not freeze the original declaration revision and floor.");
     }
@@ -2632,6 +2670,8 @@ export const SELECTION_RESOLUTION_CASES = [
       if (refreshed === undefined || refreshed.grant_id !== issued.grant_id) {
         return inconclusive("The refresh did not return a verifiable result for the original grant.", decisive(outcome));
       }
+      const unprovenChange = await observeChangedSelectionRevision(fixture, issuedDeclarationRevision(issued), revision);
+      if (unprovenChange) return unprovenChange;
       const stream = singleStream(refreshed.streams);
       return stream?.name === FIXTURE.stream && exactStrings(stream.required_fields, [FIXTURE.floor]) &&
         issuedDeclarationRevision(refreshed) === issuedDeclarationRevision(issued)

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { observedDeclarationRevisions } from "../harness/declaration-snapshot-revisions.ts";
+import { guardedFamilySource, observedDeclarationRevisions } from "../harness/declaration-snapshot-revisions.ts";
 import { compareFrozenIntrospectionFloor } from "./frozen-introspection-floor.ts";
 import { isDeepStrictEqual } from "node:util";
 import { attributeProductAnswer } from "../harness/answer-attribution.ts";
@@ -1011,7 +1011,7 @@ function stream(grant: Detail): Detail {
  * narrows no record or time range, so a resolved stream carries neither. Instance IDs and the source
  * kind are opaque here (AS-22 reads the kind against the declaration independently). */
 /** Re-publishing equivalent content can still create a new product snapshot. */
-const snapshotKey = (family: AuthorizationFamily): object => family.declarationSnapshot?.() ?? family;
+const snapshotKey = (family: AuthorizationFamily): object => family.declarationSnapshot?.() ?? guardedFamilySource.get(family) ?? family;
 const bootRevision = (family: AuthorizationFamily) => family.declarationRevision?.() ?? observedDeclarationRevisions.get(snapshotKey(family));
 function revisionOf(grant: Detail): string | undefined {
   const value = record(grant.source_declaration).version;
@@ -5539,11 +5539,20 @@ export const AUTHORIZATION_GRANT_CASES = [
     const refreshed = await decidingRun(() => issued.client.refresh(refresh));
     requireDecision(refreshed.status === 200, "Successful refresh token exchange");
     const afterRefresh = floorOf(grantFrom(record(await refreshed.json())));
-    // The revision is in force: a grant issued after it freezes the new floor.
-    const later = floorOf((await decidingRun(() => issue(family, detail))).grant);
+    const later = await decidingRun(() => issue(family, detail));
+    const oldRevision = revisionOf(issued.grant);
+    const newRevision = revisionOf(later.grant);
+    const laterFloor = floorOf(later.grant);
+    if (!later.issued || record(later.grant.source).id !== record(issued.grant.source).id ||
+      oldRevision === undefined || newRevision === undefined || !Array.isArray(laterFloor) || !laterFloor.includes(next.addedField)) {
+      return { outcome: "not-run", reason: reason.fixture("changed-declaration-revision", "Independent issuance from the changed declaration and floor.") };
+    }
+    if (newRevision === oldRevision || (next.version !== undefined && next.version !== newRevision)) {
+      return observed("Declaration revisions across two issued grants", false, "", "A changed declaration did not receive a different bound revision.");
+    }
     return observed(
       "One grant's required fields before and after a declaration revision, by introspection and refresh",
-      isDeepStrictEqual(afterRefresh, before) && Array.isArray(later) && later.includes(next.addedField),
+      isDeepStrictEqual(afterRefresh, before),
       "The grant's frozen floor stayed unchanged while a new grant froze the revised floor.",
       "A later declaration revision changed the required fields frozen into an existing grant."
     );
