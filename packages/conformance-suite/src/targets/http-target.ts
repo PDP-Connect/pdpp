@@ -1150,7 +1150,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       ...(clientGrantStop && { clientGrantStop }),
       ...(grant && { grant }),
       ...(ownerRead && { ownerToken: ownerRead }),
-      ...(procedures && { procedures }),
+      procedures,
       ...(stream && { stream: stream.name }),
     });
     const decision = await decideAbsence(declaration, { world, ...(readRepoFile && { readRepoFile }) });

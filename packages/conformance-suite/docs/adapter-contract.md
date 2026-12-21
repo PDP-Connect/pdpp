@@ -1218,7 +1218,7 @@ Until the suite has written a probe, `false` on that item leaves the item's reco
 
 | Item | Core lines | Roles | How the suite checks `false` |
 |---|---|---|---|
-| `separated-topology` | 107, 2581 | servers | discovery: the resource server's `authorization_servers` against the authorization server's `issuer` |
+| `separated-topology` | 107, 2014, 2534, 2581, 2603 | servers | discovery: the resource server's `authorization_servers` against the authorization server's `issuer` |
 | `multi-instance` | 914, 1398, 2336 | servers | probe: seed two instances of one source; read `instance_ids` |
 | `views` | 914 | AS | probe: request a stream by a declared view name |
 | `localized-review` | 49, 1075, 2175 | AS | discovery: `ui_locales_supported` |

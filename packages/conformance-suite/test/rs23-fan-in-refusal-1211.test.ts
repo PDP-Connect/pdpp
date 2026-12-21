@@ -74,9 +74,15 @@ it("a grant that appeared after the refusal is undecided, not applicable", async
   assert.equal(result.outcome, "inconclusive", `${result.detail}`);
 });
 
-it("an accepted selection, an unreadable grant list or a 5xx answer is undecided", async () => {
+it("an accepted selection needs the issued fan-in grant fixture, so it is Not run", async () => {
+  const result = await run({
+    fanInSelectionAttempt: () => Promise.resolve(attempt({ refusal: exchange("GET", "http://target.invalid/authorize/s/review", 200) })),
+  });
+  assert.equal(result.outcome, "not-run", `${result.detail}`);
+});
+
+it("an unreadable grant list or a 5xx answer is undecided", async () => {
   for (const over of [
-    { refusal: exchange("GET", "http://target.invalid/authorize/s/review", 200) },
     { grantsAfter: listing(["g1"], 401) },
     { refusal: exchange("GET", "http://target.invalid/authorize/s/review", 503) },
   ]) {
