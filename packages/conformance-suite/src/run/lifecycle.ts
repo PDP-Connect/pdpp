@@ -1048,11 +1048,14 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
   let unmatched: string[] = [];
   // A failure the child reported or a row records: --accept-unoffered never turns such a run into a pass.
   let failureSeen = false;
+  // Why the run failed, printed on the summary line so a team sees the cause without opening the result folder.
+  let failedReason: string | undefined;
   if (result) {
     const empty = result.rows.length === 0 && !result.controls?.length;
     const rowProblem = empty ? undefined : (rowsProblem(result.rows) ?? catalogueProblem(result.rows));
     const problem = result.failed ?? (empty ? "the executor decided no record, so there is nothing to report as a pass" : rowProblem);
     if (problem) {
+      failedReason = problem;
       status = abort.signal.aborted ? "interrupted" : "failed";
       exit = rowProblem ? EXIT.refused : Math.max(result.exit, 2);
       if (exit === EXIT.refused) {
@@ -1192,7 +1195,7 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
     ? "; for a route-only /3 client kit use --executor session for the supported smoke cases (see the client-kit quickstart)"
     : "";
   say(
-    `run ${String(manifest.status)}: decided ${decidedRecords} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")})${controlSummary}${clientKitHint}; exit ${exit}${failureSummary(manifest.failure)}; result folder ${outDir}\n`
+    `run ${String(manifest.status)}: decided ${decidedRecords} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")})${controlSummary}${clientKitHint}; exit ${exit}${failureSummary(manifest.failure)}${failedReason ? `; reason: ${failedReason}` : ""}; result folder ${outDir}\n`
   );
   return exit;
 }
