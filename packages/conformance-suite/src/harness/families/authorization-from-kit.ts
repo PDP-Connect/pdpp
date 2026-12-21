@@ -236,7 +236,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // A pushed request's address is the client's own arrival, made before any owner signs in: what the product answers it
     // (a redirect to its sign-in page, say) is what a client's browser sees, and it must not depend on who the owner is.
     // The owner's own browser, which the journey drives, carries the session when the case follows to the review.
-    const clientArrival = parts.run?.parameters.authorizationEntry?.flow === "pushed-authorization-request";
+    // A request the suite sends to the endpoint in full (a direct request, as a probe of an invalid detail is) is not that
+    // arrival: it is the owner's browser reaching the endpoint, as under the authorization-code entry.
+    const clientArrival =
+      parts.run?.parameters.authorizationEntry?.flow === "pushed-authorization-request" && url.searchParams.has("request_uri");
     const navigation = outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname;
     // A browser navigation asks for a page: a product that answers API callers and browsers differently (a JSON 401 for
     // one, a redirect to its sign-in page for the other) gives the suite the answer a browser gets.
