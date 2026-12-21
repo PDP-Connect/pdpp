@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } fr
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { publicAssessmentReport } from "../report/publish.ts";
-import { assessmentExitCode, countRecords, settleJoinedPrerequisites, type AssessmentReport, type RecordResult } from "../report/result.ts";
+import { assessmentExitCode, countRecords, settleJoinedPrerequisites, type AssessedAssertion, type AssessmentReport, type RecordResult } from "../report/result.ts";
 import type { SuiteRevision } from "../suite-revision.ts";
 import { checkAssessment } from "./assessment-check.ts";
 import { requirementRecordKey } from "./catalog-view.ts";
@@ -48,10 +48,18 @@ function distinct<T>(items: readonly T[]): T[] {
 const word = (row: RecordResult) => (row.state === "selected" ? row.verdict : row.state);
 
 /** Scope/coverage placeholders must not outvote a measured or attested row from another part. */
-function contributes(row: RecordResult): boolean {
+export function contributesJoinedRow(row: RecordResult, assertions: readonly AssessedAssertion[]): boolean {
   if (row.state === "uncovered") return false;
   if (row.state === "not-applicable") return row.basis.code.startsWith("capability:");
-  return row.verdict !== "not-run" || row.caseIds.length > 0 || row.declaredAnswer !== undefined;
+  if (row.verdict !== "not-run" || row.declaredAnswer !== undefined) return true;
+  // This report may have selected only non-deciding sibling cases. Preserve a real failure or missing-result error;
+  // only the placeholder from a complete set of non-adverse, alongside-only assertions must not overrule another part.
+  const besideOnly = row.caseIds.length > 0 && row.caseIds.every((caseId) => {
+    const matches = assertions.filter((assertion) => assertion.caseId === caseId &&
+      assertion.requirement.id === row.record.id && assertion.requirement.role === row.record.role);
+    return matches.length > 0 && matches.every(({ failsOnly, outcome }) => failsOnly === true && outcome !== "fail" && outcome !== "error");
+  });
+  return row.caseIds.length > 0 && !besideOnly;
 }
 
 export async function joinAssessments(
@@ -86,18 +94,19 @@ export async function joinAssessments(
     return { note: "the assessments disagree on suite, Core, subject, or implementation statement" };
   }
 
-  const byRecord = new Map<string, { row: RecordResult; closed: boolean }[]>();
+  const byRecord = new Map<string, { row: RecordResult; closed: boolean; contributes: boolean }[]>();
   for (const report of reports) {
     const closed = new Set(report.slots?.map((slot) => slot.requirementId));
+    const assertions = [...report.required, ...report.should, ...report.may];
     for (const row of report.records) {
       const key = requirementRecordKey(row.record.role, row.record.id);
       const list = byRecord.get(key) ?? [];
-      list.push({ row, closed: closed.has(row.record.id) });
+      list.push({ row, closed: closed.has(row.record.id), contributes: contributesJoinedRow(row, assertions) });
       byRecord.set(key, list);
     }
   }
   const selected = [...byRecord.values()].flatMap((rows) => {
-    const contributing = rows.filter(({ row }) => contributes(row));
+    const contributing = rows.filter(({ contributes }) => contributes);
     const available = contributing.length ? contributing : rows;
     // Keep the complete winning row: a verdict, its evidence mode and its reasons are not interchangeable.
     return [...available]

@@ -101,6 +101,14 @@ describe("a repeat in a page task", () => {
     assert.deepEqual(expandCommands([repeat], { "decision.dropFields": [] }), []);
   });
 
+  it("quotes a stream label only as data in the assigned attribute selector", () => {
+    const pick: PageCommand = ["each", "decision.pickInstances", "row", [["click", "css", '[data-testid="pick-{row.stream}-{row.instance}"]']]];
+    const values = { "decision.pickInstances": [{ stream: "A B", instance: "one" }] };
+    assert.deepEqual(expandCommands([pick], values), [["click", "css", '[data-testid="pick-\\41 \\20 \\42 -one"]']]);
+    const unquoted: PageCommand = ["each", "decision.pickInstances", "row", [["click", "css", "[data-testid={row.stream}]"]]];
+    assert.throws(() => expandCommands([unquoted], values), /cannot go in a selector/u);
+  });
+
   it("refuses a list the case does not supply and an item value that would change the selector", () => {
     assert.throws(() => expandCommands([repeat], {}), /does not supply/u);
     assert.throws(() => expandCommands([repeat], { "decision.dropFields": [{ stream: "s", field: 'x"] , [y' }] }), /cannot go in a selector/u);

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import { settleJoinedPrerequisites, type AssertionResult } from "../src/report/result.ts";
 import { reason } from "../src/report/verdict.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { SUMMARY_RECORD_COMPONENTS } from "../src/requirements/summary-components.ts";
@@ -56,6 +56,27 @@ test("AS-39 fails with a failing component", () => {
     { caseId: first, outcome: "fail", detail: "Contradicted.", evidence: [{ source: "s", observation: "o" }] },
   ]);
   assert.ok(row?.state === "selected" && row.verdict === "fail", JSON.stringify(row));
+});
+
+test("a joined summary keeps its own real observation and takes the outcome of exact joined components", () => {
+  const make = (ids: readonly string[], results: readonly AssertionResult[]) => assessPlan({
+    plan: buildAssessmentPlan({
+      cases: ids.map((id) => ({ caseId: id, requirement: requirementRecord(id) })),
+      records: ids.map((id) => requirementRecord(id)), roles: ["authorization-server"],
+    }), subject, results: [...results],
+  });
+  const first = make([SUMMARY], [pass(SUMMARY)]);
+  const other = make(components, components.map(pass));
+  const find = (rows: typeof first.records) => rows.find(({ record }) => record.id === SUMMARY);
+  const records = [...first.records, ...other.records];
+  const cases = [...first.required, ...other.required, ...first.should, ...other.should, ...first.may, ...other.may];
+  assert.equal(find(settleJoinedPrerequisites(records, cases))?.state, "selected");
+  const joined = find(settleJoinedPrerequisites(records, cases));
+  assert.ok(joined?.state === "selected" && joined.verdict === "pass");
+  const absent = find(settleJoinedPrerequisites(first.records, cases));
+  assert.ok(absent?.state === "selected" && absent.verdict === "not-run");
+  const noOwn = find(settleJoinedPrerequisites(records, cases.filter(({ caseId }) => caseId !== SUMMARY)));
+  assert.ok(noOwn?.state === "selected" && noOwn.verdict === "not-run");
 });
 
 test("AS-39 is Not run when a component is not in the report", () => {

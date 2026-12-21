@@ -71,6 +71,8 @@ function descriptorOf(stream: SourceDeclarationSubmission["streams"][number]) {
   const properties = Object.keys(plainObject(schema.properties)).length > 0 ? plainObject(schema.properties) : Object.fromEntries(stream.fields.map((field) => [field, fixtureFieldSchema(field)]));
   return {
     name: stream.name,
+    // The synthetic typed declaration uses the same ordinary default as the cast seed.
+    semantics: "mutable_state" as const,
     properties,
     required: Array.isArray(schema.required) ? schema.required : [],
     // A case that names no key leaves it to the suite: `id` when the stream declares it, else its first field.

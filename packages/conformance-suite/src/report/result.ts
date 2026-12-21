@@ -1031,9 +1031,34 @@ export function settleJoinedPrerequisites(
   assertions: Iterable<AssessedAssertion>
 ): readonly RecordResult[] {
   // A record with no deciding case in any slice cannot be converted to a standalone Fail.
+  const observed = [...assertions];
   const candidate = records.filter((row) => row.state === "selected" && row.caseIds.length > 0);
-  const folded = new Map(foldBlockedViolations(candidate, assertions).map((row) => [row.record.id, row]));
-  return resolveBlockedBy(records.map((row) => folded.get(row.record.id) ?? row), []);
+  const folded = new Map(foldBlockedViolations(candidate, observed).map((row) => [row.record.id, row]));
+  const joined = records.map((row) => folded.get(row.record.id) ?? row);
+  const summaries = joined.map((row): RecordResult => {
+    const components = SUMMARY_RECORD_COMPONENTS[row.record.id];
+    if (!components || row.state !== "selected" || row.verdict !== "not-run" || row.scope || row.declaredAnswer ||
+      row.caseIds.length === 0 || row.reasons.length === 0 ||
+      !row.reasons.every(({ code }) => code === "fixture:summary-component" ||
+        components.some((id) => code === `blocked-by:${id}`))) return row;
+    // A placeholder is not evidence. Rebuild only from the exact vetted, unscoped deciding assertions.
+    const own: AssessedAssertion[] = [];
+    for (const caseId of row.caseIds) {
+      const matches = observed.filter((assertion) => assertion.caseId === caseId &&
+        assertion.requirement.id === row.record.id && assertion.requirement.role === row.record.role);
+      if (!matches.length || matches.some((assertion) => assertion.failsOnly || assertion.brokerModel || assertion.outcome !== "pass")) return row;
+      const [first] = matches;
+      if (first) own.push(first);
+    }
+    const rebuilt = recordFromReading(row.record, readCases(own, new Map(own.map((assertion) => [assertion.caseId, assertion]))));
+    if (rebuilt.state !== "selected" || rebuilt.verdict !== "pass") return row;
+    const matching = joined.filter((component) => component.record.role === row.record.role && components.includes(component.record.id));
+    // Unknown or scoped parties are not interchangeable with wholly observed component rows.
+    if (matching.length !== components.length || matching.some((component) =>
+      component.state !== "selected" || component.scope || (component.verdict !== "pass" && component.verdict !== "fail"))) return row;
+    return checkRecordComponents([rebuilt, ...matching], [])[0] ?? row;
+  });
+  return resolveBlockedBy(summaries, []);
 }
 
 /** Join planned records to the assessed cases. A record takes the worst verdict of its cases. */

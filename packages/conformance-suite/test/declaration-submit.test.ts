@@ -76,7 +76,7 @@ const WITH_VERSION: RouteTemplate = {
   as: "operator",
   body: {
     source: { id: "{source}", version: "{declaration.source.version}" },
-    streams: { $each: "streams", as: "stream", body: { name: "{stream.name}", properties: "{stream.properties}", cursorField: "{stream.cursorField?}", primaryKey: "{stream.primaryKey}" } },
+    streams: { $each: "streams", as: "stream", body: { name: "{stream.name}", semantics: "{stream.semantics}", properties: "{stream.properties}", cursorField: "{stream.cursorField?}", primaryKey: "{stream.primaryKey}" } },
   },
   returns: { declarationVersion: "$.admitted.version" },
 };
@@ -117,9 +117,10 @@ describe("a candidate declaration offered on the kit's declaration route", () =>
       assert.equal(outcome?.status, 200);
       assert.equal(outcome?.decisionSource, "decoded-admission");
       assert.match(outcome?.request?.url ?? "", /\/admin\/manifests$/u);
-      const [sent] = live.seen.documents as { source: { version: string }; streams: { cursorField: string; primaryKey: string[] }[] }[];
+      const [sent] = live.seen.documents as { source: { version: string }; streams: { cursorField: string; primaryKey: string[]; semantics: string }[] }[];
       assert.equal(sent?.source.version, "7");
       assert.equal(sent?.streams[0]?.cursorField, "updated_at");
+      assert.equal(sent?.streams[0]?.semantics, "mutable_state");
       assert.deepEqual(sent?.streams[0]?.primaryKey, ["id"]);
     }));
 

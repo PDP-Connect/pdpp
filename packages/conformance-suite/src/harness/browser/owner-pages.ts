@@ -103,19 +103,33 @@ export type PageDecision = OwnerDecision | "narrow" | "set-expiry" | "set-langua
 /** A case value a selector may carry: an id or word the product gave, never quotes, brackets or spaces that change the selector. */
 const SELECTOR_VALUE = /^[A-Za-z0-9_.:@/+-]{1,200}$/u;
 
+/** A stream label may be interpolated as CSS string data, never as selector syntax. */
+function selectorValue(value: string, template: string, offset: number, length: number, stream: boolean): string | undefined {
+  if (SELECTOR_VALUE.test(value)) return value;
+  if (!stream || value.length === 0 || value.length > 200 || /\p{Cc}/u.test(value)) return undefined;
+  const quote = /\[[A-Za-z_][A-Za-z0-9_-]*\s*=\s*(["'])([^"'[\]\\]*)$/u.exec(template.slice(0, offset))?.[1];
+  const rest = template.slice(offset + length);
+  if (!quote) return undefined;
+  const end = rest.indexOf(quote);
+  if (end < 0 || /["'[\]\\]/u.test(rest.slice(0, end)) || !/^\s*\]/u.test(rest.slice(end + 1))) return undefined;
+  // Hex escaping every code point also keeps a value from becoming a template placeholder in a later expansion.
+  return Array.from(value, (character) => `\\${character.codePointAt(0)?.toString(16)} `).join("");
+}
+
 /**
  * Fill a case value in a selector, so a task can point at one grant's, one source's or one stream's control: a
  * `{decision.name}` value, or a scope value of section 6.3 (`{source}`, `{stream}`, `{instance}`, ...). Only values that
  * cannot change the selector's shape are filled; any other placeholder is left as written.
  */
 export function fillSelector(selector: string, values: Readonly<Record<string, string>>): string {
-  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|sourceName|stream|streams|instance|instanceId)\}/gu, (whole, name: string) => {
+  return selector.replace(/\{(decision\.[A-Za-z][A-Za-z0-9]*|source|sourceAlias|sourceName|stream|streams|instance|instanceId)\}/gu, (whole, name: string, offset: number) => {
     const value = values[name];
     if (value === undefined) return whole;
-    if (!SELECTOR_VALUE.test(value)) {
+    const encoded = selectorValue(value, selector, offset, whole.length, name === "stream");
+    if (encoded === undefined) {
       throw new SuiteStepError(`The case value for {${name}} cannot go in a selector: it holds characters that would change the selector.`);
     }
-    return value;
+    return encoded;
   });
 }
 
@@ -193,14 +207,16 @@ export function expandCommands(commands: readonly PageCommand[], lists: PageList
     }
     for (const item of items) {
       const put = (text: string, selector: boolean) =>
-        text.replace(/\{([A-Za-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9]*)\}/gu, (whole, owner: string, key: string) => {
+        text.replace(/\{([A-Za-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9]*)\}/gu, (whole, owner: string, key: string, offset: number) => {
           if (owner !== name) return whole;
           const value = item[key];
           if (value === undefined) throw new SuiteStepError(`The item of ${listName} has no value named ${key}.`);
-          if (selector && !SELECTOR_VALUE.test(value)) {
+          if (!selector) return value;
+          const encoded = selectorValue(value, text, offset, whole.length, key === "stream");
+          if (encoded === undefined) {
             throw new SuiteStepError(`The value ${key} of ${listName} cannot go in a selector: it holds characters that would change the selector.`);
           }
-          return value;
+          return encoded;
         });
       for (const one of inner) {
         if (one[0] === "each") throw new SuiteStepError("A repeat in a page task nests no repeat.");
