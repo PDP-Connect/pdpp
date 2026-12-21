@@ -155,6 +155,10 @@ for (const scenario of scenarios) {
     if (scenario === "run-deadline" || scenario === "deadline-during-recovery") {
       assert.equal(recoveries, scenario === "run-deadline" ? 0 : 1);
       assert.equal(proofs, 0);
+      // Start the next case strictly after the run deadline: a timer can fire a millisecond before Date.now() reaches
+      // it, and a case that starts inside that millisecond meets the quarantine before the deadline.
+      const deadline = Number(process.env[RUN_DEADLINE_VARIABLE]);
+      while (Date.now() <= deadline) await new Promise((resolve) => setTimeout(resolve, 5));
       const next = startCaseTimeLimit("after-deadline");
       t.after(() => next.end());
       await assert.rejects(next.within(async () => assert.fail("case ran past the run deadline")), /run's time budget ended/);
