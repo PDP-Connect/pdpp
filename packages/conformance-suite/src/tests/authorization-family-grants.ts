@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { guardedFamilySource, observedDeclarationRevisions } from "../harness/declaration-snapshot-revisions.ts";
+import { guardedFamilySource, independentRevision, observedDeclarationRevisions } from "../harness/declaration-snapshot-revisions.ts";
 import { compareFrozenIntrospectionFloor } from "./frozen-introspection-floor.ts";
 import { isDeepStrictEqual } from "node:util";
 import { attributeProductAnswer } from "../harness/answer-attribution.ts";
@@ -2905,7 +2905,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       }
       const { grant } = control;
       const [observedRevision] = observedRevisions;
-      const expectedRevision = bootRevision(family) ?? (observedRevisions.size === 1 ? observedRevision : undefined) ?? revisionOf(grant);
+      // Only a revision known apart from the grant may be learned. Without one, the selection is judged
+      // against the grant's own revision for shape only, and nothing is remembered for later cases.
+      const knownRevision = independentRevision(bootRevision(family), observedRevisions);
+      const expectedRevision = knownRevision ?? revisionOf(grant);
       // A second successful issuance from the unchanged fixture must carry the same opaque revision.
       const repeated = control.issued && family.declarationRevision?.() === undefined
         ? await decidingRun(() => attempt(family, detail, undefined, family.client, { client_display: JSON.stringify(shown) })).catch((error: unknown) => {
@@ -2977,8 +2980,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         ...streams.flatMap((row) => fieldsOf(row).filter((name): name is string => typeof name === "string")),
       ].filter((secret): secret is string => secret !== undefined);
       const delivery = callbackBoundVerdict(complete, front, family.client.redirectUri, issuedSecrets, controlRows);
-      if (delivery.outcome === "pass" && expectedRevision !== undefined && snapshotKey(family) === boundSnapshot) {
-        observedDeclarationRevisions.set(boundSnapshot, expectedRevision);
+      if (delivery.outcome === "pass" && knownRevision !== undefined && snapshotKey(family) === boundSnapshot) {
+        observedDeclarationRevisions.set(boundSnapshot, knownRevision);
       }
       // Each Section 7 shape record is decided by the one issued grant, and only by the rows it names. AS-3a and
       // AS-3b keep the whole exchange's outcome, so no record here changes what they were judged to be.
