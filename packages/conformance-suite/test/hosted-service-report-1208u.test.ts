@@ -291,7 +291,7 @@ test("7.18-18 on a pass-through service names the record members the suite lacks
   assert.ok(result.missingInput.includes("stopped use"), result.missingInput);
 });
 
-test("C9's legal-retention cases on a pass-through service are the suite's gap, not a held-data deployment to supply", async () => {
+test("C9's legal-retention cases on an unsigned pass-through service name the statement to sign, not a held-data deployment", async () => {
   for (const caseId of ["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each case opens its own stand-in client.
     const results = await runLegacyFamilyAssertions(familyCase(caseId), {
@@ -300,7 +300,8 @@ test("C9's legal-retention cases on a pass-through service are the suite's gap, 
     assert.ok(results.length);
     for (const result of results) {
       assert.equal(result.outcome, "not-verified", JSON.stringify(result));
-      assert.equal(result.cause, "suite", JSON.stringify(result));
+      assert.equal(result.cause, "target", JSON.stringify(result));
+      assert.match(result.missingInput, /^Statement to sign for the hosted service's storage-only part/u);
       assert.ok(!result.missingInput.includes("held-data operation, storage"), result.missingInput);
     }
   }
