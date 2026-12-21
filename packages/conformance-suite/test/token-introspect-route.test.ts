@@ -147,9 +147,12 @@ describe("the kit's introspect route", () => {
 describe("the token family's introspection", () => {
   const family = (run: KitRun, origin: string, introspect?: ReturnType<typeof kitIntrospect>) =>
     tokensFamilyFromKit({
+      // The journey's one captured, issuer-bound discovery document: the same one the product serves.
       journey: {
         client: () => ({ id: "client_1", redirectUri: "http://127.0.0.1/callback" }),
         otherClient: () => undefined,
+        metadataUrl: () => `${origin}/.well-known/oauth-authorization-server`,
+        issuerBoundMetadata: () => ({ introspection_endpoint: `${origin}/introspect` }),
       } as never,
       metadataUrl: `${origin}/.well-known/oauth-authorization-server`,
       queryBase: `${origin}/v1`,
