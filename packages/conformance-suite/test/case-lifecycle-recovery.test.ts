@@ -254,7 +254,7 @@ for (const scenario of [
   });
 }
 
-for (const scenario of ["reply-lost", "refused"] as const) {
+for (const scenario of ["reply-lost", "failed-after-start", "refused-before-start", "null-reply"] as const) {
   test(`ordinary lifecycle action, no timeout: ${scenario}`, { timeout: 20000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "pdpp-fence-"));
     const bearer = randomUUID();
@@ -281,7 +281,8 @@ for (const scenario of ["reply-lost", "refused"] as const) {
       instance: view,
       parameters: {} as ChannelContext["parameters"],
       clock: async () => {
-        if (scenario === "refused") throw new Error("synthetic clock refusal");
+        // The action began and then failed: the parent cannot say the boot is unchanged.
+        if (scenario === "failed-after-start") throw new Error("synthetic clock failure");
         // The parent finished the boot-changing action; only its reply is lost on the way back.
         committed = "unadopted-boot";
         return "moved";
@@ -312,7 +313,10 @@ for (const scenario of ["reply-lost", "refused"] as const) {
           reply.on("error", () => outgoing.destroy());
           reply.on("end", () => {
             if (incoming.url === "/clock" && scenario === "reply-lost") outgoing.destroy();
-            else {
+            else if (incoming.url === "/clock" && scenario === "null-reply") {
+              outgoing.writeHead(200, { "content-type": "application/json" });
+              outgoing.end("null");
+            } else {
               outgoing.writeHead(reply.statusCode ?? 500, { "content-type": "application/json" });
               outgoing.end(Buffer.concat(bytes));
             }
@@ -352,19 +356,20 @@ for (const scenario of ["reply-lost", "refused"] as const) {
     t.after(() => first.end());
     // The case sees the lost reply as an error and may even catch it; it does not time out.
     await first.within(async () => {
-      await assert.rejects(channel.moveClock({ advance: 1 }));
+      // A refusal of the request itself (a fractional amount) comes before the action starts.
+      await assert.rejects(channel.moveClock({ advance: scenario === "refused-before-start" ? 1.5 : 1 }));
     });
     assert.equal(recoveries, 0);
 
     const next = startCaseTimeLimit("next-test", 5000);
     t.after(() => next.end());
     const seen = await next.within(async () => ({ used, recoveries, probes }));
-    if (scenario === "reply-lost") {
+    if (scenario === "refused-before-start") {
+      // The parent's receipt says the action never began: the boot did not change, so nothing is recovered.
+      assert.deepEqual(seen, { used: "initial", recoveries: 0, probes: 0 });
+    } else {
       // The next case's body runs only on a boot recovered, adopted and owner-verified before it.
       assert.deepEqual(seen, { used: "recovered-boot", recoveries: 1, probes: 1 });
-    } else {
-      // A known refusal is an answer: the boot did not change, so nothing is recovered.
-      assert.deepEqual(seen, { used: "initial", recoveries: 0, probes: 0 });
     }
   });
 }

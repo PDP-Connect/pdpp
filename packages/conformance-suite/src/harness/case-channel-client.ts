@@ -83,8 +83,9 @@ export interface CaseChannelClient {
   /** Fence one expired case and verify the recovered product before another case runs. */
   readonly recoverExpired?: (epoch: string, deadlineAt?: number) => Promise<void>;
   /**
-   * Whether a boot-changing action of this case epoch ended without an answer (cancelled, or the reply was lost): the
-   * product may then run on a boot no case adopted, so the next case must recover it first.
+   * Whether a boot-changing action of this case epoch ended with its outcome unknown (cancelled, the reply lost, or a
+   * failure the parent does not say changed nothing): the product may then run on a boot no case adopted, so the next
+   * case must recover it first.
    */
   readonly unresolvedFor?: (epoch: string) => boolean;
   /** The run kills the product by process id and confirms its health address no longer answers. */
@@ -243,20 +244,23 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
           response.on("end", () => {
             let value: Record<string, unknown> = {};
             try {
-              value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+              const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+              if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) value = parsed as Record<string, unknown>;
             } catch {
               // Reported below by status.
             }
             if (response.statusCode === 200 && value.ok === true) {
               done(value);
             } else {
+              // Only the parent's receipt that the action changed nothing settles a failed boot-changing action.
+              if (value.changed !== false) unanswered();
               fail(new CaseChannelError(action, response.statusCode ?? 0, typeof value.error === "string" ? value.error : `answer ${response.statusCode}`));
             }
           });
         },
       );
-      // No answer to a boot-changing action: whether the parent finished it is unknown, so the epoch stays unresolved
-      // until a recovery adopts and verifies the boot. A known answer (any HTTP status) is not unresolved.
+      // A boot-changing action with no answer, or a failed one the parent does not say changed nothing: whether the boot
+      // changed is unknown, so the epoch stays unresolved until a recovery adopts and verifies the boot.
       const unanswered = () => {
         if (active && lifecycleMutation(action)) abandonedCalls.add(active.id);
       };

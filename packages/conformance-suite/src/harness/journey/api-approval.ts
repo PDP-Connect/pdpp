@@ -49,12 +49,24 @@ const sameSet = (left: readonly string[], right: readonly string[]) => left.leng
  * them, each stream's fields, resources and time range. The reply's own values are read; the kit only says where.
  */
 /**
- * The source id a request the suite sends straight to the product names (a pushed request, a client's own request): the
- * product's own id for the suite's seeded source (the kit's `sourceAliases`), as the authorization journey sends it. A
- * request sent through a kit route template keeps the suite's id; the template sends `{sourceAlias}` itself.
+ * The source id a request the suite sends straight to the product names (a pushed request, a client's own request, a
+ * grant's `source.id`): the product's own id for the suite's seeded source (the kit's `sourceAliases`) when that alias is
+ * an absolute URI, else the suite's own id. Core makes `source.id` the absolute-URI authorization identity, "not a local
+ * package name, connector key, storage namespace" (Section 5), so an alias that is a local key (a connector key the
+ * product files records under) is a template value only, never a source id on the wire.
  */
 export function productSourceId(run: KitRun, sourceId: string): string {
+  const alias = run.parameters.sourceAliases?.[sourceId];
+  return alias !== undefined && isAbsoluteUri(alias) ? alias : sourceId;
+}
+
+/** The value of `{sourceAlias}` in a kit route template: the kit's alias for the suite's source, whatever its form. */
+export function sourceAliasOf(run: KitRun, sourceId: string): string {
   return run.parameters.sourceAliases?.[sourceId] ?? sourceId;
+}
+
+function isAbsoluteUri(value: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:/iu.test(value) && URL.canParse(value);
 }
 
 export function reviewDifference(
@@ -226,7 +238,7 @@ export async function stageByApi(selection: readonly ResourceStreamSelection[], 
     // Nobody read what the owner would approve, so no grant is credited for it.
     throw stop.control("owner-review", "a review the suite can read and compare with the request (route reviewRead, returning streams and source)");
   }
-  const sourceAlias = run.parameters.sourceAliases?.[sourceId] ?? sourceId;
+  const sourceAlias = sourceAliasOf(run, sourceId);
   const context = routeContext(run, options.session);
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(12).toString("base64url");

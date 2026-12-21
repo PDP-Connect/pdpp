@@ -15,7 +15,7 @@ import { stop } from "../case-stop.ts";
 import { caseChannelFromEnv } from "../case-channel-client.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
-import { productSourceId, stageByApi } from "../journey/api-approval.ts";
+import { productSourceId, sourceAliasOf, stageByApi } from "../journey/api-approval.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
 import { nextRequestOrder, sourceOfPushedRequest } from "../journey/pushed-request.ts";
 import { narrowingByKind, ownerReviewQuery, reviewBySession } from "../journey/api-approval-review.ts";
@@ -570,7 +570,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           fetch(streamRecordsUrl(parts.run as KitRun, stream), { headers: { authorization: `Bearer ${token}` } }),
         owner: async (stream: string) => {
           const run = parts.run as KitRun;
-          const alias = productSourceId(run, SELECTION_FIXTURE.source);
+          const alias = sourceAliasOf(run, SELECTION_FIXTURE.source);
           const token = await mintedOwner(run, routeContext(run, await journey.signedInOwner()), { ...baseValues(run), source: SELECTION_FIXTURE.source, sourceAlias: alias })?.reader();
           return fetch(streamRecordsUrl(run, stream), { headers: { authorization: `Bearer ${token ?? ""}` } });
         },

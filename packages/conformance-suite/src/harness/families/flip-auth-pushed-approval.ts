@@ -26,7 +26,7 @@ import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-readin
 import { callRoute, kitFault, type RouteReply } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
-import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, requestDetails, reviewDifference, unredeemed } from "../journey/api-approval.ts";
+import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, sourceAliasOf, requestDetails, reviewDifference, unredeemed } from "../journey/api-approval.ts";
 import { sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { grantedHandles, type InstancePick, type OwnerPageChoice } from "../journey/authorization-journey.ts";
 import { pushedStartUrl } from "../journey/pushed-request.ts";
@@ -191,8 +191,8 @@ async function stageByPushOnce(asked: readonly ResourceStreamSelection[], option
   const client: RequestingClient = options.client ?? owner.client();
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(12).toString("base64url");
-  const sourceAlias = productSourceId(run, sourceId);
-  const details = requestDetails(selection, sourceAlias, options.terms);
+  const sourceAlias = sourceAliasOf(run, sourceId);
+  const details = requestDetails(selection, productSourceId(run, sourceId), options.terms);
   const codeChallenge = createHash("sha256").update(verifier).digest("base64url");
   const base = {
     ...options.values,

@@ -25,7 +25,7 @@ import { request } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer, registeredCode } from "../product-answer.ts";
-import { approveByApi } from "./api-approval.ts";
+import { approveByApi, productSourceId } from "./api-approval.ts";
 import { reviewRefusalAfterPage, sessionOfRequestUrl } from "./review-refusal.ts";
 import { pushedStartUrl } from "./pushed-request.ts";
 // flip:hosted
@@ -617,8 +617,8 @@ export class AuthorizationJourney {
         type: DATA_ACCESS,
         purpose_code: PURPOSE_EXPORT,
         access_mode: "continuous",
-        // The product knows the source by the kit's alias for the suite's fixture source, so the request names that.
-        source: { id: run.parameters.sourceAliases?.[options.sourceId] ?? options.sourceId },
+        // The product may know the source by the kit's alias (an absolute URI) for the suite's fixture source.
+        source: { id: productSourceId(run, options.sourceId) },
         // A request by preset names the preset and no streams (Core: exactly one of the two).
         ...(options.preset !== undefined && { selection_preset: options.preset }),
         ...(options.preset === undefined && { streams: selection.map((stream) => ({

@@ -337,6 +337,9 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       reply(400, { error: (error as Error).message });
       return;
     }
+    // Whether the action began. A refusal before it began (the fence, or a 400 that checks only the request) changed
+    // nothing, and the reply says so; any other failure of a boot-changing action leaves the boot unknown.
+    let started = false;
     try {
       if (recovery) {
         if (typeof body.expiredEpoch !== "string" || !/^[a-f0-9-]{36}$/u.test(body.expiredEpoch)) {
@@ -351,11 +354,15 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
         reply(200, { ok: true, ...receipt });
       } else {
         const value = await fence.enqueue(typeof body.caseEpoch === "string" ? body.caseEpoch : undefined,
-          () => action!(body), lifecycleMutation(name));
+          () => {
+            started = true;
+            return action!(body);
+          }, lifecycleMutation(name));
         reply(200, { ok: true, ...value });
       }
     } catch (error) {
-      reply(error instanceof ChannelError ? error.status : 500, { error: (error as Error).message });
+      const unchanged = !started || (error instanceof ChannelError && error.status === 400);
+      reply(error instanceof ChannelError ? error.status : 500, { error: (error as Error).message, ...(unchanged && { changed: false }) });
     }
   };
 

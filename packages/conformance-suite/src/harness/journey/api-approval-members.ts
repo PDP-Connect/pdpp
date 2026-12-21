@@ -21,7 +21,7 @@ import { callRoute, type RouteReply, type RouteTemplate } from "../kit/route-tem
 import { REQUIRED_GRANT_VERSION } from "../grant-schema.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { kitEndGrant } from "../seed/grant-end.ts";
-import { type ApiDecision, type ApiRequestTerms, type ApiStage, productSourceId, sentRequestOf, stageByApi } from "./api-approval.ts";
+import { type ApiDecision, type ApiRequestTerms, type ApiStage, productSourceId, sentRequestOf, sourceAliasOf, stageByApi } from "./api-approval.ts";
 import { grantedHandles } from "./authorization-journey.ts";
 
 /** What the members need from the run: the client the journey registered, the owner's session, the source the suite seeded. */
@@ -225,7 +225,7 @@ export function approvalMembersOver(parts: {
     parts.sourceId &&
       (async () => {
         const source = await (parts.sourceId as () => Promise<string>)();
-        return { source, sourceAlias: productSourceId(run, source) };
+        return { source, sourceAlias: sourceAliasOf(run, source) };
       })
   );
   return {

@@ -59,7 +59,7 @@ import { ownerLifecycleFromKit } from "../harness/families/flip-owner-lifecycle.
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
 import { baseValues, connectionOf, type KitRun, ownerReadScopeOf, routeContext, secretOf } from "../harness/kit/kit-config.ts";
 import { callRoute, type TemplateValues } from "../harness/kit/route-template.ts";
-import { productSourceId } from "../harness/journey/api-approval.ts";
+import { productSourceId, sourceAliasOf } from "../harness/journey/api-approval.ts";
 import { observerReceipts } from "../harness/observers/index.ts";
 import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
 import { type ResourceKitParts, ownerGrantListOfKit, resourceFamilyFromReads, servedSourcesOfKit, subjectIdOfKit, resourceStatementsOfKit, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
@@ -510,7 +510,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   ): Promise<Pick<ResourceKitParts, "introspection" | "installLegacyAuthorization" | "operatorDiagnostic">> {
     const mintValues = async () => ({
       source: fixture?.sourceId,
-      sourceAlias: fixture ? productSourceId(kit, fixture.sourceId) : undefined,
+      sourceAlias: fixture ? sourceAliasOf(kit, fixture.sourceId) : undefined,
       instance: fixture?.cast.instances.first,
       instanceId: fixture?.cast.instances.first,
     });
@@ -532,7 +532,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             const sources = [fixture.sourceId, FOREIGN_SOURCE].filter((source, at, all) => all.indexOf(source) === at && aliases[source] !== undefined);
             const answers = [];
             for (const source of sources) {
-              const credential = await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: productSourceId(kit, source) }, routeContext(kit));
+              const credential = await mintSourceWideCredential(mint, { ...baseValues(kit), source, sourceAlias: sourceAliasOf(kit, source) }, routeContext(kit));
               if ("token" in credential) {
                 answers.push({ source, ...(await introspect(credential.token, credential.token)) });
               }
@@ -712,7 +712,7 @@ export class HttpTargetAdapter implements TargetAdapter {
             kitIntrospect(kit, async () => {
               const source = await this.seededSourceId(kit);
               const instance = await this.seededFirstInstance(kit);
-              return { source, sourceAlias: productSourceId(kit, source), instance, instanceId: instance };
+              return { source, sourceAlias: sourceAliasOf(kit, source), instance, instanceId: instance };
             }),
           ...(kit.multiInstance && { ownerInstance: () => this.seededFirstInstance(kit) }),
           selectionSource: async () => {
@@ -838,16 +838,8 @@ export class HttpTargetAdapter implements TargetAdapter {
           await this.probeAbsence({ queryBase, seeded: { fixture: seeded.fixture }, grant: grantFor });
         } catch (error) {
           if (isBootCredentialAdoptionError(error)) throw error;
-          if (error instanceof ProductAnswer) {
-            const member = validProductMember(error.member) ? error.member : "unrecognized";
-            process.stderr.write(
-              `absence probes not built: product-answered:${member} HTTP ${error.status}${error.errorCode ? ` ${error.errorCode}` : ""}\n`
-            );
-          } else if (error instanceof CaseStop) {
-            process.stderr.write(`absence probes not built: ${error.outcome.outcome} ${error.outcome.reason.code}\n`);
-          } else {
-            throw error;
-          }
+          if (!(error instanceof ProductAnswer || error instanceof CaseStop)) throw error;
+          process.stderr.write(`absence probes not built: ${probeFailure(error)}\n`);
         }
       }
       const runChannel = caseChannelFromEnv();
@@ -890,7 +882,7 @@ export class HttpTargetAdapter implements TargetAdapter {
               ...resourceStatementsOfKit(kit.bases, this.config.declaration),
               ...ownerGrantListOfKit(kit),
               ...servedSourcesOfKit(kit, () => (seeded.fixture as NonNullable<typeof seeded.fixture>).cast.streams.primary),
-              ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? productSourceId(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
+              ...subjectIdOfKit(kit && kitIntrospect(kit, async () => ({ source: seeded.fixture?.sourceId, sourceAlias: seeded.fixture ? sourceAliasOf(kit, seeded.fixture.sourceId) : undefined, instance: seeded.fixture?.cast.instances.first, instanceId: seeded.fixture?.cast.instances.first }))),
               fixture: () => {
                 if (seeded.error) {
                   throw seeded.error;
@@ -918,7 +910,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         const primary = seeded?.fixture?.streams.find(({ name }) => name === seeded.fixture?.cast.streams.primary);
         const mintValues = async () => ({
           source: seeded?.fixture?.sourceId,
-          sourceAlias: productSourceId(kit, seeded?.fixture?.sourceId as string),
+          sourceAlias: sourceAliasOf(kit, seeded?.fixture?.sourceId as string),
           instance: seeded?.fixture?.cast.instances.first,
           instanceId: seeded?.fixture?.cast.instances.first,
         });
@@ -1061,10 +1053,11 @@ export class HttpTargetAdapter implements TargetAdapter {
       try {
         grant = await options.grant([{ name: stream.name, fields: stream.fields, instanceIds: [fixture.cast.instances.first] }]);
       } catch (error) {
+        if (isBootCredentialAdoptionError(error)) throw error;
         if (error instanceof CaseStop && error.outcome.outcome === "not-run") {
           clientGrantStop = error;
         }
-        process.stderr.write(`absence probes: no grant for the client credential: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`absence probes: no grant for the client credential: ${probeFailure(error)}\n`);
       }
     }
     const origin = new URL(options.queryBase).origin;
@@ -1397,7 +1390,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     const { fixture } = seeded;
     const ask = kitIntrospect(kit, async () => ({
       source: fixture.sourceId,
-      sourceAlias: productSourceId(kit, fixture.sourceId),
+      sourceAlias: sourceAliasOf(kit, fixture.sourceId),
       instance: fixture.cast.instances.first,
       instanceId: fixture.cast.instances.first,
     }));
@@ -1708,4 +1701,31 @@ export function healthAndBuild(kit: KitRun): { readonly healthUrl?: string; read
     ...(typeof template === "string" && { healthUrl: template.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole) }),
     ...(commit && { declaredBuild: { commit, dirty: false } }),
   };
+}
+
+/** Registered OAuth and PDPP error codes Core names. Any other code a product sends is its own text and is not published. */
+const PUBLISHED_ERROR_CODES: ReadonlySet<string> = new Set([
+  "access_denied", "grant_expired", "grant_invalid", "grant_revoked", "grant_stream_not_allowed", "grant_time_range_exceeded",
+  "insufficient_scope", "invalid_authorization_details", "invalid_client", "invalid_cursor", "invalid_expand", "invalid_grant",
+  "invalid_request", "invalid_token", "not_found", "rate_limit_exceeded", "server_error", "temporarily_unavailable",
+  "unauthorized_client", "unknown_field", "unsupported_grant_type", "unsupported_response_type", "unsupported_version",
+]);
+
+/**
+ * The published line for a setup step that stopped while probing absent features: the suite's own outcome kind, the
+ * adapter member, a numeric status and a registered code only. The product's prose and unregistered codes stay out;
+ * the private diagnostics keep the rest.
+ */
+function probeFailure(error: unknown): string {
+  if (error instanceof ProductAnswer) {
+    const member = validProductMember(error.member) ? error.member : "unrecognized";
+    const status = Number.isSafeInteger(error.status) ? error.status : 0;
+    const code = error.errorCode !== undefined && PUBLISHED_ERROR_CODES.has(error.errorCode) ? ` ${error.errorCode}` : "";
+    return `product-answered:${member} HTTP ${status}${code}`;
+  }
+  if (error instanceof CaseStop) {
+    const kind = /^[a-z-]+/u.exec(error.outcome.reason.code)?.[0] ?? "stop";
+    return `${error.outcome.outcome} ${kind}`;
+  }
+  return "suite error (see private diagnostics)";
 }

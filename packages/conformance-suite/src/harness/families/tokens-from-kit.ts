@@ -15,6 +15,7 @@ import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
 import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { reviewBySession } from "../journey/api-approval-review.ts";
+import { productSourceId } from "../journey/api-approval.ts";
 import { confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
@@ -176,7 +177,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     ordinaryDetail: {
       type: DATA_ACCESS,
       // The grant names the source as the product knows it (the kit's `sourceAliases`), as the authorization journey does.
-      source: { id: parts.run?.parameters.sourceAliases?.[fixture.sourceId] ?? fixture.sourceId },
+      source: { id: parts.run ? productSourceId(parts.run, fixture.sourceId) : fixture.sourceId },
       purpose_code: PURPOSE_EXPORT,
       access_mode: "continuous",
       streams: [{ name: fixture.stream, fields: [...fixture.fields], ...(fixture.instanceId !== undefined && { instance_ids: [fixture.instanceId] }) }],

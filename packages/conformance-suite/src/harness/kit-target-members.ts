@@ -20,7 +20,7 @@ import { baseValues, connectionOf, defaultOwnerSourceValues, routeContext } from
 import { mintedOwner } from "./seed/minted-owner.ts";
 import { SELECTION_CONNECTION } from "./seed/selection-seed.ts";
 import { source as SELECTION_SOURCE } from "./standins/authorization.ts";
-import { productSourceId } from "./journey/api-approval.ts";
+import { productSourceId, sourceAliasOf } from "./journey/api-approval.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, apiApprovalMembers } from "./journey/api-approval-members.ts";
 import { type SelectionMemberParts, selectionMembers } from "./journey/selection-members.ts";
 import { declarationDocumentMember, declarationSubmitMember } from "./seed/declaration-submit.ts";
@@ -93,7 +93,7 @@ function ownerGrantRowOf(parts: Pick<KitTargetMemberParts, "run" | "sourceId">) 
   return run.parameters.routes?.ownerGrants
     ? kitOwnerReads(run, async () => {
         const source = await parts.sourceId();
-        return { source, sourceAlias: productSourceId(run, source) };
+        return { source, sourceAlias: sourceAliasOf(run, source) };
       }).grantRow
     : undefined;
 }

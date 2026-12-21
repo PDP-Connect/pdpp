@@ -124,11 +124,15 @@ export function kitResourceControls(options: {
     return reply.status === 401 && context.renew && (await context.renew("owner")) ? ask() : reply;
   };
   // Core detail reads accept the instance selector. Source selectors are for lists.
-  const readDetail = (stream: string, id: string, instanceId: string) =>
-    ownerRequest(
-      `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`,
-      run.multiInstance ? { instance_id: instanceId } : {}
-    );
+  const readDetail = async (stream: string, id: string, instanceId: string) => {
+    const url = `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`;
+    if (run.multiInstance) return ownerRequest(url, { instance_id: instanceId });
+    // Core: instance_id is required once the owner's scope covers more than one instance of the stream, and a missing one
+    // is refused with 400 invalid_request. The seed itself writes a second connection, so a product that declares one
+    // instance per source can still hold two here; it is asked again with the instance named.
+    const plain = await ownerRequest(url, {});
+    return plain.status === 400 && registeredCode(plain.json) === "invalid_request" ? ownerRequest(url, { instance_id: instanceId }) : plain;
+  };
   // A product that cannot answer a detail read for one test record (a server error, or another record's data) has not
   // said the record is absent or present. The suite then reads the stream's list, which names every record by its key, to learn what the
   // product holds. The product's failed detail read stays the product's answer for any case that reads that record.

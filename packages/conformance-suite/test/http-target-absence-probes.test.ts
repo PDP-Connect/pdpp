@@ -124,39 +124,43 @@ describe("setup() probes what the declaration says is absent", () => {
     }
   });
 
-  it("a refusal while probing leaves the probes unbuilt and still finishes setup, so every other case runs", async () => {
-    const product = await standIn();
-    product.flags.clientReads = true;
-    const prose = "synthetic product prose, not for the published log";
-    const refused = () => {
-      throw new ProductAnswer("issueGrant", {
-        status: 400,
-        body: { error: "invalid_authorization_details", error_description: prose },
-      });
-    };
-    const written: string[] = [];
-    const write = process.stderr.write;
-    process.stderr.write = ((chunk: string | Uint8Array) => {
-      written.push(String(chunk));
-      return true;
-    }) as typeof process.stderr.write;
-    try {
-      const adapter = await setupFor(product, declaration("repo:src/evidence.ts#L1"), refused);
-      process.stderr.write = write;
+  for (const [code, line] of [
+    ["invalid_authorization_details", "product-answered:issueGrant HTTP 400 invalid_authorization_details\n"],
+    // A code of the right shape that no registry names is the product's own text all the same.
+    ["acme_internal_shard_7", "product-answered:issueGrant HTTP 400\n"],
+  ] as const) {
+    it(`a refusal while probing (${code}) leaves the probes unbuilt, still finishes setup, and logs only typed fields`, async () => {
+      const product = await standIn();
+      product.flags.clientReads = true;
+      const prose = "synthetic product prose, not for the published log";
+      const refused = () => {
+        throw new ProductAnswer("issueGrant", { status: 400, body: { error: code, error_description: prose } });
+      };
+      const written: string[] = [];
+      const write = process.stderr.write;
+      process.stderr.write = ((chunk: string | Uint8Array) => {
+        written.push(String(chunk));
+        return true;
+      }) as typeof process.stderr.write;
       try {
-        assert.equal(adapter.absenceDecision, undefined);
-        assert.deepEqual(adapter.declarations?.inapplicable ?? [], []);
-        const log = written.join("");
-        assert.match(log, /absence probes not built: product-answered:issueGrant HTTP 400 invalid_authorization_details/);
-        assert.ok(!log.includes(prose), "the product's prose never reaches the published log");
+        const adapter = await setupFor(product, declaration("repo:src/evidence.ts#L1"), refused);
+        process.stderr.write = write;
+        try {
+          assert.equal(adapter.absenceDecision, undefined);
+          assert.deepEqual(adapter.declarations?.inapplicable ?? [], []);
+          const log = written.join("");
+          assert.ok(log.includes(`absence probes not built: ${line}`), log);
+          assert.ok(!log.includes(prose), "the product's prose never reaches the published log");
+          if (code === "acme_internal_shard_7") assert.ok(!log.includes(code), "an unregistered code never reaches the published log");
+        } finally {
+          await adapter.teardown();
+        }
       } finally {
-        await adapter.teardown();
+        process.stderr.write = write;
+        await product.close();
       }
-    } finally {
-      process.stderr.write = write;
-      await product.close();
-    }
-  });
+    });
+  }
 
   it("an error that is not the product's answer still ends setup", async () => {
     const product = await standIn();
