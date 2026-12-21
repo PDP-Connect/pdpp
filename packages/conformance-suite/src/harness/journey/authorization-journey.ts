@@ -86,7 +86,9 @@ export function matchingOwnerCallback(arrivals: readonly URL[], since: number, e
       return actual.length === offered.length && offered.every((value, index) => actual[index] === value);
     })
   );
-  return matches.length === 1 ? matches[0] : undefined;
+  // A browser may deliver one redirect twice (a reload, a preconnect). Identical receipts are one answer; two different
+  // answers to one request are ambiguous.
+  return new Set(matches.map(({ href }) => href)).size === 1 ? matches[0] : undefined;
 }
 
 /** The displayed review and its independently captured callback, when a request supplied its exact tuple. */

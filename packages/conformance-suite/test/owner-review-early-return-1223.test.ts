@@ -24,10 +24,14 @@ test("an opted-in ineligible review returns its exact pre-decision browser callb
   assert.equal(observed.exchanges.length, 1);
 });
 
-test("without the opt-in or with duplicate matching callbacks, a previous return is not an owner decision", async () => {
+test("without the opt-in or with two different matching callbacks, a previous return is not an owner decision", async () => {
   const page = async () => { throw new Error("there must not be another page action"); };
   await assert.rejects(journey([older, callback], page).decideOpenReview("approve", opened), /returned before/u);
-  await assert.rejects(journey([older, callback, callback], page).decideOpenReview("deny", opened, undefined, { observeProductReturn: true }), /returned before/u);
+  const different = new URL(callback.href);
+  different.searchParams.set("error_description", "another answer");
+  await assert.rejects(journey([older, callback, different], page).decideOpenReview("deny", opened, undefined, { observeProductReturn: true }), /returned before/u);
+  const twice = await journey([older, callback, new URL(callback.href)], page).decideOpenReview("deny", opened, undefined, { observeProductReturn: true });
+  assert.equal(twice.arrivalUrl, callback.href, "one answer delivered twice is one answer");
 });
 
 test("a callback delivered while the page is being read is used before any new action", async () => {

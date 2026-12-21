@@ -3,6 +3,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { publishedFailure } from "../harness/published-failure.ts";
 import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "../harness/answer-attribution.ts";
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
@@ -1230,7 +1231,7 @@ async function finishSent(family: AuthorizationFamily, sent: Sent): Promise<Earl
     return {
       ...unanswered(
         opened.responses,
-        `the owner's review could not be finished: ${missing?.reason.text ?? errorText(error)}`,
+        `the owner's review could not be finished: ${missing?.reason.text ?? publishedFailure(error)}`,
         missing && ownerOf(missing.reason.code)
       ),
       reviewed: true,
@@ -1952,8 +1953,6 @@ export interface Sent {
   readonly url?: string | undefined;
 }
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly unknown[]): Promise<Sent> {
   const state = randomBytes(16).toString("base64url");
   let staged: Awaited<ReturnType<Oauth["stage"]>>;
@@ -2203,7 +2202,7 @@ async function openSent(family: AuthorizationFamily, sent: Sent): Promise<Early>
   try {
     return await resolvedHop(family, sent, [first, await sent.open()]);
   } catch (error) {
-    return unanswered([first], `no answer (${errorText(error)})`);
+    return unanswered([first], `no answer (${publishedFailure(error)})`);
   }
 }
 

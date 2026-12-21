@@ -68,6 +68,10 @@ it("only the matching callback can stop the current decision, not an older or ot
   const mismatchQuery = new URL(right.href.replace("fixture=registered", "fixture=other"));
   assert.equal(matchingOwnerCallback([right, old, missing, duplicate, mismatch, mismatchQuery], 1, expected), undefined);
   assert.equal(matchingOwnerCallback([right, old, right, old], 1, expected), right);
+  assert.equal(matchingOwnerCallback([right, new URL(right.href)], 0, expected), right, "one redirect received twice is one answer");
+  const other = new URL(right.href);
+  other.searchParams.set("error", "access_denied");
+  assert.equal(matchingOwnerCallback([right, other], 0, expected), undefined, "two different answers are ambiguous");
 });
 
 describe("declaredOrigins", () => {

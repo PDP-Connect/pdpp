@@ -13,6 +13,7 @@ import {
   requiredObservation,
   selection,
 } from "./authorization-family-support.ts";
+import { publishedFailure } from "../harness/published-failure.ts";
 import { dataOf, decodedListReply, matchesResourceError, Observation, object, rows } from "./resource-family-kit.ts";
 
 export const CLIENT_VIEW_CASE = defineAuthorizationCase(
@@ -23,7 +24,7 @@ export const CLIENT_VIEW_CASE = defineAuthorizationCase(
     const open = requiredObservation(family.openClientView, reason.control("openClientView", missing));
     let why = "";
     const opened = await open().catch((error: unknown) => {
-      why = error instanceof Error ? error.message : String(error);
+      why = publishedFailure(error);
       return undefined;
     });
     const peer = requiredObservation(opened, reason.fixture("companion-resource-server", why === "" ? missing : why));
