@@ -20,6 +20,7 @@ import type { TargetDeclarations } from "../src/requirements/declared-outcomes.t
 import { sharedDuty } from "../src/requirements/other-party.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { HOSTED_C9_CASES } from "../src/tests/held-data-family-held.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protocol.ts";
 import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
@@ -38,7 +39,7 @@ const SERVICE = {
 };
 
 function familyCase(caseId: string) {
-  const found = [...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES].find((item) => item.caseId === caseId);
+  const found = [...HOSTED_C9_CASES, ...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES].find((item) => item.caseId === caseId);
   assert.ok(found, caseId);
   return found;
 }

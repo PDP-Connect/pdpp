@@ -245,9 +245,10 @@ export function legacyFamilyCase({
           }));
           if (separatelyObserved) {
             const { byRecord } = captured.result;
+            const overall = observedOutcome && "reason" in observedOutcome ? observedOutcome : captured.result;
             return {
               byRecord: Object.fromEntries(requirements.map((record) => {
-                const row = byRecord?.[record.id];
+                const row = client.heldDataPassThrough ? byRecord?.[record.id] : undefined;
                 const unobserved = (): AssertionOutcome => ({
                   outcome: "not-run",
                   reason: reason.fixture("separate-reporting-observation", "A separate attributed instruction-report exchange for this duty."),
@@ -256,7 +257,7 @@ export function legacyFamilyCase({
                   ? observeCaseRecord(record, legacy.assertion, row, [...readbacks, ...wire])
                   : separatelyObserved.includes(record.id)
                     ? unobserved()
-                    : outcomeOf([record], legacy.assertion, captured.result, [...readbacks, ...wire]);
+                    : outcomeOf([record], legacy.assertion, overall, [...readbacks, ...wire]);
                 return [record.id, { ...outcome, ...observationProvenance(captured.result.observation) }];
               })),
             };

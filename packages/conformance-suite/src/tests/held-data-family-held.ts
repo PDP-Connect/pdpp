@@ -108,16 +108,23 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C4-3", "CL-22/C4-received-report-gives-first-receipt"],
 ];
 
-export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] = BINDINGS.map(([id, caseId]) => {
+function retainedCase(id: HeldDataLabel, caseId: string, hostedReports = false): FamilyCase<"heldData"> {
   const legacy = LEGACY.find((candidate) => candidate.caseId === caseId);
   if (!legacy) {
     throw new Error(`No held-data case ${caseId}`);
   }
-  const c9 = /\/C9-(?:event|unknown)-legal-retention$/u.test(caseId);
   return legacyFamilyCase({
     legacy,
-    requirements: heldDataRecords(c9 ? `${id}+${C9_RETAINED_REPORT}+${C9_COMPLETION_REPORT}` : id),
-    ...(c9 && { separatelyObserved: [C9_RETAINED_REPORT, C9_COMPLETION_REPORT] }),
+    requirements: heldDataRecords(hostedReports ? `${id}+${C9_RETAINED_REPORT}+${C9_COMPLETION_REPORT}` : id),
+    ...(hostedReports && { separatelyObserved: [C9_RETAINED_REPORT, C9_COMPLETION_REPORT] }),
     ...(caseId === "CL-23/invalid-retention-duration-is-already-due" && { matrixScope: true }),
   });
-});
+}
+
+export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] =
+  BINDINGS.map(([id, caseId]) => retainedCase(id, caseId));
+
+/** The same fixture used in a hosted assessment, with independent reports added to the plan. */
+export const HOSTED_C9_CASES: readonly FamilyCase<"heldData">[] = BINDINGS
+  .filter(([, caseId]) => /\/C9-(?:event|unknown)-legal-retention$/u.test(caseId))
+  .map(([id, caseId]) => retainedCase(id, caseId, true));

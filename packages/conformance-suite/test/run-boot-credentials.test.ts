@@ -3,8 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -16,6 +15,7 @@ import { refreshRunSecrets } from "../src/harness/kit/run-secrets-refresh.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { openCaseChannel } from "../src/run/case-channel.ts";
 import type { Executor } from "../src/run/executor.ts";
+import { Root } from "../src/run/safe-remove.ts";
 import { fixtureProduct3, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
@@ -228,7 +228,8 @@ for (const [kind, ids] of [
   ["family", AUTHORIZATION_CASES.slice(0, 2).map(({ caseId }) => caseId)],
 ] as const) {
   test(`failed boot adoption exits 70 and halts the ${kind} runner before another case`, () => {
-    const root = mkdtempSync(join(tmpdir(), "pdpp-boot-adoption-"));
+    const sandbox = Root.make("pdpp-boot-adoption-");
+    const root = sandbox.path;
     try {
       const target = join(root, "target.mjs");
       const marker = join(root, "cases.log");
@@ -268,7 +269,7 @@ for (const [kind, ids] of [
       assert.match(child.stderr, /must not be retried/u);
       assert.doesNotMatch(child.stderr, /private (?:adoption|cleanup) marker/u);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      sandbox.dispose();
     }
   });
 }
