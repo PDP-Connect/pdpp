@@ -6,7 +6,7 @@
 // own stop kind. A product's own text, an unregistered code and any suite message (which may quote a product reply) stay out.
 
 import { CaseStop } from "./case-stop.ts";
-import { ProductAnswer, registeredCode, validProductMember } from "./product-answer.ts";
+import { ProductAnswer, validProductMember } from "./product-answer.ts";
 
 /** A short printable protocol value, not a BLOB, body, or free-text field. */
 export function protocolValue(value: unknown): string {
@@ -15,9 +15,11 @@ export function protocolValue(value: unknown): string {
   return textClass("a protocol value", value);
 }
 
-/** Public assessment error codes use the same bounded shape as ProductAnswer. */
+/** Public error codes must be on the closed policy list, not merely shaped like codes. */
 export function publishedCode(value: unknown): string {
-  return (typeof value === "string" ? registeredCode({ error: value }) : undefined) ?? "an unregistered code";
+  return typeof value === "string" && PUBLISHED_ERROR_CODES.has(value)
+    ? value
+    : "an unregistered code";
 }
 
 /** A product reply body: its registered error code when it carries one, else only its class and length. */

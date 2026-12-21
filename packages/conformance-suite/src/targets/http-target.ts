@@ -1179,7 +1179,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     }
     try {
       const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
-      return { seeded: await seedSelectionSource({ queryBase, run: kit, session: await journey.ownerSession() }) };
+      return { seeded: await seedSelectionSource({ queryBase, run: kit, session: await journey.ownerSession(), sessionForRead: () => journey.ownerSession() }) };
     } catch (error) {
       process.stderr.write(`selection source not seeded: ${publishedFailure(error)}\n`);
       return { failure: error instanceof Error ? error : new Error(String(error)) };

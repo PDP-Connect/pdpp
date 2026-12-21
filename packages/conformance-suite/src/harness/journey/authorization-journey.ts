@@ -23,7 +23,7 @@ import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
 import { rfc8414Document, rfc8414MetadataUrl } from "../evidence-routes.ts";
-import { request } from "../http.ts";
+import { type PdppResponse, request } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
 import { ProductAnswer, registeredCode } from "../product-answer.ts";
@@ -134,6 +134,8 @@ export class AuthorizationJourney {
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
   private readonly discoveryUrl: string;
+  private readonly discoveryReply: PdppResponse;
+  private readonly boundIssuerDocument: Readonly<Record<string, unknown>> | undefined;
   // flip:hosted
   private readonly hosted: HostedClients | undefined;
 
@@ -142,6 +144,8 @@ export class AuthorizationJourney {
     arrivals: Map<string, URLSearchParams>;
     authorizeUrl: string;
     discoveryUrl: string;
+    discoveryReply: PdppResponse;
+    boundIssuerDocument: Readonly<Record<string, unknown>> | undefined;
     clientId: string;
     listener: Server;
     run: KitRun;
@@ -152,6 +156,8 @@ export class AuthorizationJourney {
     this.arrivals = init.arrivals;
     this.arrivalLog = init.arrivalLog;
     this.discoveryUrl = init.discoveryUrl;
+    this.discoveryReply = init.discoveryReply;
+    this.boundIssuerDocument = init.boundIssuerDocument;
     this.clientId = init.clientId;
     this.listener = init.listener;
     this.authorizeUrl = init.authorizeUrl;
@@ -233,7 +239,10 @@ export class AuthorizationJourney {
         await hosted?.close();
         throw stop.control("clients.client", "A registered client id for the suite's client app");
       }
-      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, hosted, discoveryUrl: discovery, listener, run, tokenUrl });
+      return new AuthorizationJourney({
+        arrivalLog, arrivals, authorizeUrl, clientId, hosted, discoveryUrl: discovery,
+        discoveryReply: metadata, boundIssuerDocument: document, listener, run, tokenUrl,
+      });
     } catch (error) {
       listener.close();
       throw error;
@@ -291,6 +300,15 @@ export class AuthorizationJourney {
   }
 
   /** Where the product's authorization server publishes its RFC 8414 metadata, as the product's parameters name it. */
+  /** The exact discovery receipt for this journey, not a cached result from another deployment. */
+  metadataObservation(): PdppResponse {
+    return this.discoveryReply;
+  }
+
+  issuerBoundMetadata(): Readonly<Record<string, unknown>> | undefined {
+    return this.boundIssuerDocument;
+  }
+
   metadataUrl(): string {
     if (this.discoveryUrl === "") {
       throw stop.control("authorization-server-metadata", "the authorization server's metadata at its well-known address; the product published none");

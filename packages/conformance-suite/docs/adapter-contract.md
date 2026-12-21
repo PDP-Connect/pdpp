@@ -492,6 +492,12 @@ values included: its whole body is `{document}` and a kit may not rebuild it (th
 admission cases that judge a product's answer to a document member use it. A kit may point it at the same URL as
 `declarationSubmit` when the product takes Core documents there.
 
+An optional `declarationRead` reads the AS's independently stored declaration for `{source}` or `{sourceAlias}`.
+It is a same-AS GET with no request body, sent signed out or with the legitimate owner session. Map the complete returned
+Core declaration as `returns.artifact` (for example, a product envelope may carry it under a nested key). The suite checks the
+returned source identity, uses the product's own opaque `declaration_version`, and compares fresh reads with the boot
+snapshot. A missing or changed document cannot be replaced with the declaration the suite submitted.
+
 `declarationDocumentSubmit` may map `returns.declarationVersion` (the version the product's reply names) and `returns.retainedDigest`
 (the digest of the bytes the product first accepted for that version). A reply that names the version the document carried is
 the product's decoded admission, as for `declarationSubmit`; the digest lets the equivocation case tell a retained revision from

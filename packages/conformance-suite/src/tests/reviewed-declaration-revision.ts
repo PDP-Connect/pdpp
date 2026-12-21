@@ -5,7 +5,7 @@ import type { Evidence } from "../report/result.ts";
 import { record } from "./authorization-family-support.ts";
 
 /** Only the product's successful, captured owner review, never the grant or fixture, can name its revision. */
-export function reviewedDeclarationRevision(exchanges: readonly Pick<Evidence, "response" | "wire">[]): string | undefined {
+export function reviewedDeclarationRevisions(exchanges: readonly Pick<Evidence, "response" | "wire">[]): readonly string[] {
   const observed = new Set<string>();
   for (const exchange of exchanges) {
     if (exchange.response.status < 200 || exchange.response.status >= 300 || exchange.wire?.response.bodyTruncated) {
@@ -21,5 +21,10 @@ export function reviewedDeclarationRevision(exchanges: readonly Pick<Evidence, "
       // HTML and truncated or malformed JSON cannot establish a reviewed revision.
     }
   }
-  return observed.size === 1 ? [...observed][0] : undefined;
+  return [...observed];
+}
+
+export function reviewedDeclarationRevision(exchanges: readonly Pick<Evidence, "response" | "wire">[]): string | undefined {
+  const revisions = reviewedDeclarationRevisions(exchanges);
+  return revisions.length === 1 ? revisions[0] : undefined;
 }

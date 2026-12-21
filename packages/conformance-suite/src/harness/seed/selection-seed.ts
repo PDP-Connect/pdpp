@@ -24,6 +24,7 @@ import { withSourceViews } from "../kit/source-views.ts";
 import { declarationDocumentMember, fixtureFieldSchema } from "./declaration-submit.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { sourceCredential } from "./source-connection.ts";
+import { bindRetainedSelectionRead } from "./retained-selection-read.ts";
 
 const accepted = (status: number) => status >= 200 && status < 300;
 /** The suite's handle for the fixture source's one connection, for kits whose routes name it and give no alias. */
@@ -40,6 +41,7 @@ export interface SeededSelection {
   readonly instanceId: string;
   /** The Core declaration document the suite built: its own copy, the input for the requests it builds, never the product's answer. */
   readonly declaration: Readonly<Record<string, unknown>>;
+  readonly readRetainedDeclaration?: () => Promise<Readonly<Record<string, unknown>> | null>;
   readonly sourceId: string;
   /**
    * The owner's own count of the records one stream of the source holds, read through the product's owner list read under
@@ -193,6 +195,7 @@ export async function seedSelectionSource(options: {
   readonly queryBase: string;
   readonly run: KitRun;
   readonly session?: RouteContext["session"];
+  readonly sessionForRead?: () => Promise<RouteContext["session"]>;
   /** Streams to declare and leave without a record. The default is the fixture's observed-empty stream. */
   readonly emptyStreams?: readonly string[];
 }): Promise<SeededSelection> {
@@ -307,7 +310,12 @@ export async function seedSelectionSource(options: {
     const body = object(reply.json);
     return reply.status === 200 && body.object === "stream_metadata" && body.name === stream ? body : undefined;
   };
-  return { instanceId, declaration: document, sourceId, countRecords, streamMetadata };
+  const readRetainedDeclaration = await bindRetainedSelectionRead({
+    run, sourceId, sourceAlias: alias, session: options.sessionForRead ?? (() => Promise.resolve(session)),
+  });
+  return { instanceId, declaration: document, sourceId, countRecords, streamMetadata,
+    ...(readRetainedDeclaration && { readRetainedDeclaration }),
+  };
 }
 
 /**

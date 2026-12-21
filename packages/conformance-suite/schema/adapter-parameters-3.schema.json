@@ -1239,6 +1239,19 @@
             }
           ]
         },
+        "declarationRead": {
+          "allOf": [
+            { "$ref": "#/$defs/flowRoute" },
+            {
+              "required": ["returns"],
+              "properties": {
+                "as": { "enum": ["none", "owner"] },
+                "method": { "const": "GET" },
+                "returns": { "required": ["artifact"] }
+              }
+            }
+          ]
+        },
         "declarationDocumentSubmit": {
           "allOf": [
             {

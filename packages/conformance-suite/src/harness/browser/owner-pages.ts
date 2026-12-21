@@ -125,9 +125,9 @@ export interface FinalDecisionPage {
 }
 
 async function readFinalDecisionPage(
-  page: BrowserPage, script: BrowserScript, streams: readonly string[], values: Readonly<Record<string, string>>,
+  page: BrowserPage, script: BrowserScript, url: string, streams: readonly string[], values: Readonly<Record<string, string>>,
 ): Promise<FinalDecisionPage> {
-  const displayTasks = script.filter(({ task }) => task === "show");
+  const displayTasks = script.filter(({ task, match }) => task === "show" && addressMatches(fill(match, undefined, values), url));
   const namesBoundRows = displayTasks.some(({ commands }) => commands.some((command) =>
     command[0] === "capture" && command[1] === "stream.{stream}.label" && isStreamRegion(command[2])
   ));
@@ -445,7 +445,7 @@ async function runCommand(
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion>,
   settled = false,
-  beforeClick?: () => Promise<void>
+  beforeClick?: () => Promise<string>
 ): Promise<void> {
   if (command[0] === "capture-render") {
     captured[command[1]] = { found: true, pageRender: await page.evaluate<PageRender>(renderReaderScript(command[2])) };
@@ -553,8 +553,17 @@ async function runCommand(
       if (after !== wanted) throw new SuiteStepError(`The page did not keep the declared control ${wanted ? "ticked" : "unticked"} after the owner pressed it.`, ` Selector: ${selector}.`);
     }
   } else if (action === "click") {
-    await beforeClick?.();
-    await page.evaluate(`${find}.click()`);
+    if (!beforeClick) {
+      await page.evaluate(`${find}.click()`);
+      return;
+    }
+    const witnessedUrl = await beforeClick();
+    const clicked = await page.evaluate<boolean>(`(() => {
+      if (window.location.href !== ${JSON.stringify(witnessedUrl)} || !(${find})) return false;
+      ${find}.click();
+      return true;
+    })()`);
+    if (!clicked) throw new SuiteStepError("The decision page changed before the final approval control.");
   }
 }
 
@@ -572,11 +581,19 @@ export async function runCommands(
   secrets: Readonly<Record<string, string>>,
   values: Readonly<Record<string, string>>,
   captured: Record<string, CapturedRegion> = {},
-  beforeFinalClick?: () => Promise<void>,
+  beforeFinalClick?: () => Promise<string>,
+  decisionReturned?: () => boolean,
 ): Promise<void> {
   let settled = false;
   const final = beforeFinalClick ? commands.findLastIndex(([action]) => action === "click") : -1;
+  if (beforeFinalClick && (final < 0 || commands[final]?.[3] === "if-offered")) {
+    throw new SuiteStepError("No required final approval click is declared for this decision task.");
+  }
+  const assertPending = () => {
+    if (decisionReturned?.()) throw new SuiteStepError("The product returned before the final approval control was observed.");
+  };
   for (const [index, command] of commands.entries()) {
+    if (final >= 0 && index <= final) assertPending();
     const url = await page.url().catch(() => "");
     if (!onDeclared(url, origins)) {
       const origin = originOf(url);
@@ -587,6 +604,7 @@ export async function runCommands(
     }
     const startedAt = Date.now();
     await runCommand(page, command, secrets, values, captured, settled, index === final ? beforeFinalClick : undefined);
+    if (final >= 0 && index < final) assertPending();
     // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
     const took = Date.now() - startedAt;
     if (took >= 1000) console.error(`[owner-pages] ${command[0]} took ${took} ms`);
@@ -727,12 +745,25 @@ async function playOwnerInner(options: {
       await runCommands(page, commands, origins, secrets, values, captured,
         task.task === decision && decisionEvidence
           ? async () => {
-              if (!onDeclared(await page.url().catch(() => ""), origins)) {
+              const requirePending = () => {
+                if (returned()) throw new SuiteStepError("The product returned before the final approval control was observed.");
+              };
+              requirePending();
+              const finalUrl = await page.url().catch(() => "");
+              if (!onDeclared(finalUrl, origins)) {
                 throw new SuiteStepError("The browser left a declared origin before the final approval control.");
               }
-              decisionEvidence.check(await readFinalDecisionPage(page, script, decisionEvidence.streams, values));
+              requirePending();
+              const displayed = await readFinalDecisionPage(page, script, finalUrl, decisionEvidence.streams, values);
+              const stillAt = await page.url().catch(() => "");
+              requirePending();
+              if (stillAt !== finalUrl) throw new SuiteStepError("The browser moved before the final approval control.");
+              decisionEvidence.check(displayed);
+              requirePending();
+              return finalUrl;
             }
           : undefined,
+        task.task === decision && decisionEvidence ? returned : undefined,
       );
     } catch (error) {
       return stuck(url, `${publishedFailure(error)}${await said(page)}`);

@@ -73,6 +73,8 @@ export async function enterByApi(input: {
   const { run, request } = input;
   const direct = await input.direct(request);
   if (direct.status !== 404 && direct.status !== 405) return { response: direct };
+  // A PAR handle names an already-submitted request, not a request the kit may replay from a template.
+  if (new URL(request.url).searchParams.has("request_uri")) return { response: direct };
   const route = run.parameters.routes?.authorizeRequest;
   if (route === undefined) return { response: direct };
   const query = new URL(request.url).searchParams;

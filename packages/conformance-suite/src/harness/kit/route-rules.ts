@@ -56,6 +56,7 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   viewChange: { actors: ["owner", "operator"], requires: [["view"], ["fields"]] },
   // Section 4.4: the exact declaration document a case wrote, unknown members included; nothing in the kit rebuilds it.
   declarationDocumentSubmit: { actors: ["owner", "operator"], requires: [["document"]], wholeBody: "document" },
+  declarationRead: { actors: ["none", "owner"], requires: [["source", "sourceAlias"]] },
   instanceDisconnect: { actors: ["owner"], requires: [["instanceId"]] },
   // Section 6.2: the retained approval is read for one grant; an owner's client-wide ending names the client.
   grantConsent: { actors: ["owner"], requires: [["grantId"]] },
@@ -201,6 +202,12 @@ export function checkRouteRules(parameters: KitParameters): void {
   }
   if (addresses.reviewEntry !== undefined && addresses.reviewEntry.split("{sessionId}").length !== 2) {
     throw kitFault("addresses", 'address "reviewEntry" does not carry {sessionId} exactly once, the session whose review the owner opens.');
+  }
+  const retained = routes.declarationRead;
+  if (retained && (retained.method !== "GET" || !retained.url.startsWith("{as}/") || retained.url.startsWith("{as}//") ||
+    retained.body !== undefined || retained.bodyBytes !== undefined || typeof retained.returns?.artifact !== "string" ||
+    !/\{source(?:Alias)?\}/u.test(retained.url))) {
+    throw kitFault("routes", "declarationRead must GET the named source from the AS without a body and map its full artifact.");
   }
   const entry = addresses.consentEntry;
   if (entry !== undefined && flow === "pushed-authorization-request" && !entry.includes("{requestUri}")) {

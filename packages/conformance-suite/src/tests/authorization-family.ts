@@ -136,10 +136,11 @@ const RENDERED_PURPOSE_REVIEW =
 
 /** The grant_id of a grant the target issued to this client through owner review, or what it did not supply to issue one. */
 async function heldGrantOf(
-  family: AuthorizationFamily
+  family: AuthorizationFamily,
+  metadata: Detail,
 ): Promise<{ readonly id: string } | { readonly missing: StopOutcome }> {
   try {
-    const id = text((await issue(family, selection())).grant.grant_id);
+    const id = text((await issue(family, selection(), undefined, undefined, undefined, metadata)).grant.grant_id);
     return id === undefined
       ? { missing: stop.fixture("issued-grant-observation", "An issued grant with a grant_id").outcome }
       : { id };
@@ -820,8 +821,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "closed-processing-permissions",
       async (family) => {
         const metadata = await discovery(family);
+        const client = await oauth(family, undefined, undefined, metadata);
         const supported = metadata.pdpp_processing_permissions_supported;
-        const client = await oauth(family);
         const entries = entryPointsOf(client);
         const sendEach = (details: readonly unknown[]) =>
           Promise.all(entries.map((entry) => sendOn(client, entry, details)));
@@ -1206,9 +1207,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "detail-metadata",
       async (family) => {
         const metadata = await discovery(family);
+        const client = await oauth(family, undefined, undefined, metadata);
         const types = metadata.authorization_details_types_supported;
         const reserved = metadata.pdpp_processing_permissions_supported;
-        const client = await oauth(family);
         const entries = entryPointsOf(client);
         const sendEach = (details: readonly unknown[]) =>
           Promise.all(entries.map((entry) => sendOn(client, entry, details)));
@@ -1223,7 +1224,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         // Core 1806: a recovery names a grant this client holds. Both recovery requests do, so the extra member is the only
         // reason the second can be refused. Only an AS that advertises the type is asked to take one.
         const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
-        const held = advertisesRecovery ? await heldGrantOf(family) : undefined;
+        const held = advertisesRecovery ? await heldGrantOf(family, metadata) : undefined;
         const sentExtra = await sendEach([
           {
             type: LIFECYCLE_RECOVERY,

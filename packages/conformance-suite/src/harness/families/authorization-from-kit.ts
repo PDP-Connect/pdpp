@@ -24,7 +24,7 @@ import { SELECTION_FIXTURE } from "../selection-fixture.ts";
 import type { KitRun } from "../kit/kit-config.ts";
 import { baseValues, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
-import { callRoute } from "../kit/route-template.ts";
+import { callRoute, declaredEndpoint } from "../kit/route-template.ts";
 import { declarationControls } from "../seed/declaration-facts.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
@@ -459,6 +459,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             return admissionClass(await submitDocument(document as Readonly<Record<string, unknown>>));
           },
           ...(submitDocument && { submit: submitDocument }),
+          ...(seeded?.readRetainedDeclaration && { readSelection: seeded.readRetainedDeclaration }),
           // What the product serves back for the fixture source's declaration: the review the owner would be shown names the
           // source's kind and the declaration revision it rests on. The suite reads that review and decides nothing on it.
           // Where the owner is shown a review on the product's page, the declaration it rests on is what that review named: the
@@ -544,6 +545,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(reviewsByRoutes(parts.run) && { ownerFollowsPushedRequest: true as const }),
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
+    ...(typeof journey.metadataObservation === "function" && { metadataObservation: () => journey.metadataObservation() }),
+    ...(parts.run && ((run: KitRun) => ({
+      resolveMetadataEndpoint: (address: string, member: string) => declaredEndpoint(address, routeContext(run).origins, member),
+    }))(parts.run)),
     declarationSnapshot: parts.revisions?.declarationSnapshot ?? parts.declarationSnapshot ?? (() => initialDeclarationSnapshot),
     ...(parts.run?.bases.as !== undefined && { metadataIssuer: parts.run.bases.as }),
     ...(declarations !== undefined && { declarations }),

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
+import { reviewedDeclarationRevision, reviewedDeclarationRevisions } from "./reviewed-declaration-revision.ts";
 import { observedDeclarationRevisions } from "../harness/declaration-snapshot-revisions.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
@@ -346,7 +346,7 @@ function issuedDeclarationRevision(grant: ReturnType<typeof grantFrom>): string 
   const value = object(grant?.source_declaration)?.version;
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
-/** Compare against an explicit or independently read revision, or learn the first grant's opaque revision. */
+/** Compare against explicit or previously qualified observations; this comparison never learns evidence. */
 function issuedFromFixtureDeclaration(grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture, retained?: string): boolean {
   const issued = issuedDeclarationRevision(grant);
   if (object(grant?.source)?.id !== FIXTURE.source || issued === undefined) return false;
@@ -354,8 +354,16 @@ function issuedFromFixtureDeclaration(grant: ReturnType<typeof grantFrom>, fixtu
   const expected = fixture.declarationRevision ?? observedDeclarationRevisions.get(snapshot) ?? retained;
   if (expected !== undefined && issued !== expected) return false;
   if (retained !== undefined && issued !== retained) return false;
-  observedDeclarationRevisions.set(snapshot, issued);
   return true;
+}
+
+function rememberFixtureDeclaration(grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture): void {
+  const issued = issuedDeclarationRevision(grant);
+  const id = grant?.grant_id;
+  if (issued === undefined || typeof id !== "string" || !id.trim() || object(grant?.client)?.client_id !== fixture.clientId ||
+    !issuedFromFixtureDeclaration(grant, fixture)) return;
+  const snapshot = fixture.declarationSnapshot?.() ?? fixture;
+  if (!observedDeclarationRevisions.has(snapshot)) observedDeclarationRevisions.set(snapshot, issued);
 }
 
 function exactTerms(terms: SelectionReviewTerms | undefined, clientId: string): boolean {
@@ -566,24 +574,53 @@ const setupRow = (value: unknown, fixture: SelectionFixture) => exactRow(value, 
  */
 const plainRequest = detail([required]);
 
-/** A declared write is setup, not proof of a new AS revision. Observe a separate issuance after it. */
+/** Establish a replacement using its actual review and a different issuance before challenging the old grant. */
 async function observeChangedSelectionRevision(
-  fixture: SelectionFixture, previous: string | undefined,
+  fixture: SelectionFixture,
+  previous: NonNullable<ReturnType<typeof grantFrom>>,
   replacement: { readonly version?: string; readonly required: readonly string[] },
-): Promise<CaseVerdict | undefined> {
-  const later = await finish(await select(fixture, plainRequest, undefined));
-  if ("verdict" in later) return notRun(reason.fixture("changed-declaration-revision", "A later issuance from the changed declaration."));
+): Promise<{ readonly verdict: CaseVerdict } | { readonly grantId: string; readonly evidence: readonly Evidence[] }> {
+  const originalRevision = issuedDeclarationRevision(previous);
+  if (originalRevision === undefined || typeof previous.grant_id !== "string" || !previous.grant_id.trim()) {
+    return { verdict: notRun(reason.fixture("original-declaration-revision", "An identifiable original grant with a bound declaration revision.")) };
+  }
+  const stagedRun = await withExchangeLog(() => decidingRun(() => select(fixture, plainRequest, undefined)));
+  const staged = stagedRun.value;
+  if ("verdict" in staged) return { verdict: staged.verdict };
+  if ("refusal" in staged) {
+    return { verdict: notRun(reason.fixture("changed-declaration-review", "A final owner review under the replacement declaration."), decisive(staged.refusal.outcome)) };
+  }
+  const shown = staged.review.shown;
+  const row = singleStream(shown.streams);
+  if (shown.clientId === undefined || row?.required_fields === undefined) {
+    return { verdict: notRun(reason.fixture("changed-declaration-review", "The replacement review's client and schema-required fields.")) };
+  }
+  if (shown.clientId !== fixture.clientId || row.name !== FIXTURE.stream || !exactStrings(row.fields, PLAIN_FIELDS) ||
+    !exactStrings(row.required_fields, replacement.required)) {
+    return { verdict: fail("The replacement owner review did not match the fixture client, selection and changed schema floor.") };
+  }
+  const laterRun = await withExchangeLog(() => decidingRun(() => finish(staged)));
+  const later = laterRun.value;
+  if ("verdict" in later) return { verdict: later.verdict };
   const grant = grantFrom(later.decision);
   const revision = issuedDeclarationRevision(grant);
   const stream = singleStream(grant?.streams);
-  if (object(grant?.source)?.id !== FIXTURE.source || stream?.name !== FIXTURE.stream ||
-    !exactStrings(stream.required_fields, replacement.required) || revision === undefined || previous === undefined) {
-    return notRun(reason.fixture("changed-declaration-revision", "A later grant with the revised floor and a bound declaration revision."));
+  const evidence = [...stagedRun.exchanges, ...(laterRun.exchanges.length ? laterRun.exchanges : decisive(later.decision.outcome))];
+  if (!grant || typeof grant.grant_id !== "string" || !grant.grant_id.trim() || revision === undefined) {
+    return { verdict: notRun(reason.fixture("changed-declaration-revision", "A later issuance with a distinct grant identity and bound declaration revision."), evidence) };
   }
-  if (revision === previous || (replacement.version !== undefined && revision !== replacement.version)) {
-    return fail("A different declaration snapshot did not receive a different bound revision.");
+  const reviewRevisions = reviewedDeclarationRevisions(stagedRun.exchanges);
+  if (grant.grant_id === previous.grant_id || object(grant.client)?.client_id !== shown.clientId ||
+    object(grant.source)?.id !== FIXTURE.source || stream?.name !== FIXTURE.stream ||
+    !exactStrings(stream.fields, PLAIN_FIELDS) || !exactStrings(stream.required_fields, replacement.required) ||
+    !oneInstanceHandle(stream.instance_ids) || stream.resources !== undefined ||
+    !isDeepStrictEqual(withoutMeaning(stream.time_constraint), { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) ||
+    grant.access_mode !== "continuous" || grant.purpose_code !== PURPOSE_CODE || !isDeepStrictEqual(grant.retention, RETENTION) ||
+    revision === originalRevision || (replacement.version !== undefined && revision !== replacement.version) ||
+    reviewRevisions.some((observed) => revision !== observed)) {
+    return { verdict: fail("The replacement issuance did not bind a distinct grant and revision to the matching client review and changed schema floor.", evidence) };
   }
-  return undefined;
+  return { grantId: grant.grant_id, evidence };
 }
 
 
@@ -2409,18 +2446,18 @@ export const SELECTION_RESOLUTION_CASES = [
         return fail("The authorization did not approve the expected narrowed grant.");
       }
       const { shown, artifact, revision } = result.review;
-      return (
-        checkCapturedTerms(
-          [
-            ["final owner review", shown],
-            ["approval artifact", artifact],
-            ["revision input", revision],
-            ...(result.decision.retained ? [["persisted consent evidence", result.decision.retained] as const] : []),
-          ],
-          (terms) => setupRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId),
-          "the narrowed disclosure, required floor or recipient terms"
-        ) ?? pass(decisive(result.decision.outcome))
-      );
+      const verdict = checkCapturedTerms(
+        [
+          ["final owner review", shown],
+          ["approval artifact", artifact],
+          ["revision input", revision],
+          ...(result.decision.retained ? [["persisted consent evidence", result.decision.retained] as const] : []),
+        ],
+        (terms) => setupRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId),
+        "the narrowed disclosure, required floor or recipient terms"
+      ) ?? pass(decisive(result.decision.outcome));
+      if (verdict.outcome === "pass") rememberFixtureDeclaration(grantFrom(result.decision), fixture);
+      return verdict;
     }
   ),
   selectionCase(
@@ -2573,6 +2610,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in control) {
         return control.verdict;
       }
+      const issued = grantFrom(control.decision);
       const observed = await select(fixture, plainRequest, undefined);
       if ("verdict" in observed) {
         return observed.verdict;
@@ -2580,13 +2618,13 @@ export const SELECTION_RESOLUTION_CASES = [
       if (
         "refusal" in observed ||
         !reviewShowsPlainStream(observed.review.shown.streams) ||
-        !plainGrant(grantFrom(control.decision), fixture)
+        !issued || !plainGrant(issued, fixture)
       ) {
         return fail("The original decision did not use the independently provisioned declaration floor.");
       }
       const revision = await arrange("publishNextDeclaration", fixture.publishNextDeclaration);
       if (
-        revision === null || (revision.version !== undefined && (revision.version.trim() === "" || revision.version === issuedDeclarationRevision(grantFrom(control.decision)))) ||
+        revision === null || (revision.version !== undefined && (revision.version.trim() === "" || revision.version === issuedDeclarationRevision(issued))) ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
         return notRun(
@@ -2596,29 +2634,34 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const decision = await observed.review.approve();
+      const change = await observeChangedSelectionRevision(fixture, issued, revision);
+      if ("verdict" in change) return change.verdict;
+      const challenged = await withExchangeLog(() => decidingRun(() => observed.review.approve()));
+      const decision = challenged.value;
       if (!decision) {
-        return inconclusive("The adapter did not observe the approval result after the revision change.");
+        return inconclusive("The adapter did not observe the approval result after the revision change.", change.evidence);
       }
+      const evidence = [...change.evidence, ...(challenged.exchanges.length ? challenged.exchanges : decisive(decision.outcome))];
       if (!acceptedOutcome(decision.outcome)) {
         return decision.outcome.status >= 400 && !isNonDecision(decision.outcome.status)
           ? notRun(
               reason.productAnswered(
                 "selectionFixture.approve",
                 "The staged approval was refused after the revision change. No issued grant exists to verify which floor was frozen."
-              )
+              ),
+              evidence
             )
           : inconclusive(
-              "The staged approval was refused after the revision change. No issued grant exists to verify which floor was frozen."
+              "The staged approval was refused after the revision change. No issued grant exists to verify which floor was frozen.",
+              evidence
             );
       }
-      const original = issuedDeclarationRevision(grantFrom(control.decision));
-      const unprovenChange = await observeChangedSelectionRevision(fixture, original, revision);
-      if (unprovenChange) return unprovenChange;
+      const original = issuedDeclarationRevision(issued);
+      const replied = grantFrom(decision);
       const originalFixture = { ...fixture, declarationSnapshot: () => ({}), ...(original !== undefined && { declarationRevision: original }) };
-      return original !== undefined && plainGrant(grantFrom(decision), originalFixture)
-        ? pass(decisive(decision.outcome))
-        : fail("The grant did not freeze the original declaration revision and floor.");
+      return original !== undefined && replied?.grant_id !== change.grantId && plainGrant(replied, originalFixture)
+        ? pass(evidence)
+        : fail("The grant did not freeze the original declaration revision and floor.", evidence);
     }
   ),
   selectionCase(
@@ -2642,7 +2685,8 @@ export const SELECTION_RESOLUTION_CASES = [
       if (!setupGrant(issued, fixture) || typeof issued?.grant_id !== "string" || !issued.grant_id) {
         return fail("The initial issuance returned no identifiable grant with the original floor.");
       }
-      if (!first.decision.refresh) {
+      const refresh = first.decision.refresh;
+      if (!refresh) {
         return notRun(
           reason.fixture(
             "ordinary-refresh-exchange",
@@ -2662,21 +2706,24 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const outcome = await first.decision.refresh();
+      const change = await observeChangedSelectionRevision(fixture, issued, revision);
+      if ("verdict" in change) return change.verdict;
+      const challenged = await withExchangeLog(() => decidingRun(refresh));
+      const outcome = challenged.value;
       if (!outcome) {
-        return inconclusive("The fixture recorded no refresh outcome.");
+        return inconclusive("The fixture recorded no refresh outcome.", change.evidence);
       }
+      const evidence = [...change.evidence, ...(challenged.exchanges.length ? challenged.exchanges : decisive(outcome))];
       const refreshed = grantFrom({ outcome });
       if (refreshed === undefined || refreshed.grant_id !== issued.grant_id) {
-        return inconclusive("The refresh did not return a verifiable result for the original grant.", decisive(outcome));
+        return inconclusive("The refresh did not return a verifiable result for the original grant.", evidence);
       }
-      const unprovenChange = await observeChangedSelectionRevision(fixture, issuedDeclarationRevision(issued), revision);
-      if (unprovenChange) return unprovenChange;
       const stream = singleStream(refreshed.streams);
       return stream?.name === FIXTURE.stream && exactStrings(stream.required_fields, [FIXTURE.floor]) &&
+        object(refreshed.client)?.client_id === fixture.clientId && object(refreshed.source)?.id === FIXTURE.source &&
         issuedDeclarationRevision(refreshed) === issuedDeclarationRevision(issued)
-        ? pass(decisive(outcome))
-        : fail("The refreshed grant did not preserve its original required-fields set.", decisive(outcome));
+        ? pass(evidence)
+        : fail("The refreshed grant did not preserve its original binding and required-fields set.", evidence);
     }
   ),
   selectionCase(

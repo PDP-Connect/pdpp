@@ -220,11 +220,15 @@ async function introspectAsClient(
   clientId: string,
   token: string
 ): Promise<{ readonly status: number; readonly body: unknown }> {
-  const metadata = (await (await fetch(parts.metadataUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })).json()) as { introspection_endpoint?: unknown };
+  const run = parts.run;
+  const metadata = parts.journey.issuerBoundMetadata?.();
+  if (!run || parts.journey.metadataUrl() !== parts.metadataUrl || !metadata) {
+    throw stop.input("issuer-bound-metadata", "An RFC 8414 JSON document for the exact configured issuer.");
+  }
   if (typeof metadata.introspection_endpoint !== "string") {
     throw stop.control("introspection_endpoint", "An introspection_endpoint in the authorization server's metadata, for the client's own question");
   }
-  const endpoint = parts.run ? declaredEndpoint(metadata.introspection_endpoint, routeContext(parts.run).origins, "introspection_endpoint") : metadata.introspection_endpoint;
+  const endpoint = declaredEndpoint(metadata.introspection_endpoint, routeContext(run).origins, "introspection_endpoint");
   const reply = await fetch(endpoint, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },

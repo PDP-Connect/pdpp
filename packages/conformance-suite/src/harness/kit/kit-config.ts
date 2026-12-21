@@ -40,6 +40,7 @@ export const KIT_ROUTE_NAMES = [
   "clientTrust",
   "declarationSubmit",
   "declarationDocumentSubmit",
+  "declarationRead",
   "eligibility",
   "ingest",
   "ingestDelete",

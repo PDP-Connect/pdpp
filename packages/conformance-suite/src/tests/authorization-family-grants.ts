@@ -31,7 +31,7 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { judgeFloorFromReviewedRevision } from "./floor-from-reviewed-declaration.ts";
-import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
+import { reviewedDeclarationRevision, reviewedDeclarationRevisions } from "./reviewed-declaration-revision.ts";
 import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
@@ -676,7 +676,7 @@ async function twoDetailRefusalWithoutCompanion(family: AuthorizationFamily): Pr
   const second = selection({ streams: [optional] });
   const client = await oauth(family, family.client, await declaredSelectionRequest(family, first));
   await declaredSelectionRequest(family, second);
-  const response = await client.direct([first, second], {});
+  const response = await client.direct([first, second], {}, undefined, "signed-out");
   const refused =
     response.status === 400 &&
     record(
@@ -1017,13 +1017,7 @@ function revisionOf(grant: Detail): string | undefined {
   const value = record(grant.source_declaration).version;
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
-function observeBootRevision(family: AuthorizationFamily, grant: Detail, independentlyObserved: string | undefined): string | undefined {
-  const known = bootRevision(family);
-  if (known !== undefined) return known;
-  const seen = independentlyObserved ?? (record(grant.source).id === FIXTURE.source ? revisionOf(grant) : undefined);
-  if (seen !== undefined) observedDeclarationRevisions.set(snapshotKey(family), seen);
-  return seen;
-}
+
 
 function resolvesRequestedSelection(grant: Detail, revision: string | undefined): boolean {
   const row = stream(grant);
@@ -1733,9 +1727,10 @@ export async function stage(
   detail: Detail,
   choice?: AuthorizationOwnerChoice,
   identity = family.client,
-  parameters: Readonly<Record<string, string>> = {}
+  parameters: Readonly<Record<string, string>> = {},
+  metadata?: Detail,
 ) {
-  const client = await oauth(family, identity, await declaredSelectionRequest(family, detail));
+  const client = await oauth(family, identity, await declaredSelectionRequest(family, detail), metadata);
   const response = await client.direct([detail], parameters);
   const review = await reviewFrom(family, response, choice);
   const finish = async (revision = review.revision) => {
@@ -1757,9 +1752,10 @@ export async function attempt(
   detail: Detail,
   choice?: AuthorizationOwnerChoice,
   identity = family.client,
-  parameters: Readonly<Record<string, string>> = {}
+  parameters: Readonly<Record<string, string>> = {},
+  metadata?: Detail,
 ) {
-  const prior = await stage(family, detail, choice, identity, parameters);
+  const prior = await stage(family, detail, choice, identity, parameters, metadata);
   const { query, code, response: approval } = await prior.finish();
   const response = code ? await prior.client.redeem(code) : undefined;
   const body = record(await response?.json());
@@ -1773,9 +1769,10 @@ async function exchangeGrant(
   detail: Detail,
   choice?: AuthorizationOwnerChoice,
   identity = family.client,
-  parameters: Readonly<Record<string, string>> = {}
+  parameters: Readonly<Record<string, string>> = {},
+  metadata?: Detail,
 ) {
-  const result = await attempt(family, detail, choice, identity, parameters);
+  const result = await attempt(family, detail, choice, identity, parameters, metadata);
   if (result.response && !result.issued) {
     if (isNonDecision(result.response.status)) {
       throw stop.rerun(`A protocol decision for the issued grant exchange (HTTP ${result.response.status})`);
@@ -2855,10 +2852,23 @@ export const AUTHORIZATION_GRANT_CASES = [
       // The verdict rests on these requests. Each variant's exchanges keep, in the private pack and labelled by variant, the
       // authorization code, the code verifier sent at the token endpoint and the broker session id (the review route's
       // path and `session_id`); the code challenge sent at authorize is in the authorize or pushed request as sent.
+      const boundSnapshot = snapshotKey(family);
+      const observedRevisions = new Set<string>();
+      const review = family.review;
+      const reviewedFamily = review === undefined ? family : {
+        ...family,
+        review: async (...args: Parameters<typeof review>) => {
+          const captured = await withExchangeLog(() => review.call(family, ...args));
+          if (captured.value) {
+            for (const revision of reviewedDeclarationRevisions(captured.exchanges)) observedRevisions.add(revision);
+          }
+          return captured.value;
+        },
+      };
       const { value: control, exchanges: controlRows } = await withExchangeLog(() =>
         keepingCredentialValues("AS-3a:with-proof", () =>
           decidingRun(() =>
-            exchangeGrant(family, detail, undefined, family.client, {
+            exchangeGrant(reviewedFamily, detail, undefined, family.client, {
               client_display: JSON.stringify(shown),
             })
           )
@@ -2892,8 +2902,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         throw stop.rerun("A decoded OAuth refusal for proof-less redemption");
       }
       const { grant } = control;
-      const observedRevision = reviewedDeclarationRevision(controlRows);
-      const expectedRevision = control.issued ? observeBootRevision(family, grant, observedRevision) : bootRevision(family);
+      const [observedRevision] = observedRevisions;
+      const expectedRevision = bootRevision(family) ?? (observedRevisions.size === 1 ? observedRevision : undefined) ?? revisionOf(grant);
       // A second successful issuance from the unchanged fixture must carry the same opaque revision.
       const repeated = control.issued && family.declarationRevision?.() === undefined
         ? await decidingRun(() => attempt(family, detail, undefined, family.client, { client_display: JSON.stringify(shown) })).catch((error: unknown) => {
@@ -2922,7 +2932,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         "the grant names the requested source": isDeepStrictEqual(record(grant.source).id, record(detail.source).id),
         "the grant resolves the requested selection": resolvesRequestedSelection(grant, expectedRevision),
         "the grant names the declaration revision independently captured at review":
-          observedRevision === undefined || revisionOf(grant) === observedRevision,
+          observedRevisions.size <= 1 && (observedRevision === undefined || revisionOf(grant) === observedRevision),
         "both issued grants name the same declaration snapshot":
           repeated?.issued !== true || (revisionOf(repeated.grant) !== undefined && revisionOf(repeated.grant) === expectedRevision),
         "the grant's purpose code equals the requested purpose code": grant.purpose_code === detail.purpose_code,
@@ -2965,6 +2975,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         ...streams.flatMap((row) => fieldsOf(row).filter((name): name is string => typeof name === "string")),
       ].filter((secret): secret is string => secret !== undefined);
       const delivery = callbackBoundVerdict(complete, front, family.client.redirectUri, issuedSecrets, controlRows);
+      if (delivery.outcome === "pass" && expectedRevision !== undefined && snapshotKey(family) === boundSnapshot) {
+        observedDeclarationRevisions.set(boundSnapshot, expectedRevision);
+      }
       // Each Section 7 shape record is decided by the one issued grant, and only by the rows it names. AS-3a and
       // AS-3b keep the whole exchange's outcome, so no record here changes what they were judged to be.
       const issuedGrant = "Issued grant from the authenticated token exchange";

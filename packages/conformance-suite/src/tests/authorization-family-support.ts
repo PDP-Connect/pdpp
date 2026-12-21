@@ -541,17 +541,22 @@ export const record = (value: unknown): Detail => object(value) ?? {};
 
 /** The exchange that returned each metadata record `discovery` handed out, so a verdict can cite what it read. */
 const metadataExchanges = new WeakMap<object, Parameters<typeof capturedExchangeEvidence>[0]>();
-const boundMetadata = new WeakSet<object>();
+const boundMetadata = new WeakMap<object, object>();
 
-export async function discovery(family: Pick<AuthorizationFamily, "metadataUrl" | "metadataIssuer" | "request">) {
-  const response = await family.request(new Request(family.metadataUrl));
-  if (response.status !== 200) {
-    throw new ProductAnswer("request", { status: response.status });
+export async function discovery(family: Pick<AuthorizationFamily, "metadataUrl" | "metadataIssuer" | "metadataObservation" | "request">) {
+  const captured = family.metadataObservation?.();
+  const fromWire = captured === undefined
+    ? await family.request(new Request(family.metadataUrl, { redirect: "manual", credentials: "omit" }))
+    : undefined;
+  const response = captured ?? fromWire;
+  if (!response || response.status !== 200) {
+    throw new ProductAnswer("request", { status: response?.status ?? 0 });
   }
-  const body: unknown = await response.json();
+  const body: unknown = captured === undefined ? await fromWire?.json() : captured.json;
   const metadata = record(body);
-  if (rfc8414Document(family.metadataIssuer, family.metadataUrl, { status: response.status, headers: response.headers, body })) {
-    boundMetadata.add(metadata);
+  if (!fromWire?.redirected && (!fromWire?.url || fromWire.url === family.metadataUrl) &&
+    rfc8414Document(family.metadataIssuer, family.metadataUrl, { status: response.status, headers: response.headers, body })) {
+    boundMetadata.set(metadata, family);
   }
   metadataExchanges.set(metadata, {
     request: { method: "GET", url: family.metadataUrl, headerNames: [] },
@@ -601,13 +606,14 @@ export function citingMetadata(verdict: AssertionOutcome, metadata: Detail): Ass
 export async function oauth(
   family: AuthorizationFamily,
   client = family.client,
-  request: BuiltRequest["request"] = VALID_REQUEST
+  request: BuiltRequest["request"] = VALID_REQUEST,
+  observedMetadata?: Detail,
 ) {
-  const metadata = await discovery(family).catch((error: unknown) => {
+  const metadata = observedMetadata ?? await discovery(family).catch((error: unknown) => {
     if (error instanceof SyntaxError) throw stop.input("issuer-bound-metadata", "An RFC 8414 JSON document for the exact configured issuer.");
     throw error;
   });
-  if (!issuerBoundMetadata(metadata)) {
+  if (boundMetadata.get(metadata) !== family) {
     throw stop.input("issuer-bound-metadata", "An RFC 8414 JSON document for the exact configured issuer.");
   }
   function endpoint(name: string) {
@@ -615,7 +621,7 @@ export async function oauth(
     if (typeof address !== "string") {
       throw stop.input(INPUT.httpTarget, `RFC 8414 ${name}`);
     }
-    return new URL(address);
+    return new URL(family.resolveMetadataEndpoint?.(address, name) ?? address);
   }
   const verifier = randomBytes(32).toString("base64url");
   const fields = (details: readonly unknown[], changes: Readonly<Record<string, string>>) =>

@@ -15,13 +15,22 @@ import { stop } from "../harness/stop.ts";
 type DeclarationReader = Pick<AuthorizationFamily, "declarations">;
 
 /** The assessed product must read back the declaration it retained. Submission is not readback. */
-function retainedDeclarationRead(family: DeclarationReader): Promise<unknown> | undefined {
-  return family.declarations?.read?.(FIXTURE.source, FIXTURE.revision);
+async function retainedDeclarationRead(family: DeclarationReader): Promise<unknown> {
+  const declarations = family.declarations;
+  if (declarations?.readSelection) {
+    const held = await declarations.readSelection();
+    const version = object(held)?.declaration_version;
+    return typeof version === "string" && version.trim() !== "" && isRetainedDeclaration(held, FIXTURE.source, version)
+      ? held
+      : undefined;
+  }
+  const legacy = await declarations?.read?.(FIXTURE.source, FIXTURE.revision);
+  return isRetainedDeclaration(legacy, FIXTURE.source, FIXTURE.revision) ? legacy : undefined;
 }
 
 async function selectionDeclaration(family: DeclarationReader): Promise<unknown> {
   const declaration = await retainedDeclarationRead(family);
-  if (!isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision)) {
+  if (declaration === undefined) {
     throw stop.fixture(
       "retained-selection-declaration",
       "The retained source declaration for the selection fixture and revision."
@@ -71,8 +80,8 @@ export async function declaredSelectionRequest(
   request: unknown,
   fieldWildcardCounts = false
 ): Promise<Extract<SentRequest, { kind: "valid" }> | undefined> {
-  const declaration = await retainedDeclarationRead(family)?.catch(() => undefined);
-  return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
+  const declaration = await retainedDeclarationRead(family).catch(() => undefined);
+  return declaration !== undefined &&
     namesOnlyDeclaredSelections(declaration, request, fieldWildcardCounts)
     ? { kind: "valid", reviewResolution: "declared-selection", ...declaredName(request) }
     : undefined;
@@ -106,8 +115,8 @@ export async function declaredNameRequest(
   if (kind === undefined) {
     return undefined;
   }
-  const declaration = await retainedDeclarationRead(family)?.catch(() => undefined);
-  return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
+  const declaration = await retainedDeclarationRead(family).catch(() => undefined);
+  return declaration !== undefined &&
     details.every(
       (detail, at) => named[at]?.declaredName === undefined || namesOnlyDeclaredSelections(declaration, detail)
     )

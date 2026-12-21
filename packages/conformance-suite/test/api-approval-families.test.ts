@@ -37,6 +37,7 @@ interface Faults {
   ownEntry?: boolean;
   /** Accepts a pushed request before opening its API review. */
   pushedEntry?: boolean;
+  refusedPushedArrival?: 404 | 405;
   /** The product refuses every request on its request route. */
   refusesRequest?: boolean;
   /** The product lets an owner with no authority over this request approve it as a representative. */
@@ -79,6 +80,7 @@ async function product(faults: Faults = {}) {
         const arrived = url.searchParams.get("request_uri");
         if (faults.pushedEntry && arrived?.startsWith("urn:fixture:")) {
           const id = arrived.slice("urn:fixture:".length);
+          if (faults.refusedPushedArrival) return send(faults.refusedPushedArrival, { error: "invalid_request" });
           if (sessions.has(id)) return send(302, {}, { location: `${origin}/review/${id}` });
         }
         if (!faults.ownEntry) return send(404, { error: "not_found" });
@@ -274,6 +276,25 @@ describe("the authorization family for a product whose owner approves by its own
       assert.equal(live.seen.requests.length, 0, "the pushed handle was not reconstructed as a direct request");
       assert.ok(await family.review?.(opened.headers.get("location") ?? ""));
     }));
+
+  for (const status of [404, 405] as const) {
+    it(`keeps the product's native ${status} for an accepted pushed handle`, () =>
+      withFamily({ pushedEntry: true, refusedPushedArrival: status }, {}, async (family, live) => {
+        const client = await oauth(family);
+        const staged = await client.stage([{
+          type: "https://pdpp.dev/data-access",
+          source: { id: SOURCE },
+          streams: [{ name: "notes", fields: ["id"] }],
+        }]);
+        assert.equal(staged.response.status, 201);
+        const opened = await staged.open();
+        assert.equal(opened.status, status);
+        assert.deepEqual(await opened.json(), { error: "invalid_request" });
+        assert.equal(family.playedEntry?.exchangeOf(opened), undefined);
+        assert.equal(live.pushedWire.length, 1);
+        assert.equal(live.seen.requests.length, 0);
+      }));
+  }
 
   it("plays the client's entry on the request route, names it played, and says what it sent", () =>
     withFamily({}, {}, async (family, live, journey) => {

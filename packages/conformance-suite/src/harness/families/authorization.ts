@@ -317,6 +317,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly authorizationEntry?: "direct";
   /** The kit opens its API review on the owner session, unlike ordinary PAR client arrival. */
   readonly ownerFollowsPushedRequest?: true;
+  readonly metadataObservation?: () => import("../http.ts").PdppResponse;
+  readonly resolveMetadataEndpoint?: (address: string, member: string) => string;
   /** Already captured comparisons for this synthetic grant; no production subjects or delivered identifiers. */
   readonly pairwiseEntityTable?: (grantId: string) => Promise<PairwiseEntityTable | undefined>;
   /** Already captured ordinary synthetic elections; reading these receipts never sets or requests an election. */
@@ -378,6 +380,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      * membership, 5.10-4 equivocation) require it and are Not run without it. It never stands in for an input.
      */
     readonly read?: (source: string, revision: string) => Promise<unknown>;
+    /** Independent reread of the product-retained selection seed, tied to its own opaque revision. */
+    readonly readSelection?: () => Promise<unknown>;
     /** Offered only by a target whose AS retrieves declarations from a pointer; a target that retrieves none omits it. */
     readonly fetch?: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
     /**

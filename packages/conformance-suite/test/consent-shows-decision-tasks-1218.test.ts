@@ -12,12 +12,16 @@ const origin = "https://owner.example";
 const url = `${origin}/consent`;
 const html = '<main data-source-id="src">Share <b>notes</b> from src</main>';
 
-async function decide(decision: PageDecision | "none", visibleAfterChoice: string) {
+async function decide(
+  decision: PageDecision | "none",
+  visibleAfterChoice: string,
+  options: { early?: "prepare" | "read"; finalUrl?: string; unrelatedShow?: boolean } = {},
+) {
   const events: string[] = [];
   let prepared = false;
   let returned = false;
   const page = {
-    url: async () => url,
+    url: async () => prepared ? options.finalUrl ?? url : url,
     html: async () => html,
     onEvent: () => () => undefined,
     waitForLoad: async () => undefined,
@@ -26,16 +30,22 @@ async function decide(decision: PageDecision | "none", visibleAfterChoice: strin
       if (script.includes('getElementById("prepare").click()')) {
         prepared = true;
         events.push("prepare");
+        if (options.early === "prepare") returned = true;
         return;
       }
       if (script.includes('getElementById("commit").click()')) {
         returned = true;
         events.push("commit");
-        return;
+        return true;
       }
       if (script.includes("const bindings =")) {
         events.push("read");
-        return { html, visible: prepared ? visibleAfterChoice : "Initial view" };
+        if (options.early === "read") returned = true;
+        return {
+          html,
+          visible: prepared ? visibleAfterChoice : "Initial view",
+          ...(script.includes("...(true ? { boundLabels:") ? { boundLabels: [] } : {}),
+        };
       }
       if (script === "document.body ? document.body.innerText : ''") return "";
       throw new Error("Unexpected browser evaluation");
@@ -50,6 +60,9 @@ async function decide(decision: PageDecision | "none", visibleAfterChoice: strin
     values: {},
     script: [
       { task: "show", match: url, commands: [["wait", "id", "commit"]] },
+      ...(options.unrelatedShow ? [{
+        task: "show", match: `${origin}/unrelated`, commands: [["capture", "stream.{stream}.label", "[data-stream='{stream}']", "text"]],
+      } as const] : []),
       ...(decision === "none"
         ? []
         : [{ task: decision, match: url, commands: [["click", "id", "prepare"], ["click", "id", "commit"]] } as const]),
@@ -78,6 +91,24 @@ it("does not click the final approval if a stream appears only in markup", async
   assert.match(outcome.reason, /did not show a label for every requested stream/u);
   assert.deepEqual(events, ["prepare", "read"]);
 });
+
+it("does not use a different page's capture binding on a valid second-stage decision", async () => {
+  const { outcome, events } = await decide("approve", "Share notes from src", {
+    finalUrl: `${origin}/review`,
+    unrelatedShow: true,
+  });
+  assert.equal(outcome.kind, "returned");
+  assert.deepEqual(events, ["prepare", "read", "commit"]);
+});
+
+for (const early of ["prepare", "read"] as const) {
+  it(`does not witness or commit a decision already returned during ${early}`, async () => {
+    const { outcome, events } = await decide("approve", "Share notes from src", { early });
+    assert.equal(outcome.kind, "stuck");
+    assert.match(outcome.reason, /returned before the final approval control/u);
+    assert.deepEqual(events, early === "prepare" ? ["prepare"] : ["prepare", "read"]);
+  });
+}
 
 it("runs denial without requiring evidence for an approval", async () => {
   const { outcome, events } = await decide("deny", "Nothing shown");

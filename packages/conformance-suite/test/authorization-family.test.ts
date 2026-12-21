@@ -259,6 +259,27 @@ for (const [fault, failing] of DETAIL_METADATA_FAULTS) {
   });
 }
 
+test("detail metadata binds its verdict and OAuth requests to one observation per case", async () => {
+  assert.ok(DETAIL_METADATA);
+  const stand = createAuthorizationStandIn(undefined, {});
+  let reads = 0;
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      if (request.method === "GET" && request.url === stand.metadataUrl && ++reads > 1) {
+        return Response.json({ issuer: "https://foreign.invalid" });
+      }
+      return stand.request(request);
+    },
+  };
+  const first = await runLegacyFamilyAssertions(DETAIL_METADATA, { families: { authorization } });
+  assert.equal(first.find(({ caseId }) => caseId.endsWith("@AS-33"))?.outcome, "pass");
+  assert.equal(reads, 1);
+  const second = await runLegacyFamilyAssertions(DETAIL_METADATA, { families: { authorization } });
+  assert.notEqual(second.find(({ caseId }) => caseId.endsWith("@AS-33"))?.outcome, "pass");
+  assert.equal(reads, 2);
+});
+
 test("mandatory lifecycle discovery fails independently of a working owner review", async () => {
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === "7-1692-0/authorization-family-lifecycle-discovery");
   assert.ok(testCase);
@@ -388,7 +409,7 @@ for (const [label, swap] of Object.entries(swaps)) {
   });
 }
 
-for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-case-drift", "pass"], ["stated-mismatch", "fail"]] as const) {
+for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-case-drift", "pass"], ["unbound-first", "fail"], ["stated-mismatch", "fail"]] as const) {
   test("AS-3a binds the product's opaque declaration revision: " + mode, async () => {
     const stand = createAuthorizationStandIn();
     // Keep this paired test single-instance; the multi-instance arm mutates the stand-in across runs.
@@ -397,7 +418,7 @@ for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-c
     let crossedCase = false;
     const authorization = {
       ...stand,
-      ...(mode === "cross-case-drift" && { controls: singleInstanceControls }),
+      ...((mode === "cross-case-drift" || mode === "unbound-first") && { controls: singleInstanceControls }),
       ...(mode === "stated-mismatch" && { declarationRevision: () => "as-snapshot-stated" }),
       request: async (request: Request) => {
         const response = await stand.request(request);
@@ -406,7 +427,9 @@ for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-c
         const grant = body.authorization_details?.[0]?.grant;
         if (!grant) return response;
         grants++;
-        grant.source_declaration = { version: (mode === "drift" && grants > 1) || (mode === "cross-case-drift" && crossedCase) ? "as-snapshot-b" : "as-snapshot-a" };
+        const changed = (mode === "drift" && grants > 1) || ((mode === "cross-case-drift" || mode === "unbound-first") && crossedCase);
+        grant.source_declaration = { version: changed ? "as-snapshot-b" : "as-snapshot-a" };
+        if (mode === "unbound-first" && !crossedCase) grant.client.client_id = "foreign-fixture-client";
         return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
       },
     };
@@ -415,10 +438,11 @@ for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-c
     const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
     assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome, expected, JSON.stringify(results));
     if (mode !== "stated-mismatch") assert.ok(grants >= 2);
-    if (mode === "cross-case-drift") {
+    if (mode === "cross-case-drift" || mode === "unbound-first") {
       crossedCase = true;
       const next = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
-      assert.equal(next.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome, "fail", JSON.stringify(next));
+      assert.equal(next.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome,
+        mode === "cross-case-drift" ? "fail" : "pass", JSON.stringify(next));
       assert.ok(grants >= 4);
     }
   });

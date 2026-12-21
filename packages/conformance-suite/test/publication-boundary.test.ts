@@ -32,6 +32,7 @@ const MARKERS = [
   "marker phrase from the owner page",
   "marker phrase from the refusal",
   "marker phrase from the blob header",
+  "fixture_unlisted_code",
 ] as const;
 
 test("page, refusal and blob diagnostics withhold product markers from all four public evidence-pack views", async (t) => {
@@ -42,6 +43,9 @@ test("page, refusal and blob diagnostics withhold product markers from all four 
     if (incoming.url === "/refusal") {
       outgoing.writeHead(400, { "Content-Type": "application/json" });
       outgoing.end(JSON.stringify({ error: "invalid_request", error_description: MARKERS[1] }));
+    } else if (incoming.url === "/unregistered-refusal") {
+      outgoing.writeHead(400, { "Content-Type": "application/json" });
+      outgoing.end(JSON.stringify({ error: MARKERS[3] }));
     } else if (incoming.headers.range !== undefined) {
       outgoing.writeHead(206, { "Content-Range": '"' + MARKERS[2] + '"' });
       outgoing.end(bytes.subarray(2, 9));
@@ -70,6 +74,7 @@ test("page, refusal and blob diagnostics withhold product markers from all four 
     });
     if (owner.kind !== "stuck") assert.fail("Expected a stuck owner review");
     const refusal = refusalNote(await request(origin, "/refusal"));
+    const unregistered = refusalNote(await request(origin, "/unregistered-refusal"));
     const { blob, cast } = resourceData();
     const observed = await observeBlobRange(
       { queryBase: origin, fixture: { blobs: [{ ...blob, recordId: "n2", bytes }], cast }, ownerToken: "test-owner" },
@@ -77,7 +82,7 @@ test("page, refusal and blob diagnostics withhold product markers from all four 
     );
     const range = judgeObservedBlobRange(observed);
     if (range.outcome !== "fail") assert.fail("Expected the nonmatching Content-Range to fail");
-    return { owner: owner.reason, refusal, range: range.detail };
+    return { owner: owner.reason, refusal, unregistered, range: range.detail };
   });
   const destination = join(directory, "pack");
   const now = new Date().toISOString();
@@ -100,8 +105,11 @@ test("page, refusal and blob diagnostics withhold product markers from all four 
   }
   assert.match(value.owner, /page text/u);
   assert.match(value.refusal, /HTTP 400 invalid_request/u);
+  assert.match(value.unregistered, /HTTP 400 an unregistered code \(\d+ characters\)/u);
   assert.match(value.range, /Content-Range/u);
-  assert.ok(readFileSync(join(destination, "private", "exchanges.json"), "utf8").includes(MARKERS[1]));
+  const privateExchanges = readFileSync(join(destination, "private", "exchanges.json"), "utf8");
+  assert.ok(privateExchanges.includes(MARKERS[1]));
+  assert.ok(privateExchanges.includes(MARKERS[3]));
 });
 
 const BROWSER_ORIGIN = "http://127.0.0.1:8989";

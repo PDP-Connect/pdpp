@@ -181,7 +181,7 @@ function requestAccepted(details: readonly unknown[]): boolean {
   });
 }
 
-function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): SelectionFixture {
+function fixture(defect?: string, issuedRevision: string = FIXTURE.revision, step?: (name: string) => void): SelectionFixture {
   let names: { registration?: string; statement?: string; binding?: string } = {};
   const authority = { id: "urn:fixture:terms:catalogue", version: "revision-2", expiresAt: "2028-01-01T00:00:00Z" };
   const label = { member: "streams.fixture_items.display.label", text: "Catalogue" };
@@ -202,7 +202,8 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
   let newDeclaration = false;
   let newDeclarationGrantCount = 0;
   const submit: Submit = async (details, options) => {
-    const stagedAfterDeclarationChange = newDeclaration;
+    const submittedAfterChange = newDeclaration;
+    const stagedAfterDeclarationChange = submittedAfterChange && defect !== "late-control-declaration";
     const canStage = requestAccepted(details);
     if (!canStage && defect !== "accept-invalid" && defect !== "accept-noncanonical-compound-resource") {
       return { outcome: INVALID };
@@ -492,6 +493,7 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
               }),
             },
             async approve(): Promise<SelectionDecision> {
+              step?.(submittedAfterChange ? "replacement approval" : newDeclaration ? "old approval" : "initial approval");
               let result: Json = {
                 ...grant(refused ? [row] : streams),
                 ...(stagedAfterDeclarationChange && { grant_id: `synthetic-grant-after-declaration-${++newDeclarationGrantCount}` }),
@@ -518,6 +520,12 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
                         : clientDisplay,
                   },
                 };
+              }
+              if (defect === "foreign-client-issued" || (stagedAfterDeclarationChange && defect === "wrong-replacement-client")) {
+                result = { ...result, client: { client_id: "foreign-fixture-client" } };
+              }
+              if (stagedAfterDeclarationChange && defect === "reused-replacement-id") {
+                result = { ...result, grant_id: "synthetic-grant" };
               }
               if (newDeclaration && defect === "read-new-declaration") {
                 result = { ...result, source_declaration: { version: FIXTURE.nextRevision } };
@@ -592,12 +600,14 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
                       defect === "wider-grant-unmatched-approval" ? { ...result, grant_id: "other-grant" } : result,
                   },
                 ],
-                refresh: async () =>
-                  oauthSuccess(
+                refresh: async () => {
+                  step?.("old refresh");
+                  return oauthSuccess(
                     newDeclaration && defect === "change-refreshed-floor"
                       ? { ...result, streams: [{ ...row, required_fields: [FIXTURE.floor, FIXTURE.removable] }] }
                       : result
-                  ),
+                  );
+                },
               };
             },
           },
@@ -684,6 +694,7 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision): Se
     submit,
     countRecords: async () => 0,
     publishNextDeclaration: async () => {
+      step?.("publish");
       newDeclaration = true;
       return { version: FIXTURE.nextRevision, required: [FIXTURE.floor, FIXTURE.removable] };
     },
@@ -1024,6 +1035,43 @@ it("two-stream approval reads back the revision a restoring deployment names, no
   adapter.selectionFixture = async () => restored(FIXTURE.revision);
   const conflictingReadback = await runCase(testCase, makeContext(adapter, []));
   assert.equal(legacyOutcomeName(conflictingReadback.outcome), "not-verified", legacyDetail(conflictingReadback));
+});
+
+it("binds replacement review and distinct issuance before either AS-51 challenge", async () => {
+  for (const [slug, oldStep] of [
+    ["staged-review-uses-retained-declaration", "old approval"],
+    ["refresh-keeps-frozen-floor", "old refresh"],
+  ] as const) {
+    const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(`/${slug}`));
+    assert.ok(testCase);
+    const steps: string[] = [];
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    adapter.selectionFixture = async () => fixture(undefined, FIXTURE.revision, (name) => steps.push(name));
+    const clean = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
+    assert.deepEqual(steps, ["initial approval", "publish", "replacement approval", oldStep]);
+    for (const defect of ["reused-replacement-id", "wrong-replacement-client", "late-control-declaration"]) {
+      steps.length = 0;
+      adapter.selectionFixture = async () => fixture(defect, FIXTURE.revision, (name) => steps.push(name));
+      const bad = await runCase(testCase, makeContext(adapter, []));
+      assert.equal(legacyOutcomeName(bad.outcome), "fail", legacyDetail(bad));
+      assert.ok(!steps.includes(oldStep), `challenged old grant before qualifying replacement: ${defect}`);
+    }
+  }
+});
+
+it("an unbound issuance cannot train the shared declaration revision", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/floor-and-recipient-terms-bind-review-and-retained-evidence"));
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  const snapshot = {};
+  adapter.selectionFixture = async () => ({ ...fixture("foreign-client-issued", "opaque-a"), declarationSnapshot: () => snapshot });
+  const bad = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(bad.outcome), "fail", legacyDetail(bad));
+  adapter.selectionFixture = async () => ({ ...fixture(undefined, "opaque-b"), declarationSnapshot: () => snapshot });
+  const good = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
 });
 
 it("a missing approval artifact does not hide a contradictory required-field revision", async () => {

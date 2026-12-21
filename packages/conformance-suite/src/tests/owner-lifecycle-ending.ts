@@ -404,7 +404,7 @@ export function refusalNote(reply: PdppResponse): string {
   return ` (the complete submission was refused with HTTP ${reply.status}${named ? ` ${named}` : ""}${said}${lacking})`;
 }
 
-/** The grants in a client-wide ending's scope that the case did not issue, as the owner's own review shows them: how many, and in which read state. */
+/** Count additional scoped grants without publishing their identities or reply bodies. */
 export async function otherGrantsNote(
   review: OwnerEndingSurface["review"],
   scope: { readonly clientId: string },
@@ -413,7 +413,7 @@ export async function otherGrantsNote(
   if (!review) return "";
   const others = list(body(await review(scope)).grants).filter(({ grantId }) => typeof grantId === "string" && !own.includes(grantId));
   if (others.length === 0) return "";
-  return ` The client's other ${others.length} grant(s) in scope: ${others.map((row) => `${String(row.grantId)} ${String(row.readState)}/${String(row.effect)} ${JSON.stringify(row).slice(0, 300)}`).join("; ")}.`;
+  return ` The client has ${others.length} other grant(s) in scope.`;
 }
 
 const noDefault = ownerCase(
