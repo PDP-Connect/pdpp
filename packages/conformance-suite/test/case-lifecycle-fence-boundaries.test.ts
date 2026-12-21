@@ -174,7 +174,11 @@ for (const scenario of scenarios) {
       assert.equal(proofs, 0);
       assert.equal(await next.within(async () => values.OWNER_TOKEN), "initial");
     } else if (scenario === "owner-refuses" || scenario === "boot-listener-fails") {
-      await assert.rejects(next.within(async () => assert.fail("next case used a quarantined product")), /quarantined/);
+      // An unverified recovery is retried before the next case; a boot no case adopted ends the run.
+      await assert.rejects(
+        next.within(async () => assert.fail("next case used an unverified product")),
+        scenario === "owner-refuses" ? /could not verify a current instance \(.*\); recovery is retried/ : BootCredentialAdoptionError
+      );
       process.env.PDPP_RUN_TOKEN = randomUUID();
       assert.notEqual(caseChannelFromEnv(), channel, "new run at the same address has a new channel identity");
       assert.equal(await next.within(async () => "fresh-run"), "fresh-run");

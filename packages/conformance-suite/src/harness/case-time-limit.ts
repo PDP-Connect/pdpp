@@ -230,8 +230,12 @@ export function startCaseTimeLimit(
               resetProductClock();
               recovered = true;
             } catch (recoveryError) {
-              // The product booted with credentials no case adopted: end the run (exit 70).
-              if (isBootCredentialAdoptionError(recoveryError)) throw recoveryError;
+              // The product booted with credentials no case adopted: end the run (exit 70). Until it ends, the next
+              // case retries the recovery rather than run on that boot.
+              if (isBootCredentialAdoptionError(recoveryError)) {
+                pendingRecovery.set(channel, { id, error: recoveryErrorText(recoveryError) });
+                throw recoveryError;
+              }
               // Kept as evidence for the next case, which retries recovery; never swallowed, never permanent.
               failure = recoveryErrorText(recoveryError);
             }

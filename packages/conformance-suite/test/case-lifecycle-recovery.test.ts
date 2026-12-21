@@ -64,7 +64,8 @@ for (const scenario of [
       },
       crash: async () => { up = false; return 1; },
       startAgain: async () => {
-        assert.equal(committed, "abandoned-boot", "recovery joined the in-flight clock");
+        // The first restart waits for the timed-out case's clock move; a retry restarts the earlier recovery boot.
+        assert.equal(committed, recoveries === 0 ? "abandoned-boot" : "recovered-boot", "recovery joined the in-flight clock");
         recoveries += 1;
         committed = "recovered-boot";
         actual = committed;
