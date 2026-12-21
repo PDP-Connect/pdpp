@@ -258,6 +258,16 @@ for (const [fault, failing] of DETAIL_METADATA_FAULTS) {
   });
 }
 
+test("mandatory lifecycle discovery fails independently of a working owner review", async () => {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === "7-1692-0/authorization-family-lifecycle-discovery");
+  assert.ok(testCase);
+  const authorization = createAuthorizationStandIn(undefined, {});
+  authorization.fault("7-1692-0");
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
+  assert.equal(results.length, 1);
+  assert.equal(results[0]?.outcome, "fail");
+});
+
 test("an absent Authorization Server adapter yields a named unverified result", async () => {
   const [first] = AUTHORIZATION_CASES;
   assert.ok(first);

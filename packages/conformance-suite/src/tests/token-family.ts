@@ -27,6 +27,7 @@ import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/v
 import { SEPARATED_INTROSPECTION_NEED } from "./target-inputs.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
+import { lifecycleDiscoveryBlock } from "./lifecycle-case.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
 import { cacheLapse } from "./resource-family-separated.ts";
 
@@ -280,8 +281,14 @@ export async function oauth(
   );
   established(metadata.status === 200, reason.fixture("rfc-8414-metadata", "RFC 8414 metadata"));
   const document = object(metadata.json);
-  const endpoint = (name: string) =>
-    needed(text(document[name]), reason.fixture(`rfc-8414-${name}`, `RFC 8414 ${name}`));
+  const endpoint = (name: string) => {
+    const label = `RFC 8414 ${name}`;
+    if (name === "pdpp_grant_lifecycle_endpoint") {
+      const blocked = lifecycleDiscoveryBlock(metadata, family.metadataUrl, label);
+      if (blocked) throw blocked;
+    }
+    return needed(text(document[name]), reason.fixture(`rfc-8414-${name}`, label));
+  };
   const post = async (
     name: keyof typeof routes,
     fields: FormFields,

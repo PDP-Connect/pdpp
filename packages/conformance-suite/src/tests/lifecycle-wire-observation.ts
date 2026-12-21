@@ -20,7 +20,7 @@ import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { givenSelection } from "./client-observation.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
-import { deploymentCase, lifecycleControlGap, lifecycleProvenance, object, recorded } from "./lifecycle-case.ts";
+import { deploymentCase, lifecycleControlGap, lifecycleDiscoveryBlock, lifecycleProvenance, object, recorded } from "./lifecycle-case.ts";
 
 const DPOP_ALGORITHMS = "dpop_signing_alg_values_supported";
 const CLIENT_AUTH_METHODS = "token_endpoint_auth_methods_supported";
@@ -418,6 +418,8 @@ const wireCase = (
     if (absent) {
       return absent;
     }
+    const blocked = lifecycleDiscoveryBlock(metadata, fixture.metadataUrl, "RFC 8414 metadata did not publish the issuer and lifecycle endpoint.");
+    if (blocked) throw blocked;
     if (!fixture.wireTrace) {
       const active = ACTIVE_PROBES[group];
       if (active) {

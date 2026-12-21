@@ -60,6 +60,7 @@ import {
 import { judged } from "./case-judgements.ts";
 import { CAPTURED_MINIMUM_COLLECTION_CASE } from "./collection-removal-evidence.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
+import { lifecycleEndpoint } from "./lifecycle-case.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { isErrorCode } from "./public-refusal-answer.ts";
 import { retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
@@ -1168,9 +1169,28 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     ),
     verdict: "per-record" as const,
   },
+  // Core 1692: independent of owner review, extension or request availability.
+  defineAuthorizationCase(["7-1692-0"], "lifecycle-discovery", async (family) => {
+    const metadata = await discovery(family).catch((error: unknown) => {
+      if (error instanceof SyntaxError) throw stop.rerun("Lifecycle discovery did not provide an endpoint for this query.");
+      throw error;
+    });
+    if (!lifecycleEndpoint(metadata.issuer) || !issuerBoundMetadata(metadata, family.metadataUrl)) {
+      throw stop.rerun("Lifecycle discovery did not provide an endpoint for this query.");
+    }
+    return citingMetadata(
+      observed(
+        "RFC 8414 metadata",
+        lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint) !== null,
+        "The metadata advertises pdpp_grant_lifecycle_endpoint as a URL.",
+        "The metadata does not advertise pdpp_grant_lifecycle_endpoint as a URL."
+      ),
+      metadata
+    );
+  }),
   {
     ...defineAuthorizationCase(
-      ["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn", "7-1692-0", "O7-2", "O7-1"],
+      ["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn", "O7-2", "O7-1"],
       "detail-metadata",
       async (family) => {
         const metadata = await discovery(family);
@@ -1211,16 +1231,6 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const reservedObservation = reservedAdvertised
           ? observed(reservedSource, false, "", "The AS advertised the reserved AI-training identifier.")
           : refusalOutcome(decisions, [0], reservedSource);
-        // Core 7.22: every AS MUST advertise the lifecycle operation as pdpp_grant_lifecycle_endpoint, a URL.
-        const lifecycleAdvertised =
-          typeof metadata.pdpp_grant_lifecycle_endpoint === "string" &&
-          URL.canParse(metadata.pdpp_grant_lifecycle_endpoint);
-        const lifecycleObservation = observed(
-          "RFC 8414 metadata",
-          lifecycleAdvertised,
-          "The metadata advertises pdpp_grant_lifecycle_endpoint as a URL.",
-          "The metadata does not advertise pdpp_grant_lifecycle_endpoint as a URL."
-        );
         // Core O7: discovery does not advertise an unsupported release permission. Each advertised value is requested and
         // finished with the owner approving it; a value the AS finally refuses, or the reserved identifier of 6.9, is an
         // advertised unsupported value.
@@ -1256,7 +1266,6 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         ]);
         return {
           byRecord: {
-            "7-1692-0": lifecycleObservation,
             "O7-2":
               advertisedResponses.length > 0
                 ? withExchangeEvidence(advertisedObservation, await exchangeEvidence(...advertisedResponses))

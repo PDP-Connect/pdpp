@@ -3,11 +3,12 @@
 
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { declaredObservation } from "../harness/deployment-observation.ts";
-import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
+import { isStop, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { performControl } from "../controls/perform.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type { CapturedExchange, CapturedRequest } from "../harness/http-evidence-shape.ts";
@@ -321,6 +322,22 @@ export function lifecycleEndpoint(advertised: unknown): URL | null {
   return endpoint && !endpoint.username && !endpoint.password && !advertised.includes("#") ? endpoint : null;
 }
 
+/** Core 1692: only an issuer-bound successful discovery read can witness an absent endpoint. */
+export function lifecycleDiscoveryBlock(metadata: PdppResponse, metadataUrl: string, text: string) {
+  const wire = object(metadata.json);
+  const issuer = typeof wire.issuer === "string" ? URL.parse(wire.issuer) : null;
+  if (metadata.status !== 200 || !issuer || (issuer.protocol !== "https:" && issuer.protocol !== "http:")) return;
+  if (issuer.username || issuer.password || issuer.search || issuer.hash) return;
+  const expected = new URL(FIXTURE_AS_PATHS.metadata + issuer.pathname.replace(/\/$/u, ""), issuer).href;
+  if (expected !== metadataUrl || lifecycleEndpoint(wire.pdpp_grant_lifecycle_endpoint)) return;
+  const detail = "The metadata does not advertise pdpp_grant_lifecycle_endpoint as a URL.";
+  return stop.blockedBy(
+    { recordId: "7-1692-0", detail, evidence: [{ source: "RFC 8414 metadata", observation: detail }] },
+    text,
+    metadata.evidence
+  );
+}
+
 export function lifecycleCase(
   requirementId: string,
   suffix: string,
@@ -342,6 +359,8 @@ export function lifecycleCase(
     const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
     if (metadata.status !== 200 || !endpoint) {
       const text = "Lifecycle discovery did not provide an endpoint for this query.";
+      const blocked = lifecycleDiscoveryBlock(metadata, fixture.metadataUrl, text);
+      if (blocked) throw blocked;
       if (metadata.status >= 400 && metadata.status < 500 && !isNonDecision(metadata.status)) {
         return notRun(
           reason.productAnswered(

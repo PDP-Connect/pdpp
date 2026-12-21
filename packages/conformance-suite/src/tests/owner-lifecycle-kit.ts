@@ -27,7 +27,7 @@ import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
-import { lifecycleEndpoint, object } from "./lifecycle-case.ts";
+import { lifecycleDiscoveryBlock, lifecycleEndpoint, object } from "./lifecycle-case.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 
 export { iso, object, time } from "./lifecycle-case.ts";
@@ -515,6 +515,12 @@ export function observed(
 
 export async function lifecycle(fixture: OwnerLifecycleFixture) {
   const discovery = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const blocked = lifecycleDiscoveryBlock(
+    discovery,
+    fixture.metadataUrl,
+    "A discovered Core lifecycle endpoint for owner-history queries and reports"
+  );
+  if (blocked) throw blocked;
   const endpoint = needOwnerEvidence(
     discovery.status === 200 && lifecycleEndpoint(body(discovery).pdpp_grant_lifecycle_endpoint),
     reason.fixture(

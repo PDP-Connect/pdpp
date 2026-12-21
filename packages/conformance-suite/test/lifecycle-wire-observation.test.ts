@@ -29,6 +29,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { stop } from "../src/harness/case-stop.ts";
+import { lifecycleCase } from "../src/tests/lifecycle-case.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -1482,11 +1483,12 @@ const CAPABLE_METADATA = {
 
 async function withMetadataFor<T>(
   document: (origin: string) => Record<string, unknown>,
-  run: (metadataUrl: string, origin: string) => Promise<T>
+  run: (metadataUrl: string, origin: string) => Promise<T>,
+  status = 200
 ): Promise<T> {
   let origin = "";
   const server = createServer((_req, res) => {
-    res.writeHead(200, { "Content-Type": "application/json" });
+    res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(document(origin)));
   });
   await listenLoopback(server);
@@ -1497,6 +1499,25 @@ async function withMetadataFor<T>(
     await closeLoopback(server);
   }
 }
+
+it("blocks lifecycle scenarios on issuer-bound missing discovery but does not assert that breach for an unbound issuer", async () => {
+  const dependent = lifecycleCase(
+    "7.15-1",
+    "missing-lifecycle-discovery",
+    "A lifecycle operation must not run without its discovered endpoint.",
+    "protocol-visible",
+    async () => assert.fail("A missing endpoint must not run the lifecycle operation")
+  );
+  const run = (url: string) => runCase(dependent, makeContext(readerlessTarget(url), []));
+  const blocked = await withMetadataFor((origin) => ({ issuer: origin }), run);
+  assert.equal(blocked.outcome, "not-run");
+  if (blocked.outcome !== "not-run") assert.fail("Expected a typed blocker");
+  assert.equal(blocked.reason?.code, "blocked-by:7-1692-0");
+  const unbound = await withMetadataFor(() => ({ issuer: ISSUER }), run);
+  assert.equal(unbound.outcome, "inconclusive");
+  const transient = await withMetadataFor((origin) => ({ issuer: origin }), run, 503);
+  assert.equal(transient.outcome, "inconclusive");
+});
 
 const withMetadata = <T>(run: (metadataUrl: string, origin: string) => Promise<T>) =>
   withMetadataFor(
