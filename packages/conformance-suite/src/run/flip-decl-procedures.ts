@@ -59,6 +59,7 @@ const json = (answer: AbsenceProbeAnswer): unknown => {
 const rowsOf = (answer: AbsenceProbeAnswer): Json[] => list(obj(json(answer)).data).map(obj);
 const refused = (status: number): boolean => status === 400 || status === 422;
 const accepted = (status: number): boolean => status >= 200 && status < 400;
+const written = (status: number): boolean => status >= 200 && status < 300;
 
 export function declProcedures(input: DeclProcedureInput): Record<string, ProbeProcedure> {
   const { addresses, queryBase, send, stream } = input;
@@ -93,8 +94,15 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
     const steps: Json = { register: null };
     try {
       const register = kit.parameters.routes?.instanceRegister;
-      if (register) steps.register = (await callRoute(register, values, context)).reply.status;
-      steps.ingest = (await callRoute(ingest, values, context)).reply.status;
+      // A write the product refused says nothing of a second instance, so the list read after it shows nothing.
+      if (register) {
+        const { status } = (await callRoute(register, values, context)).reply;
+        if (!written(status)) return undefined;
+        steps.register = status;
+      }
+      const { status } = (await callRoute(ingest, values, context)).reply;
+      if (!written(status)) return undefined;
+      steps.ingest = status;
       const read = ownerRead(scope);
       const answer = await read.answer;
       const handles = new Set(rowsOf(answer).map((row) => row.instance_id).filter((id): id is string => typeof id === "string"));
@@ -131,14 +139,12 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
       body: json(metadata),
     });
     if (document === undefined) return undefined;
-    let selectionOk = true;
-    let selection = "not sent";
+    let selection: "accepted" | "not sent" | "refused" = "not sent";
     if (input.select) {
       const outcome = await input.select({ streams: [{ name: stream.name, fields: [...stream.fields] }], processingPermissions: [REGISTERED_PROCESSING_PERMISSION] });
       if (outcome) {
         // A refusal of the request is the reading. Any other answer says nothing of the permission, so nothing is decided.
         if (accepted(outcome.status)) {
-          selectionOk = false;
           selection = "accepted";
         } else if (refused(outcome.status)) {
           selection = "refused";
@@ -151,7 +157,7 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
       ...(document.issuer !== undefined && { issuer: document.issuer }),
       ...(Object.hasOwn(document, "pdpp_processing_permissions_supported") && { pdpp_processing_permissions_supported: document.pdpp_processing_permissions_supported }),
       selection,
-      selectionOk,
+      permissionAccepted: selection === "accepted",
     };
     return { request, answer: { ...metadata, body: JSON.stringify(body) } };
   };

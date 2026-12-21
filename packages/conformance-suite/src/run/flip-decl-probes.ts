@@ -11,7 +11,7 @@
 // describes, with controls that show the answer is a real reading:
 //   multi-instance            a second instance of the source is written; the owner's list names one instance only
 //   views                     a request by a view name the suite's own declaration publishes is refused
-//   processing-permissions    the AS advertises none, and a request for the registered permission is refused
+//   processing-permissions    the AS advertises none, and no request for the registered permission is accepted
 //   provider-actions          no proof of capability absence from a generic data-token write
 //   live-passthrough          a read of a source the product holds nothing of serves nothing
 //   multi-grant-credentials   two grants for one client are two credentials
@@ -73,7 +73,7 @@ export const PROCEDURE_PROBES: Readonly<Record<string, readonly ProbeSpec[]>> = 
     {
       ...base,
       target: "as",
-      label: "the AS advertises no processing permission and refuses a request for the registered one",
+      label: "the AS advertises no processing permission and accepts no request for the registered one",
       credential: "none",
       procedure: "processingPermission",
       path: "the AS metadata and a selection request naming the registered permission",
@@ -81,7 +81,7 @@ export const PROCEDURE_PROBES: Readonly<Record<string, readonly ProbeSpec[]>> = 
         { role: "control", kind: "status", anyOf: [200], why: "the AS metadata answered 200" },
         { role: "control", kind: "member-present", path: "issuer", why: "the document names its issuer" },
         { role: "absence", kind: "member-absent-or-empty-array", path: "pdpp_processing_permissions_supported", why: "no processing permission is advertised" },
-        { role: "absence", kind: "member-equals", path: "selectionOk", value: true, why: "a request naming the registered permission, where the run could send one, was refused" },
+        { role: "absence", kind: "member-equals", path: "permissionAccepted", value: false, why: "no request naming the registered permission was accepted (`selection` says whether one was sent)" },
       ],
     },
   ],

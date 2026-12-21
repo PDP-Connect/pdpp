@@ -253,6 +253,7 @@ test("7.23-14: a declared-absent replica with no path stays an Error", () => {
 });
 
 import { packagesAbsentPath, replicaAbsent } from "../src/tests/lifecycle-absent-path.ts";
+import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
 import { declProcedures } from "../src/run/flip-decl-procedures.ts";
 import { staleReplicaOnlyVerdict } from "../src/tests/lifecycle-ordering.ts";
 
@@ -306,4 +307,31 @@ test("processing-permission absence preserves real metadata media type and issue
   assert.equal(await run(issuer, "text/plain"), undefined);
   assert.equal(await run(`${issuer}/`, "application/json"), undefined);
   assert.ok(await run(issuer, "application/json"));
+});
+
+test("a second instance is only looked for when the product took the write of its record", async () => {
+  const run = async (registerStatus: number, ingestStatus: number) => {
+    const server = createServer((incoming, reply) => {
+      reply.statusCode = incoming.url === "/register" ? registerStatus : ingestStatus;
+      reply.setHeader("content-type", "application/json");
+      reply.end("{}");
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const route = (path: string) => ({ method: "POST", url: `${origin}${path}`, as: "none", json: {} });
+    try {
+      return await declProcedures({
+        addresses: { rs: origin }, queryBase: origin, sourceId: "https://source.example", stream: { name: DEFAULT_NAMES.streams.primary, fields: ["id"] },
+        ownerToken: "owner", send: async () => ({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ data: [{ id: "r1", instance_id: "one" }] }) }),
+        kit: { bases: { rs: origin }, parameters: { origins: { rs: origin, as: origin }, routes: { instanceRegister: route("/register"), ingest: route("/ingest") } }, secrets: {} } as never,
+      }).secondInstance?.();
+    } finally {
+      server.close();
+    }
+  };
+  assert.ok(await run(201, 201), "both writes were taken, so the list read after them decides");
+  assert.equal(await run(201, 400), undefined);
+  assert.equal(await run(201, 500), undefined);
+  assert.equal(await run(409, 201), undefined);
 });
