@@ -54,7 +54,7 @@ test("does not borrow a stage or a status from a different matching element", as
 });
 
 test("status must be a real integer in 100 through 599", () => {
-  for (const status of [0, 99, 600, "abc", "0", "99", "600", "503.0", 503.5, " 503", Infinity]) {
+  for (const status of [0, 99, 600, "abc", "0", "99", "600", "503.0", 503.5, " 503", Number.POSITIVE_INFINITY]) {
     assert.deepEqual(ownerPageNotice({ status, code: "temporarily_unavailable" }), { via: "owner-page", code: "temporarily_unavailable" });
   }
   for (const status of [100, "100", 599, "599"]) assert.equal(ownerPageNotice({ status }).status, Number(status));
