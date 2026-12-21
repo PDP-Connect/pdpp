@@ -682,8 +682,13 @@ export async function oauth(
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request
   ) => post("pushed_authorization_request_endpoint", fields(details, changes), await named(details, built));
-  const follow = (requestUri: string, built: BuiltRequest["request"] | null = request) =>
-    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built, "signed-out");
+  // A normal PAR arrival is made by the client before owner sign-in. Only a kit's declared API review
+  // may make an ordinary follow the owner's own entry. Explicitly signed-out probes override both.
+  const follow = (
+    requestUri: string,
+    built: BuiltRequest["request"] | null = request,
+    intent: AuthorizationNavigationIntent = family.ownerFollowsPushedRequest ? "owner" : "signed-out"
+  ) => authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built, intent);
   const directAllowed = metadata.require_pushed_authorization_requests !== true;
   /**
    * Sends the request to the authorization endpoint directly, whatever the metadata says. Only a case whose subject is the
@@ -694,7 +699,7 @@ export async function oauth(
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request,
-    intent: AuthorizationNavigationIntent = "signed-out"
+    intent: AuthorizationNavigationIntent = "owner"
   ) => authorize(fields(details, changes), await named(details, built), intent);
   /**
    * Sends a request and answers with the authorization endpoint's reply that opens its owner interaction. The suite sends
@@ -707,7 +712,7 @@ export async function oauth(
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request,
-    intent: AuthorizationNavigationIntent = "signed-out"
+    intent?: AuthorizationNavigationIntent
   ) => {
     const marked = await named(details, built);
     if (directAllowed) {
@@ -726,7 +731,7 @@ export async function oauth(
             ).request_uri
           )
         : undefined;
-    return uri === undefined ? pushed : follow(uri, marked);
+    return uri === undefined ? pushed : follow(uri, marked, intent);
   };
   /**
    * Starts an ordinary selection on the chosen entry point. Core makes PAR a SHOULD
@@ -741,7 +746,7 @@ export async function oauth(
     usePar = stagesViaPar,
     /** What the suite knows of this request. `null` is a deliberate probe: its refusal is the case's to judge. */
     marked: BuiltRequest["request"] | null = request,
-    intent: AuthorizationNavigationIntent = "signed-out"
+    intent?: AuthorizationNavigationIntent
   ) => {
     const built = await named(details, marked);
     const registeredRedirectUri =
@@ -754,7 +759,7 @@ export async function oauth(
       return {
         response,
         open: () =>
-          follow(requiredObservation(uri, reason.fixture("correlated-par-observation", "PAR request URI")), built),
+          follow(requiredObservation(uri, reason.fixture("correlated-par-observation", "PAR request URI")), built, intent),
         url: undefined,
         registeredRedirectUri,
       };
@@ -1917,7 +1922,7 @@ export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly
   let staged: Awaited<ReturnType<Oauth["stage"]>>;
   try {
     // A probe: whether this request is acceptable is the case's to judge, so no acceptance duty is recorded for it.
-    staged = await client.stage(details, { state }, entry.viaPar, null);
+    staged = await client.stage(details, { state }, entry.viaPar, null, "signed-out");
   } catch (error) {
     // A request that got no answer says nothing about the declaration; it is the target's to answer, never a verdict.
     throw stopOutcomeOf(error) ? error : new ProductAnswer("request", { cause: error });

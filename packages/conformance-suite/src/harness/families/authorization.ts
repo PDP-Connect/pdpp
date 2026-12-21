@@ -315,6 +315,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly minimumCollectionCapture?: MinimumCollectionCapture;
   /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
   readonly authorizationEntry?: "direct";
+  /** The kit opens its API review on the owner session, unlike ordinary PAR client arrival. */
+  readonly ownerFollowsPushedRequest?: true;
   /** Already captured comparisons for this synthetic grant; no production subjects or delivered identifiers. */
   readonly pairwiseEntityTable?: (grantId: string) => Promise<PairwiseEntityTable | undefined>;
   /** Already captured ordinary synthetic elections; reading these receipts never sets or requests an election. */

@@ -398,10 +398,13 @@ async function comparison(
       text(record(await receipt.clone().json()).request_uri),
       reason.fixture("correlated-par-observation", "PAR correlation URI")
     );
-  const pending = handle ? await client.follow(handle) : await client.direct([requestDetail]);
+  // These comparisons observe client-visible behavior before owner authentication.
+  const pending = handle
+    ? await client.follow(handle, undefined, "signed-out")
+    : await client.direct([requestDetail], {}, undefined, "signed-out");
   const stagedMs = performance.now() - before;
   const prior = await capture(family, pending, "interaction");
-  const consumed = handle ? await capture(family, await client.follow(handle)) : undefined;
+  const consumed = handle ? await capture(family, await client.follow(handle, undefined, "signed-out")) : undefined;
   if (stopBeforeReview && callback(pending, family.client)) {
     // The client was answered with an authorization response before the owner was ever asked.
     return unreviewed(stagedMs, prior, { receipt: receipt && (await capture(family, receipt, "par")), consumed });
@@ -3144,7 +3147,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         client.direct([matchDetail], {
           prompt: "none",
           ...(hint ? { login_hint: "fictional-owner" } : {}),
-        })
+        }, undefined, "signed-out")
       );
       const returned = callback(response, family.client);
       const error = returned?.get("error") ?? "";
@@ -3176,7 +3179,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const callbackRejected = await decidingRun(() =>
       client.direct([matchDetail], {
         redirect_uri: "https://unregistered.conformance.invalid/",
-      })
+      }, undefined, "signed-out")
     );
     const noninteractive = [missing, absent, hinted];
     const promptMask = exchangeMask(missing.response, missingAgain.response);

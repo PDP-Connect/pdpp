@@ -391,9 +391,13 @@ for (const [label, swap] of Object.entries(swaps)) {
 for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-case-drift", "pass"], ["stated-mismatch", "fail"]] as const) {
   test("AS-3a binds the product's opaque declaration revision: " + mode, async () => {
     const stand = createAuthorizationStandIn();
+    // Keep this paired test single-instance; the multi-instance arm mutates the stand-in across runs.
+    const { setSecondInstance: _setSecondInstance, ...singleInstanceControls } = stand.controls ?? {};
     let grants = 0;
+    let crossedCase = false;
     const authorization = {
       ...stand,
+      ...(mode === "cross-case-drift" && { controls: singleInstanceControls }),
       ...(mode === "stated-mismatch" && { declarationRevision: () => "as-snapshot-stated" }),
       request: async (request: Request) => {
         const response = await stand.request(request);
@@ -402,7 +406,7 @@ for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-c
         const grant = body.authorization_details?.[0]?.grant;
         if (!grant) return response;
         grants++;
-        grant.source_declaration = { version: (mode === "drift" && grants > 1) || (mode === "cross-case-drift" && grants > 2) ? "as-snapshot-b" : "as-snapshot-a" };
+        grant.source_declaration = { version: (mode === "drift" && grants > 1) || (mode === "cross-case-drift" && crossedCase) ? "as-snapshot-b" : "as-snapshot-a" };
         return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
       },
     };
@@ -412,8 +416,9 @@ for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["cross-c
     assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome, expected, JSON.stringify(results));
     if (mode !== "stated-mismatch") assert.ok(grants >= 2);
     if (mode === "cross-case-drift") {
+      crossedCase = true;
       const next = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
-      assert.equal(next.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome, "fail");
+      assert.equal(next.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome, "fail", JSON.stringify(next));
       assert.ok(grants >= 4);
     }
   });

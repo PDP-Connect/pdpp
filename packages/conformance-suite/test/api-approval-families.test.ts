@@ -25,6 +25,7 @@ import { reviewBySession } from "../src/harness/journey/api-approval-review.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { checkRouteRules } from "../src/harness/kit/route-rules.ts";
 import type { RouteTemplate } from "../src/harness/kit/route-template.ts";
+import { oauth } from "../src/tests/authorization-family-support.ts";
 
 const OWNER_TOKEN = "owner-token";
 const GRANTOR_TOKEN = "grantor-token";
@@ -34,6 +35,8 @@ const SOURCE = "https://fixture.invalid/source";
 interface Faults {
   /** The product's own authorization endpoint takes the client's request and sends the owner to its review. */
   ownEntry?: boolean;
+  /** Accepts a pushed request before opening its API review. */
+  pushedEntry?: boolean;
   /** The product refuses every request on its request route. */
   refusesRequest?: boolean;
   /** The product lets an owner with no authority over this request approve it as a representative. */
@@ -42,6 +45,7 @@ interface Faults {
 
 async function product(faults: Faults = {}) {
   const seen = { decisions: [] as { actor: string; body: Record<string, unknown> }[], requests: [] as Record<string, unknown>[] };
+  const pushedWire: { cookie: string | undefined; authentication: string | undefined }[] = [];
   const sessions = new Map<string, Record<string, unknown>>();
   let origin = "";
   const open = (asked: Record<string, unknown>) => {
@@ -59,9 +63,24 @@ async function product(faults: Faults = {}) {
       const url = new URL(request.url ?? "/", "http://stand-in");
       const actor = request.headers.authorization === `Bearer ${OWNER_TOKEN}` ? "owner" : request.headers.authorization === `Bearer ${GRANTOR_TOKEN}` ? "grantor" : request.headers.authorization === `Bearer ${SECOND_TOKEN}` ? "secondOwner" : "none";
       if (url.pathname === "/.well-known/oauth-authorization-server") {
-        return send(200, { issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/api/token` });
+        return send(200, {
+          issuer: origin,
+          authorization_endpoint: `${origin}/authorize`,
+          token_endpoint: `${origin}/api/token`,
+          ...(faults.pushedEntry && { pushed_authorization_request_endpoint: `${origin}/par`, require_pushed_authorization_requests: true }),
+        });
+      }
+      if (url.pathname === "/par" && faults.pushedEntry) {
+        pushedWire.push({ cookie: request.headers.cookie, authentication: request.headers.authorization });
+        const id = open(Object.fromEntries(new URLSearchParams(body)));
+        return send(201, { request_uri: `urn:fixture:${id}`, expires_in: 60 });
       }
       if (url.pathname === "/authorize") {
+        const arrived = url.searchParams.get("request_uri");
+        if (faults.pushedEntry && arrived?.startsWith("urn:fixture:")) {
+          const id = arrived.slice("urn:fixture:".length);
+          if (sessions.has(id)) return send(302, {}, { location: `${origin}/review/${id}` });
+        }
         if (!faults.ownEntry) return send(404, { error: "not_found" });
         const asked = Object.fromEntries(url.searchParams);
         return send(302, {}, { location: `${origin}/review/${open(asked)}` });
@@ -109,6 +128,7 @@ async function product(faults: Faults = {}) {
   return {
     origin,
     seen,
+    pushedWire,
     close: () => {
       server.closeAllConnections();
       return new Promise<void>((resolve) => server.close(() => resolve()));
@@ -210,6 +230,51 @@ const stopsOn = (code: string) => (error: unknown) => {
 };
 
 describe("the authorization family for a product whose owner approves by its own routes", () => {
+  it("uses the OAuth helper to open, approve and redeem the declared API review", () =>
+    withFamily({}, {}, async (family, live) => {
+      const client = await oauth(family);
+      const response = await client.direct([{
+        type: "https://pdpp.dev/data-access",
+        source: { id: SOURCE },
+        streams: [{ name: "notes", fields: ["id"] }],
+      }]);
+      assert.equal(response.status, 302);
+      assert.match(family.playedEntry?.exchangeOf(response) ?? "", /played in place of a client entry/u);
+      assert.equal(live.seen.requests.length, 1);
+      const review = await family.review?.(response.headers.get("location") ?? "");
+      assert.ok(review);
+      const done = await review.finish("approve", review.revision);
+      const back = new URL(done.headers.get("location") ?? "");
+      const code = back.searchParams.get("code");
+      assert.ok(code);
+      assert.equal((await client.redeem(code)).status, 200);
+      assert.equal(live.seen.decisions[0]?.actor, "owner");
+    }));
+
+  it("uses owner intent for the declared API follow without credentialing PAR", () =>
+    withFamily({ pushedEntry: true }, {}, async (family, live) => {
+      const followIntents: (string | undefined)[] = [];
+      const client = await oauth({
+        ...family,
+        request: (request, intent) => {
+          if (new URL(request.url).searchParams.has("request_uri")) followIntents.push(intent);
+          return family.request(request, intent);
+        },
+      });
+      const staged = await client.stage([{
+        type: "https://pdpp.dev/data-access",
+        source: { id: SOURCE },
+        streams: [{ name: "notes", fields: ["id"] }],
+      }]);
+      assert.equal(staged.response.status, 201);
+      const opened = await staged.open();
+      assert.equal(opened.status, 302);
+      assert.deepEqual(followIntents, ["owner"]);
+      assert.deepEqual(live.pushedWire, [{ cookie: undefined, authentication: undefined }]);
+      assert.equal(live.seen.requests.length, 0, "the pushed handle was not reconstructed as a direct request");
+      assert.ok(await family.review?.(opened.headers.get("location") ?? ""));
+    }));
+
   it("plays the client's entry on the request route, names it played, and says what it sent", () =>
     withFamily({}, {}, async (family, live, journey) => {
       const asked = clientRequest(`${live.origin}/authorize`, journey.client().redirectUri);

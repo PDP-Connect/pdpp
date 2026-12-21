@@ -19,6 +19,7 @@ import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
+import { oauth } from "../src/tests/authorization-family-support.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
 
 interface Seen {
@@ -27,14 +28,39 @@ interface Seen {
   readonly path: string;
 }
 
-async function listener() {
+async function listener(withOauth = false) {
   const seen: Seen[] = [];
+  let origin = "";
   const server = createServer((request: IncomingMessage, response) => {
     seen.push({ cookie: request.headers.cookie, method: request.method ?? "", path: request.url ?? "" });
+    if (withOauth) {
+      const address = new URL(request.url ?? "/", origin);
+      if (address.pathname === "/.well-known/oauth-authorization-server") {
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          issuer: origin,
+          authorization_endpoint: `${origin}/authorize`,
+          pushed_authorization_request_endpoint: `${origin}/par`,
+          token_endpoint: `${origin}/token`,
+        }));
+        return;
+      }
+      if (address.pathname === "/par") {
+        request.resume();
+        response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ request_uri: "urn:fixture:ready", expires_in: 60 }));
+        return;
+      }
+      if (address.pathname === "/authorize" && !request.headers.cookie) {
+        const location = address.searchParams.get("prompt") === "none"
+          ? "http://127.0.0.1:9/callback?error=login_required"
+          : `${origin}/signin`;
+        response.writeHead(302, { location }).end();
+        return;
+      }
+    }
     response.writeHead(302, { location: "http://127.0.0.1:9/callback?code=x" }).end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return { origin, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
@@ -63,6 +89,32 @@ function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "dec
 }
 
 describe("the authorization family built from a product's parameters", () => {
+  it("carries a session for ordinary direct OAuth entry, but not PAR or signed-out probes", async () => {
+    const product = await listener(true);
+    try {
+      const { journey } = journeyAt(product.origin);
+      const metadataUrl = `${product.origin}/.well-known/oauth-authorization-server`;
+      const family = authorizationFamilyFromKit({ journey, metadataUrl });
+      const client = await oauth({ ...family, metadataIssuer: product.origin });
+      const owner = await client.direct([]);
+      assert.equal(new URL(owner.headers.get("location") ?? "").searchParams.get("code"), "x");
+      const staged = await client.stage([], {}, true);
+      assert.equal(staged.response.status, 201);
+      assert.equal((await staged.open()).headers.get("location"), `${product.origin}/signin`);
+      const quiet = await client.direct([], { prompt: "none" }, undefined, "signed-out");
+      assert.equal(new URL(quiet.headers.get("location") ?? "").searchParams.get("error"), "login_required");
+      const wire = product.seen.slice(1).map(({ method, path, cookie }) => [method, new URL(path, product.origin).pathname, cookie]);
+      assert.deepEqual(wire, [
+        ["GET", "/authorize", "session=owner"],
+        ["POST", "/par", undefined],
+        ["GET", "/authorize", undefined],
+        ["GET", "/authorize", undefined],
+      ]);
+    } finally {
+      await product.close();
+    }
+  });
+
   it("sends the owner's session to the product's authorization endpoint only, and nothing else carries it", async () => {
     const product = await listener();
     const elsewhere = await listener();

@@ -541,6 +541,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     },
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
+    ...(reviewsByRoutes(parts.run) && { ownerFollowsPushedRequest: true as const }),
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
     declarationSnapshot: parts.revisions?.declarationSnapshot ?? parts.declarationSnapshot ?? (() => initialDeclarationSnapshot),
