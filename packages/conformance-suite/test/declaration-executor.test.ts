@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assessmentSummary } from "../src/report/assessment-summary.ts";
+import { statementPayload, subjectSha256 } from "../src/report/attestation.ts";
 import { test } from "node:test";
 import { declarationExecutor, isDeclarationOnlyKit } from "../src/run/declaration-executor.ts";
 import { declarationStatementCandidates, markDeclarationAttestations, screenDeclarationStatements } from "../src/run/declaration-statements.ts";
@@ -113,4 +119,58 @@ test("declaration screening refuses unverified build evidence before opening a b
   const result = screenDeclarationStatements("/nonexistent", proposed, candidates);
   assert.deepEqual(result.slots, []);
   assert.match(result.notes.join("\n"), /did not verify the exact pinned build/u);
+});
+
+test("summary counts attested separately from pass, fail and open slots", () => {
+  const row = (id: string, verdict: string, code = "") => ({ state: "selected", verdict,
+    record: { role: "source-declaration", id, coreLine: 1, text: id },
+    reasons: code ? [{ code, text: "Signed statement needed." }] : [], violations: [] });
+  const report = { subject: { id: "fixture", version: "1" },
+    records: [row("p", "pass"), row("f", "fail"), row("a", "not-run", "input:signed-statement"), row("o", "not-run", "input:signed-statement")],
+    slots: [{ caseId: "statement-slot:a", requirementId: "a", label: "Attested, not reviewed" }] };
+  const lines = assessmentSummary(report as never, "Not measured");
+  assert.ok(lines.some((line) => line.includes("Attested (maker statement)")));
+  assert.ok(lines.some((line) => line.includes("| 1 | 1 | 1 (0 reviewed, 1 not reviewed) | 1 (1 not run")));
+  assert.equal(lines.filter((line) => line.includes("Signed statement needed.")).length, 1);
+});
+
+test("declarationExecutor screens a fixture statements directory end to end", async () => {
+  const keys = generateKeyPairSync("ed25519");
+  const pins = { party: { id: "gmail-like" }, artifactSha256: ["a".repeat(64)], configSha256: "b".repeat(64) };
+  const make = (checksum: string, badSignature = false) => {
+    const dir = mkdtempSync(join(tmpdir(), "decl-statements-"));
+    const fields = { kind: "self-signed" as const, signer: "Fixture maker", requirementIds: ["5.3-10"],
+      statement: "Maker statement.", subjectSha256: checksum,
+      issuedAt: new Date(Date.now() - 86400000).toISOString(), expiresAt: new Date(Date.now() + 86400000 * 30).toISOString() };
+    const signature = sign(null, Buffer.from(statementPayload(fields)), keys.privateKey).toString("base64");
+    writeFileSync(join(dir, "statements.json"), JSON.stringify([{ ...fields, signature: badSignature ? Buffer.from("bad").toString("base64") : signature }]));
+    writeFileSync(join(dir, "trust-root.json"), JSON.stringify({ signers: { "Fixture maker": keys.publicKey.export({ type: "spki", format: "pem" }).toString() }, principals: { "Fixture maker": "gmail-like" } }));
+    writeFileSync(join(dir, "subject.json"), JSON.stringify(pins));
+    return dir;
+  };
+  const runWith = async (dir?: string) => {
+    const outputs = new Map<string, string>();
+    const ctx = context(JSON.stringify(gmailLike)) as unknown as Record<string, unknown>;
+    ctx.declaration = { roles: declRoles, product: { name: "gmail-like", version: "1" } };
+    ctx.parameters = { subject: { id: "gmail-like" }, subjects: [{ kind: "source-declaration", name: "gmail-like", origin: "published" }] };
+    ctx.preparedBuildVerified = true;
+    ctx.subjectPins = pins;
+    ctx.put = (path: string, text: string) => { outputs.set(path, text); return path; };
+    const result = await declarationExecutor(dir ? { statementsDir: dir } : {}).run(ctx as never);
+    return { result, outputs, row: result.rows.find(({ id }) => id === "5.3-10") };
+  };
+  const accepted = await runWith(make(subjectSha256(pins)));
+  assert.equal(accepted.row?.verdict, "not-run");
+  assert.equal(accepted.row?.evidenceMode, "attested");
+  assert.ok(JSON.parse(accepted.outputs.get("declaration-attestations.json") ?? "{}").slots.length > 0);
+  const bad = await runWith(make(subjectSha256(pins), true));
+  assert.notEqual(bad.row?.evidenceMode, "attested");
+  assert.match(bad.result.notes.join("\n"), /bad-signature/u);
+  assert.match(bad.outputs.get("declaration-attestations.json") ?? "", /bad-signature/u);
+  const wrong = await runWith(make("c".repeat(64)));
+  assert.notEqual(wrong.row?.evidenceMode, "attested");
+  assert.match(wrong.result.notes.join("\n"), /wrong-subject/u);
+  const none = await runWith();
+  assert.deepEqual(none.row?.reasons, ["input:signed-statement"]);
+  assert.equal(none.outputs.has("declaration-attestations.json"), false);
 });

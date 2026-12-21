@@ -23,7 +23,8 @@
 6. **A Fail against a MAY or a plain statement is an Error.** Those records cannot themselves be broken. The
    observation is real, so the record reads `error` with reason `suite-error`, and the text names the governing
    MUST record to file it under. Exit code 2 follows, not 1.
-7. **Uncovered** is not a verdict. It says that no case in this suite release decides the record. It never reads as
+7. **Attested (maker statement)** in the summary table counts selected not-run records closed by an accepted signed maker statement, split into reviewed and not reviewed; it is neither a pass nor Not measured, and attested records are excluded from the ranked unmeasured-cause list. An open statement slot with no accepted statement remains Not measured with its input reason.
+8. **Uncovered** is not a verdict. It says that no case in this suite release decides the record. It never reads as
    a pass, and it blocks the run from claiming that every applicable MUST was tested.
 
 ## One vocabulary in every file

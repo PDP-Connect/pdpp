@@ -14,7 +14,12 @@ import { statementScreening } from "./subject-pins.ts";
 
 const read = (directory: string, file: string): unknown => JSON.parse(readFileSync(join(directory, file), "utf8"));
 type SlotContext = Pick<ExecContext, "subjectPins" | "preparedBuildVerified" | "parameters">;
-type Screening = { readonly slots: readonly SlotAttestation[]; readonly notes: readonly string[] };
+export interface RefusedDeclarationStatement {
+  readonly signer: string;
+  readonly requirementIds: readonly string[];
+  readonly refusals: readonly { readonly reason: string; readonly detail: string; readonly requirementId?: string }[];
+}
+type Screening = { readonly slots: readonly SlotAttestation[]; readonly refused: readonly RefusedDeclarationStatement[]; readonly notes: readonly string[] };
 
 export function declarationStatementCandidates(
   rows: readonly RecordRow[], catalogue: readonly RequirementRecord[],
@@ -34,7 +39,7 @@ export function screenDeclarationStatements(
   context: SlotContext,
   records: readonly SelectedRecord[],
 ): Screening {
-  const held = (note: string): Screening => ({ slots: [], notes: [note] });
+  const held = (note: string, notes: readonly string[] = []): Screening => ({ slots: [], refused: [], notes: [note, ...notes] });
   if (!context.preparedBuildVerified || !context.subjectPins) {
     return held("Declaration statements were not screened: the launcher did not verify the exact pinned build.");
   }
@@ -42,7 +47,7 @@ export function screenDeclarationStatements(
   try {
     // The same artifact/config identity check used by the suite executor. Use the returned subject, not a re-read.
     const screened = statementScreening(directory, context.subjectPins);
-    if (!screened.subject) return held("Declaration statements were not screened: the signed subject or bundle is missing, invalid, or does not match the run pins.");
+    if (!screened.subject) return held("Declaration statements were not screened: the signed subject or bundle is missing, invalid, or does not match the run pins.", screened.notes);
     if (screened.subject.party.id !== context.parameters.subject.id) {
       return held("Declaration statements were not screened: the party does not match the planned subject.");
     }
@@ -55,9 +60,22 @@ export function screenDeclarationStatements(
       now: new Date(), subject: screened.subject, trustRoot: read(directory, "trust-root.json"),
       ...(existsSync(join(directory, "revocations.json")) && { revocations: read(directory, "revocations.json") }),
     });
-    const { slots } = screenStatementSlots({ records, required: [], should: [], may: [] }, statements, trust);
-    return { slots, notes: [
+    const screenedSlots = screenStatementSlots({ records, required: [], should: [], may: [] }, statements, trust);
+    const { slots } = screenedSlots;
+    const refused: RefusedDeclarationStatement[] = [
+      ...screenedSlots.refused.map(({ statement, refusals }) => ({
+        signer: statement.signer, requirementIds: statement.requirementIds, refusals,
+      })),
+      ...screenedSlots.accepted.filter(({ refusedSlots }) => refusedSlots.length > 0)
+        .map(({ statement, refusedSlots }) => ({
+          signer: statement.signer, requirementIds: statement.requirementIds, refusals: refusedSlots,
+        })),
+    ];
+    return { slots, refused, notes: [
       "Declaration statement screening closed " + slots.length + " selected slot(s) as attested, not measured.",
+      ...screened.notes,
+      ...refused.flatMap(({ signer, requirementIds, refusals }) => refusals.map(({ reason, detail, requirementId }) =>
+        "Declaration statement refused (" + signer + ", " + (requirementId ?? requirementIds.join(", ")) + "): " + reason + " \u2014 " + detail)),
       ...(inputs.length !== statements.length ? ["Unreadable signed statements were ignored."] : []),
     ] };
   } catch {

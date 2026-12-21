@@ -55,15 +55,24 @@ function contractLink(code: string, revision: string | null | undefined): string
 }
 
 export function assessmentSummary(report: AssessmentReport, verdict: string): string[] {
-  const roles = new Map<string, { pass: number; fail: number; "not-run": number; inconclusive: number; error: number }>();
+  const attestedSlots = new Map((report.slots ?? [])
+    .filter((slot) => slot.caseId.startsWith("statement-slot:"))
+    .map((slot) => [slot.requirementId, slot.label] as const));
+  const roles = new Map<string, { pass: number; fail: number; attested: number; reviewed: number; "not-run": number; inconclusive: number; error: number }>();
   const causes = new Map<string, { count: number; texts: Map<string, number> }>();
   const failures: string[][] = [];
   for (const row of report.records) {
     if (row.state !== "selected") continue;
     const { role, id, coreLine, text } = row.record;
-    const counts = roles.get(role) ?? { pass: 0, fail: 0, "not-run": 0, inconclusive: 0, error: 0 };
+    const counts = roles.get(role) ?? { pass: 0, fail: 0, attested: 0, reviewed: 0, "not-run": 0, inconclusive: 0, error: 0 };
+    const attestedLabel = row.verdict === "not-run" ? attestedSlots.get(id) : undefined;
+    if (attestedLabel) {
+      counts.attested += 1;
+      if (attestedLabel === "Attested \u2014 reviewed") counts.reviewed += 1;
+    }
     roles.set(role, counts);
-    switch (row.verdict) {
+    // An attested record is neither a pass nor Not measured.
+    if (!attestedLabel) switch (row.verdict) {
       case "pass": case "fail": case "not-run": case "inconclusive": case "error":
         counts[row.verdict] += 1;
         break;
@@ -75,7 +84,7 @@ export function assessmentSummary(report: AssessmentReport, verdict: string): st
       const deciding = violation?.evidence[0]?.observation ?? violation?.detail ?? row.reasons[0]?.text ?? "No deciding evidence line recorded.";
       failures.push([role, id, String(coreLine), text, deciding]);
     }
-    if (gapVerdicts.has(row.verdict)) {
+    if (!attestedLabel && gapVerdicts.has(row.verdict)) {
       const primary = row.reasons[0];
       // One cause per record: repeated cases must not multiply the count.
       const key = primary?.code ?? "";
@@ -95,10 +104,11 @@ export function assessmentSummary(report: AssessmentReport, verdict: string): st
     ...(subjectRevision === undefined ? [] : [`Subject revision: ${markdownInline(subjectRevision)}`]),
     ...(report.statementMismatch === undefined ? [] : [markdownInline(statementMismatchText(report.statementMismatch))]),
     "",
-    "| Role | Pass | Fail | Not measured |", "| --- | ---: | ---: | --- |",
+    "| Role | Pass | Fail | Attested (maker statement) | Not measured |", "| --- | ---: | ---: | --- | --- |",
     ...[...roles].sort(([a], [b]) => byText(a, b)).map(([role, counts]) => {
       const total = counts["not-run"] + counts.inconclusive + counts.error;
       return table([role, String(counts.pass), String(counts.fail),
+        `${counts.attested} (${counts.reviewed} reviewed, ${counts.attested - counts.reviewed} not reviewed)`,
         `${total} (${counts["not-run"]} not run, ${counts.inconclusive} inconclusive, ${counts.error} error)`]);
     }),
     "", "## Failures", "",

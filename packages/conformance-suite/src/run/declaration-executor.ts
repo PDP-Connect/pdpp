@@ -126,12 +126,12 @@ export function declarationExecutor(options: { readonly statementsDir?: string }
       const sole = artifacts.length === 1 ? artifacts[0] : undefined;
       const exactSubject = sole?.artifact && isObject(product) && sole.subject.name === product.name &&
         sole.subject.version === product.version && sole.subject.name === context.parameters.subject.id;
-      const screening = !options.statementsDir ? { slots: [], notes: [] } : exactSubject ?
+      const screening = !options.statementsDir ? { slots: [], refused: [], notes: [] } : exactSubject ?
         screenDeclarationStatements(options.statementsDir, context, declarationStatementCandidates(rows, CORE_RECORDS)) :
-        { slots: [], notes: ["Declaration statements need one verified published declaration matching the named subject and version."] };
+        { slots: [], refused: [], notes: ["Declaration statements need one verified published declaration matching the named subject and version."] };
       const marked = markDeclarationAttestations(rows, screening.slots);
       if (options.statementsDir) {
-        context.put("declaration-attestations.json", JSON.stringify({ slots: screening.slots }, null, 2) + "\n");
+        context.put("declaration-attestations.json", JSON.stringify({ slots: screening.slots, refused: screening.refused, notes: screening.notes }, null, 2) + "\n");
       }
       context.put("declaration-observations.json", JSON.stringify(observations, null, 2) + "\n");
       if (context.collectionRecordCounts) {
