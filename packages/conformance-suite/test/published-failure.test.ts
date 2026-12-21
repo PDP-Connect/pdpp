@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
-import { publishedFailure } from "../src/harness/published-failure.ts";
+import { protocolValue, publishedBody, publishedCode, publishedFailure, SuiteStepError, textClass } from "../src/harness/published-failure.ts";
 
 const PROSE = "synthetic product prose, not for the published log";
 
@@ -30,4 +30,34 @@ test("a suite stop is published as its outcome and kind, and any other error as 
   const line = publishedFailure(stop.fixture("seed", `the product answered: ${PROSE}`));
   assert.ok(!line.includes(PROSE), line);
   assert.equal(publishedFailure(new Error(PROSE)), "suite error (detail withheld from the published log)");
+});
+
+test("public protocol and error fields accept only bounded printable values", () => {
+  assert.equal(protocolValue("bytes 2-8/10"), "bytes 2-8/10");
+  assert.equal(protocolValue("x".repeat(128)), "x".repeat(128));
+  assert.equal(protocolValue("x".repeat(129)), "a protocol value (129 characters)");
+  assert.equal(protocolValue('"quoted"'), "a protocol value (8 characters)");
+  assert.equal(protocolValue("a\\b"), "a protocol value (3 characters)");
+  assert.equal(protocolValue("caf\u00e9"), "a protocol value (4 characters)");
+  assert.equal(protocolValue({ value: PROSE }), "a non-text protocol value");
+  assert.equal(publishedCode("transport_unavailable"), "transport_unavailable");
+  assert.equal(publishedCode("bad code"), "an unregistered code");
+  assert.equal(publishedCode({ code: "invalid_request" }), "an unregistered code");
+  assert.equal(textClass("a description", PROSE), `a description (${PROSE.length} characters)`);
+  assert.equal(textClass("a body", { text: PROSE }), "a body");
+});
+
+test("a stop the suite wrote publishes its own words, and what the page showed stays private", () => {
+  const error = new SuiteStepError("The page offers nothing matching [data-testid=approve].", ` The page states: ${PROSE}.`);
+  assert.equal(publishedFailure(error), "The page offers nothing matching [data-testid=approve].");
+  assert.match(error.message, /synthetic product prose/u);
+  // Broken twin: a plain Error carrying the same words is withheld whole.
+  assert.equal(publishedFailure(new Error(error.message)), "suite error (detail withheld from the published log)");
+});
+
+test("a reply body publishes its registered error code, never its other members", () => {
+  assert.equal(publishedBody("a body", { error: "access_denied", error_description: PROSE }), "access_denied");
+  assert.equal(publishedBody("a body", { error: PROSE }), "an unregistered code");
+  assert.equal(publishedBody("a body", { message: PROSE }), "a body");
+  assert.equal(publishedBody("a body", PROSE), `a body (${PROSE.length} characters)`);
 });

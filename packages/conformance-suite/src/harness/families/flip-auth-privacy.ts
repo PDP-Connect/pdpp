@@ -33,6 +33,7 @@ import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import { sentRequestOf } from "../journey/api-approval.ts";
 import { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import { textClass } from "../published-failure.ts";
 import { declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { SELECTION_CONNECTION, selectionDescriptors, selectionDocumentFor } from "../seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../selection-fixture.ts";
@@ -480,7 +481,7 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       if (!declared.accepted) {
         throw stop.fixture(
           "second-instance-declaration",
-          `the suite's selection source declared on the second instance (the product answered ${declared.status ?? "nothing"}${declared.body === undefined ? "" : ` ${JSON.stringify(declared.body).slice(0, 300)}`})`
+          `the suite's selection source declared on the second instance (the product answered ${declared.status ?? "nothing"}${declared.body === undefined ? "" : ` with ${textClass("a declaration response body", declared.body)}`})`
         );
       }
       const details = ordinaryRequest();

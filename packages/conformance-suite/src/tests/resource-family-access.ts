@@ -17,6 +17,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
+import { protocolValue, publishedCode } from "../harness/published-failure.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import { judgeCapturedOriginalRoute, judgeReleaseInventory } from "../harness/release-contract-receipt.ts";
 import { judgeFrozenRoutes } from "../harness/resource-read-provenance.ts";
@@ -533,7 +534,7 @@ const predicate = defineCase(
         response,
         matchesResourceError(response, "invalid_request"),
         `${Object.keys(query)[0]} was rejected with invalid_request, as for a declared field.`,
-        `${Object.keys(query)[0]} returned HTTP ${response.status} ${errorOf(response).code ?? ""}; Core requires 400 invalid_request before the declaration is consulted.`,
+        `${Object.keys(query)[0]} returned HTTP ${response.status} ${publishedCode(errorOf(response).code)}; Core requires 400 invalid_request before the declaration is consulted.`,
         "A resource response to the filter on an undeclared field"
       );
     }
@@ -1466,7 +1467,7 @@ const versioning = defineCase(
         response,
         matchesResourceError(response, "unsupported_version"),
         `${alias} was refused as unsupported_version.`,
-        `${alias} returned ${response.status} with code ${String(error.code)}, not unsupported_version.`,
+        `${alias} returned ${response.status} with code ${publishedCode(error.code)}, not unsupported_version.`,
         "A protocol decision for the refused resource-server reply"
       );
       refusedAliases.push({ identifier: alias, reply: response });
@@ -1483,7 +1484,7 @@ const versioning = defineCase(
         response,
         response.status === 400 && !response.headers.has("pdpp-version"),
         `${alias} selected no contract.`,
-        `${alias} was answered with a selected contract (${response.headers.get("pdpp-version") ?? "none"}).`,
+        `${alias} was answered with a selected contract (${response.headers.get("pdpp-version") === null ? "none" : protocolValue(response.headers.get("pdpp-version"))}).`,
         "A protocol decision for the refused resource-server reply"
       );
       aliasDisclosure.adopt(aliasCode, response);

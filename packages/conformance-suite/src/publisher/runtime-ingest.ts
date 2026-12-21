@@ -19,6 +19,7 @@
 
 import { randomBytes, randomInt } from "node:crypto";
 import { isNonDecision } from "../harness/http.ts";
+import { publishedCode } from "../harness/published-failure.ts";
 import type { Finding } from "./finding.ts";
 
 /** What the profile that defines the ingest says a conflict looks like to a producer and to the owner. */
@@ -257,7 +258,7 @@ export async function observeIngestConflict(base: string, form: IngestConflictFo
     producer = {
       rule: "4.2-2a",
       status: "fail",
-      reason: `differing-write-answered-${differing.status}-with-error-${JSON.stringify(field(differing.body, "error") ?? null)}-and-key-${field(differing.body, form.conflictKeyField) === keyA ? "named" : "not-named"}`,
+      reason: `differing-write-answered-${differing.status}-with-error-${publishedCode(field(differing.body, "error"))}-and-key-${field(differing.body, form.conflictKeyField) === keyA ? "named" : "not-named"}`,
     };
   } else if (stored(storedAfter) === undefined) {
     producer = incomplete("4.2-2a", `the-stored-value-could-not-be-read-after-the-differing-write: ${storedAfter.status}`);

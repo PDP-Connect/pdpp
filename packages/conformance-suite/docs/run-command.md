@@ -269,6 +269,11 @@ record: role, id, verdict, sorted reason codes, case ids), `launcher/` (stderr a
 `{ state: ... }` while the run lives (no path: the private folder holds the key), `{ removed: true }` after a confirmed cleanup, or
 `{ kept, ledger }` naming the private folder that `run cleanup` needs. `compare` refuses a folder whose `exit` is 75 or whose
 `cleanup.ok` is not true, whose coverage does not equal what its rows give, or that holds a verdict this suite does not use.
+Treat the result folder as private. `launcher/`, `instances/<n>/`, collector stdout/stderr, and the child suite logs
+in `executor/` are diagnostics, not shareable reports. An evidence pack mirrored under `executor/evidence/` has
+its own `public/` and `private/` folders: share only the four files in `public/`, not the surrounding executor
+folder, manifest, standalone output, or private exchanges. See [the publication boundary](verdict-model.md#publication-boundary).
+
 A pass that lost cases, a failure or warning that is no longer shown, a record that vanished with evidence, and a new record that
 fails are regressions. The `--allow-*` flags the caller used are printed and recorded as `allowed`.
 

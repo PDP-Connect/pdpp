@@ -274,7 +274,13 @@ The check reads the scoped signs named in Core: the revocation endpoint (2541/27
 
 A rerun runs the cases that ended Fail, Inconclusive or Error, and the Not run cases that waited on a failure. Every other case keeps its result and its time. The suite assesses the merged results again with its normal rules, so the claim rests on the latest result of every case, all from one product version, one suite release and one recorded configuration. It refuses to run, and names what differs, if the suite release, Core text, product name or version, roles, capability answers, target configuration, `pics.yaml` or `pixit.yaml` changed. Start a new full run when one does. A rerun starts the target fresh, so a case that an earlier case left undecided in the full run can decide on its own. A pack made with `--review-evidence` cannot be rerun. Each pack names its parent by hash, and the suite refuses a pack whose files no longer match its manifest.
 
-`public/` holds the report views a product team may publish; they hold no request or response content. `private/` holds the request and answer behind each failure and the results a rerun reads. Credentials are removed from both. Share only `public/`, and keep `private/` with the team, as the OIDF "publish for certification" archive stays private to its submitter until the submitter chooses to publish.
+Share only the four files under `public/`. Their reasons, details, and evidence may include suite-written text, HTTP status numbers,
+suite-built request URLs and paths, and error codes matching the registered-code shape. Protocol header and metadata values are shown
+only when they are at most 128 printable ASCII characters without a quote or backslash; otherwise the report describes the value without quoting it.
+
+Public views omit request and response bodies, raw product redirects, rendered page text and labels, free-text error fields, raw caught
+errors, and launcher, collector, or child stdout/stderr. Signed maker statements submitted for publication are the explicit exception.
+`private/` holds the failure exchanges and rerun inputs. Credentials are scrubbed on both sides. Do not share the full run folder or logs.
 
 ```
 out/run-1/

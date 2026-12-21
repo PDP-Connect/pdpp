@@ -32,6 +32,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { performControl } from "../controls/perform.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import { publishedCode } from "../harness/published-failure.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { AssertionEvidence, Evidence } from "../report/result.ts";
@@ -293,7 +294,7 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
             ({ duty: refusalDuty, table: tableDuty } = judgeRefusal(again, evidence));
           } else if (again.status === 403) {
             const wrongCode = fail(
-              `With the declaration revised to omit unit, the whole-grant read that names unit was refused with status 403 and code ${String(errorBody(again)?.code)}. Core 288 names the refusal: "MUST refuse that read with HTTP 403 \`disclosure_unavailable\`".`,
+              `With the declaration revised to omit unit, the whole-grant read that names unit was refused with status 403 and code ${publishedCode(errorBody(again)?.code)}. Core 288 names the refusal: "MUST refuse that read with HTTP 403 \`disclosure_unavailable\`".`,
               evidence
             );
             refusalDuty = wrongCode;
@@ -341,7 +342,7 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
       // What an over-broad refusal breaks. Each is judged only on a reading taken in the staged state, against the reading taken
       // before the revision.
       const refusedWith = (reply: typeof probe): string | undefined =>
-        reply.status === 403 ? `status 403${errorBody(reply)?.code ? ` ${String(errorBody(reply)?.code)}` : ""}` : undefined;
+        reply.status === 403 ? `status 403${errorBody(reply)?.code ? ` ${publishedCode(errorBody(reply)?.code)}` : ""}` : undefined;
       const recordRow = (reply: typeof probe) =>
         (rows(reply.json) ?? []).find((row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId);
       let outsideVerdict: CaseVerdict;

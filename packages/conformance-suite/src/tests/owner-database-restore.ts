@@ -9,6 +9,7 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { DatabaseOnlyRestore, DatabaseOnlyStep, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
+import { textClass } from "../harness/published-failure.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { body, issue, needOwnerEvidence, observed, recordedEnding, successfulRead } from "./owner-lifecycle-kit.ts";
@@ -31,7 +32,7 @@ const digests = (step: DatabaseOnlyStep) =>
     .map(([name, digest]) => `${name} sha256 ${digest}`)
     .join(", ");
 const stepText = (step: DatabaseOnlyStep) =>
-  `${step.action} ${step.backup} (server stopped ${stamp(step.stoppedAt)}, started ${stamp(step.startedAt)}; boot answer HTTP ${step.bootAnswer.status} current=${String(body(step.bootAnswer).current)}${typeof body(step.bootAnswer).reason === "string" ? ` reason=${String(body(step.bootAnswer).reason)}` : ""}; ${digests(step)})`;
+  `${step.action} ${step.backup} (server stopped ${stamp(step.stoppedAt)}, started ${stamp(step.startedAt)}; boot answer HTTP ${step.bootAnswer.status} current=${body(step.bootAnswer).current === true ? "true" : body(step.bootAnswer).current === false ? "false" : "not a boolean"}${typeof body(step.bootAnswer).reason === "string" ? ` with ${textClass("a history reason", body(step.bootAnswer).reason)}` : ""}; ${digests(step)})`;
 
 /** Core 1823: a restored database that omits an acknowledged terminal event is not treated as current. */
 export async function revokedTokenStaysRevoked(fixture: OwnerHistoryFixture): Promise<Readonly<Record<string, AssertionOutcome>>> {
@@ -121,7 +122,7 @@ export async function readsFailClosedUntilRecovered(fixture: OwnerHistoryFixture
         body(state).current === false &&
         body(recovered.bootAnswer).current === true &&
         successfulRead(after),
-      `After the plain database-only restore the server withheld a previously readable grant (HTTP ${during.status}) while its history was not current (${typeof body(state).reason === "string" ? String(body(state).reason) : "no reason given"}); once the authoritative copy was put back it reported current=${String(body(recovered.bootAnswer).current)} and served the grant again (HTTP ${after.status}). ${stepText(snapshot)}; ${stepText(current)}; ${stepText(restored)}; ${stepText(recovered)}.`,
+      `After the plain database-only restore the server withheld a previously readable grant (HTTP ${during.status}) while its history was not current (${typeof body(state).reason === "string" ? textClass("a history reason", body(state).reason) : "no reason given"}); once the authoritative copy was put back it reported current=${body(recovered.bootAnswer).current === true ? "true" : body(recovered.bootAnswer).current === false ? "false" : "not a boolean"} and served the grant again (HTTP ${after.status}). ${stepText(snapshot)}; ${stepText(current)}; ${stepText(restored)}; ${stepText(recovered)}.`,
       [before, acknowledgement, snapshot.bootAnswer, current.bootAnswer, restored.bootAnswer, during, state, recovered.bootAnswer, after],
       true
     ),

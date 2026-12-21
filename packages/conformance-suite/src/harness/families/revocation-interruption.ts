@@ -8,6 +8,7 @@
 
 import { stop } from "../case-stop.ts";
 import { CaseChannelError } from "../case-channel-client.ts";
+import { publishedFailure } from "../published-failure.ts";
 
 /** The part of the run's case channel the interruption uses. */
 export interface InterruptionChannel {
@@ -35,7 +36,7 @@ async function action<T>(name: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    if (error instanceof CaseChannelError) throw stop.control(`case-channel.${name}`, `The run could not ${name}: ${error.message}`);
+    if (error instanceof CaseChannelError) throw stop.control(`case-channel.${name}`, `The run could not ${name}: ${publishedFailure(error)}`);
     throw error;
   }
 }

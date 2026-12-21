@@ -6,6 +6,7 @@ import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { createHash } from "node:crypto";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
+import { publishedCode } from "../harness/published-failure.ts";
 import { wireTarget } from "../harness/wire-redaction.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
@@ -2272,8 +2273,8 @@ export const SELECTION_RESOLUTION_CASES = [
       const body = object(ended.body);
       const sentTo = ended.redirect ? URL.parse(ended.redirect.location) : null;
       const answer = ended.redirect
-        ? `a redirect to ${sentTo?.searchParams.has("code") ? "a callback carrying a code" : "the callback"} whose error parameter is ${shownJson(sentTo?.searchParams.get("error") ?? undefined)}`
-        : `error code ${shownJson(ended.errorCode)}`;
+        ? `a redirect to ${sentTo?.searchParams.has("code") ? "a callback carrying a code" : "the callback"} whose error parameter is ${publishedCode(sentTo?.searchParams.get("error"))}`
+        : `error code ${publishedCode(ended.errorCode)}`;
       return fail(
         `Declining all streams did not end in access_denied. The decision ended with HTTP ${ended.status}, ${answer}; ${body?.access_token === undefined ? "no access token" : "an access token"} and ${body?.authorization_details === undefined ? "no grant" : "a grant"} came back.`,
         decisive(ended)

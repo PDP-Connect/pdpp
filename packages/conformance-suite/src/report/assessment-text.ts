@@ -285,7 +285,7 @@ export function renderAssessmentText(report: AssessmentReport, options: { readon
     for (const answer of view.productStatementAnswers) {
       lines.push(`${answer.recordId} · ${answer.answer}`);
       if (answer.reason !== undefined) {
-        lines.push(`  Product's reason: ${answer.reason}`);
+        lines.push("  The product supplied a reason; it is not published as an unsigned statement.");
       }
     }
   }

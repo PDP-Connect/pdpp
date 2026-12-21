@@ -5,6 +5,7 @@ import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { ENCODED_KEY_PROBE, RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { publishedCode } from "../harness/published-failure.ts";
 import { shownValue } from "../harness/shown-value.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -134,7 +135,7 @@ const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2
       reply,
       isRecord(reply) && row.id === id && row.stream === stream && row.instance_id === instance && row.deleted !== true,
       isRecord(reply),
-      `${failure} The read answered HTTP ${reply.status}${isRecord(reply) ? "" : `, error code ${shownValue(errorOf(reply).code)}`}; ` +
+      `${failure} The read answered HTTP ${reply.status}${isRecord(reply) ? "" : `, error code ${publishedCode(errorOf(reply).code)}`}; ` +
         `the fixture lists ${shownValue(listed)} instance(s) for this stream and the owner store holds ${stored.length}.`
     );
   }

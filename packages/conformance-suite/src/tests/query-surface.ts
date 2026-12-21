@@ -17,6 +17,7 @@ import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapte
 import { isStop, stopEvidence, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
+import { publishedCode } from "../harness/published-failure.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, stopVerdict, suiteError } from "../harness/runner.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
@@ -1430,7 +1431,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         response.status === 410 && errorBody(response)?.code === "cursor_expired"
           ? pass(evidence)
           : fail(
-              `The expired changes_since token returned HTTP ${response.status} and ${errorBody(response)?.code ?? "no structured error"} instead of 410 cursor_expired.`,
+              `The expired changes_since token returned HTTP ${response.status} and ${publishedCode(errorBody(response)?.code)} instead of 410 cursor_expired.`,
               evidence
             );
       const byRecord = { "8.L2226c": expiration };
@@ -1703,7 +1704,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       if (response.status !== 400 || errorBody(response)?.code !== "invalid_cursor") {
         return fail(
-          `A page cursor used as changes_since must return 400 invalid_cursor, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
+          `A page cursor used as changes_since must return 400 invalid_cursor, got ${response.status} ${publishedCode(errorBody(response)?.code)}.`,
           [first.evidence, response.evidence]
         );
       }

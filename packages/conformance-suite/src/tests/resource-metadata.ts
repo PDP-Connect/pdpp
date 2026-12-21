@@ -4,6 +4,7 @@
 import { frozenInstanceIds } from "../harness/grant-readback.ts";
 import { errorBody, isNonDecision, request, requestCore, VERSION_ASSERTION_RECORD_ID } from "../harness/http.ts";
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
+import { protocolValue } from "../harness/published-failure.ts";
 import { rawHeaderFetch } from "../harness/raw-fetch.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, shareObservation } from "../harness/runner.ts";
@@ -92,7 +93,7 @@ const versionBlocked = (response: Awaited<ReturnType<typeof request>>): CaseVerd
       evidence: [
         {
           source: "read used as evidence",
-          observation: `HTTP ${response.status}, ${VERSION_HEADER}: ${selected ?? "absent"}`,
+          observation: `HTTP ${response.status}, ${VERSION_HEADER}: ${selected === null ? "absent" : protocolValue(selected)}`,
         },
       ],
     },

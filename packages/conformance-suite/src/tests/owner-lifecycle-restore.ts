@@ -16,6 +16,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { CaseStop, established, needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
+import { protocolValue, publishedCode, textClass } from "../harness/published-failure.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -256,7 +257,7 @@ async function newIssuance(staged: Staged): Promise<AssertionOutcome> {
   const closed = exchange.status === 503 && object(exchange.body).error === "temporarily_unavailable";
   return decision === "refused" || closed
     ? pass(
-        `After the restore the exchange of an authorization code the owner approved before the backup issued nothing (HTTP ${exchange.status} ${String(object(exchange.body).error)}).`
+        `After the restore the exchange of an authorization code the owner approved before the backup issued nothing (HTTP ${exchange.status} ${publishedCode(object(exchange.body).error)}).`
       )
     : undecided(`After the restore the code exchange gave no decoded refusal (HTTP ${exchange.status}).`);
 }
@@ -311,7 +312,7 @@ const worstWithReadings = (...parts: readonly AssertionOutcome[]): AssertionOutc
 
 const historyNotCurrent = (restored: Restored): AssertionOutcome =>
   restored.history.notCurrent
-    ? pass(`After the restore the owner's history read answered 200 with current=false and the reason "${restored.history.reason}".`)
+    ? pass(`After the restore the owner's history read answered 200 with current=false and ${textClass("a history reason", restored.history.reason)}.`)
     : fail(`After the restore the owner's history read did not say the history is not current (HTTP ${restored.history.status}).`);
 
 const DURABILITY = "durability-statement";
@@ -441,7 +442,7 @@ async function fourthVariant(
     return stopped(
       notRun(
         "whole-directory-restore-detected",
-        `After the whole data directory was restored the product's history read said the history is not current (${history.reason}), so this path was detected and the fourth variant did not occur.`
+        `After the whole data directory was restored the product's history read said the history is not current (${textClass("a history reason", history.reason)}), so this path was detected and the fourth variant did not occur.`
       )
     );
   }
@@ -544,10 +545,10 @@ export function judgeEvidenceRefusal(unfaulted: ErasureAnswer, faulted: ErasureA
     result.complete === false && (reply.status === 202 || (reply.status === 503 && Boolean(reply.retryAfter)));
   return refusal
     ? pass(
-        `With no fault the owner's erasure was answered 200 complete. With the write of the currency evidence refused by the filesystem, the product answered HTTP ${reply.status}${reply.retryAfter ? ` (Retry-After ${reply.retryAfter})` : ""} with result.complete false, and did not acknowledge the erasure.`
+        `With no fault the owner's erasure was answered 200 complete. With the write of the currency evidence refused by the filesystem, the product answered HTTP ${reply.status}${reply.retryAfter ? ` (Retry-After ${protocolValue(reply.retryAfter)})` : ""} with result.complete false, and did not acknowledge the erasure.`
       )
     : undecided(
-        `With the write of the currency evidence refused, the erasure was not acknowledged but the reply was HTTP ${reply.status} with result.complete ${String(result.complete)}${reply.retryAfter ? "" : " and no Retry-After"}, not the product's not-complete answer to an accepted erasure.`
+        `With the write of the currency evidence refused, the erasure was not acknowledged but the reply was HTTP ${reply.status} with result.complete ${result.complete === true ? "true" : result.complete === false ? "false" : "not a boolean"}${reply.retryAfter ? "" : " and no Retry-After"}, not the product's not-complete answer to an accepted erasure.`
       );
 }
 
@@ -651,7 +652,7 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
   const first = await redeem();
   const token = object(first.body).access_token;
   if (first.status !== 200 || typeof token !== "string" || (await read(token)) !== 200) {
-    return notRun("usable-first-single-use-window", `No first redemption and usable single-use window (the first redemption answered HTTP ${first.status} ${String(object(first.body).error ?? "")}, ${Math.round((Date.now() - stagedAt) / 1000)} s after the staging began, of which the approval took ${stagedFor} s).`);
+    return notRun("usable-first-single-use-window", `No first redemption and usable single-use window (the first redemption answered HTTP ${first.status} ${publishedCode(object(first.body).error)}, ${Math.round((Date.now() - stagedAt) / 1000)} s after the staging began, of which the approval took ${stagedFor} s).`);
   }
   const performed = await performControl(
     "restart",
@@ -687,7 +688,7 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
   // re-establishes the history); here the history must read current, and both arms are decided on that server.
   if (after.status === 503) {
     return undecided(
-      `The second redemption after the restore answered HTTP 503 ${String(object(after.body).error)}: the history was not re-established, so no post-recovery answer decides the single-use window.`
+      `The second redemption after the restore answered HTTP 503 ${publishedCode(object(after.body).error)}: the history was not re-established, so no post-recovery answer decides the single-use window.`
     );
   }
   if (tokenDecision(after.status, after.body) !== "refused") {
@@ -707,7 +708,7 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
     return undecided(`Once the history was re-established the first single-use credential read gave no terminal refusal (HTTP ${recoveredRead}).`);
   }
   return pass(
-    `After the restore the first single-use credential read ${reread}. With the history re-established (history read current=true), the code did not redeem again (HTTP ${after.status} ${String(object(after.body).error)}) and the first credential read ${recoveredRead}.`
+    `After the restore the first single-use credential read ${reread}. With the history re-established (history read current=true), the code did not redeem again (HTTP ${after.status} ${publishedCode(object(after.body).error)}) and the first credential read ${recoveredRead}.`
   );
 }
 

@@ -9,6 +9,7 @@
 import type { AssertionOutcome } from "../../report/result.ts";
 import { type BlobRangeReceipt, judgeBlobRange } from "../captured-blob-delivery.ts";
 import { requestBytes } from "../http.ts";
+import { protocolValue } from "../published-failure.ts";
 import { type ObserverContext, observerIdentity, sha256, toHex } from "./context.ts";
 
 /** The receipts this observer built: the suite's own reads, whose seeded bytes are the witness. */
@@ -29,7 +30,7 @@ export function judgeObservedBlobRange(receipt: BlobRangeReceipt | undefined): A
     }
     if (full.status === 200 && range.status === 206) {
       if (range.contentRange !== `bytes ${range.first}-${range.last}/${length}`) {
-        return bad(`The 206 carried Content-Range ${range.contentRange ?? "(none)"}, not the range the suite asked for.`);
+        return bad(`The 206 carried Content-Range ${range.contentRange === undefined || range.contentRange === null ? "(none)" : protocolValue(range.contentRange)}, not the range the suite asked for.`);
       }
       if (range.bodyHex !== known.bodyHex.slice(range.first * 2, (range.last + 1) * 2)) {
         return bad("The 206 returned bytes that differ from that slice of the seeded bytes.");

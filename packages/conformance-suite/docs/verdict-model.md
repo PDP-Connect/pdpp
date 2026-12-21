@@ -42,6 +42,17 @@ Each of the three JSON files states one result for each record, and the results 
 “Testing cannot guarantee conformance to a specification since it detects
 errors rather than their absence.” [ISO/IEC 9646-1 / ITU-T X.290](https://www.itu.int/rec/dologin_pub.asp?lang=e&id=T-REC-X.290-199504-I!!PDF-E&type=items)
 
+## Publication boundary
+
+The four views in an evidence pack's `public/` folder permit suite-authored text, HTTP status numbers, suite-built request URLs and paths,
+and product error codes only when they match the registered-code shape. A protocol header or metadata value may be printed only when it is
+at most 128 printable ASCII characters and contains no quotes or backslash. Otherwise describe its class or length without quoting it.
+
+Do not copy request or response bodies (including slices), raw product redirects, rendered page text or captured labels, free-text fields
+such as an error description or reason, raw caught error messages, or launcher, collector, or child stdout/stderr into a public view.
+Keep exact material in private evidence when a private sink already exists; otherwise omit it. Signed maker statements submitted for
+publication are the explicit exception. Keep the surrounding run folder and `private/` with the team. Credential redaction still applies.
+
 ## Decode before judging
 
 | Reply class            | Boundary                                                                                                                                                                                                                                                                                                                                                 |

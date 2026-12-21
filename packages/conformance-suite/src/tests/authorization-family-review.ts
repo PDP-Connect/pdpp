@@ -2694,7 +2694,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : {
               outcome: "inconclusive" as const,
               reason: reason.rerun(
-                `An accepted approval with a shown and bound label is needed to compare the chosen version${results.map(({ locale, accepted, approvalNote, surfaces, expected }) => ` (ui_locales "${locale}": ${accepted ? `shown ${surfaces?.shown ? `${surfaces.shown.language}:${surfaces.shown.text}` : "none"}, artifact ${surfaces?.artifact ? `${surfaces.artifact.language}:${surfaces.artifact.text}` : "none"}, retained ${surfaces?.retained ? `${surfaces.retained.language}:${surfaces.retained.text}` : "none"}; expected ${expected.language}:${expected.text}` : `the approval ${approvalNote}`})`).join("").slice(0, 900)}.`
+                `An accepted approval with a shown and bound label is needed to compare the chosen version (${results.filter(({ accepted }) => accepted).length} of ${results.length} requests completed approval).`
               ),
             };
     };
@@ -3121,7 +3121,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       // What the entry answered at each step, for the owner whose state is ordinary and for the one with no eligible
       // instance: the reason a mismatch is reported names these, so a failure is read from the replies.
       const steps = (pre: typeof trial.pre) =>
-        `PAR ${pre.receipt?.status ?? "-"}, open ${pre.prior.status}${pre.prior.headers.location ? ` -> ${pre.prior.headers.location.slice(0, 60)}` : ""}, reopen ${pre.consumed?.status ?? "-"}`;
+        `PAR ${pre.receipt?.status ?? "-"}, open ${pre.prior.status}${pre.prior.headers.location ? " with a redirect" : ""}, reopen ${pre.consumed?.status ?? "-"}`;
       entryAnswers.push(`${entry}: ordinary owner ${steps(trial.pre)}; no eligible instance ${steps(ineligible.pre)}`);
       // The rule is equivalence across owner states (Core 1236: "equivalent pre-authentication status, response structure,
       // redirects, headers, and transaction-state behavior"), which `samePre` compares for every step, the reopen

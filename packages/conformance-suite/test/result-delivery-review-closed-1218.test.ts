@@ -65,11 +65,11 @@ async function trace(refused: boolean): Promise<string> {
 }
 
 it("a result-delivery request whose review did not open says what the page showed", async () => {
-  assert.match(await trace(false), /first request of the result-delivery trace.*the review route says nothing; the page says: "Something went wrong"/u);
+  assert.match(await trace(false), /first request of the result-delivery trace.*the review route says nothing; page observation: page text \(20 characters\)/u);
 });
 
 it("a refused review names the review route's own answer", async () => {
-  assert.match(await trace(true), /HTTP 400 \{"error":"access_denied"\}; the review route says HTTP 400 .*not eligible/u);
+  assert.match(await trace(true), /HTTP 400 access_denied; the review route says HTTP 400 /u);
 });
 
 it("the selection requests name the selection fixture source, not the cast source", async () => {

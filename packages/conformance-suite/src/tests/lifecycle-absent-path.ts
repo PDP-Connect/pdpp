@@ -3,6 +3,7 @@
 
 import { request } from "../harness/http.ts";
 import type { IssuancePath, LifecycleDeployment, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import { publishedBody, publishedCode } from "../harness/published-failure.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { notApplicable, notRun } from "../harness/runner.ts";
 import type { AssertionEvidence, DeclaredAbsentPath } from "../report/result.ts";
@@ -82,7 +83,7 @@ async function redeliveryRefusal(fixture: LifecycleFixture): Promise<Measured | 
     },
     refusal: {
       source: `POST ${found.endpoint.href} (second exchange of one authorization code)`,
-      observation: `The first exchange issued a credential; the second answered HTTP ${second.status} ${String(object(second.body).error)} and issued none.`,
+      observation: `The first exchange issued a credential; the second answered HTTP ${second.status} ${publishedCode(object(second.body).error)} and issued none.`,
     },
   };
 }
@@ -245,7 +246,7 @@ export async function packagesAbsentPath(
     }
     packageReply = {
       source: reply.url,
-      observation: `Measured: the AS answered a request for a package (several grant details in one authorization) with HTTP ${reply.status} ${redactCredentials(JSON.stringify(reply.body) ?? "")}.`,
+      observation: `Measured: the AS answered a request for a package (several grant details in one authorization) with HTTP ${reply.status} ${publishedBody("a package response body", reply.body)}.`,
     };
   }
   return {
@@ -284,7 +285,7 @@ export async function packageRequestObservation(fixture: LifecycleFixture): Prom
     const refused = reply.status >= 400 && reply.status < 500 && error === "invalid_authorization_details";
     answered = refused
       ? `A request naming two data-access details was refused with HTTP ${reply.status} invalid_authorization_details, the answer Core 1333 requires of an AS with no companion credential.`
-      : `A request naming two data-access details was answered HTTP ${reply.status}${typeof error === "string" ? ` ${redactCredentials(error)}` : ""}.`;
+      : `A request naming two data-access details was answered HTTP ${reply.status}${typeof error === "string" ? ` ${publishedCode(error)}` : ""}.`;
   }
   const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
   let advertised = `The AS metadata was not read (HTTP ${metadata.status}).`;

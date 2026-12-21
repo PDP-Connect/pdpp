@@ -8,6 +8,7 @@ import { isStop, needed, stop } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
+import { protocolValue } from "../harness/published-failure.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -247,7 +248,7 @@ const blobReadable = defineCase(
         fetched,
         fetched.status === 200 && directives.includes("private") && directives.includes("no-store"),
         "The blob fetch carried Cache-Control: private, no-store.",
-        `The blob fetch carried Cache-Control ${JSON.stringify(fetched.headers.get("cache-control") ?? null)}, not private, no-store.`,
+        `The blob fetch carried Cache-Control ${fetched.headers.get("cache-control") === null ? "no value" : protocolValue(fetched.headers.get("cache-control"))}, not private, no-store.`,
         "A direct blob representation carrying Cache-Control"
       );
     }

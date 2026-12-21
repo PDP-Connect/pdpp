@@ -6,6 +6,7 @@
 // answer and judges. Nothing here answers a question for the product.
 
 import { productBoots } from "../case-channel-client.ts";
+import { textClass } from "../published-failure.ts";
 import { refreshRunSecrets } from "./run-secrets-refresh.ts";
 import { stop } from "../case-stop.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
@@ -438,7 +439,7 @@ function ownerTokenMinter(run: KitRun, credentials: Partial<Record<Actor, string
       // wrote it to the context file. A 401 with a credential that has since changed is asked once more with the current one.
       if (sent.reply.status === 401 && refreshRunSecrets(run, process.env.PDPP_RUN_CONTEXT).length > 0) sent = await ask();
       if (sent.reply.status < 200 || sent.reply.status >= 300 || typeof sent.returned.token !== "string" || sent.returned.token === "") {
-        throw stop.control("kit.ownerTokenMint", `an owner credential for the source ${sourceAlias} (the product answered HTTP ${sent.reply.status}${sent.reply.status >= 400 ? ` ${sent.reply.text.slice(0, 160)}` : ""} to the mint route), to send the review route it names as {ownerToken}`);
+        throw stop.control("kit.ownerTokenMint", `an owner credential for the source ${sourceAlias} (the product answered HTTP ${sent.reply.status}${sent.reply.status >= 400 ? ` with ${textClass("a mint response body", sent.reply.text)}` : ""} to the mint route), to send the review route it names as {ownerToken}`);
       }
       return sent.returned.token;
     })();

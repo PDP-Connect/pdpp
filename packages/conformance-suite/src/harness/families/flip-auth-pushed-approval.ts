@@ -20,6 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { CapturedRegion, OwnerDecision, OwnerOutcome, PageDecision } from "../browser/owner-pages.ts";
 import { CaseStop, stop } from "../case-stop.ts";
 import { historyNotCurrent, reestablishHistory } from "../kit/history-recovery.ts";
+import { publishedBody, publishedFailure, textClass } from "../published-failure.ts";
 import type { ResourceStreamSelection } from "./resources.ts";
 import { baseValues, confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
@@ -382,9 +383,9 @@ export async function refusedReviewNote(run: KitRun, owner: PushedOwner, locatio
   const route = run.parameters.routes?.reviewRead;
   if (route === undefined) return "no reviewRead route";
   const sessionId = await sessionOfPage(run, owner, location, 3000).catch(() => undefined);
-  if (sessionId === undefined) return `no session named (the page is at ${URL.canParse(location) ? new URL(location).pathname : location})`;
+  if (sessionId === undefined) return "the review page named no session";
   const read = await callRoute(route, { ...baseValues(run), sessionId }, routeContext(run, await owner.ownerSession())).catch((error: unknown) => error);
-  if (read instanceof Error) return `unreadable (${read.message.slice(0, 120)})`;
+  if (read instanceof Error) return `unreadable (${publishedFailure(read)})`;
   const answered = read as { readonly reply: { readonly status: number; readonly json?: unknown } };
-  return `HTTP ${answered.reply.status} ${JSON.stringify(answered.reply.json ?? null).slice(0, 400)}`;
+  return `HTTP ${answered.reply.status} ${publishedBody("the review response body", answered.reply.json)}`;
 }

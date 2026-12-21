@@ -22,6 +22,7 @@ import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/k
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import { ownerChoiceValues } from "../journey/api-approval-review.ts";
+import { publishedBody, textClass } from "../published-failure.ts";
 import { isUnplayable, type PageChoicePlan, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { eligibilityFromKit } from "./authorization-kit-members.ts";
 import { publicEntryFromKit } from "../journey/public-entry.ts";
@@ -415,7 +416,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       if (!(chosen && "review" in chosen)) {
         // The product's page opened no review for this request; what it shows is the only evidence of why.
         const words = (await owner.pageWords?.().catch(() => "")) ?? "";
-        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (push answered HTTP ${submission.outcome.status} ${JSON.stringify(submission.outcome.body ?? null).slice(0, 300)}; the review route says ${lastRefusedReview || "nothing"}; the page says: ${JSON.stringify(words)})`);
+        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (push answered HTTP ${submission.outcome.status} ${publishedBody("the pushed response body", submission.outcome.body)}; the review route says ${lastRefusedReview || "nothing"}; page observation: ${words ? textClass("page text", words) : "no page text"})`);
       }
       const approved = await chosen.review.approve();
       return approved === null ? undefined : { outcome: approved.outcome, callback: Object.fromEntries(owner.lastArrival() ?? []) as Record<string, string> };

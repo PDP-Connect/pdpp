@@ -11,6 +11,7 @@
 import { type HoldingProxy, lifecycleOperationOf, startHoldingProxy } from "./holding-proxy.ts";
 import { stop } from "./case-stop.ts";
 import { CaseChannelError, type CaseChannelAbilities, type CaseChannelClient, type SecondInstance } from "./case-channel-client.ts";
+import { publishedFailure } from "./published-failure.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { DeploymentLifetimes, HistoryStorageDevices, LifecycleDeployment, LifecycleFixture } from "./lifecycle-deployment.ts";
@@ -80,7 +81,7 @@ async function channelAction<T>(action: string, run: () => Promise<T>): Promise<
     return await run();
   } catch (error) {
     if (error instanceof CaseChannelError) {
-      throw stop.control(`case-channel.${action}`, `The run could not ${action}: ${error.message}`);
+      throw stop.control(`case-channel.${action}`, `The run could not ${action}: ${publishedFailure(error)}`);
     }
     throw error;
   }

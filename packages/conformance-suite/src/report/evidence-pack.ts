@@ -4,7 +4,7 @@
 // The evidence pack: one run's results in a new directory, with a sha256 per file.
 //
 //   manifest.json   identity, configuration hash, parent link, sha256 of every file below
-//   public/         the report views a product team may publish: no request or response content
+//   public/         the four shareable views. They omit request/response bodies and all product prose.
 //   private/        what a rerun reassesses from, and the request and answer behind each Fail. Stays with the submitter.
 //
 // The pack is the source of truth for `--rerun-failed`. Credentials pass through `redactCredentials` and the field
@@ -33,7 +33,11 @@ export interface EvidencePackIdentity {
   readonly target: { readonly id: string; readonly version: string; readonly roles: readonly string[] };
 }
 
-/** What a product team may publish. The safety guarantee of `public/`: no request or response content. */
+/**
+ * Public reason and evidence text uses suite wording, HTTP statuses, suite-built URLs and paths,
+ * shape-checked error codes, and bounded printable protocol header/metadata values. No bodies, raw
+ * redirects, captured page wording, raw errors or logs. Signed maker statements are the exception.
+ */
 export interface EvidencePackViews {
   readonly assessment: object;
   readonly markdown: string;
@@ -184,7 +188,9 @@ export function writeEvidencePack(
   const manifest = safeJson({
     format: PACK_FORMAT,
     disclosure:
-      "public/ holds redacted report views and no request or response content. private/ holds the request and answer behind each failure and the results a rerun reads; share only public/.",
+      "Share only public/. The four views hold suite text, HTTP statuses, suite-built URLs and paths, shape-checked codes, and bounded printable protocol values. " +
+      "They omit bodies, product prose, raw errors and redirects, and stdout/stderr. Signed maker statements are an explicit exception. " +
+      "private/ holds the request and answer behind failures and the results a rerun reads.",
     commandMode: mode,
     ...rest,
     files: Object.fromEntries(files.map(([name, contents]) => [name, { sha256: sha256(contents) }])),

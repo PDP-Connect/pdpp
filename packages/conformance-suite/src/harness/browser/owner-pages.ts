@@ -8,6 +8,7 @@
 // `{actor.login}` come from the suite. Neither is ever logged or kept in a capture. The suite owns everything else: the browser, the loop that reads where the owner is, what is
 // captured, and when the owner has been sent back to the client.
 
+import { protocolValue, publishedFailure, SuiteStepError, textClass } from "../published-failure.ts";
 import type { BrowserPage } from "./cdp-browser.ts";
 import { type PageRender, type RenderReadConfig, renderReaderScript } from "../consent-render.ts";
 
@@ -110,7 +111,7 @@ export function fillSelector(selector: string, values: Readonly<Record<string, s
     const value = values[name];
     if (value === undefined) return whole;
     if (!SELECTOR_VALUE.test(value)) {
-      throw new Error(`The case value for {${name}} cannot go in a selector: it holds characters that would change the selector.`);
+      throw new SuiteStepError(`The case value for {${name}} cannot go in a selector: it holds characters that would change the selector.`);
     }
     return value;
   });
@@ -151,21 +152,21 @@ export function expandCommands(commands: readonly PageCommand[], lists: PageList
     const [, listName, name, inner] = command;
     const items = lists[listName];
     if (items === undefined) {
-      throw new Error(`The page task repeats over ${listName}, which this case does not supply.`);
+      throw new SuiteStepError(`The page task repeats over ${listName}, which this case does not supply.`);
     }
     for (const item of items) {
       const put = (text: string, selector: boolean) =>
         text.replace(/\{([A-Za-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9]*)\}/gu, (whole, owner: string, key: string) => {
           if (owner !== name) return whole;
           const value = item[key];
-          if (value === undefined) throw new Error(`The item of ${listName} has no value named ${key}.`);
+          if (value === undefined) throw new SuiteStepError(`The item of ${listName} has no value named ${key}.`);
           if (selector && !SELECTOR_VALUE.test(value)) {
-            throw new Error(`The value ${key} of ${listName} cannot go in a selector: it holds characters that would change the selector.`);
+            throw new SuiteStepError(`The value ${key} of ${listName} cannot go in a selector: it holds characters that would change the selector.`);
           }
           return value;
         });
       for (const one of inner) {
-        if (one[0] === "each") throw new Error("A repeat in a page task nests no repeat.");
+        if (one[0] === "each") throw new SuiteStepError("A repeat in a page task nests no repeat.");
         if (one[0] === "text") out.push(["text", one[1], put(one[2], true), put(one[3], false)]);
         else if (one[0] === "capture" || one[0] === "capture-render") out.push(one);
         else out.push([...one.slice(0, 2), put(one[2] as string, true), ...one.slice(3)] as unknown as PageCommand);
@@ -307,7 +308,7 @@ function fill(
     if (secretName !== undefined) {
       const secret = secrets?.[secretName];
       if (secret === undefined) {
-        throw new Error(`The page task names \${${secretName}}, which it may not use here or the run does not supply.`);
+        throw new SuiteStepError(`The page task names \${${secretName}}, which it may not use here or the run does not supply.`);
       }
       return secret;
     }
@@ -339,7 +340,7 @@ async function nearbyControls(page: BrowserPage, selector: string): Promise<stri
 const OFFERED_MS = 2_000;
 
 /** A page task the page does not offer for this case: the owner acts some other way. */
-export class PageTaskNotOffered extends Error {}
+export class PageTaskNotOffered extends SuiteStepError {}
 
 function finder(by: string, selector: string): string {
   if (by === "id") return `document.getElementById(${JSON.stringify(selector)})`;
@@ -423,7 +424,7 @@ async function runCommand(
     return;
   }
   if (command[0] === "each") {
-    throw new Error("A repeat was not written out before the task ran.");
+    throw new SuiteStepError("A repeat was not written out before the task ran.");
   }
   if (command[0] === "offered") {
     const [, by, control] = command;
@@ -444,11 +445,11 @@ async function runCommand(
     let retries = 0;
     let lastPress = 0;
     while (!(await page.evaluate<boolean>(`${targetFound} !== null`))) {
-      if (Date.now() > deadline) throw new Error(`The page did not show ${target} after the owner pressed ${control}.${await nearbyControls(page, target)}`);
+      if (Date.now() > deadline) throw new SuiteStepError(`The page did not show ${target} after the owner pressed ${control}.`, await nearbyControls(page, target));
       const failed = await page.evaluate<boolean>(`${failedFound} !== null`);
       if (failed) {
         // The page's own failed state: wait, then press the "Try again" button inside it, at most three times.
-        if (retries >= OPEN_RETRIES) throw new Error(`The page stayed in its failed state after ${OPEN_RETRIES} tries.${await nearbyControls(page, target)}`);
+        if (retries >= OPEN_RETRIES) throw new SuiteStepError(`The page stayed in its failed state after ${OPEN_RETRIES} tries.`, await nearbyControls(page, target));
         await new Promise((resolve) => setTimeout(resolve, 3_000));
         retries += 1;
         await page.evaluate(`(() => { const box = ${failedFound}; const button = box?.querySelector("button") ?? box?.closest("[role=alert], div")?.querySelector("button"); button?.click(); })()`);
@@ -471,7 +472,7 @@ async function runCommand(
   while (!(await exists())) {
     if (Date.now() > deadline) {
       if (optional) return;
-      throw new Error(`The page offers nothing matching ${selector}.${await nearbyControls(page, selector)}`);
+      throw new SuiteStepError(`The page offers nothing matching ${selector}.`, await nearbyControls(page, selector));
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -480,14 +481,16 @@ async function runCommand(
       `(() => { const el = ${find}; return { type: el instanceof HTMLInputElement ? el.type : "", min: el.min ?? "", max: el.max ?? "" }; })()`
     );
     const typed = fill(command[3] as string, secrets, values);
+    // A typed secret is never shown; a case value (a date bound, a choice) is a bounded protocol value.
+    const shown = /\$\{/u.test(command[3] as string) ? "the typed secret" : protocolValue(typed);
     const value = controlValue(typed, control.type);
     if (value === null) {
-      throw new Error(`The page's ${control.type} control cannot hold ${typed} as it is, so the owner's choice would change.`);
+      throw new SuiteStepError(`The page's ${protocolValue(control.type)} control cannot hold ${shown} as it is, so the owner's choice would change.`);
     }
     if (control.type === "date" || control.type === "datetime-local") {
       const at = boundAt(value);
       if ((control.min && at < boundAt(control.min)) || (control.max && at > boundAt(control.max))) {
-        throw new Error(`The page's control allows ${control.min || "any"} to ${control.max || "any"}, which does not take ${typed}.`);
+        throw new SuiteStepError(`The page's control allows ${control.min ? protocolValue(control.min) : "any"} to ${control.max ? protocolValue(control.max) : "any"}, which does not take ${shown}.`);
       }
     }
     // The element's own setter, so a control the page keeps in its own state (a React input) sees the owner's value.
@@ -505,11 +508,11 @@ async function runCommand(
       // approval then carries what the page keeps (a required field stays ticked).
       if (state.disabled && optional) return;
       if (state.disabled) {
-        throw new Error(`The page keeps ${selector} ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`);
+        throw new SuiteStepError(`The page keeps ${selector} ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`);
       }
       await page.evaluate(`${find}.click()`);
       const after = await page.evaluate<boolean>(`${find}.checked === true`);
-      if (after !== wanted) throw new Error(`The page did not keep ${selector} ${wanted ? "ticked" : "unticked"} after the owner pressed it.`);
+      if (after !== wanted) throw new SuiteStepError(`The page did not keep ${selector} ${wanted ? "ticked" : "unticked"} after the owner pressed it.`);
     }
   } else if (action === "click") {
     await page.evaluate(`${find}.click()`);
@@ -535,8 +538,10 @@ export async function runCommands(
   for (const command of commands) {
     const url = await page.url().catch(() => "");
     if (!onDeclared(url, origins)) {
-      throw new Error(
-        `The browser is on ${originOf(url) === "null" ? `a page with no origin (${url === "" ? "its address could not be read" : url.slice(0, 40)})` : originOf(url)}, which is not one of the origins the product declared. The ${command[0]} command did not run and no secret was typed there.`
+      const origin = originOf(url);
+      throw new SuiteStepError(
+        `The browser is on ${origin === "null" ? "a page with no origin" : protocolValue(origin)}, which is not one of the origins the product declared. The ${command[0]} command did not run and no secret was typed there.`,
+        origin === "null" ? ` (${url === "" ? "its address could not be read" : url.slice(0, 40)})` : ""
       );
     }
     const startedAt = Date.now();
@@ -558,11 +563,10 @@ async function heldCookies(page: BrowserPage, url: string): Promise<string> {
   return names.length === 0 ? " The browser sends no cookie to that address." : ` The browser sends cookies named ${names.join(", ")} to that address.`;
 }
 
-/** The first words the page shows, so a stop can say what the product put in front of the owner. */
+/** The presence of page text is public; only private evidence retains the page. */
 async function said(page: BrowserPage): Promise<string> {
   const text = await page.evaluate<string>("document.body ? document.body.innerText : ''").catch(() => "");
-  const words = text.replace(/\s+/gu, " ").trim().slice(0, 200);
-  return words ? ` The page said: "${words}"` : "";
+  return text.trim() ? ` The page showed ${textClass("page text", text)}.` : "";
 }
 
 /**
@@ -680,7 +684,7 @@ async function playOwnerInner(options: {
     try {
       await runCommands(page, commands, origins, secrets, values, captured);
     } catch (error) {
-      return stuck(url, `${error instanceof Error ? error.message : String(error)}${await said(page)}`);
+      return stuck(url, `${publishedFailure(error)}${await said(page)}`);
     }
     if (Object.keys(captured).length > 0) tasksRun[tasksRun.length - 1] = { ...ranTask, captured };
     // A task that only waits for, reads or ticks controls starts no navigation, so there is no load to wait for.

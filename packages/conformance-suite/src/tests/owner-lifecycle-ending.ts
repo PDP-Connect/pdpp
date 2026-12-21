@@ -6,6 +6,7 @@ import { redactCredentials } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { CaseStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { publishedCode, textClass } from "../harness/published-failure.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
@@ -397,9 +398,9 @@ const choices = {
 export function refusalNote(reply: PdppResponse): string {
   if (reply.status >= 200 && reply.status < 300) return "";
   const { error, code, error_description: description, missing } = body(reply);
-  const named = typeof error === "string" ? error : typeof code === "string" ? code : undefined;
-  const said = typeof description === "string" ? `: ${description.slice(0, 240)}` : "";
-  const lacking = Array.isArray(missing) ? `; it lists ${missing.length} grant(s) without a choice: ${missing.join(", ")}` : "";
+  const named = error === undefined && code === undefined ? undefined : publishedCode(error ?? code);
+  const said = typeof description === "string" ? `: ${textClass("an error description", description)}` : "";
+  const lacking = Array.isArray(missing) ? `; it lists ${missing.length} grant(s) without a choice` : "";
   return ` (the complete submission was refused with HTTP ${reply.status}${named ? ` ${named}` : ""}${said}${lacking})`;
 }
 

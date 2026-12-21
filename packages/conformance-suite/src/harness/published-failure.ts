@@ -6,7 +6,42 @@
 // own stop kind. A product's own text, an unregistered code and any suite message (which may quote a product reply) stay out.
 
 import { CaseStop } from "./case-stop.ts";
-import { ProductAnswer, validProductMember } from "./product-answer.ts";
+import { ProductAnswer, registeredCode, validProductMember } from "./product-answer.ts";
+
+/** A short printable protocol value, not a BLOB, body, or free-text field. */
+export function protocolValue(value: unknown): string {
+  if (typeof value !== "string") return textClass("a non-text protocol value", value);
+  if (value.length <= 128 && !/[^ -~]|["'\\]/u.test(value)) return value;
+  return textClass("a protocol value", value);
+}
+
+/** Public assessment error codes use the same bounded shape as ProductAnswer. */
+export function publishedCode(value: unknown): string {
+  return (typeof value === "string" ? registeredCode({ error: value }) : undefined) ?? "an unregistered code";
+}
+
+/** A product reply body: its registered error code when it carries one, else only its class and length. */
+export function publishedBody(kind: string, body: unknown): string {
+  const error = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as { error?: unknown }).error : undefined;
+  return typeof error === "string" ? publishedCode(error) : textClass(kind, body);
+}
+
+/** Describe the presence and length of withheld text without inspecting or coercing objects. */
+export function textClass(kind: string, value: unknown): string {
+  return typeof value === "string" ? `${kind} (${value.length} characters)` : kind;
+}
+
+/**
+ * A stop the suite wrote itself. `published` holds only suite text, kit-authored names and bounded protocol values, so
+ * it may go in a public reason; `message` adds what the page or product showed, for private evidence only.
+ */
+export class SuiteStepError extends Error {
+  readonly published: string;
+  constructor(published: string, privateDetail = "") {
+    super(`${published}${privateDetail}`);
+    this.published = published;
+  }
+}
 
 /** Registered OAuth and PDPP error codes Core names. Any other code a product sends is its own text and is not published. */
 const PUBLISHED_ERROR_CODES: ReadonlySet<string> = new Set([
@@ -27,6 +62,7 @@ export function publishedFailure(error: unknown): string {
     const code = error.errorCode !== undefined && PUBLISHED_ERROR_CODES.has(error.errorCode) ? ` ${error.errorCode}` : "";
     return `product-answered:${member} HTTP ${status}${code}`;
   }
+  if (error instanceof SuiteStepError) return error.published;
   if (error instanceof CaseStop) {
     const kind = /^[a-z-]+/u.exec(error.outcome.reason.code)?.[0] ?? "stop";
     return `${error.outcome.outcome} ${kind}`;

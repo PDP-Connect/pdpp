@@ -25,6 +25,7 @@ import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
 import { evaluateOwnerDelete } from "../harness/owner-delete-transcript.ts";
 import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/owner-view-sync-evidence.ts";
 import { type Evaluation, unobserved } from "../harness/passive-findings.ts";
+import { publishedCode } from "../harness/published-failure.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
@@ -208,7 +209,7 @@ async function ownerViewReads(context: CaseContext): Promise<CaseVerdict | undef
     return resumed.status === 400 && errorBody(resumed)?.code === "invalid_cursor"
       ? pass(evidence)
       : fail(
-          `The checkpoint of the unchanged view returned HTTP ${resumed.status} ${errorBody(resumed)?.code ?? ""} after the view resolved to other fields, instead of 400 invalid_cursor.`,
+          `The checkpoint of the unchanged view returned HTTP ${resumed.status} ${publishedCode(errorBody(resumed)?.code)} after the view resolved to other fields, instead of 400 invalid_cursor.`,
           evidence
         );
   } finally {

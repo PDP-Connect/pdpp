@@ -4,6 +4,7 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
+import { publishedCode } from "../harness/published-failure.ts";
 import type { Evidence } from "../report/result.ts";
 import type {
   IssuanceAttempt,
@@ -409,7 +410,7 @@ const restoredSingleUse = lifecycleCase(
       return notRun(
         reason.fixture(
           "usable-first-single-use-window",
-          `No first redemption and usable single-use window (the first redemption answered HTTP ${first.status} ${String(object(first.body).error ?? "")}, ${Math.round((Date.now() - stagedAt) / 1000)} s after the staging began, of which the approval took ${stagedFor} s).`
+          `No first redemption and usable single-use window (the first redemption answered HTTP ${first.status} ${publishedCode(object(first.body).error)}, ${Math.round((Date.now() - stagedAt) / 1000)} s after the staging began, of which the approval took ${stagedFor} s).`
         )
       );
     }

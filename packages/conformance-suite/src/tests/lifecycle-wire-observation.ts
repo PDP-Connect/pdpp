@@ -13,6 +13,7 @@ import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type { LifecycleWireTrace, WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
+import { protocolValue, publishedCode } from "../harness/published-failure.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -98,6 +99,7 @@ function unsupportedCapability(
     ) {
       return undefined;
     }
+    const described = methods === undefined ? "absent (RFC 8414 default client_secret_basic)" : methods.map(protocolValue).join(", ");
     return notApplicable(
       "Core 1715: the observed authorization-server metadata advertises no JWT client-authentication method, so no client authenticates with a JWT assertion. Core 2660 applies.",
       {
@@ -105,7 +107,7 @@ function unsupportedCapability(
         evidence: [
           {
             source: metadataUrl,
-            observation: `${CLIENT_AUTH_METHODS} is ${methods === undefined ? "absent (RFC 8414 default client_secret_basic)" : JSON.stringify(methods)} in the authorization-server metadata; it lists neither private_key_jwt nor client_secret_jwt.`,
+            observation: `${CLIENT_AUTH_METHODS} is ${described} in the authorization-server metadata; it lists neither private_key_jwt nor client_secret_jwt.`,
           },
         ],
       },
@@ -164,7 +166,7 @@ async function observeInvalidRequests(fixture: LifecycleFixture, metadata: Disco
     const { error } = object(reply.json);
     if (reply.status !== 400 || error !== "invalid_request") {
       return fail(
-        `${probe.name}: the AS answered HTTP ${reply.status}${typeof error === "string" ? ` ${error}` : ""}; Core 1709 requires 400 invalid_request.`,
+        `${probe.name}: the AS answered HTTP ${reply.status}${typeof error === "string" ? ` ${publishedCode(error)}` : ""}; Core 1709 requires 400 invalid_request.`,
         exchanges
       );
     }
@@ -215,7 +217,7 @@ async function observeDisabledToken(fixture: LifecycleFixture, metadata: Discove
   const { error } = object(refused.json);
   if (refused.status !== 401 || error !== "invalid_token") {
     return fail(
-      `The AS answered the disabled token HTTP ${refused.status}${typeof error === "string" ? ` ${error}` : ""}; Core 1716 requires 401 invalid_token.`,
+      `The AS answered the disabled token HTTP ${refused.status}${typeof error === "string" ? ` ${publishedCode(error)}` : ""}; Core 1716 requires 401 invalid_token.`,
       exchanges
     );
   }

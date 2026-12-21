@@ -30,6 +30,7 @@ import {
   resolveResponseLink,
 } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
+import { protocolValue, publishedCode } from "../harness/published-failure.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError, warning } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
@@ -784,7 +785,7 @@ async function refusalVerdict(
   return refused
     ? pass(evidence)
     : fail(
-        `A blob whose reference the grant's ${key === "projectionExcluded" ? "projection" : "window"} excludes must return 404 blob_not_found, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
+        `A blob whose reference the grant's ${key === "projectionExcluded" ? "projection" : "window"} excludes must return 404 blob_not_found, got ${response.status} ${publishedCode(errorBody(response)?.code)}.`,
         evidence
       );
 }
@@ -1739,7 +1740,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       if (response.status !== 404 || errorBody(response)?.code !== "blob_not_found") {
         return fail(
-          `A blob outside the grant must return 404 blob_not_found, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
+          `A blob outside the grant must return 404 blob_not_found, got ${response.status} ${publishedCode(errorBody(response)?.code)}.`,
           [...positiveEvidence, response.evidence]
         );
       }
@@ -1925,7 +1926,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       if (response.status !== 403 || error?.type !== "permission_error" || error.code !== "grant_stream_not_allowed") {
         return fail(
-          `A live token denied an ungranted stream must receive HTTP 403 permission_error grant_stream_not_allowed. Received HTTP ${response.status}, type ${error?.type ?? "absent"}, code ${error?.code ?? "absent"}.`,
+          `A live token denied an ungranted stream must receive HTTP 403 permission_error grant_stream_not_allowed. Received HTTP ${response.status}, type ${protocolValue(error?.type)}, code ${publishedCode(error?.code)}.`,
           evidence
         );
       }
@@ -2102,7 +2103,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       if (response.status !== 403) {
         return fail(
-          `Expected 403 for a stream outside the grant, got ${response.status} with code ${error?.code ?? "none"}. Section 8's error table binds stream-not-in-grant to 403 grant_stream_not_allowed. Access was correctly refused, so this is a classification defect rather than an access-control one: a client branching on the documented code will not recognise this response.`,
+          `Expected 403 for a stream outside the grant, got ${response.status} with code ${publishedCode(error?.code)}. Section 8's error table binds stream-not-in-grant to 403 grant_stream_not_allowed. Access was correctly refused, so this is a classification defect rather than an access-control one: a client branching on the documented code will not recognise this response.`,
           [response.evidence]
         );
       }

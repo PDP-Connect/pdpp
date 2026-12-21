@@ -19,6 +19,7 @@ import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision, request } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
+import { protocolValue } from "../harness/published-failure.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -96,7 +97,7 @@ function facetOf(family: ResourcesFamily): ResourceIntrospectionFacet {
 export function describeIntrospectionCall(call: ResourceIntrospectionCall): string {
   const headers = JSON.stringify(captureHeaderNames(call.request.headerNames));
   const expiry = call.expiresIn === undefined ? "absent" : `${call.expiresIn} s after the call`;
-  return `RS-to-AS introspection for protected request #${call.inbound}: ${call.request.method} (introspection endpoint) → HTTP ${call.status}; request header names: ${headers}; request media type: ${call.requestMedia ?? "(none)"}; answer shape: ${call.body}; active: ${call.active}; token kind: ${call.kind}; exp: ${expiry}`;
+  return `RS-to-AS introspection for protected request #${call.inbound}: ${call.request.method} (introspection endpoint) → HTTP ${call.status}; request header names: ${headers}; request media type: ${call.requestMedia === undefined ? "(none)" : protocolValue(call.requestMedia)}; answer shape: ${call.body}; active: ${call.active}; token kind: ${protocolValue(call.kind)}; exp: ${expiry}`;
 }
 
 interface Read {

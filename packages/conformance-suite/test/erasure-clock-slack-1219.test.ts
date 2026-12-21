@@ -20,8 +20,10 @@ test("a refused complete submission is noted with its status and code; an accept
   assert.equal(refusalNote(reply(200, {})), "");
   assert.match(refusalNote(reply(400, { error: "disposition_required" })), /HTTP 400 disposition_required/);
   assert.match(refusalNote(reply(409, null)), /HTTP 409\)/);
-  assert.match(refusalNote(reply(400, { error: "invalid_request", error_description: "missing g1" })), /invalid_request: missing g1/);
-  assert.match(refusalNote(reply(400, { error: "invalid_request", missing: ["g1", "g2"] })), /lists 2 grant\(s\) without a choice: g1, g2/);
+  // The product's own description is not published; its length is.
+  assert.match(refusalNote(reply(400, { error: "invalid_request", error_description: "missing g1" })), /invalid_request: an error description \(10 characters\)/);
+  assert.doesNotMatch(refusalNote(reply(400, { error: "invalid_request", error_description: "missing g1" })), /missing g1/);
+  assert.match(refusalNote(reply(400, { error: "invalid_request", missing: ["g1", "g2"] })), /lists 2 grant\(s\) without a choice\)/);
 });
 
 test("the other grants of a client in an ending's scope are counted with their states", async () => {

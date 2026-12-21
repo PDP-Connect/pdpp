@@ -27,6 +27,7 @@ import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, request } from "../harness/http.ts";
+import { protocolValue } from "../harness/published-failure.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import {
   arrange,
@@ -514,7 +515,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       }
       if (body.pdpp_token_kind !== "client") {
         return fail(
-          `Expected pdpp_token_kind "client", got ${JSON.stringify(body.pdpp_token_kind)}. Section 8 requires the RS to determine token kind solely from this response.`,
+          `Expected pdpp_token_kind "client", got ${protocolValue(body.pdpp_token_kind)}. Section 8 requires the RS to determine token kind solely from this response.`,
           evidenceOf(response)
         );
       }
