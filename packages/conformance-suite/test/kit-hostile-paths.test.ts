@@ -569,12 +569,17 @@ describe("what a write and a refusal prove", () => {
     }
   });
 
+  // What a single-declared seed keeps: the first instance's records only (the second connection is written elsewhere).
+  const firstOnly = (originals: ReadonlyMap<string, Record<string, unknown>>) => new Map([...originals].filter(([key]) => key.startsWith("cin_a\u0000")));
+
   // A product declared with one instance per source that holds two here (the seed writes a second connection) refuses a
-  // detail read naming no instance; the suite asks again naming it, and from then on checks every reply's instance.
+  // detail read naming no instance; the suite asks again naming it, and from then on checks every reply's instance. A row
+  // naming another instance is never the record asked about, refused first or not.
   for (const [name, flags, expected] of [
-    ["writes and reads back a record of the instance it names", {}, "applied"],
-    ["does not count another instance's copy as the write it asked for", { ignores: true }, "write-not-applied"],
-    ["keeps a refusal that is not about the instance as the product's answer", { always: true }, "refused"],
+    ["writes and reads back a record of the instance it names", { needs: true }, "applied"],
+    ["does not count another instance's copy as the write it asked for", { needs: true, ignores: true }, "write-not-applied"],
+    ["does not count another instance's copy answered to a read naming none", { ignores: true }, "write-not-applied"],
+    ["keeps a refusal that is not about the instance as the product's answer", { needs: "always" }, "refused"],
   ] as const) {
     it(`single-declared product holding two instances: ${name}`, async () => {
       const product = await standIn();
@@ -582,10 +587,9 @@ describe("what a write and a refusal prove", () => {
       try {
         const session = signedIn(product.origin);
         const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run: runFor(product.origin, true), session });
-        const single = runFor(product.origin, false);
-        const store = kitResourceControls({ queryBase: `${product.origin}/v1`, run: single, session, originals: seeded.originals });
+        const store = kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin, false), session, originals: firstOnly(seeded.originals) });
         assert.ok(store);
-        product.flags.detailNeedsInstance = "always" in flags ? "always" : true;
+        if ("needs" in flags) product.flags.detailNeedsInstance = flags.needs;
         if ("ignores" in flags) {
           product.dropped.add("n1");
           product.flags.detailIgnoresInstance = true;
@@ -595,13 +599,32 @@ describe("what a write and a refusal prove", () => {
         await assert.rejects(write, (error: unknown) =>
           expected === "write-not-applied"
             ? error instanceof CaseStop && JSON.stringify(error.outcome).includes("write-not-applied")
-            : !(error instanceof CaseStop && JSON.stringify(error.outcome).includes("write-not-applied"))
+            : error instanceof ProductAnswer && error.member === "ownerRead" && error.status === 400 && error.errorCode === "invalid_request"
         );
       } finally {
         await product.close();
       }
     });
   }
+
+  it("single-declared product holding two instances: a transient failure of the named read draws no conclusion about instances", async () => {
+    const product = await standIn();
+    product.flags.multi = true;
+    try {
+      const session = signedIn(product.origin);
+      const seeded = await seedResourceCast({ queryBase: `${product.origin}/v1`, run: runFor(product.origin, true), session });
+      const store = kitResourceControls({ queryBase: `${product.origin}/v1`, run: runFor(product.origin, false), session, originals: firstOnly(seeded.originals) });
+      assert.ok(store);
+      product.flags.detailNeedsInstance = true;
+      product.flags.namedReadStatuses = [503];
+      await store.controls.write!({ kind: "upsert", stream: "notes", instanceId: "cin_b", id: "n1", data: { id: "n1", title: "Alpha" } });
+      product.detailQueries.length = 0;
+      await store.controls.write!({ kind: "upsert", stream: "notes", instanceId: "cin_b", id: "n2", data: { id: "n2", title: "Beta" } });
+      assert.equal(product.detailQueries[0]?.has("instance_id"), false, `the next read still names no instance first: ${product.detailQueries.map(String).join(" ; ")}`);
+    } finally {
+      await product.close();
+    }
+  });
 
   it("does not read two rows for one record as the record held as sent", async () => {
     const product = await standIn();

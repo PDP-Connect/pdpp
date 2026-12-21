@@ -114,12 +114,14 @@ export function kitResourceControls(options: {
   const writerFor = (instanceId: string): Promise<RouteContext> => (minted ? minted.writer(instanceId) : Promise.resolve(context));
   // A reply is for the record asked about only when it names that record, and, where the product keeps two instances,
   // that instance. A product that ignores the instance in the query would otherwise show another instance's copy.
-  // A product declared with one instance per source can still hold two here (the seed itself writes a second connection):
-  // once it has said so (it refused a detail read that named no instance), every reply is checked for the instance too,
-  // and a row that does not name one cannot prove which instance it came from.
-  let severalInstances = run.multiInstance;
+  // A row that names an instance other than the one asked about is never this record (the seed reads its own rows back
+  // the same way, by the handle each row names). A product declared with one instance per source can still hold two here
+  // (the seed itself writes a second connection): once that is known (the seed wrote two, or the product refused a detail
+  // read naming no instance and then answered it named), a row must name this instance, and one naming none cannot prove
+  // which instance it came from.
+  let severalInstances = run.multiInstance || new Set([...originals.keys()].map((key) => key.slice(0, key.indexOf("\u0000")))).size > 1;
   const isRecord = (row: Record<string, unknown>, id: string, instanceId: string) =>
-    row.id === id && (!severalInstances || row.instance_id === instanceId);
+    row.id === id && (severalInstances ? row.instance_id === instanceId : row.instance_id === undefined || row.instance_id === instanceId);
   const ownerRequest = async (url: string, query: Readonly<Record<string, string>>): Promise<PdppResponse> => {
     if (readMintedOwner) return request(queryBase, url, { token: await readMintedOwner(), query });
     if (context.credentials.owner === undefined) await context.renew?.("owner");
@@ -137,10 +139,10 @@ export function kitResourceControls(options: {
     const plain = await ownerRequest(url, {});
     if (!(plain.status === 400 && registeredCode(plain.json) === "invalid_request")) return plain;
     const named = await ownerRequest(url, { instance_id: instanceId });
-    // Only a read that the named instance answers shows the refusal was about the instance; a 400 for another reason
-    // stays the product's answer.
+    // Only a named read that answers this instance's record (or that it holds none) shows the refusal was about the
+    // instance; a 400 again stays the first refusal, and any other answer is the product's, with no conclusion drawn.
     if (named.status === 400) return plain;
-    severalInstances = true;
+    if (named.status === 404 || (named.status === 200 && object(named.json).instance_id === instanceId)) severalInstances = true;
     return named;
   };
   // A product that cannot answer a detail read for one test record (a server error, or another record's data) has not

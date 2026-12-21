@@ -7,6 +7,7 @@
 // not-run reason, and the note says why. A receipt a product already supplies is used unchanged.
 
 import { randomBytes } from "node:crypto";
+import { publishedFailure } from "../published-failure.ts";
 import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
 import { observeBlobRange } from "./blob-range.ts";
 import { type ContractInventoryInput, observeContractInventory } from "./contract-inventory.ts";
@@ -53,7 +54,7 @@ export async function observerReceipts(given: ObserverInputs): Promise<ObservedR
       }
       return built;
     } catch (error) {
-      notes.push(`observer ${name} not built: ${error instanceof Error ? error.message : String(error)}`);
+      notes.push(`observer ${name} not built: ${publishedFailure(error)}`);
       return undefined;
     }
   };

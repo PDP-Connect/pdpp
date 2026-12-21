@@ -580,7 +580,9 @@ export async function seedResourceCast(options: {
     if (fetched.status === 200 && createHash("sha256").update(fetched.body).digest("hex") === blob.sha256 && mediaType === blob.contentType.toLowerCase()) {
       extraBlobs.push({ ...blob, instanceId });
     } else {
-      process.stderr.write(`[seed] extra blob ${blob.stream}/${blob.recordId}.${blob.field} not served as sent: HTTP ${fetched.status}, ${mediaType ?? "no media type"}\n`);
+      // The published line says how the blob differs, not what the product served: its media type is the product's text.
+      const served = mediaType === undefined ? "no media type" : mediaType === blob.contentType.toLowerCase() ? "the media type sent" : "another media type";
+      process.stderr.write(`[seed] extra blob ${blob.stream}/${blob.recordId}.${blob.field} not served as sent: HTTP ${Number.isSafeInteger(fetched.status) ? fetched.status : 0}, ${served}\n`);
     }
   }
   return { declaration: caseValues.declaration, declarationControls, extraBlobs, fixture, freshDeclaration, freshOwnerReader, readback, handle, originals, ownerReadScope: scope };

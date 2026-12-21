@@ -1581,16 +1581,16 @@ export function queryBaseFromDiscovery(status: number, body: unknown, baseUrl: s
   if (status !== 200) return notBuilt(`the resource server's discovery answered ${status}, so it advertises no pdpp_core_query_base`);
   const advertised = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>).pdpp_core_query_base : undefined;
   if (advertised === undefined) return notBuilt(`the resource server's discovery advertises no pdpp_core_query_base`);
-  if (typeof advertised !== "string") return notBuilt(`pdpp_core_query_base ${JSON.stringify(advertised)} is not a string`);
+  if (typeof advertised !== "string") return notBuilt(`pdpp_core_query_base is not a string`);
   if (isQueryBasePath(advertised)) return { queryBase: advertised };
   if (!buildResources) return {};
   const queryBase = sameOriginQueryBasePath(advertised, baseUrl);
   if (queryBase === undefined) {
-    return notBuilt(`pdpp_core_query_base ${JSON.stringify(advertised)} is not a query base path on the resource server's origin ${origin} (no credentials, query or fragment)`);
+    return notBuilt(`pdpp_core_query_base is not a query base path on the resource server's origin ${origin} (no credentials, query or fragment)`);
   }
   return URL.parse(advertised)?.origin === origin
     ? { queryBase }
-    : { queryBase, note: `note: pdpp_core_query_base ${JSON.stringify(advertised)} names the resource server ${origin} by another loopback name; taken as the same server` };
+    : { queryBase, note: `note: pdpp_core_query_base names the resource server ${origin} by another loopback name; taken as the same server` };
 }
 
 /**

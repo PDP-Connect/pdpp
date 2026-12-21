@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { observerReceipts } from "../src/harness/observers/index.ts";
+import { publishedFailure } from "../src/harness/published-failure.ts";
 import { observerStandIn } from "./fixtures/observer-stand-in.ts";
 
 describe("the suite's observers together", () => {
@@ -39,7 +40,9 @@ describe("the suite's observers together", () => {
       assert.ok(receipts.blobRange);
       assert.equal(receipts.sessionComparison, undefined);
       assert.equal(receipts.lookupWire, supplied.lookupWire);
-      assert.ok(notes.some((note) => note.startsWith("observer sessionComparison not built: write refused")), notes.join("\n"));
+      // The note is published on stderr, so it carries no product text: the thrown message is withheld.
+      assert.ok(notes.includes(`observer sessionComparison not built: ${publishedFailure(new Error("write refused"))}`), notes.join("\n"));
+      assert.ok(!notes.some((note) => note.includes("write refused")), notes.join("\n"));
     } finally {
       await product.close();
     }

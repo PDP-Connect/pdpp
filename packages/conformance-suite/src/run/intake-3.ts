@@ -10,7 +10,10 @@
 // one for one. test/intake-3.test.ts runs the whole set through them.
 
 import { CORE_QUERY_MEMBERS, REFERENCE_NAME } from "../harness/kit/kit-config.ts";
+import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
+import { SHARED_SOURCE_ID } from "../harness/client-issuer.ts";
 import { FOREIGN_SOURCE } from "../harness/seed/flip-res-foreign-source.ts";
+import { OPERATOR_SOURCE } from "../harness/seed/operator-fixture.ts";
 import { SELECTION_FIXTURE } from "../harness/selection-fixture.ts";
 import { notRunReason } from "./absence-3.ts";
 
@@ -326,8 +329,15 @@ function contextRefusals(parameters: Json): string[] {
   if (tasks.has("approve") && tasks.has("deny") && JSON.stringify(lastCommand("approve")) === JSON.stringify(lastCommand("deny"))) {
     bad.push("approve and deny click the same control (R10)");
   }
-  const targets = Object.values(obj(parameters.sourceAliases));
+  const aliases = Object.entries(obj(parameters.sourceAliases)).map(([from, to]) => [from, str(to)] as const);
+  const targets = aliases.map(([, to]) => to);
   if (targets.length !== new Set(targets).size) bad.push("two suite sources share one product source (section 6.3)");
+  // A source the kit does not alias keeps the suite's own id, so an alias that names another suite source's id would also
+  // give two suite sources one identity, and a review naming it could stand for either.
+  const suiteSources = new Set([DEFAULT_SOURCE, FOREIGN_SOURCE, SELECTION_FIXTURE.source, SHARED_SOURCE_ID, OPERATOR_SOURCE.id, ...aliases.map(([from]) => from)]);
+  for (const [from, to] of aliases) {
+    if (to !== from && suiteSources.has(to)) bad.push(`source alias ${from}->${to} names another suite source, so two suite sources would share one identity (section 6.3)`);
+  }
   return bad;
 }
 

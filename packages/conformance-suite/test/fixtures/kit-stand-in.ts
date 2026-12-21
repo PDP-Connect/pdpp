@@ -58,6 +58,8 @@ export interface StandIn {
     detailIgnoresInstance?: boolean;
     /** The detail read refuses with 400 invalid_request when it names no instance (Core, when the owner holds several), or always. */
     detailNeedsInstance?: boolean | "always";
+    /** The next detail reads that name an instance answer this status, one per entry (a transient failure). */
+    namedReadStatuses?: number[];
     /** The media type the product serves the blob under (the one it was sent under by default). */
     blobType?: string;
     /** What the product serves for the blob it was sent. */
@@ -138,6 +140,8 @@ export interface StandIn {
   readonly logins: string[];
   /** The query of each owner read of a list, as the product received it. */
   readonly listQueries: URLSearchParams[];
+  /** The query of every detail read of one record, oldest first. */
+  readonly detailQueries: URLSearchParams[];
   readonly origin: string;
   readonly redirects: string[];
   close(): Promise<void>;
@@ -198,6 +202,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
     blobs: new Map<string, { bytes: string; type: string; path: string }>(),
     flags: { multi: false } as StandIn["flags"],
     listQueries: [] as URLSearchParams[],
+    detailQueries: [] as URLSearchParams[],
     logins: [] as string[],
     /** Every declaration the product was sent, oldest first. */
     declarations: [] as StandInDeclaration[],
@@ -359,6 +364,8 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         }
         const bearer = String(request.headers.authorization ?? "");
         if (bearer === "Bearer bad") return json(response, 401, {});
+        if (request.method === "GET") state.detailQueries.push(url.searchParams);
+        if (url.searchParams.has("instance_id") && state.flags.namedReadStatuses?.length) return json(response, state.flags.namedReadStatuses.shift() as number, { error: "temporarily_unavailable" });
         if (state.flags.detailNeedsInstance === "always" || (state.flags.detailNeedsInstance && !url.searchParams.has("instance_id"))) return json(response, 400, { error: "invalid_request" });
         if (state.flags.detailRequiresCoreQuery && [...url.searchParams.keys()].some((name) => name !== "instance_id")) return json(response, 400, { error: "invalid_request" });
         if (state.flags.readsNeedSourceToken && !bearer.startsWith("Bearer scoped:") && bearer !== sourceReadBearer) {

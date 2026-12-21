@@ -40,6 +40,7 @@ import { sourceCredential } from "../seed/source-connection.ts";
 import type { LegacyFixtures } from "../seed/legacy-fixtures.ts";
 import type { RecordedListExchange, SyncExpansionTranscript } from "../sync-expansion-transcript.ts";
 import type { WithheldRecordCapture } from "../withheld-record-evidence.ts";
+import { publishedFailure } from "../published-failure.ts";
 
 type Json = Record<string, unknown>;
 type Page = NonNullable<WithheldRecordCapture["baseline"]>[number];
@@ -667,7 +668,7 @@ export function kitPassiveEvidence(parts: PassiveCaptureParts) {
     try {
       return await run_();
     } catch (error) {
-      failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+      failures.push(`${name}: ${publishedFailure(error)}`);
       return;
     }
   };

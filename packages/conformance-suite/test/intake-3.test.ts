@@ -72,6 +72,16 @@ describe("version 3 intake", () => {
     });
   }
 
+  it("refuses a source alias that gives two suite sources one identity", () => {
+    const declaration = read("../examples/adapter-3/server/declaration.json");
+    const parameters = read("../examples/adapter-3/server/parameters.json");
+    const collide = (aliases: Json) => reviewContract3(declaration, { ...parameters, sourceAliases: aliases }, worldOf({})).refusals.join("\n");
+    // The selection source is left unaliased, so it keeps its own id; the fixture source may not be mapped onto it.
+    assert.match(collide({ "https://fixture.invalid/source": "https://pdpp-conformance.invalid/source/selection" }), /names another suite source/u);
+    assert.doesNotMatch(collide({ "https://fixture.invalid/source": "https://registry.example/notes" }), /names another suite source|share one/u);
+    assert.doesNotMatch(collide({ "https://fixture.invalid/source": "https://fixture.invalid/source" }), /names another suite source/u);
+  });
+
   it("ships the launcher the client example names, passing intake", () => {
     const declaration = read("../examples/adapter-3/client/declaration.json");
     const parameters = read("../examples/adapter-3/client/parameters.json");
