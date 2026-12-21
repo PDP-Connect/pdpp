@@ -23,6 +23,21 @@ test("the ordinary selection declaration requires every primary-key field", () =
   }
 });
 
+test("every stream descriptor a route template reads carries the selection parameters the document declares", () => {
+  const { document, streams } = selectionDescriptors();
+  const declared = new Map(
+    (document.streams as { readonly name: string; readonly selection?: unknown }[]).map(({ name, selection }) => [name, selection])
+  );
+  assert.equal(declared.size, streams.length);
+  for (const stream of streams) {
+    assert.ok(stream.selection, stream.name);
+    assert.equal(stream.selection.fields, true, stream.name);
+    assert.deepEqual(stream.selection, declared.get(stream.name), stream.name);
+  }
+  // A stream the fixture keeps to field selection must say so, not fall back to a product's default.
+  assert.equal(streams.find(({ name }) => name === KIT_SELECTION_FIXTURE.fieldsOnly.stream)?.selection?.resources, false);
+});
+
 test("a kit declaration refusal carries its status and registered code into the product reason, not its prose", () => {
   const json = { error: { code: "invalid_request", message: "Stream 'orders' has no schema properties" } };
   const reply = {

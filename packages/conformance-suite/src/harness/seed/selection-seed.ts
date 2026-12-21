@@ -69,6 +69,8 @@ interface Stream {
   readonly required: readonly string[];
   readonly completeSchema?: true;
   readonly resourceSelection?: false;
+  /** The stream's Core selection parameters: one object, shared by the declaration document and every route template. */
+  readonly selection?: { readonly fields: true; readonly resources: boolean };
   readonly views: readonly { readonly fields: readonly string[]; readonly id: string; readonly label: string }[];
 }
 
@@ -118,6 +120,16 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
     };
   });
   streams.push(...kitSelectionStreams());
+  // A kit that copies {stream.selection?} into its own declaration must get the same parameters the document states;
+  // left out, a product may read the omission as "no field selection" and refuse every field-narrowed request.
+  const declared: Stream[] = streams.map((stream) => ({
+    ...stream,
+    selection: {
+      fields: true,
+      resources: stream.resourceSelection !== false &&
+        SELECTION_SOURCE.streams.find(({ name }) => name === stream.name)?.resourceSelection !== false,
+    },
+  }));
   const presets = Object.entries(SELECTION_SOURCE.presets ?? {}).map(([id, members]) => ({ id, streams: members }));
   const document = {
     protocol_version: "0.1.0",
@@ -125,7 +137,7 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
     declaration_version: SELECTION_FIXTURE.revision,
     publisher: { id: "https://pdpp-conformance.invalid/publisher/selection" },
     display: { name: "Conformance selection fixture" },
-    streams: streams.map((stream) => {
+    streams: declared.map((stream) => {
       const time = TIME_FIELD_DECLARATIONS.get(stream.name);
       return {
       name: stream.name,
@@ -134,11 +146,7 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
       // Every stream declares its label: the owner's review binds it, and the earlier step's page wording matches it.
       display: { label: stream.name, ...(time && { fields: { [time.field]: { meaning: time.meaning } } }) },
       ...(time?.mayExceed && { consent_time_content_may_exceed: true }),
-      selection: {
-        fields: true,
-        resources: stream.resourceSelection !== false &&
-          SELECTION_SOURCE.streams.find(({ name }) => name === stream.name)?.resourceSelection !== false,
-      },
+      selection: stream.selection,
       primary_key: stream.primaryKey,
       schema: {
         ...(stream.completeSchema && { $schema: "https://json-schema.org/draft/2020-12/schema", additionalProperties: false }),
@@ -153,7 +161,7 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
     }),
     ...(presets.length > 0 && { selection_presets: presets.map((preset) => ({ ...preset, label: "Basic selection" })) }),
   };
-  return { document, presets, streams };
+  return { document, presets, streams: declared };
 }
 
 /** One record per stream, with every declared field filled: the owner then holds the source's one instance. */
