@@ -181,11 +181,13 @@ export const onProductBoot = (listener: () => Promise<void>): (() => void) => {
 };
 /** How many times this process saw the product boot again. */
 export const productBoots = (): number => boots;
-async function booted(): Promise<void> {
+/** Strict (recovery): every listener still runs, then the first failure is thrown, so stale secrets fail recovery. */
+async function booted(strict = false): Promise<void> {
   caseEpoch.getStore()?.signal.throwIfAborted();
   boots += 1;
+  const failures: unknown[] = [];
   const transition = (async () => {
-    for (const listener of bootListeners) await listener().catch(() => undefined);
+    for (const listener of bootListeners) await listener().catch((error: unknown) => { failures.push(error); });
   })();
   bootTransitions.set(transition, caseEpoch.getStore()?.id);
   try {
@@ -193,6 +195,7 @@ async function booted(): Promise<void> {
   } finally {
     bootTransitions.delete(transition);
   }
+  if (strict && failures.length) throw new Error("a boot listener failed during recovery", { cause: failures[0] });
 }
 
 export function caseChannelFromEnv(env: NodeJS.ProcessEnv = process.env): CaseChannelClient | undefined {
@@ -259,7 +262,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
         await Promise.allSettled([...bootTransitions.keys()]);
         signal.throwIfAborted();
         await caseEpoch.run({ id: `recovery-${id}`, signal, deadlineAt: expiresAt }, async () => {
-          await booted();
+          await booted(true);
           for (const verify of recoveryListeners) await verify();
         });
       }, budget);

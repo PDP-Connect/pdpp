@@ -97,6 +97,9 @@ export function channelAbilities(context: ChannelContext): ChannelAbilities {
 }
 
 /** Open the channel for one executor child. `dir` is a private folder of this run; the socket is made there. */
+/** How long close waits for one second instance to end; one stuck instance must not hold the others. */
+const SECOND_END_BUDGET_MS = 10_000;
+
 export async function openCaseChannel(context: ChannelContext, dir: string, closeBudgetMs = 2_000): Promise<CaseChannel> {
   const saved = new Map<string, string>();
   const seconds = new Map<string, InstanceView>();
@@ -358,23 +361,16 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
     close: async () => {
       fence.close();
       const closed = new Promise<void>((done) => server.close(() => done()));
-      try {
-        await withRecoveryBudget(async (signal) => {
-          await fence.drain();
-          signal.throwIfAborted();
-          for (const view of seconds.values()) {
-            await context.endSecond(view).catch(() => undefined);
-            signal.throwIfAborted();
-          }
-          server.closeAllConnections();
-          await closed;
-        }, closeBudgetMs);
-      } catch {
-        // Native lifecycle methods have no abort parameter; leave process cleanup to the run's fence/reaper.
-        server.closeAllConnections();
-      } finally {
-        seconds.clear();
-      }
+      // Native lifecycle methods have no abort parameter: a drain past its budget is left to the run's fence and reaper.
+      await withRecoveryBudget(() => fence.drain(), closeBudgetMs).catch(() => undefined);
+      // Second instances are ended whatever the drain did, each under its own budget. A handle leaves the map only when
+      // its end settles, so one that outlives its budget stays here for a later close to end.
+      await Promise.all([...seconds].map(([id, view]) => {
+        const ended = context.endSecond(view).then(() => undefined, () => undefined).finally(() => seconds.delete(id));
+        return withRecoveryBudget(() => ended, SECOND_END_BUDGET_MS).catch(() => undefined);
+      }));
+      server.closeAllConnections();
+      await withRecoveryBudget(() => closed, closeBudgetMs).catch(() => undefined);
     },
   };
 }

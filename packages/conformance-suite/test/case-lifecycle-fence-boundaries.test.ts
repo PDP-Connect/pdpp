@@ -22,7 +22,7 @@ function gate() {
 
 const scenarios = [
   "before-publish", "after-publish", "owner-refuses", "no-lifecycle", "no-owner-control",
-  "run-deadline", "deadline-during-recovery", "bounded-close",
+  "run-deadline", "deadline-during-recovery", "bounded-close", "boot-listener-fails",
 ] as const;
 for (const scenario of scenarios) {
   test(`timeout transport: ${scenario}`, { timeout: 8000 }, async (t) => {
@@ -48,6 +48,7 @@ for (const scenario of scenarios) {
     publish(actual);
     let recoveries = 0;
     let proofs = 0;
+    let secondsEnded = 0;
     const server = createServer((req, res) => {
       if (!up) {
         req.socket.destroy();
@@ -84,7 +85,7 @@ for (const scenario of scenarios) {
         up = true;
         return view();
       },
-      endSecond: async () => ({ clean: true }),
+      endSecond: async () => { secondsEnded += 1; return { clean: true }; },
       restoreState: () => undefined,
       saveState: () => dir,
       startSecond: async () => view(),
@@ -94,8 +95,11 @@ for (const scenario of scenarios) {
     process.env[CASE_CHANNEL_VARIABLE] = parent.address;
     process.env.PDPP_RUN_TOKEN = bearer;
     delete process.env[RUN_DEADLINE_VARIABLE];
-    const dropBoot = onProductBoot(async () => { refreshRunSecrets(kit, contextFile, ""); });
-    const dropProbe = scenario === "no-owner-control" ? () => undefined : onProductRecovery(async () => {
+    const dropBoot = onProductBoot(async () => {
+      if (scenario === "boot-listener-fails" && actual === "recovered-boot") throw new Error("synthetic secret refresh failed");
+      refreshRunSecrets(kit, contextFile, "");
+    });
+    const dropProbe = scenario === "no-owner-control" || scenario === "boot-listener-fails" ? () => undefined : onProductRecovery(async () => {
       proofs += 1;
       assert.equal(values.OWNER_TOKEN, actual, "the owner probe must use the recovered boot");
       if (scenario === "owner-refuses") throw new Error("synthetic owner readiness refused");
@@ -118,11 +122,13 @@ for (const scenario of scenarios) {
     const channel = caseChannelFromEnv();
     assert.ok(channel);
     if (scenario === "bounded-close") {
+      await channel.secondInstance();
       const stopped = assert.rejects(channel.startAgain({ durable: true }));
       await oldStarted.promise;
       await parent.close(); // The gate remains closed. A drain without a bound deadlocks here.
       await stopped;
       assert.equal(committed, "initial");
+      assert.equal(secondsEnded, 1, "a drain past its budget must still end the live second instance");
       return;
     }
     if (scenario === "run-deadline" || scenario === "deadline-during-recovery") {
@@ -163,7 +169,7 @@ for (const scenario of scenarios) {
       assert.equal(recoveries, 0);
       assert.equal(proofs, 0);
       assert.equal(await next.within(async () => values.OWNER_TOKEN), "initial");
-    } else if (scenario === "owner-refuses") {
+    } else if (scenario === "owner-refuses" || scenario === "boot-listener-fails") {
       await assert.rejects(next.within(async () => assert.fail("next case used a quarantined product")), /quarantined/);
       process.env.PDPP_RUN_TOKEN = randomUUID();
       assert.notEqual(caseChannelFromEnv(), channel, "new run at the same address has a new channel identity");
