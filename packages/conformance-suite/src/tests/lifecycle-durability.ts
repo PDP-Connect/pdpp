@@ -6,6 +6,7 @@ import { preflightCaseHistory, requireCaseHistoryRepair } from "../harness/case-
 import { requireProductRepair } from "../harness/case-time-limit.ts";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
+import { restoreStage } from "../harness/restore-timeline.ts";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
@@ -1446,7 +1447,7 @@ export async function loseNewestHistory(
     return { variant: HISTORY_LOSS_VARIANT.removed };
   }
   requireProductRepair();
-  const snapshot = await captureMain();
+  const snapshot = await restoreStage("snapshot", captureMain);
   const scratch = await issue({});
   if (!(scratch && (await ownerEnd([scratch.grantId], { [scratch.grantId]: "keep" })).acknowledged)) {
     return {

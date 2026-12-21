@@ -13,6 +13,7 @@
 
 import { performControl } from "../controls/perform.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { restoreStage } from "../harness/restore-timeline.ts";
 import { CaseStop, established, needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
@@ -141,7 +142,9 @@ interface Restored {
 }
 
 async function readHistory(fixture: OwnerLifecycleFixture) {
-  const answer = await decidingRun(() => needed(fixture.readRestoreHistory, control("readRestoreHistory", "The owner's history read")) ());
+  const answer = await restoreStage("protected-read", () =>
+    decidingRun(() => needed(fixture.readRestoreHistory, control("readRestoreHistory", "The owner's history read")) ()),
+    (value) => value.status);
   const body = object(answer.body);
   return {
     status: answer.status,
@@ -174,7 +177,7 @@ async function restoreScenario(fixture: OwnerLifecycleFixture, query: Query): Pr
   }
   // A code the owner approved while the history was current, left unexchanged: the backup holds its approval.
   const staged = await fixture.stageAuthorizationCode?.().catch(stopped);
-  const snapshot = await captureMain();
+  const snapshot = await restoreStage("snapshot", captureMain);
   established(
     (await ownerEnd([kept.grantId], { [kept.grantId]: "keep" })).acknowledged,
     reason.fixture("acknowledged-keep-ending", "An acknowledged owner ending before the restore")
@@ -453,13 +456,13 @@ async function fourthVariant(
     typeof grant.refreshToken === "string" && object(await fixture.introspect?.(grant.accessToken)).active === true,
     reason.fixture("live-grant-before-whole-directory-copy", "A live grant with working credentials before the copy")
   );
-  const copy = await wholeStore.capture();
+  const copy = await restoreStage("snapshot", () => wholeStore.capture());
   established(
     (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged,
     reason.fixture("acknowledged-ending-after-copy", "The owner's ending of the grant, acknowledged after the copy")
   );
   const ended = await probe(fixture, query, grant);
-  await wholeStore.restore(copy);
+  await restoreStage("restore", () => wholeStore.restore(copy));
   const after = await probe(fixture, query, grant);
   const history = await readHistory(fixture);
   const labelled = `restored the whole data directory (database and anchor together) from a copy taken before the grant ended (${summary(after)})`;
@@ -673,7 +676,7 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
   if (!redeem) {
     return notRun("approved-unused-single-use-code", "No approved unused code for one read window.");
   }
-  const snapshot = await captureMain();
+  const snapshot = await restoreStage("snapshot", captureMain);
   const first = await redeem();
   const token = object(first.body).access_token;
   if (first.status !== 200 || typeof token !== "string" || (await read(token)) !== 200) {

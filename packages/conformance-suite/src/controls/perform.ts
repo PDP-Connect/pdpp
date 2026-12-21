@@ -4,6 +4,7 @@
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { isStop, stop } from "../harness/case-stop.ts";
 import { recordControlCall } from "../harness/control-calls.ts";
+import { restoreStage } from "../harness/restore-timeline.ts";
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { arrange } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
@@ -128,11 +129,13 @@ export async function performControl<K extends ControlNameV1>(
     return { outcome: "not-run", reason: reason.input(firstMissing, text) };
   }
   const action = actionOf(request);
+  const runBinding = <T>(run: () => Promise<T>) => operation === "restart" && "restoreFrom" in request
+    ? restoreStage("restore", run) : run();
   const declared = scope.declared?.[operation] as ControlBindingV1[K] | undefined;
   if (declared?.kind === "binding") {
     const { run } = declared;
     const observation = await declaredCall(operation, action, () =>
-      recordControlCall({ operation, binding: "deployment", ...(action && { action }) }, () => run(request))
+      recordControlCall({ operation, binding: "deployment", ...(action && { action }) }, () => runBinding(() => run(request)))
     );
     return { outcome: "observed", origin: "kit-supplied", source: "binding", observation };
   }
@@ -140,7 +143,7 @@ export async function performControl<K extends ControlNameV1>(
   if (binding?.kind === "binding") {
     const { run } = binding;
     const observation = await arrange(`${operation} binding`, () =>
-      recordControlCall({ operation, binding: "case", ...(action && { action }) }, () => run(request))
+      recordControlCall({ operation, binding: "case", ...(action && { action }) }, () => runBinding(() => run(request)))
     );
     return { outcome: "observed", origin: "kit-supplied", source: "binding", observation };
   }

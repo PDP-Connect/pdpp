@@ -12,6 +12,7 @@ import { request } from "node:http";
 
 import { recordClockMove } from "./browser/product-clock.ts";
 import { CaseRecoveryError, caseEpoch, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "./case-lifecycle-fence.ts";
+import { restoreStage } from "./restore-timeline.ts";
 
 export const CASE_CHANNEL_VARIABLE = "PDPP_RUN_CHANNEL";
 
@@ -202,6 +203,10 @@ export const onProductBoot = (listener: () => Promise<void>): (() => void) => {
 export const productBoots = (): number => boots;
 /** Every listener runs, but an unadopted boot must not be reported as a successful transition. */
 async function booted(): Promise<void> {
+  await restoreStage("boot-adoption", adoptBoot);
+}
+
+async function adoptBoot(): Promise<void> {
   caseEpoch.getStore()?.signal.throwIfAborted();
   boots += 1;
   const failures: unknown[] = [];
@@ -301,7 +306,9 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       const expiresAt = Date.now() + budget;
       let stage: CaseRecoveryError["stage"] = "transport";
       await withRecoveryBudget(async (signal) => {
-        const result = await call("recover-expired", { expiredEpoch: id, deadlineAt, unadopted }, signal).catch((error: unknown) => {
+        const result = await restoreStage("handoff", () =>
+          call("recover-expired", { expiredEpoch: id, deadlineAt, unadopted }, signal)
+        ).catch((error: unknown) => {
           if (error instanceof CaseChannelError && error.publicCode === "restart-not-ready") {
             throw new CaseRecoveryError("restart", "not ready", { cause: error });
           }
@@ -330,14 +337,14 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
           // refuse minting until its own history is current. Never repair an unmarked case this way.
           if (repair) {
             stage = "history re-establish";
-            await repair.beforeOwnerProof();
+            await restoreStage("history-repair", repair.beforeOwnerProof);
           }
           signal.throwIfAborted();
           stage = "owner verification";
           let ownerProved = false;
           for (const [verify, providesProof] of recoveryListeners) {
             try {
-              const accepted = await verify();
+              const accepted = await restoreStage("owner-proof", verify);
               ownerProved ||= providesProof && accepted === true;
             } catch (error) {
               if (error instanceof BootCredentialAdoptionError || error instanceof CaseRecoveryError) throw error;
@@ -361,19 +368,19 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     },
     crash: async () => ({ killed: Number((await call("crash")).killed) }),
     startAgain: async (configuration) => {
-      await call("start-again", configuration === undefined ? {} : { configuration });
+      await restoreStage("start", () => call("start-again", configuration === undefined ? {} : { configuration }));
       await booted();
     },
     startAgainMayRefuse: async (configuration) => {
-      const said = await call("start-again", { mayRefuse: true, ...(configuration === undefined ? {} : { configuration }) });
+      const said = await restoreStage("start", () => call("start-again", { mayRefuse: true, ...(configuration === undefined ? {} : { configuration }) }));
       if (said.started === false) return { started: false as const, diagnostic: String(said.diagnostic ?? "") };
       await booted();
       return { started: true as const };
     },
     stopProduct: async () => ({ clean: (await call("stop")).clean === true }),
-    saveState: async () => String((await call("save-state")).handle),
+    saveState: async () => String((await restoreStage("snapshot", () => call("save-state"))).handle),
     restoreState: async (handle) => {
-      await call("restore-state", { handle });
+      await restoreStage("restore", () => call("restore-state", { handle }));
     },
     searchState: async (values) => {
       const said = await call("search-state", { values });

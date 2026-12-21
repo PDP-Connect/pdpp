@@ -297,9 +297,10 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   installExchangeRecorder();
   const {
     calls,
+    restoreTimeline,
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runFamilyCaseUnrecorded(testCase, adapter)));
-  return { ...familyResultWithExchanges(value, exchanges), ...controlCallsOf(calls) };
+  return { ...familyResultWithExchanges(value, exchanges), ...controlCallsOf(calls, restoreTimeline) };
 }
 
 async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
@@ -361,9 +362,10 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   installExchangeRecorder();
   const {
     calls,
+    restoreTimeline,
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter)));
-  return value.map((result) => ({ ...familyResultWithExchanges(result, exchanges), ...controlCallsOf(calls) }));
+  return value.map((result) => ({ ...familyResultWithExchanges(result, exchanges), ...controlCallsOf(calls, restoreTimeline) }));
 }
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
@@ -922,6 +924,7 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
   installExchangeRecorder();
   const {
     calls,
+    restoreTimeline,
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runCaseUnrecorded(conformanceCase, rawContext)));
   // A warning is a judgment on the product like a pass or a failure; a stop or an error decides nothing.
@@ -934,7 +937,7 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
           ...optionalEvidence(withRecordedExchanges("evidence" in value ? value.evidence : undefined, exchanges)),
         }
       : value;
-  return { ...recorded, ...controlCallsOf(calls) };
+  return { ...recorded, ...controlCallsOf(calls, restoreTimeline) };
 }
 
 async function closeDisposable(opened: { close: () => Promise<void> } | undefined, adoptionFailed: boolean): Promise<void> {

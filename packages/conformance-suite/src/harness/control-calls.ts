@@ -8,6 +8,7 @@
 // binding, when, and how the call ended. It is a diagnostic: it never changes a case's outcome.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { type RestoreStageRow, withRestoreTimeline } from "./restore-timeline.ts";
 
 /** Per case. A case that calls more controls than this is not reviewable anyway. */
 const MAX_CALLS_PER_CASE = 25;
@@ -59,12 +60,14 @@ export async function recordControlCall<T>(
 }
 
 /** Run `run` and return its value with the control binding calls made inside it. */
-export async function withControlCallLog<T>(run: () => Promise<T>): Promise<{ calls: ControlCall[]; value: T }> {
+export async function withControlCallLog<T>(run: () => Promise<T>): Promise<{ calls: ControlCall[]; value: T; restoreTimeline: readonly RestoreStageRow[] }> {
   const calls: ControlCall[] = [];
-  const value = await logs.run(calls, run);
-  return { value, calls };
+  const recorded = await withRestoreTimeline(() => logs.run(calls, run));
+  return { ...recorded, calls };
 }
 
 /** The `controlCalls` member of a result: present only when a binding was called. */
-export const controlCallsOf = (calls: readonly ControlCall[]): { readonly controlCalls?: readonly ControlCall[] } =>
-  calls.length > 0 ? { controlCalls: calls } : {};
+export const controlCallsOf = (calls: readonly ControlCall[], timeline: readonly RestoreStageRow[] = []) => ({
+  ...(calls.length > 0 && { controlCalls: calls }),
+  ...(timeline.length > 0 && { restoreTimeline: timeline }),
+});

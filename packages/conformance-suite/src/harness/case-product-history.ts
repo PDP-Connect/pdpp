@@ -4,6 +4,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { isBootCredentialAdoptionError } from "./boot-adoption-error.ts";
 import { CaseRecoveryError, caseEpoch } from "./case-lifecycle-fence.ts";
+import { restoreStage } from "./restore-timeline.ts";
 import { requireProductRepair } from "./case-time-limit.ts";
 
 type HistoryReply = { readonly status: number; readonly body?: unknown };
@@ -31,7 +32,7 @@ export async function preflightCaseHistory(fixture: HistoryRepair): Promise<stri
   const missing = historyRepairMissing(fixture);
   if (missing) return missing;
   try {
-    const reply = await fixture.readRestoreHistory?.();
+    const reply = await restoreStage("preflight-read", async () => fixture.readRestoreHistory?.(), (value) => value?.status);
     if (reply && current(reply) === true) return undefined;
     if (reply?.status === 401 || reply?.status === 403) {
       return `An accepted fixture owner credential for the protected history read (HTTP ${reply.status}).`;
@@ -50,7 +51,7 @@ export async function restoreCaseHistory(fixture: HistoryRepair, pollMs = 250): 
   const read = fixture.readRestoreHistory;
   if (!read) throw new CaseRecoveryError("history read", "unavailable");
   const readCurrent = async (): Promise<boolean> => {
-    const reply = await read().catch((error: unknown) => {
+    const reply = await restoreStage("protected-read", read, (value) => value.status).catch((error: unknown) => {
       if (isBootCredentialAdoptionError(error) || error instanceof CaseRecoveryError) throw error;
       throw new CaseRecoveryError("history read", "failed", { cause: error });
     });

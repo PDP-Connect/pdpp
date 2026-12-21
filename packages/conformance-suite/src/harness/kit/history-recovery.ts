@@ -6,6 +6,8 @@
 // the owner's declared recovery ends it. Both are the kit's declared routes; a kit without them has no such state to read.
 
 import { baseValues, defaultOwnerSourceValues, type KitRun, routeContext } from "./kit-config.ts";
+import { recordRestoreCredential, restoreStage } from "../restore-timeline.ts";
+import { adoptedBootGeneration } from "./run-secrets-refresh.ts";
 import { plainObject } from "./reply-reading.ts";
 import { callRoute, expandAddress, kitFault, type RouteTemplate } from "./route-template.ts";
 
@@ -26,11 +28,14 @@ export async function sendBootstrapHistory(run: KitRun, name: HistoryRoute) {
   const target = new URL(expandAddress(route.url, values, context.secrets));
   const bootstrap = () => Boolean(context.credentials.owner || context.cookies?.owner?.origin === target.origin);
   if (!bootstrap()) await context.renew?.("owner");
+  const bearer = Boolean(context.credentials.owner);
+  recordRestoreCredential(bearer ? "bootstrap-bearer" : bootstrap() ? "owner-cookie" : "none", bearer ? adoptedBootGeneration(run) : undefined);
   if (!bootstrap()) throw kitFault(name, "owner history control has no bootstrap credential");
   // Keep the actor/session and allowed origins, but no first or fallback source mint. A 401 stands if
   // ordinary owner-session renewal did not suffice.
   const { mintOwnerToken: _mint, scopedOwnerFirst: _scoped, ...independent } = context;
-  return await callRoute(route, values, independent);
+  return await restoreStage(name === "lifecycleHistory" ? "protected-read" : "history-repair",
+    () => callRoute(route, values, independent), (value) => value.reply.status);
 }
 
 /** True only when the owner's history read answers 200 with `current: false`; false when the route is not declared or does not answer. */

@@ -23,6 +23,7 @@ import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import type { OrdinaryPushedConsentVerdict } from "../harness/ordinary-pushed-consent-receipt.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { ControlCall } from "../harness/control-calls.ts";
+import type { RestoreStageRow } from "../harness/restore-timeline.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
@@ -301,6 +302,8 @@ export type AssertionResult = Pick<AssertionPlanItem, "caseId"> & AssertionOutco
 /** The control bindings a case called (src/harness/control-calls.ts). Present only when one was called. */
 export interface ControlCallTrail {
   readonly controlCalls?: readonly ControlCall[];
+  /** Private infrastructure diagnostics only; never a deciding product observation. */
+  readonly restoreTimeline?: readonly RestoreStageRow[];
 }
 /** A case's outcome joined to its plan item: what the report lists under required, should and may. */
 export type AssessedAssertion = AssertionPlanItem & AssertionOutcome;
@@ -1575,6 +1578,7 @@ export type CaseResult = CaseScope & {
   readonly byRecord?: Readonly<Record<string, CaseVerdictForRecord>>;
   /** The control bindings the case called: which operation, through which binding, when, and how it ended. */
   readonly controlCalls?: ControlCallTrail["controlCalls"];
+  readonly restoreTimeline?: ControlCallTrail["restoreTimeline"];
   /** Shareable receipt for a passing case linked to a sampled duty. */
   readonly testedExample?: TestedExample;
 };

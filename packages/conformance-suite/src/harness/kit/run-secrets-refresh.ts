@@ -9,6 +9,10 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { KitRun } from "./kit-config.ts";
 
+const adoptedGenerations = new WeakMap<KitRun, number>();
+
+export const adoptedBootGeneration = (run: KitRun): number | undefined => adoptedGenerations.get(run);
+
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
@@ -25,7 +29,8 @@ function read(file: string | undefined): Record<string, unknown> | undefined {
  * no snapshot source at all returns no change, and adoption callers must refuse that case themselves.
  */
 export function refreshRunSecrets(run: KitRun, contextFile: string | undefined, envFile: string | undefined = process.env.PDPP_ENV_FILE): readonly string[] {
-  const env = contextFile === undefined ? read(envFile) : object(read(contextFile)?.env);
+  const context = read(contextFile);
+  const env = contextFile === undefined ? read(envFile) : object(context?.env);
   if (!env) {
     if (contextFile !== undefined) throw new Error("the suite's private product context could not be read after the product booted again");
     if (envFile) throw new Error("the launcher env file could not be read after the product booted again");
@@ -44,6 +49,12 @@ export function refreshRunSecrets(run: KitRun, contextFile: string | undefined, 
       secrets[name] = value;
       changed.push(name);
     }
+  }
+  const generation = context?.bootRevision;
+  if (typeof generation === "number" && Number.isSafeInteger(generation) && generation >= 0) {
+    adoptedGenerations.set(run, generation);
+  } else {
+    adoptedGenerations.delete(run);
   }
   return changed;
 }
