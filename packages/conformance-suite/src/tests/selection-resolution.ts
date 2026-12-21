@@ -2681,7 +2681,12 @@ export const SELECTION_RESOLUTION_CASES = [
       const original = issuedDeclarationRevision(issued);
       const replied = grantFrom(decision);
       const originalFixture = { ...fixture, declarationSnapshot: () => ({}), ...(original !== undefined && { declarationRevision: original }) };
-      return original !== undefined && replied?.grant_id !== change.grantId && plainGrant(replied, originalFixture)
+      const challengedGrantId = replied?.grant_id;
+      if (typeof challengedGrantId !== "string" || challengedGrantId.trim() === "" ||
+        challengedGrantId === issued.grant_id || challengedGrantId === change.grantId) {
+        return notRun(reason.fixture("staged-approval-issuance", "A newly issued grant independently attributable to the staged approval."), evidence);
+      }
+      return original !== undefined && plainGrant(replied, originalFixture)
         ? pass(evidence)
         : fail("The grant did not freeze the original declaration revision and floor.", evidence);
     }
@@ -2927,7 +2932,7 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-53",
     "required-ineligible-stream-denies-and-optional-is-unapproved",
-    "An eligible optional stream can be issued. Once ineligible, its required detail is denied and a successful optional result omits it.",
+    "For an ineligible stream, the required request returns a matched client denial without a code or grant; the separate optional grant omits the stream.",
     async (fixture) => {
       // The owner approves each review as presented, with no narrowing: Core 1250 only lets an AS offer narrowing (MAY),
       // and this record's subject is eligibility, not narrowing. Where an owner page cannot carry a narrowing edit through
@@ -2973,6 +2978,7 @@ export const SELECTION_RESOLUTION_CASES = [
         );
         const requiredResult = "refused" in afterStep ? undefined : afterStep.value;
         const decision = requiredResult && "decision" in requiredResult ? requiredResult.decision : undefined;
+        // A matched refusal says what the client received. Missing issuance evidence is not an empty inventory.
         const terminalDenial = decision && terminalSelectionRefusal(decision.outcome, "access_denied") &&
           !hasObservedIssuance(decision);
         const wrongRequired = decision && (

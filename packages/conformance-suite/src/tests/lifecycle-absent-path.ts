@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { rfc8414Document } from "../harness/evidence-routes.ts";
-import { request } from "../harness/http.ts";
+import { type PdppResponse, request } from "../harness/http.ts";
 import type { IssuancePath, LifecycleDeployment, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import { publishedBody, publishedCode } from "../harness/published-failure.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -128,13 +128,14 @@ export async function measuredAbsentPath(
  */
 export async function replicaAbsent(
   fixture: LifecycleFixture,
-  deployment: LifecycleDeployment
+  deployment: LifecycleDeployment,
+  captured?: PdppResponse
 ): Promise<CaseVerdict | undefined> {
   if (!capabilityAbsent(deployment, "lifecycle-replica")) {
     return undefined;
   }
   const declared = deployment.capabilities?.["lifecycle-replica"]?.source ?? "";
-  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const metadata = captured ?? await request(fixture.metadataUrl, fixture.metadataUrl);
   if (metadata.status !== 200) {
     return notRun(
       reason.input(
@@ -143,8 +144,7 @@ export async function replicaAbsent(
       )
     );
   }
-  const issuer = object(metadata.json).issuer;
-  const bound = rfc8414Document(fixture.metadataIssuer ?? (typeof issuer === "string" ? issuer : undefined), fixture.metadataUrl, {
+  const bound = rfc8414Document(fixture.metadataIssuer, fixture.metadataUrl, {
     status: metadata.status,
     headers: metadata.headers,
     body: metadata.json,
@@ -189,7 +189,7 @@ export async function packagesAbsentPath(
   fixture: LifecycleFixture,
   deployment: LifecycleDeployment,
   /** For P2, require issuer-bound metadata and check any available package request for contradictions. */
-  options: { readonly packageReply?: boolean } = {}
+  options: { readonly packageReply?: boolean; readonly metadata?: PdppResponse } = {}
 ): Promise<
   | undefined
   | { readonly stopped: CaseVerdict }
@@ -200,7 +200,7 @@ export async function packagesAbsentPath(
     return undefined;
   }
   const declared = redactCredentials(support.source.trim());
-  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const metadata = options.metadata ?? await request(fixture.metadataUrl, fixture.metadataUrl);
   if (metadata.status !== 200) {
     return {
       stopped: notRun(
@@ -212,8 +212,7 @@ export async function packagesAbsentPath(
     };
   }
   if (options.packageReply) {
-    const issuer = object(metadata.json).issuer;
-    const bound = rfc8414Document(typeof issuer === "string" ? issuer : undefined, fixture.metadataUrl, {
+    const bound = rfc8414Document(fixture.metadataIssuer, fixture.metadataUrl, {
       status: metadata.status,
       headers: metadata.headers,
       body: metadata.json,

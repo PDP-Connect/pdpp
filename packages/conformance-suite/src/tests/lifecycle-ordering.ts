@@ -240,16 +240,17 @@ export function staleReplicaOnlyVerdict(absence: CaseVerdict): CaseVerdict {
 /** The declared-no-replica verdict, with D1-4's own entry; undefined when no absence is declared. */
 async function staleReplicaAbsentVerdict(
   fixture: LifecycleFixture,
-  deployment: LifecycleDeployment
+  deployment: LifecycleDeployment,
+  capture: PdppResponse
 ): Promise<CaseVerdict | undefined> {
-  const absent = await replicaAbsent(fixture, deployment);
+  const absent = await replicaAbsent(fixture, deployment, capture);
   // The replica-only verdict must not decide shared restore duties.
   return absent ? { ...absent, byRecord: { "D1-4": staleReplicaOnlyVerdict(absent) } } : undefined;
 }
 
 const staleReplicaScenario: LifecycleScenario = async (...inputs) => {
-  const [fixture, , deployment] = inputs;
-  const absent = await staleReplicaAbsentVerdict(fixture, deployment);
+  const [fixture, , deployment, , , capture] = inputs;
+  const absent = await staleReplicaAbsentVerdict(fixture, deployment, capture);
   if (absent) {
     return absent;
   }
@@ -261,8 +262,8 @@ const staleReplicaScenario: LifecycleScenario = async (...inputs) => {
  * issuer discovery is Not applicable, and unreadable or non-matching discovery is Not run naming the
  * metadata read (replicaAbsent), never the generic discovery inconclusive.
  */
-const onDiscoveryMissing = async (fixture: LifecycleFixture, deployment: LifecycleDeployment) =>
-  staleReplicaAbsentVerdict(fixture, deployment);
+const onDiscoveryMissing = async (fixture: LifecycleFixture, deployment: LifecycleDeployment, capture: PdppResponse) =>
+  staleReplicaAbsentVerdict(fixture, deployment, capture);
 
 const staleReplica = lifecycleCase(
   "AS-44",
@@ -275,8 +276,8 @@ const staleReplica = lifecycleCase(
     return verdict as CaseVerdict;
   },
   {
-    onDiscoveryMissing: async (fixture, deployment) => {
-      const absent = await onDiscoveryMissing(fixture, deployment);
+    onDiscoveryMissing: async (fixture, deployment, capture) => {
+      const absent = await onDiscoveryMissing(fixture, deployment, capture);
       if (!absent) {
         return undefined;
       }
@@ -294,8 +295,8 @@ const staleReplicaD14 = lifecycleCase(
   // D1-4 alone (Core 1820 and 2685): the same scenario, handing this case its own record's verdict.
   onlyRecord("D1-4", staleReplicaScenario),
   {
-    onDiscoveryMissing: async (fixture, deployment) => {
-      const absent = await onDiscoveryMissing(fixture, deployment);
+    onDiscoveryMissing: async (fixture, deployment, capture) => {
+      const absent = await onDiscoveryMissing(fixture, deployment, capture);
       const decided = absent?.byRecord?.["D1-4"];
       return decided ? ({ ...decided, byRecord: { "D1-4": decided } } as CaseVerdict) : undefined;
     },

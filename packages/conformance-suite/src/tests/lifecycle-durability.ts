@@ -1673,7 +1673,7 @@ async function packagesAbsent(
   fixture: LifecycleFixture,
   deployment: LifecycleDeployment,
   perRecord: Readonly<Record<string, CaseVerdict>>,
-  options: { readonly packageReply?: boolean } = {}
+  options: { readonly packageReply?: boolean; readonly metadata?: PdppResponse } = {}
 ): Promise<CaseVerdict | undefined> {
   const absent = await packagesAbsentPath(fixture, deployment, options);
   if (!absent) {
@@ -1708,7 +1708,7 @@ const packageCase = (
   options: { readonly packageReply?: boolean } = {}
 ) =>
   lifecycleCase(requirementId, suffix, assertion, "protocol-visible", async (...inputs) => {
-    const absent = await packagesAbsent(inputs[0], inputs[2], perRecord, options);
+    const absent = await packagesAbsent(inputs[0], inputs[2], perRecord, { ...options, metadata: inputs[5] });
     return absent ?? run(...inputs);
   });
 

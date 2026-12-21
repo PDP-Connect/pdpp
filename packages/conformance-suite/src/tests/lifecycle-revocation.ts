@@ -1229,8 +1229,8 @@ const durableFamilyRevocation = disruptiveCase(lifecycleCase(
   "P4-family-delete-survives-takeover-and-reopen",
   "The AS keeps an acknowledged family revocation, its original erasure instruction and the owner's receipt through replica takeover and durable restart.",
   "adapter-observed",
-  async (fixture, query, deployment) => {
-    const absent = await replicaAbsent(fixture, deployment);
+  async (fixture, query, deployment, _metadata, _adapter, capture) => {
+    const absent = await replicaAbsent(fixture, deployment, capture);
     if (absent) {
       return absent;
     }

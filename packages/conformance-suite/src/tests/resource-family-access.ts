@@ -2475,7 +2475,7 @@ export function listsExpectedStreams(names: readonly string[], expected: readonl
   return sameSet(names.filter((name) => expected.includes(name) || !mayAlsoList.includes(name)), expected);
 }
 
-async function compareStreamCounts(
+export async function compareStreamCounts(
   family: ResourcesFamily,
   seen: Observation,
   bearer: string,
@@ -2505,7 +2505,8 @@ async function compareStreamCounts(
     `The ${label} listing names exactly the expected streams.`,
     `The ${label} listing disagrees with the authorized stream set (listed: ${[...names].sort().join(", ") || "none"}; expected: ${[...expected].sort().join(", ")}).`
   );
-  for (const name of expected) {
+  const compared = new Set([...expected, ...mayAlsoList.filter((name) => names.includes(name))]);
+  for (const name of compared) {
     const item = streamItems.find((row) => row.name === name);
     if (!item) {
       continue;

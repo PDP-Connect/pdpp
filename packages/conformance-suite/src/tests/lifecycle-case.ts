@@ -101,7 +101,8 @@ export type LifecycleScenario = (
   lifecycle: LifecycleClient,
   deployment: LifecycleDeployment,
   metadata: WireObject,
-  adapter: TargetAdapter
+  adapter: TargetAdapter,
+  capturedMetadata: PdppResponse
 ) => Promise<CaseVerdict>;
 
 /**
@@ -368,7 +369,8 @@ export function lifecycleCase(
      */
     readonly onDiscoveryMissing?: (
       fixture: LifecycleFixture,
-      deployment: LifecycleDeployment
+      deployment: LifecycleDeployment,
+      capturedMetadata: PdppResponse
     ) => Promise<CaseVerdict | undefined>;
   }
 ): ConformanceCase {
@@ -381,7 +383,7 @@ export function lifecycleCase(
     const wire = rfc8414Document(fixture.metadataIssuer, fixture.metadataUrl, { status: metadata.status, headers: metadata.headers, body: metadata.json });
     const endpoint = lifecycleEndpoint(wire?.pdpp_grant_lifecycle_endpoint);
     if (!endpoint) {
-      const absent = await options?.onDiscoveryMissing?.(fixture, deployment);
+      const absent = await options?.onDiscoveryMissing?.(fixture, deployment, metadata);
       if (absent) {
         return absent;
       }
@@ -416,7 +418,7 @@ export function lifecycleCase(
     };
     let verdict: CaseVerdict;
     try {
-      verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter);
+      verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter, metadata);
     } finally {
       // A restore the product detects leaves its history behind the anchor, and it issues no token until the owner
       // re-establishes it. The next case on this instance asks for grants, so the case that restored hands it back current.

@@ -407,6 +407,42 @@ test("AS-4: a wildcard expansion with a field the declaration never named fails,
   );
 });
 
+test("AS-3a keeps prototype request and review methods", async () => {
+  const base = standIn();
+  const { request, review, ...members } = base;
+  assert.ok(review);
+  const method = review;
+  class PrototypeFamily {
+    // biome-ignore lint/style/useThisInClassMethods: the methods must live on the prototype, which is what this test covers.
+    request(...args: Parameters<AuthorizationFamily["request"]>) {
+      return request.call(base, ...args);
+    }
+    // biome-ignore lint/style/useThisInClassMethods: the methods must live on the prototype, which is what this test covers.
+    review(...args: Parameters<NonNullable<AuthorizationFamily["review"]>>) {
+      return method.call(base, ...args);
+    }
+  }
+  assert.equal(await outcome("AS-3a", Object.assign(new PrototypeFamily(), members)), "pass");
+});
+
+test("AS-29d fails when only the repeat shares the other sector's subject", async () => {
+  let grants = 0;
+  const family = rewriting(async (request, response) => {
+    if (!isToken(request) || response.status !== 200) return response;
+    const body = (await response.clone().json()) as {
+      authorization_details?: { grant?: { subject?: Record<string, unknown> } }[];
+    };
+    const grant = body.authorization_details?.[0]?.grant;
+    if (!grant) return response;
+    grants++;
+    if (grants > 3) return response;
+    grant.subject = { ...grant.subject, id: grants === 1 ? "first-fixture-subject" : "shared-fixture-subject" };
+    return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+  });
+  assert.equal(await outcome("AS-29a", { ...family, controls: {} }, "AS-29d"), "fail");
+  assert.ok(grants >= 3);
+});
+
 test("AS-3 accepts a decoded 401 invalid_client refusal without grant members", async () => {
   const base = standIn();
   let intercepted = false;

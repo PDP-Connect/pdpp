@@ -503,6 +503,9 @@ function fixture(defect?: string, issuedRevision: string = FIXTURE.revision, ste
               let result: Json = {
                 ...grant(refused ? [row] : streams),
                 ...(stagedAfterDeclarationChange && { grant_id: `synthetic-grant-after-declaration-${++newDeclarationGrantCount}` }),
+                ...(!stagedAfterDeclarationChange && newDeclaration && defect !== "reused-staged-approval-id" && {
+                  grant_id: "synthetic-grant-staged-challenge",
+                }),
                 source_declaration: { version: stagedAfterDeclarationChange ? FIXTURE.nextRevision : issuedRevision },
                 access_mode: request.access_mode,
               };
@@ -1127,6 +1130,17 @@ it("binds replacement review and distinct issuance before either AS-51 challenge
       assert.ok(!steps.includes(oldStep), `challenged old grant before qualifying replacement: ${defect}`);
     }
   }
+});
+
+it("AS-51 cannot certify staged approval from the earlier control grant", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith("/staged-review-uses-retained-declaration"));
+  assert.ok(testCase);
+  const steps: string[] = [];
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  adapter.selectionFixture = async () => fixture("reused-staged-approval-id", FIXTURE.revision, (name) => steps.push(name));
+  const result = await runCase(testCase, makeContext(adapter, []));
+  assert.deepEqual(steps, ["initial approval", "publish", "replacement approval", "old approval"]);
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("an unbound issuance cannot train the shared declaration revision", async () => {

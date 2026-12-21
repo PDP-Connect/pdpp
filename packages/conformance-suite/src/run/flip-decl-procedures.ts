@@ -12,7 +12,7 @@
 
 import type { SelectionOutcome, SelectionRequest } from "../harness/adapter.ts";
 import type { AbsenceProbeAnswer, AbsenceProbeRequest } from "../harness/absence-probes.ts";
-import { rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
+import { rfc8414Document, rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../harness/families/resources.ts";
 import { baseValues, type KitRun, routeContext } from "../harness/kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../harness/kit/route-template.ts";
@@ -121,11 +121,16 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
 
   /** The AS metadata (Core 1144) and, where the target can send one, a request for the registered permission. */
   const processingPermission: ProbeProcedure = async () => {
-    const url = rfc8414MetadataUrl(addresses.as) ?? `${(addresses.as ?? "").replace(/\/$/u, "")}/.well-known/oauth-authorization-server`;
-    if (addresses.as === undefined) return undefined;
+    const url = rfc8414MetadataUrl(addresses.as);
+    if (!url) return undefined;
     const request: AbsenceProbeRequest = { credential: "none", method: "GET", url };
     const metadata = await send(request);
-    const document = obj(json(metadata));
+    const document = rfc8414Document(addresses.as, url, {
+      status: metadata.status,
+      headers: new Headers({ ...metadata.headers }),
+      body: json(metadata),
+    });
+    if (document === undefined) return undefined;
     let selectionOk = true;
     let selection = "not sent";
     if (input.select) {
@@ -148,7 +153,7 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
       selection,
       selectionOk,
     };
-    return { request, answer: answerFor(metadata.status, body) };
+    return { request, answer: { ...metadata, body: JSON.stringify(body) } };
   };
 
   /** Core 1975: a PDPP data grant does not authorize an action. A write sent with the client's data token is refused. */

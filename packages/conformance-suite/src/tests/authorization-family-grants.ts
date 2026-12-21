@@ -2869,16 +2869,21 @@ export const AUTHORIZATION_GRANT_CASES = [
       const boundSnapshot = snapshotKey(family);
       const observedRevisions = new Set<string>();
       const review = family.review;
-      const reviewedFamily = review === undefined ? family : {
-        ...family,
-        review: async (...args: Parameters<typeof review>) => {
-          const captured = await withExchangeLog(() => review.call(family, ...args));
-          if (captured.value) {
-            for (const revision of reviewedDeclarationRevisions(captured.exchanges)) observedRevisions.add(revision);
+      const reviewedFamily = review === undefined ? family : new Proxy(family, {
+        get(target, key) {
+          if (key !== "review") {
+            const member: unknown = Reflect.get(target, key, target);
+            return typeof member === "function" ? member.bind(target) : member;
           }
-          return captured.value;
-        },
-      };
+          return async (...args: Parameters<typeof review>) => {
+            const captured = await withExchangeLog(() => review.call(target, ...args));
+            if (captured.value) {
+              for (const revision of reviewedDeclarationRevisions(captured.exchanges)) observedRevisions.add(revision);
+            }
+            return captured.value;
+          };
+        }
+      });
       const { value: control, exchanges: controlRows } = await withExchangeLog(() =>
         keepingCredentialValues("AS-3a:with-proof", () =>
           decidingRun(() =>
@@ -4260,7 +4265,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       ) {
         const failure =
           "A client identifier changed, was shared with another client, or revealed the internal subject.";
-        const subjectShared = [first, again].some((result) => result.issued && subjectSharedWithOther(result.grant));
+        const matchingSubject = [first, again].find((result) => result.issued && subjectSharedWithOther(result.grant));
+        const subjectShared = matchingSubject !== undefined;
         const instanceShared = [first, again].some((result) => result.issued && instanceSharedWithOther(result.grant));
         return {
           byRecord: {
@@ -4273,7 +4279,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             ),
             "AS-29d": globalSubjectOnlyByChoice(
               family,
-              record((first.issued ? first : again).grant.subject).id,
+              record((matchingSubject?.issued ? matchingSubject : (first.issued ? first : again)).grant.subject).id,
               record(separate.grant.subject).id
             ),
             "7.4-1": observed(

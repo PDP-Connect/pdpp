@@ -252,7 +252,8 @@ test("7.23-14: a declared-absent replica with no path stays an Error", () => {
   assert.equal(result?.outcome, "error");
 });
 
-import { replicaAbsent } from "../src/tests/lifecycle-absent-path.ts";
+import { packagesAbsentPath, replicaAbsent } from "../src/tests/lifecycle-absent-path.ts";
+import { declProcedures } from "../src/run/flip-decl-procedures.ts";
 import { staleReplicaOnlyVerdict } from "../src/tests/lifecycle-ordering.ts";
 
 const replicaDeployment = {
@@ -262,7 +263,7 @@ const replicaDeployment = {
 test("replicaAbsent: metadata that names no replica gives a declared absent path; one that names it is Not run", async () => {
   const plain = await asServer(["authorization_code"], () => UNSUPPORTED);
   try {
-    const verdict = await replicaAbsent(plain as never, replicaDeployment);
+    const verdict = await replicaAbsent({ ...plain, metadataIssuer: new URL(plain.metadataUrl).origin } as never, replicaDeployment);
     assert.ok(verdict?.outcome === "not-applicable");
     assert.ok(verdict.outcome === "not-applicable" && verdict.applicability.declaredAbsentPath?.refusal.observation.startsWith("Declared, not observable"));
     assert.ok(verdict.applicability.recordEvidenceGap, "the original shared verdict leaves the restore duty unobserved");
@@ -274,4 +275,35 @@ test("replicaAbsent: metadata that names no replica gives a declared absent path
     plain.close();
   }
   assert.equal(await replicaAbsent({} as never, {} as never), undefined);
+});
+
+test("optional absence rejects an issuer mismatch at the same derived discovery URL", async () => {
+  const server = createServer((_incoming, reply) => {
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    reply.setHeader("content-type", "application/json");
+    reply.end(JSON.stringify({ issuer: `${origin}/fixture/` }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const fixture = { metadataIssuer: `${origin}/fixture`, metadataUrl: `${origin}/.well-known/oauth-authorization-server/fixture` } as never;
+  try {
+    assert.equal((await replicaAbsent(fixture, replicaDeployment))?.outcome, "not-run");
+    const result = await packagesAbsentPath(fixture, { capabilities: { packages: { supported: false, source: "fixture declaration" } } } as never, { packageReply: true });
+    assert.ok(result && "stopped" in result);
+    assert.equal(result.stopped.outcome, "not-run");
+  } finally {
+    server.close();
+  }
+});
+
+test("processing-permission absence preserves real metadata media type and issuer", async () => {
+  const issuer = "https://as.example/fixture";
+  const run = (returnedIssuer: string, mediaType: string) => declProcedures({
+    addresses: { as: issuer }, queryBase: issuer, sourceId: "fixture", stream: { name: "notes", fields: ["id"] },
+    send: async () => ({ status: 200, headers: { "content-type": mediaType }, body: JSON.stringify({ issuer: returnedIssuer }) }),
+  }).processingPermission?.();
+  assert.equal(await run(issuer, "text/plain"), undefined);
+  assert.equal(await run(`${issuer}/`, "application/json"), undefined);
+  assert.ok(await run(issuer, "application/json"));
 });

@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
@@ -45,6 +48,32 @@ test("the stand-in's count and membership pass in both token scopes and fail wit
     assert.ok(faulty.detail?.includes("owner stream count does not match the accessible records"));
   } finally {
     await peer.close();
+  }
+});
+
+test("8.L2071a verifies an optional row that is actually listed with the same owner token", async () => {
+  const [{ compareStreamCounts }, { Observation }] = await Promise.all([
+    import("../src/tests/resource-family-access.ts"), import("../src/tests/resource-family-kit.ts"),
+  ]);
+  const reads: string[] = [];
+  const server = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://fixture.invalid").pathname;
+    reads.push(`${path} ${request.headers.authorization ?? ""}`);
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify(path === "/streams"
+      ? { object: "list", data: [{ name: "notes", record_count: 1 }, { name: "legacy_instants", record_count: 2 }] }
+      : { object: "list", has_more: false, data: [{ id: "one" }] }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const queryBase = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const seen = new Observation("optional owner count");
+    await compareStreamCounts({ queryBase } as never, seen, "fixture-owner", ["notes"], "owner", ["legacy_instants"]);
+    assert.equal(reads.at(-1), "/streams/legacy_instants/records Bearer fixture-owner");
+    assert.equal(seen.outcome().outcome, "fail");
+  } finally {
+    server.close();
   }
 });
 
