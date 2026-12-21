@@ -81,7 +81,9 @@ describe("run deadline", () => {
           return Promise.resolve(pass());
         }),
         legacyCase("RS-1/hangs", () => new Promise(() => undefined)),
-        legacyCase("RS-1/after", () => Promise.resolve(pass())),
+        // Node may fire the hanging case's timer a millisecond before Date.now() reaches the deadline, which leaves this
+        // case a 1 ms budget; it takes real time so that remainder cannot let it pass.
+        legacyCase("RS-1/after", () => new Promise((resolve) => setTimeout(() => resolve(pass()), 50))),
       ],
       makeContext(adapter, [])
     );
