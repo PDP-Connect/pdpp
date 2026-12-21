@@ -27,6 +27,20 @@ function findingLabel(item: Finding): string {
   return outcomeWords(item.outcome);
 }
 
+export function collapseEvidence(lines: readonly string[]): string[] {
+  const repetitions = new Map<string, number>();
+  const evidence = (line: string) => /^  (?:Measured evidence|Violation evidence|Evidence): /u.test(line);
+  for (const line of lines) if (evidence(line)) repetitions.set(line, (repetitions.get(line) ?? 0) + 1);
+  const printed = new Set<string>();
+  return lines.flatMap((line) => {
+    if (!evidence(line)) return [line];
+    if (printed.has(line)) return [];
+    printed.add(line);
+    const count = repetitions.get(line) ?? 1;
+    return [count > 1 ? `${line} (×${count})` : line];
+  });
+}
+
 export function findingLines(item: Finding): string[] {
   const inline = [
     item.modelMode && `Suite broker model: ${item.modelMode}`,
@@ -87,7 +101,7 @@ export function findingLines(item: Finding): string[] {
   if (item.outcome === "fail" && !item.brokerModel) {
     lines.push("  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.");
   }
-  return lines;
+  return collapseEvidence(lines);
 }
 
 function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {

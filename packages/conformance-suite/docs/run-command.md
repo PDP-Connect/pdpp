@@ -34,6 +34,7 @@ statement slots are carried as historical annotations, not re-screened by this c
 
 OUT holds `run.json`, `records.json`, and, for compatible suite parts, the public `assessment.json` and
 `assessment.md`. `run --instances` writes these same joined result files beside its original slot folders.
+The readable assessment starts with verdict totals by role, one line per measured failure and the most common reasons for unmeasured records. Run identity and detailed evidence follow. The JSON contract is unchanged.
 An incompatible assessment is refused (exit 70); no joined assessment is written. A failure outside the Core rows
 still fails the joined run. The offline join does not copy logs, private evidence packs, launcher state or credentials.
 

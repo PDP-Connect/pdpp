@@ -1,0 +1,82 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { assessmentText } from "./assessment-view.ts";
+import type { AssessmentReport } from "./result.ts";
+
+const LIMIT = 10;
+const gapVerdicts = new Set(["not-run", "inconclusive", "error"]);
+const byText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+
+export function markdownInline(value: string): string {
+  return assessmentText(value).replace(/[\\`*_[\]|!~#]/gu, (character) => `\\${character}`);
+}
+
+function actor(code: string): string {
+  if (code.startsWith("product-answered:") || code.startsWith("input:decision:")) return "Your server";
+  if (code.startsWith("control:") || code.startsWith("fixture:") || code.startsWith("input:") || code === "adapter-error") return "Your adapter";
+  if (code === "suite-error") return "The suite";
+  return "Rerun";
+}
+
+function contractLink(code: string, revision: string | null | undefined): string {
+  const anchor = code.startsWith("control:") ? "62-routes" : code.startsWith("fixture:") ? "22-writing-a-kit-step-by-step" : "";
+  if (!anchor) return "";
+  const pin = revision && /^[a-f0-9]{40}$/u.test(revision) ? revision : "main";
+  return `[Adapter contract](https://github.com/PDP-Connect/pdpp/blob/${pin}/packages/conformance-suite/docs/adapter-contract.md#${anchor})`;
+}
+
+export function assessmentSummary(report: AssessmentReport, verdict: string): string[] {
+  const roles = new Map<string, { pass: number; fail: number; "not-run": number; inconclusive: number; error: number }>();
+  const causes = new Map<string, { count: number; text: string }>();
+  const failures: string[][] = [];
+  for (const row of report.records) {
+    if (row.state !== "selected") continue;
+    const { role, id, coreLine, text } = row.record;
+    const counts = roles.get(role) ?? { pass: 0, fail: 0, "not-run": 0, inconclusive: 0, error: 0 };
+    roles.set(role, counts);
+    switch (row.verdict) {
+      case "pass": case "fail": case "not-run": case "inconclusive": case "error":
+        counts[row.verdict] += 1;
+        break;
+    }
+    if (row.verdict === "fail") {
+      const violation = row.violations?.[0];
+      const deciding = violation?.evidence[0]?.observation ?? violation?.detail ?? row.reasons[0]?.text ?? "No deciding evidence line recorded.";
+      failures.push([role, id, String(coreLine), text, deciding]);
+    }
+    if (gapVerdicts.has(row.verdict)) {
+      const primary = row.reasons[0];
+      // One cause per record: repeated cases must not multiply the count.
+      const key = primary?.code ?? "";
+      const entry = causes.get(key);
+      if (entry) entry.count += 1;
+      else causes.set(key, { count: 1, text: primary?.text ?? "No reason was recorded." });
+    }
+  }
+  const ranked = [...causes].sort(([a, ac], [b, bc]) => bc.count - ac.count || byText(a, b));
+  const table = (cells: readonly string[]) => `| ${cells.map(markdownInline).join(" | ")} |`;
+  return [
+    `# Assessment: ${markdownInline(report.subject.id)} v${markdownInline(report.subject.version)}`, "",
+    `Verdict: ${markdownInline(verdict.replace(/[.!?]$/u, ""))}.`, "",
+    "| Role | Pass | Fail | Not measured |", "| --- | ---: | ---: | --- |",
+    ...[...roles].sort(([a], [b]) => byText(a, b)).map(([role, counts]) => {
+      const total = counts["not-run"] + counts.inconclusive + counts.error;
+      return table([role, String(counts.pass), String(counts.fail),
+        `${total} (${counts["not-run"]} not run, ${counts.inconclusive} inconclusive, ${counts.error} error)`]);
+    }),
+    "", "## Failures", "",
+    ...(failures.length ? [
+      "| Role | Record | Core line | Requirement | Deciding evidence |", "| --- | --- | ---: | --- | --- |",
+      ...failures.sort((a, b) => byText(a[0] ?? "", b[0] ?? "") || byText(a[1] ?? "", b[1] ?? "")).map(table),
+    ] : ["No selected record failed."]),
+    "", "## What keeps the rest unmeasured", "",
+    ...(ranked.length ? [
+      "| Records | Who acts | Reason | Where to look |", "| ---: | --- | --- | --- |",
+      ...ranked.slice(0, LIMIT).map(([code, entry]) =>
+        `| ${entry.count} | ${actor(code)} | ${markdownInline(entry.text)}${code ? ` (${markdownInline(code)})` : ""} | ${contractLink(code, report.suite?.revision) || "—"} |`),
+      ...(ranked.length > LIMIT ? ["", `Showing the ${LIMIT} most common causes. See record detail for the remaining ${ranked.length - LIMIT}.`] : []),
+    ] : ["No selected record was not run, inconclusive, or in error."]),
+    "",
+  ];
+}

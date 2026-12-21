@@ -1,7 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { assessmentSummary } from "./assessment-summary.ts";
 import { renderAssessmentText } from "./assessment-text.ts";
+import { assessmentView } from "./assessment-view.ts";
+import { publicAssessmentReport } from "./publish.ts";
 import type { AssessmentReport } from "./result.ts";
 
 const BLOCK_START = /^(?<syntax>-{3,}$|[-+>] |={3,}$|\d+\. |#{1,6} |\s*\|)/u;
@@ -29,5 +32,9 @@ export function renderAssessmentMarkdown(
   report: AssessmentReport,
   options: { readonly public?: boolean } = {}
 ): string {
-  return markdownFromText(renderAssessmentText(report, options));
+  const visible = options.public ? publicAssessmentReport(report) : report;
+  const summary = assessmentSummary(visible, assessmentView(visible).verdict);
+  const [, ...detail] = renderAssessmentText(visible).split("\n");
+  const identityAndDetail = markdownFromText(["Run identity", ...detail].join("\n")).replace(/^# /u, "## ");
+  return [...summary, identityAndDetail].join("\n");
 }
