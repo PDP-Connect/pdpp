@@ -136,6 +136,18 @@ export function restorePathGate(deployment: LifecycleDeployment, path: RestorePa
       ],
       recordEvidenceGap:
         "A deciding observation of a restore path the deployment declares detected; this case restores a path it does not detect.",
+      declaredAbsentPath: {
+        path: `${path} restore path`,
+        discovery: {
+          source: `lifecycleDeployment ${deployment.adapterId} detectedRestorePaths`,
+          observation: `The declared detected restore paths are [${detected.join(", ")}]; ${path} is not among them.`,
+        },
+        refusal: {
+          source: `lifecycleDeployment ${deployment.adapterId} detectedRestorePaths`,
+          observation:
+            "Declared, not observable: no ordinary request can show which restore paths the mechanism detects. The deployment declares the list above; no verdict rests on this part.",
+        },
+      },
     }
   );
 }

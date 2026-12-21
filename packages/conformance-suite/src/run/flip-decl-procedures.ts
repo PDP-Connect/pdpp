@@ -12,6 +12,7 @@
 
 import type { SelectionOutcome, SelectionRequest } from "../harness/adapter.ts";
 import type { AbsenceProbeAnswer, AbsenceProbeRequest } from "../harness/absence-probes.ts";
+import { rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../harness/families/resources.ts";
 import { baseValues, type KitRun, routeContext } from "../harness/kit/kit-config.ts";
 import { callRoute, type RouteContext } from "../harness/kit/route-template.ts";
@@ -120,7 +121,7 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
 
   /** The AS metadata (Core 1144) and, where the target can send one, a request for the registered permission. */
   const processingPermission: ProbeProcedure = async () => {
-    const url = `${(addresses.as ?? "").replace(/\/$/u, "")}/.well-known/oauth-authorization-server`;
+    const url = rfc8414MetadataUrl(addresses.as) ?? `${(addresses.as ?? "").replace(/\/$/u, "")}/.well-known/oauth-authorization-server`;
     if (addresses.as === undefined) return undefined;
     const request: AbsenceProbeRequest = { credential: "none", method: "GET", url };
     const metadata = await send(request);

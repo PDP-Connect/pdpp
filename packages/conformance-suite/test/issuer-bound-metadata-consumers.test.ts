@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { rfc8414Document, rfc8414MetadataUrl } from "../src/harness/evidence-routes.ts";
 import { clientRefresh } from "../src/harness/families/flip-life-members.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
@@ -52,4 +53,27 @@ test("refresh and endpoint lookup do not proceed with an unbound metadata docume
   } finally {
     await closeLoopback(server);
   }
+});
+
+test("path-qualified issuer metadata address inserts the well-known segment before the issuer path", () => {
+  // RFC 8414 section 3: issuer https://host/pdpp/v1 -> https://host/.well-known/oauth-authorization-server/pdpp/v1.
+  // Appending the segment to the issuer instead yields a different address that rfc8414Document never binds,
+  // which left issuer-bound-metadata not-run for path-qualified kit bases.
+  assert.equal(
+    rfc8414MetadataUrl("https://example.test/pdpp/v1"),
+    "https://example.test/.well-known/oauth-authorization-server/pdpp/v1",
+  );
+  assert.equal(
+    rfc8414MetadataUrl("https://example.test/pdpp/v1/"),
+    "https://example.test/.well-known/oauth-authorization-server/pdpp/v1",
+  );
+  assert.equal(rfc8414MetadataUrl("https://example.test"), "https://example.test/.well-known/oauth-authorization-server");
+  const issuer = "https://example.test/pdpp/v1";
+  const response = {
+    status: 200,
+    headers: new Headers({ "content-type": "application/json" }),
+    body: { issuer },
+  };
+  assert.ok(rfc8414Document(issuer, "https://example.test/.well-known/oauth-authorization-server/pdpp/v1", response));
+  assert.equal(rfc8414Document(issuer, "https://example.test/pdpp/v1/.well-known/oauth-authorization-server", response), undefined);
 });

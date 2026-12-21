@@ -52,6 +52,7 @@ for (const suffix of CASES) {
       assert.equal(result.outcome, "not-applicable", JSON.stringify(paths));
       assert.match(JSON.stringify(result), /1814/u);
       assert.match(JSON.stringify(result), /detectedRestorePaths/u);
+      assert.ok(result.outcome === "not-applicable" && result.applicability?.declaredAbsentPath?.path.endsWith("restore path"), JSON.stringify(result));
     }
   });
 

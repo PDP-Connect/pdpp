@@ -26,6 +26,7 @@ import type { ProductLifecycleMembers } from "../harness/run-lifecycle-deploymen
 import { caseChannelFromEnv } from "../harness/case-channel-client.ts";
 import { atOtherOwnerPageStage, matchesPreregisteredCallback, otherOwnerGrantIssuer, otherOwnerSetupProblem, secondOwnerInstancePicker } from "../harness/seed/other-owner-server.ts";
 import { stop } from "../harness/case-stop.ts";
+import { rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
 import { kitTargetMembers } from "../harness/kit-target-members.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
@@ -264,7 +265,7 @@ class LifecycleKitTarget extends HttpTargetAdapter {
   private protocolWhere(run: KitRun): { readonly protocol?: { readonly metadataUrl: string; readonly queryBase: string } } {
     if (this.queryBase === undefined || run.bases.as === undefined) return {};
     const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
-    return { protocol: { metadataUrl: `${run.bases.as.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`, queryBase } };
+    return { protocol: { metadataUrl: rfc8414MetadataUrl(run.bases.as) ?? `${run.bases.as.replace(/\/$/u, "")}/.well-known/oauth-authorization-server`, queryBase } };
   }
 
   // flip:pages
