@@ -26,6 +26,7 @@ import { servedPage } from "../harness/held-data-pass-through.ts";
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
+import { heldDataStorageStatementInput } from "../report/held-data-storage-statement.ts";
 import { reason } from "../report/verdict.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 
@@ -234,7 +235,7 @@ export function withPassThrough(stored: ConformanceCase, scenario: PassThroughSc
       }
       const peer = Peer.over(client.fixture);
       if (!peer) {
-        return suiteError("An authorization and resource server peer whose responses the suite controls.");
+        return notRun(reason.fixture("pass-through-peer-log", "A controlled AS/RS peer with the client request log."));
       }
       try {
         const verdict = await scenario({ client, declared, peer });
@@ -486,9 +487,9 @@ async function endedWithInstruction({ declared, peer }: Scene): Promise<Ended | 
   peer.fixture.endGrant(grant.grantId, "delete");
   const recoveryToken = await peer.issueRecoveryToken(grant.grantId);
   if (!recoveryToken) {
-    return suiteError(
-      "A lifecycle recovery token from the suite peer, which a public client needs to report after its grant ended."
-    );
+    return notRun(reason.fixture("pass-through-recovery-credential",
+      "A lifecycle recovery credential issued by the suite peer for this ended grant."));
+
   }
   return { grant: { ...grant, reportErasure: grant.reportErasure }, recoveryToken };
 }
@@ -1138,10 +1139,101 @@ export function pendingPassThrough(stored: ConformanceCase, input: string): Conf
   return withPassThrough(stored, () => Promise.resolve(notRun(reason.control("reapproveNarrower", input))));
 }
 
-/** A case with no pass-through scenario yet: the suite, not the client, must supply the observation. */
-export function suitePendingPassThrough(stored: ConformanceCase, input: string): ConformanceCase {
-  return withPassThrough(stored, () => Promise.resolve(suiteError(input)));
+/** Storage-only routes must not require the AS/RS peer or manufacture a storage observation. */
+export function withPassThroughStorageStatement(stored: ConformanceCase): ConformanceCase {
+  return {
+    ...stored,
+    async run(context) {
+      return context.client?.heldDataPassThrough
+        ? notRun(heldDataStorageStatementInput(stored.caseId))
+        : stored.run(context);
+    },
+  };
 }
+
+/** A real observed receipt, followed by an attempt to use the same grant through the app. */
+export const stopUseAfterReceiptScenario =
+  (arm: "current" | "late" | "outage-late"): PassThroughScenario =>
+  async (scene) => {
+    const { declared, peer } = scene;
+    if (arm !== "current") {
+      // A history implied by a wall-clock wait or backedated without the grant is not a valid late-receipt sample.
+      return notRun(reason.fixture("pass-through-late-receipt-clock",
+        "A peer clock that can arm erasure on an existing grant, let the stop-use bound pass, and then deliver the first authenticated receipt."));
+    }
+    const grant = await baseline(scene);
+    if (!isGrant(grant)) {
+      return grant;
+    }
+    if (!grant.erasureRecord) {
+      return notRun(reason.control("erasureRecord", "The client's readback of its authenticated erasure receipt."));
+    }
+    peer.fixture.endGrant(grant.grantId, "delete");
+    const first = await readFirstReceipt(grant.erasureRecord, grant.grantId, peer);
+    if ("outcome" in first) {
+      return first;
+    }
+    const mark = peer.log().length;
+    const after = await grant.readPage(declared.stream);
+    const onward = peer.log().slice(mark).filter(isRecordsRead);
+    readback(`After authenticated receipt, the application answered HTTP ${after.status} and the AS/RS peer saw ${onward.length} record requests.`);
+    if (servedPage(after) || onward.some(isServed)) {
+      return fail("The client continued serving covered data after authenticated receipt.");
+    }
+    if (onward.length || isProductAnswerNonDecision(after.status) || after.status < 400) {
+      return inconclusive("A deciding application refusal independent of resource-server enforcement after the receipt.");
+    }
+    // The absence of a new read does not observe the local queues or an existing in-flight use.
+    return notRun(heldDataStorageStatementInput("CL-22/C2-stop-use-on-receipt"));
+  };
+
+/** Only the hosted client's actual relay of the application's reported completion is measured. */
+export const legalRetentionCompletionScenario =
+  (end: string): PassThroughScenario =>
+  async (scene) => {
+    const ended = await endedWithInstruction(scene);
+    if (!isEnded(ended)) {
+      return ended;
+    }
+    const { grant, recoveryToken } = ended;
+    const receiptAt = Date.now() - MINUTE;
+    const retainedAt = receiptAt + MINUTE / 4;
+    const finishedAt = new Date(receiptAt + MINUTE / 2).toISOString();
+    await grant.reportErasure({ recoveryToken, report: "received", reportedAt: new Date(receiptAt).toISOString() });
+    const kept = await grant.reportErasure({
+      recoveryToken,
+      report: "retained",
+      reportedAt: new Date(retainedAt).toISOString(),
+      retainedUntil: end,
+      retentionBasis: LEGAL_RETENTION.basis,
+      retentionScope: LEGAL_RETENTION.scope,
+    });
+    const reports = reportsFor(scene.peer, grant.grantId, "retained");
+    if (isProductAnswerNonDecision(kept.status)) {
+      return inconclusive("A deciding reply to the application's retained report.");
+    }
+    const instruction = reports.find((row) =>
+      row.retained_until === end && row.retention_scope === LEGAL_RETENTION.scope &&
+      row.retention_basis === LEGAL_RETENTION.basis && Date.parse(row.reported_at) === retainedAt
+    )?.instruction_id;
+    if (!instruction || reportsFor(scene.peer, grant.grantId, "completed").length) {
+      return fail("The client did not relay the retained exception faithfully, or reported completion before the application did.");
+    }
+    const completed = await grant.reportErasure({ recoveryToken, report: "completed", reportedAt: finishedAt });
+    if (isProductAnswerNonDecision(completed.status)) {
+      return inconclusive("A deciding reply to the application's completion report.");
+    }
+    const relayed = reportsFor(scene.peer, grant.grantId, "completed");
+    readback(`After the retained report, the peer recorded ${relayed.length} application-triggered completion reports.`);
+    if (!relayed.some((row) => row.instruction_id === instruction &&
+      Date.parse(row.reported_at) === Date.parse(finishedAt))) {
+      return fail("The client did not relay completion with the same instruction and the application's actual completion time.");
+    }
+    // This family case also links stored-data records. A real relay does not prove deletion in the receiving app.
+    return notRun(heldDataStorageStatementInput(
+      end === "unknown" ? "CL-23/C9-unknown-legal-retention" : "CL-23/C9-event-legal-retention"
+    ));
+  };
 
 /** Run one pass-through scenario against a hosted client a family case opened. */
 export async function runPassThroughScenario(client: ClientUnderTest, scenario: PassThroughScenario) {
@@ -1156,7 +1248,7 @@ export async function runPassThroughScenario(client: ClientUnderTest, scenario: 
   }
   const peer = Peer.over(client.fixture);
   if (!peer) {
-    return suiteError("An authorization and resource server peer whose responses the suite controls.");
+    return notRun(reason.fixture("pass-through-peer-log", "A controlled AS/RS peer with the client request log."));
   }
   try {
     return await scenario({ client, declared, peer });

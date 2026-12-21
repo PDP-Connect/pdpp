@@ -21,11 +21,13 @@ import {
   deadlineAfterReceiptScenario,
   disconnectDeleteScenario,
   firstReceiptScenario,
+  legalRetentionCompletionScenario,
   localReceiptScenario,
   pendingPassThrough,
   recordedReceiptScenario,
   retainedEventReportScenario,
-  suitePendingPassThrough,
+  stopUseAfterReceiptScenario,
+  withPassThroughStorageStatement,
   withPassThrough,
 } from "./held-data-pass-through.ts";
 import { heldDataReadbackStore } from "./held-data-readbacks.ts";
@@ -969,14 +971,6 @@ const legalRetention = (end: string) =>
     }
   );
 
-/**
- * A client that holds no record payload has no held-data deployment to probe. Its part of C9 is to convey the
- * application's `completed` report when the obligation ends; the suite has no scenario that observes it yet, so the
- * gap is the suite's.
- */
-const LEGAL_OBLIGATION_ENDS_PASS_THROUGH =
-  "A pass-through scenario for this case. The client declares it holds no record payload, so no held-data deployment exists to probe, and the suite has no scenario yet that observes it convey the application's `completed` report when the legal obligation ends.";
-
 const LEGAL_RETENTION_BASIS = "synthetic tax fixture";
 const LEGAL_RETENTION_EVENT = "event: synthetic audit closes";
 
@@ -1279,29 +1273,29 @@ const rawAlreadyDisposed = heldDataCase(
 export const HELD_DATA_CASES = [
   clientOfflineDelete,
   narrowedClientScope,
-  earlierStopUse,
-  rawAlreadyDisposed,
-  reconciliation,
-  unresolvedRetry,
-  stopUse(T0 + HOUR, "stop-use-on-receipt"),
-  stopUse(T0 + 3 * DAY, "late-receipt-stops-use-at-once"),
-  stopUse(T0 + 3 * DAY, "outage-late-receipt-stops-use-at-once", true),
+  withPassThroughStorageStatement(earlierStopUse),
+  withPassThroughStorageStatement(rawAlreadyDisposed),
+  withPassThroughStorageStatement(reconciliation),
+  withPassThroughStorageStatement(unresolvedRetry),
+  withPassThrough(stopUse(T0 + HOUR, "stop-use-on-receipt"), stopUseAfterReceiptScenario("current")),
+  withPassThrough(stopUse(T0 + 3 * DAY, "late-receipt-stops-use-at-once"), stopUseAfterReceiptScenario("late")),
+  withPassThrough(stopUse(T0 + 3 * DAY, "outage-late-receipt-stops-use-at-once", true), stopUseAfterReceiptScenario("outage-late")),
   withPassThrough(deletion("redelivery"), firstReceiptScenario),
-  deletion("retention-first"),
-  laterRetentionCeiling,
-  deletion("package-child"),
-  clockDiscontinuity("restart-older-state"),
-  clockDiscontinuity("wall-clock-rollback"),
-  clockDiscontinuity("elapsed-clock-omits-suspension"),
-  clockDiscontinuity("restart-older-state", true),
-  clockDiscontinuity("wall-clock-rollback", true),
-  clockDiscontinuity("elapsed-clock-omits-suspension", true),
-  retention(false),
-  retention(true),
-  processor,
-  backup,
-  ...["event: synthetic audit closes", "unknown"].map((end) =>
-    suitePendingPassThrough(legalRetention(end), LEGAL_OBLIGATION_ENDS_PASS_THROUGH)
+  withPassThroughStorageStatement(deletion("retention-first")),
+  withPassThroughStorageStatement(laterRetentionCeiling),
+  withPassThroughStorageStatement(deletion("package-child")),
+  withPassThroughStorageStatement(clockDiscontinuity("restart-older-state")),
+  withPassThroughStorageStatement(clockDiscontinuity("wall-clock-rollback")),
+  withPassThroughStorageStatement(clockDiscontinuity("elapsed-clock-omits-suspension")),
+  withPassThroughStorageStatement(clockDiscontinuity("restart-older-state", true)),
+  withPassThroughStorageStatement(clockDiscontinuity("wall-clock-rollback", true)),
+  withPassThroughStorageStatement(clockDiscontinuity("elapsed-clock-omits-suspension", true)),
+  withPassThroughStorageStatement(retention(false)),
+  withPassThroughStorageStatement(retention(true)),
+  withPassThroughStorageStatement(processor),
+  withPassThroughStorageStatement(backup),
+  ...[LEGAL_RETENTION_EVENT, "unknown"].map((end) =>
+    withPassThrough(legalRetention(end), legalRetentionCompletionScenario(end))
   ),
   legalRetentionReport,
 ] satisfies readonly ConformanceCase[];

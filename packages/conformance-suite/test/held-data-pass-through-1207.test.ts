@@ -3,8 +3,18 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
+import { HELD_DATA_CASES } from "../src/tests/held-data.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import {
+  HELD_DATA_STORAGE_STATEMENT,
+  heldDataStorageStatementInput,
+  isHeldDataStorageStatementOnly,
+} from "../src/report/held-data-storage-statement.ts";
+import { reason } from "../src/report/verdict.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
 import { HELD_DATA_RETAINED_CASES } from "../src/tests/held-data-family-held.ts";
 import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
@@ -48,4 +58,88 @@ test("pass-through P3: the narrower grant case names the input only the client's
   const result = await run("CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition");
   assert.equal(result.outcome, "not-verified");
   assert.ok(JSON.stringify(result).includes("re-approval"));
+});
+
+test("every legacy held-data case has a route for a pass-through client", async () => {
+  for (const entry of HELD_DATA_CASES) {
+    const family = createPassThroughStandIn([], { keepsErasureRecord: true });
+    // biome-ignore lint/performance/noAwaitInLoops: each case owns and closes its disposable peer.
+    const client = await family.openClient();
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: complete this peer's observations before closing it.
+      const row = await runCase(entry, { ...makeContext(new SelfTestAdapter(), []), client });
+      const code = row.reason?.code;
+      assert.notEqual(code, "control:heldDataDeployment", entry.caseId);
+      assert.notEqual(code, "suite-error", entry.caseId);
+      assert.notEqual(row.outcome, "error", entry.caseId);
+      if (entry.caseId.includes("late-receipt-stops-use")) {
+        assert.equal(code, "fixture:pass-through-late-receipt-clock");
+      }
+      if (entry.caseId.includes("C9-unknown-legal") || entry.caseId.includes("C9-event-legal")) {
+        assert.equal(code, "input:statement-list");
+        assert.match(row.reason?.text ?? "", /Statement to sign/u);
+        const reports = client.fixture.requestLog().filter((request) =>
+          new URLSearchParams(request.rawBody).get("report") === "completed"
+        );
+        assert.ok(reports.some(({ responseStatus }) => responseStatus !== undefined && responseStatus >= 200 && responseStatus < 300));
+      }
+    } finally {
+      // biome-ignore lint/performance/noAwaitInLoops: close this case's synthetic peer before the next run.
+      await client.fixture.close();
+    }
+  }
+});
+
+test("a no-payload statement cannot stand in for a missing wire observation or an observed failure", () => {
+  const slug = "CL-21/C1-reconciliation-while-holding";
+  const requirement = requirementRecord("C1-1");
+  const storage = {
+    caseId: `${slug}@${requirement.id}`,
+    requirement,
+    outcome: "not-run",
+    reason: heldDataStorageStatementInput(slug),
+  } as const;
+  assert.equal(isHeldDataStorageStatementOnly([storage], HELD_DATA_STORAGE_STATEMENT), true);
+  assert.equal(isHeldDataStorageStatementOnly([storage], "We comply."), false);
+  assert.equal(isHeldDataStorageStatementOnly([storage, {
+    ...storage,
+    caseId: "CL-9/before-use-after-token-expiry",
+    reason: reason.fixture("ordinary-record-read", "An ordinary read after token expiry."),
+  }], HELD_DATA_STORAGE_STATEMENT), false);
+  assert.equal(isHeldDataStorageStatementOnly([storage, {
+    ...storage,
+    outcome: "fail",
+    detail: "A post-receipt read was served.",
+    evidence: [{ source: "Synthetic peer", observation: "HTTP 200" }],
+  }], HELD_DATA_STORAGE_STATEMENT), false);
+});
+
+test("an application success without an AS completion report fails the legal-end relay", async () => {
+  const entry = HELD_DATA_CASES.find(({ caseId }) => caseId === "CL-23/C9-event-legal-retention");
+  assert.ok(entry);
+  const client = await createPassThroughStandIn().openClient();
+  try {
+    const declaration = client.heldDataPassThrough;
+    assert.ok(declaration);
+    const wrapped = {
+      ...client,
+      heldDataPassThrough: {
+        ...declaration,
+        async grant() {
+          const grant = await declaration.grant();
+          const report = grant.reportErasure;
+          assert.ok(report);
+          return {
+            ...grant,
+            reportErasure: (input: Parameters<typeof report>[0]) =>
+              input.report === "completed" ? Promise.resolve({ ok: true, status: 200 }) : report(input),
+          };
+        },
+      },
+    };
+    const result = await runCase(entry, { ...makeContext(new SelfTestAdapter(), []), client: wrapped });
+    assert.equal(result.outcome, "fail");
+  } finally {
+    await client.fixture.close();
+  }
 });

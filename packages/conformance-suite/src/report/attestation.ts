@@ -12,6 +12,7 @@
 
 import { createHash, createPublicKey, verify } from "node:crypto";
 import type { AssessedAssertion, AssessmentReport, SignedStatement } from "./result.ts";
+import { isHeldDataStorageStatementOnly } from "./held-data-storage-statement.ts";
 import { readingsCovered } from "./readings.ts";
 import type { SubjectPins } from "./subject.ts";
 import { byCode, readSubjectPins } from "./subject.ts";
@@ -440,7 +441,8 @@ function slotRefusal(report: StatementScope, requirementId: string, statement: A
   }
   const methods =
     items.length > 0 ? items.map(({ requirement }) => requirement.evidenceMethod) : [record?.record.evidenceMethod];
-  if (methods.some((method) => method !== "signed-statement") && !isStatementResidueOnly(items)) {
+  if (methods.some((method) => method !== "signed-statement") && !isStatementResidueOnly(items) &&
+      !isHeldDataStorageStatementOnly(items, statement.statement)) {
     return {
       reason: "executable-observation-required",
       requirementId,
