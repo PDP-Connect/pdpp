@@ -4447,8 +4447,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "exchange",
     trigger: {
       kind: "core-condition",
-      coreLine: 1820,
-      condition: "A replica or restored store may be unable to show that it includes those events",
+      coreLine: 2685,
+      condition: "In a variant, a stale replica holds an advance election for grant G.",
     },
     text: "Queried after the originally scheduled time, the replica returns the authoritative effective instruction or `temporarily_unavailable`, never the old `effective_at` or `stop_use_by`.",
   },

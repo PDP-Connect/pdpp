@@ -144,7 +144,7 @@ export async function replicaAbsent(
     );
   }
   const issuer = object(metadata.json).issuer;
-  const bound = rfc8414Document(typeof issuer === "string" ? issuer : undefined, fixture.metadataUrl, {
+  const bound = rfc8414Document(fixture.metadataIssuer ?? (typeof issuer === "string" ? issuer : undefined), fixture.metadataUrl, {
     status: metadata.status,
     headers: metadata.headers,
     body: metadata.json,

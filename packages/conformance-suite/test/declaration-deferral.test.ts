@@ -258,7 +258,13 @@ function legacyFixture(
     outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
     choose: decide,
   });
-  const refusal = { refusal: { outcome: { status: 400, errorCode: "access_denied", body: "{}" } } };
+  const registeredUri = "https://client.example/callback";
+  const returned = new URL(registeredUri);
+  returned.searchParams.set("state", "fixture-state");
+  returned.searchParams.set("error", "access_denied");
+  const refusal = {
+    refusal: { outcome: { status: 302, redirect: { location: returned.href, registeredUri } } },
+  };
   const observedIssuance = options.observedIssuance ?? options.approvalBody === undefined;
   const approval = {
     review: {
@@ -435,7 +441,7 @@ test("legacy field minima: a public variant that reaches review fails only the r
   }
 });
 
-test("legacy untimed-stream minimum window decides 6.15-9 only: deferral reads Not verified, a leak beside its control fails it", async () => {
+test("legacy untimed-stream minimum window decides 6.15-9 only: a matched owner decline passes, a leak beside its control fails it", async () => {
   const honest = await legacyRecords(UNTIMED_MINIMA, legacyFixture("defers-and-refuses", { acceptance: "owner" }));
   assert.equal(honest.byRecord["6.15-9"]?.outcome, "pass", JSON.stringify(honest.byRecord));
   assert.equal(honest.byRecord["6.15-7"], undefined, "the untimed stream is not a wrong-bound-type probe");
@@ -611,9 +617,9 @@ test("legacy: response members cannot prove issuance; independent evidence for t
   }
 });
 
-test("legacy: a record decided by several Not verified variants keeps every cause, so a target-owned gap is not hidden by an earlier suite-owned one", async () => {
+test("legacy field minima keep both the missing callback and unobserved request in one unresolved record", async () => {
   const honest = legacyFixture("defers-and-refuses", { acceptance: "owner" });
-  // The undeclared-field variant defers (the suite's gap); the variant after it, outside the ceiling, is never observed (the target's).
+  // One protected review reports no matching callback, and a different request has no product observation.
   const unseen = {
     ...honest,
     submit: (details: readonly unknown[]) =>
@@ -629,6 +635,6 @@ test("legacy: a record decided by several Not verified variants keeps every caus
   const { byRecord } = await legacyRecords(FIELD_MINIMA, unseen);
   const record = byRecord["6.15-16"] as { cause?: string; detail?: string } | undefined;
   assert.equal(record?.cause, "target", JSON.stringify(record));
-  assert.match(record?.detail ?? "", PRIVACY_EQUIVALENCE);
+  assert.match(record?.detail ?? "", /an undeclared minimum field.*matched OAuth refusal callback with no code/iu);
   assert.match(record?.detail ?? "", NO_OBSERVATION);
 });

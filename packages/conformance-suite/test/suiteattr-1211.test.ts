@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CLIENT_REQUEST_STATE } from "../src/harness/client-selection.ts";
 import type { AuthorizationOwnerChoice } from "../src/harness/families/authorization.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
@@ -29,14 +30,30 @@ const belowMinimum = (choice?: AuthorizationOwnerChoice): boolean => {
   );
 };
 
-/** A product whose owner review refuses a below-minimum selection itself, with the given 400 answer. */
-function reviewRefusing(error: string) {
+/** A protected refusal can end in a different, client-visible OAuth response. */
+function reviewRefusing(error: string, callbacks?: string[]) {
   const stand = createAuthorizationStandIn();
-  const review: NonNullable<typeof stand.review> = (location, choice) =>
-    belowMinimum(choice)
-      ? Promise.reject(new ProductAnswer("authorization.review", { status: 400, body: { error } }))
-      : (stand.review?.(location, choice) ?? Promise.resolve(null));
-  return new Proxy(stand, { get: (target, name) => (name === "review" ? review : Reflect.get(target, name)) });
+  const refusedLocations = new Set<string>();
+  const review: NonNullable<typeof stand.review> = (location, choice) => {
+    if (!belowMinimum(choice)) return stand.review?.(location, choice) ?? Promise.resolve(null);
+    refusedLocations.add(location);
+    return Promise.reject(new ProductAnswer("authorization.review", { status: 400, body: { error } }));
+  };
+  const observeReviewEntry: NonNullable<typeof stand.observeReviewEntry> = async (location) => {
+    assert.ok(refusedLocations.delete(location), "the denial completes the exact refused owner entry");
+    callbacks?.push(location);
+    const callback = new URL(stand.client.redirectUri);
+    callback.searchParams.set("state", CLIENT_REQUEST_STATE);
+    callback.searchParams.set("error", "access_denied");
+    return new Response(null, { status: 302, headers: { location: callback.href } });
+  };
+  return new Proxy(stand, {
+    get(target, name) {
+      if (name === "review") return review;
+      if (name === "observeReviewEntry") return callbacks ? observeReviewEntry : undefined;
+      return Reflect.get(target, name);
+    },
+  });
 }
 
 async function unmetMinimum(authorization: ReturnType<typeof createAuthorizationStandIn>) {
@@ -46,10 +63,20 @@ async function unmetMinimum(authorization: ReturnType<typeof createAuthorization
   return Object.fromEntries(results.map((row) => [row.caseId.split("@").at(-1), row]));
 }
 
-test("AS-30d: the owner review answering 400 access_denied to a below-minimum selection passes AS-30d and 6.15-12", async () => {
-  const byRecord = await unmetMinimum(reviewRefusing("access_denied"));
+test("AS-30d: each below-minimum review reaches the matched client denial callback", async () => {
+  const callbacks: string[] = [];
+  const byRecord = await unmetMinimum(reviewRefusing("access_denied", callbacks));
   for (const id of ["AS-30d", "6.15-12"]) {
     assert.equal(legacyOutcomeName(byRecord[id]?.outcome), "pass", `${id}: ${JSON.stringify(byRecord[id])}`);
+  }
+  assert.equal(callbacks.length, 2);
+});
+
+test("AS-30d: a protected HTTP 400 access_denied without a callback proves neither record", async () => {
+  const byRecord = await unmetMinimum(reviewRefusing("access_denied"));
+  for (const id of ["AS-30d", "6.15-12"]) {
+    assert.equal(legacyOutcomeName(byRecord[id]?.outcome), "not-verified", id);
+    assert.match(JSON.stringify(byRecord[id]), /protected review response alone is not a client refusal/u);
   }
 });
 

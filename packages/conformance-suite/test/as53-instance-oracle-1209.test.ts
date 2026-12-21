@@ -67,30 +67,40 @@ function issued(rows: readonly object[], instanceBindings?: readonly SelectionIn
   };
 }
 
-const refused: SelectionDecision = {
-  outcome: { status: 403, errorCode: "access_denied" },
-};
+const CALLBACK = "https://client.example/callback";
+function ownerCallback(error: string, extra = ""): SelectionDecision {
+  return {
+    outcome: {
+      status: 303,
+      errorCode: error,
+      redirect: { registeredUri: CALLBACK, location: `${CALLBACK}?state=bound-fixture-state&error=${error}${extra}` },
+    },
+  };
+}
 
-function run(fallback: SelectionDecision, required = refused, choices: unknown[] = []) {
+const refused = ownerCallback("access_denied");
+
+function run(fallback: SelectionDecision, required = refused, choices: unknown[] = [], realHandle = false) {
   // These are already-decided synthetic projections, not a network transport
   // or a fixture that manufactures a real grant or credential.
   let iteration = 0;
   const fixture: SelectionFixture = {
     clientId,
     instanceId: chosen,
+    ...(realHandle ? { otherSourceInstanceId: async () => "another-source-instance" } : {}),
     removeOptionalEligibility: () => Promise.resolve({ eligibleInstanceIds: [] }),
     submit: () => {
       const i = iteration;
       iteration += 1;
       const control = issued([main, { name: FIXTURE.optional }]);
-      const decision = [control, required, fallback][i];
-      assert.ok(decision, "the case should use only its original three decision observations");
+      const decision = [control, required, fallback, ...(realHandle ? [required, fallback] : [])][i];
+      assert.ok(decision, "the case should use only the paired decision observations");
       return Promise.resolve({
         outcome: { status: 200 },
         choose: (choice) => {
           choices.push(choice);
           return Promise.resolve(
-            i === 1 ? { refusal: decision } : { review: { shown: {}, approve: () => Promise.resolve(decision) } }
+            i % 2 === 1 ? { refusal: decision } : { review: { shown: {}, approve: () => Promise.resolve(decision) } }
           );
         },
       });
@@ -134,14 +144,15 @@ test("a missing, stale, unrelated, or ambiguous mapping does not decide the inst
   }
 });
 
-test("an extra stream, extra instance, changed grant term, or missing required refusal still fails", async () => {
+test("extra disclosure or an observed wrong required callback still fails", async () => {
   const results = await Promise.all([
     run(issued([main, { name: FIXTURE.optional }], [binding])),
     run(issued([{ ...main, instance_ids: [alias, "extra"] }], [binding])),
     run(issued([{ ...main, fields: [FIXTURE.floor] }], [binding])),
-    run(issued([main], [binding]), { outcome: { status: 400, errorCode: "invalid_authorization_details" } }),
+    run(issued([main], [binding]), ownerCallback("invalid_authorization_details")),
+    run(issued([main], [binding]), ownerCallback("access_denied", "&code=")),
   ]);
-  assert.deepEqual(results.map(({ outcome }) => outcome), ["fail", "fail", "fail", "fail"]);
+  assert.deepEqual(results.map(({ outcome }) => outcome), ["fail", "fail", "fail", "fail", "fail"]);
 });
 
 test("the owner approves each review as presented, so the optional stream's absence is the AS's decision", async () => {
@@ -154,7 +165,7 @@ test("the owner approves each review as presented, so the optional stream's abse
 
 // Each step of the record (control, required-ineligible arm, optional fallback) is run on its own, so an owner review the
 // product answers with a 4xx names the step that produced it.
-function runWithReviewRefusedAt(step: number) {
+function runWithReviewRefusedAt(step: number, sampled: number[] = []) {
   let iteration = 0;
   const fixture: SelectionFixture = {
     clientId,
@@ -163,6 +174,7 @@ function runWithReviewRefusedAt(step: number) {
     submit: () => {
       const i = iteration;
       iteration += 1;
+      sampled.push(i);
       return Promise.resolve({
         outcome: { status: 200 },
         choose: () => {
@@ -175,7 +187,7 @@ function runWithReviewRefusedAt(step: number) {
               })
             );
           }
-          const decision = i === 0 ? issued([main, { name: FIXTURE.optional }]) : refused;
+          const decision = i === 0 ? issued([main, { name: FIXTURE.optional }]) : i === 1 ? refused : issued([main], [binding]);
           return Promise.resolve(
             i === 1 ? { refusal: decision } : { review: { shown: {}, approve: () => Promise.resolve(decision) } }
           );
@@ -186,27 +198,36 @@ function runWithReviewRefusedAt(step: number) {
   return checkedScenario.run({ adapter: { selectionFixture: () => Promise.resolve(fixture) } } as CaseContext);
 }
 
-test("AS-53 fails by observation when the required-ineligible arm's owner review answers 400, and names that step", async () => {
-  const verdict = await runWithReviewRefusedAt(1);
-  assert.equal(verdict.outcome, "fail");
-  if (verdict.outcome === "fail") {
-    assert.match(verdict.detail, /required-ineligible arm/u);
-    assert.match(verdict.detail, /HTTP 400 access_denied/u);
-  }
+test("AS-53 names a required review refusal but cannot judge it before the callback", async () => {
+  const sampled: number[] = [];
+  const verdict = await runWithReviewRefusedAt(1, sampled);
+  assert.deepEqual(sampled, [0, 1, 2], "the optional control still runs");
+  assert.equal(verdict.outcome, "inconclusive");
+  assert.match(verdict.reason.text, /required-ineligible arm/u);
+  assert.match(verdict.reason.text, /HTTP 400 access_denied/u);
+  assert.match(verdict.reason.text, /no matched required callback/u);
 });
 
 test("AS-53 does not judge the arms when the matched control's owner review answers 400, and names the control", async () => {
   const verdict = await runWithReviewRefusedAt(0);
   assert.equal(verdict.outcome, "inconclusive");
-  if (verdict.outcome === "inconclusive") {
-    assert.match(verdict.reason.text, /control/u);
-  }
+  assert.match(verdict.reason.text, /control/u);
 });
 
-test("AS-53 fails when the optional fallback's owner review answers 400, and names that step", async () => {
+test("AS-53 names a protected optional review refusal but does not count it as a terminal answer", async () => {
   const verdict = await runWithReviewRefusedAt(2);
-  assert.equal(verdict.outcome, "fail");
-  if (verdict.outcome === "fail") {
-    assert.match(verdict.detail, /optional fallback/u);
-  }
+  assert.equal(verdict.outcome, "inconclusive");
+  assert.match(verdict.reason.text, /optional fallback/u);
+  assert.match(verdict.reason.text, /no matched optional client answer/u);
+});
+
+test("AS-53 fails an observed malformed-details result for the otherwise-valid ineligible optional stream", async () => {
+  const verdict = await run(ownerCallback("invalid_authorization_details"), refused, [], true);
+  assert.ok(verdict.outcome === "fail");
+  assert.match(verdict.detail, /optional fallback.*invalid_authorization_details/u);
+});
+
+test("AS-53 cannot decide malformed details from a ghost handle alone", async () => {
+  const verdict = await run(ownerCallback("invalid_authorization_details"));
+  assert.ok(verdict.outcome === "not-run");
 });

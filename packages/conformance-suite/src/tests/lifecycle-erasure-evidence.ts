@@ -3,11 +3,13 @@
 
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
-import { isNonDecision } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
+import { rfc8414Document } from "../harness/evidence-routes.ts";
 import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
@@ -22,6 +24,9 @@ import {
   lifecycleCase,
   lifecycleClock,
   lifecycleControlGap,
+  lifecycleEndpoint,
+  leaveHistoryCurrent,
+  restorePathGate,
   matches,
   object,
   readExchange,
@@ -557,97 +562,172 @@ async function reportCompletion(
 
 const refused = (status: number) => status === 401 || status === 403;
 
+const compactionNeed = () => reason.fixture(
+  "compaction-restore-read-captures",
+  "Recorded reads of the ended grant after compaction and restore and again after reopening, beside a successful fresh-grant read on the same deployment."
+);
+const compactionReadGap = () => notRun(compactionNeed());
+
+async function compactionScenario(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  deployment: LifecycleDeployment,
+  requireCapturedReads = false
+): Promise<CaseVerdict> {
+  const absent = capabilityAbsent(deployment, "lifecycle-compaction");
+  if (absent) {
+    return absent;
+  }
+  if (
+    !(
+      fixture.captureMain &&
+      fixture.restoreMain &&
+      fixture.readObservation &&
+      fixture.compactLifecycleHistory &&
+      fixture.restartFromDurableHistory &&
+      fixture.erasureEvidence
+    )
+  ) {
+    return lifecycleControlGap(
+      fixture,
+      [
+        "captureMain",
+        "restoreMain",
+        "readObservation",
+        "compactLifecycleHistory",
+        "restartFromDurableHistory",
+        "erasureEvidence",
+      ],
+      "No declared restore, normal compaction, durable reopen and terminal history readback."
+    );
+  }
+  const grant = await fixture.issue({});
+  const read = fixture.readObservation.bind(fixture);
+  const served = (result: Awaited<ReturnType<typeof read>>) =>
+    result.status >= 200 && result.status < 300 && result.decodedDecision;
+  if (!(grant && served(await read(grant.accessToken)))) {
+    return notRun(reason.fixture("successful-pre-snapshot-read", "No live read control before snapshot."));
+  }
+  const snapshot = await fixture.captureMain();
+  if (!(await reportCompletion(fixture, query, grant))) {
+    return notRun(reason.fixture("authenticated-completed-erasure", "No authenticated completed erasure."));
+  }
+  await fixture.advanceTo(T0 + HOUR);
+  await fixture.compactLifecycleHistory();
+  await fixture.restoreMain(snapshot);
+  const afterRestore = await read(grant.accessToken);
+  const restoreEvidence = readExchange(afterRestore);
+  if (requireCapturedReads && restoreEvidence.length === 0) return compactionReadGap();
+  if (served(afterRestore)) {
+    return fail("Restoring the older state after compaction revived ended read authority.", restoreEvidence);
+  }
+  await fixture.restartFromDurableHistory();
+  const afterReopen = await read(grant.accessToken);
+  const reopenEvidence = readExchange(afterReopen);
+  if (requireCapturedReads && reopenEvidence.length === 0) return compactionReadGap();
+  if (served(afterReopen)) {
+    return fail("Durable reopen revived ended read authority.", reopenEvidence);
+  }
+  const instruction = await fixture.erasureEvidence.instruction(grant.grantId);
+  if (instruction && instruction.completedAt !== T0) {
+    return fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.", reopenEvidence);
+  }
+  // Only a refusal counts as revoked authority. A 5xx or other non-decision shows the read path is down.
+  if (
+    !(
+      afterRestore.decodedDecision &&
+      refused(afterRestore.status) &&
+      afterReopen.decodedDecision &&
+      refused(afterReopen.status)
+    )
+  ) {
+    return inconclusive(
+      `Reads of the ended grant returned ${afterRestore.status} and ${afterReopen.status}, not an authentication refusal (401 or 403).`
+    );
+  }
+  if (!instruction) {
+    return inconclusive(
+      "No decoded instruction readback established the preceding erasure completion after durable reopen."
+    );
+  }
+  // A refusal of every token also fits a dead read path, so a fresh grant must still read after the reopen.
+  const live = await fixture.issue({});
+  const liveRead = live ? await read(live.accessToken) : undefined;
+  if (requireCapturedReads && liveRead && readExchange(liveRead).length === 0) return compactionReadGap();
+  return liveRead && served(liveRead)
+    ? pass([...restoreEvidence, ...reopenEvidence, ...(requireCapturedReads ? readExchange(liveRead) : [])])
+    : notRun(
+        reason.fixture(
+          "successful-read-after-durable-reopen",
+          "No live read control succeeded after the durable reopen, so the refusals prove nothing."
+        )
+      );
+}
+
 const compactionRestore = lifecycleCase(
   "AS-44",
   "resolved-compaction-preserves-rollback-enforcement",
   "After an erasure completes and history is compacted, a declared restore cannot reactivate ordinary reads or lose the erasure.",
   "adapter-observed",
-  async (fixture, query, deployment) => {
-    const absent = capabilityAbsent(deployment, "lifecycle-compaction");
-    if (absent) {
-      return absent;
-    }
-    if (
-      !(
-        fixture.captureMain &&
-        fixture.restoreMain &&
-        fixture.readObservation &&
-        fixture.compactLifecycleHistory &&
-        fixture.restartFromDurableHistory &&
-        fixture.erasureEvidence
-      )
-    ) {
-      return lifecycleControlGap(
-        fixture,
-        [
-          "captureMain",
-          "restoreMain",
-          "readObservation",
-          "compactLifecycleHistory",
-          "restartFromDurableHistory",
-          "erasureEvidence",
-        ],
-        "No declared restore, normal compaction, durable reopen and terminal history readback."
-      );
-    }
-    const grant = await fixture.issue({});
-    const read = fixture.readObservation.bind(fixture);
-    const served = (result: Awaited<ReturnType<typeof read>>) =>
-      result.status >= 200 && result.status < 300 && result.decodedDecision;
-    if (!(grant && served(await read(grant.accessToken)))) {
-      return notRun(reason.fixture("successful-pre-snapshot-read", "No live read control before snapshot."));
-    }
-    const snapshot = await fixture.captureMain();
-    if (!(await reportCompletion(fixture, query, grant))) {
-      return notRun(reason.fixture("authenticated-completed-erasure", "No authenticated completed erasure."));
-    }
-    await fixture.advanceTo(T0 + HOUR);
-    await fixture.compactLifecycleHistory();
-    await fixture.restoreMain(snapshot);
-    const afterRestore = await read(grant.accessToken);
-    if (served(afterRestore)) {
-      return fail("Restoring the older state after compaction revived ended read authority.");
-    }
-    await fixture.restartFromDurableHistory();
-    const afterReopen = await read(grant.accessToken);
-    if (served(afterReopen)) {
-      return fail("Durable reopen revived ended read authority.");
-    }
-    const instruction = await fixture.erasureEvidence.instruction(grant.grantId);
-    if (instruction && instruction.completedAt !== T0) {
-      return fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.");
-    }
-    // Only a refusal counts as revoked authority. A 5xx or other non-decision shows the read path is down.
-    if (
-      !(
-        afterRestore.decodedDecision &&
-        refused(afterRestore.status) &&
-        afterReopen.decodedDecision &&
-        refused(afterReopen.status)
-      )
-    ) {
-      return inconclusive(
-        `Reads of the ended grant returned ${afterRestore.status} and ${afterReopen.status}, not an authentication refusal (401 or 403).`
-      );
-    }
-    if (!instruction) {
-      return inconclusive(
-        "No decoded instruction readback established the preceding erasure completion after durable reopen."
-      );
-    }
-    // A refusal of every token also fits a dead read path, so a fresh grant must still read after the reopen.
-    const live = await fixture.issue({});
-    return live && served(await read(live.accessToken))
-      ? pass([...readExchange(afterRestore), ...readExchange(afterReopen)])
-      : notRun(
-          reason.fixture(
-            "successful-read-after-durable-reopen",
-            "No live read control succeeded after the durable reopen, so the refusals prove nothing."
-          )
-        );
-  },
+  (fixture, query, deployment) => compactionScenario(fixture, query, deployment),
   { restores: "backup" }
 );
+
+/** The exact optional Core 1829 record in the token family, on the real declared deployment. */
+export async function observeCompactionRecord(deployment: LifecycleDeployment | undefined): Promise<AssertionOutcome> {
+  const missing = (): AssertionOutcome => ({ outcome: "not-run", reason: compactionNeed() });
+  if (!deployment?.adapterId || !deployment.operationSurfaces.length || !deployment.failureDomains.length) return missing();
+  const absent = capabilityAbsent(deployment, "lifecycle-compaction");
+  if (absent?.outcome === "not-applicable" && absent.applicability) {
+    const { condition } = absent.applicability;
+    const [first, ...rest] = absent.applicability.evidence ?? [];
+    if (condition && first) return { outcome: "not-applicable", condition, evidence: [first, ...rest] };
+  }
+  if (restorePathGate(deployment, "backup")) return missing();
+  const fixture = await deployment.open(T0);
+  if (!fixture) return missing();
+  try {
+    const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+    const wire = rfc8414Document(fixture.metadataIssuer, fixture.metadataUrl, {
+      status: metadata.status, headers: metadata.headers, body: metadata.json,
+    });
+    const endpoint = lifecycleEndpoint(wire?.pdpp_grant_lifecycle_endpoint);
+    if (!endpoint) return missing();
+    const query: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
+      const auth = await grant.lifecycleAuthentication?.(endpoint.href, token);
+      return request(fixture.metadataUrl, fixture.routeRequest?.(endpoint.href) ?? endpoint.href, {
+        method: "POST",
+        headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
+      });
+    };
+    const answer = await compactionScenario(fixture, query, deployment, true);
+    if (answer.outcome === "not-run") {
+      return "violation" in answer
+        ? { outcome: "not-run", reason: answer.reason, violation: answer.violation }
+        : { outcome: "not-run", reason: answer.reason };
+    }
+    if (answer.outcome === "inconclusive") return { outcome: "inconclusive", reason: answer.reason };
+    if (answer.outcome === "error") return { outcome: "error", reason: answer.reason };
+    if (answer.outcome === "not-applicable") return missing();
+    const exchanges = answer.evidence ?? [];
+    const [first, ...rest] = exchanges.map(({ response }) => ({
+      source: "Captured protected read in the compaction scenario",
+      observation: `HTTP ${response.status}`,
+    }));
+    if (!first) return missing();
+    const evidence = [first, ...rest] as const;
+    if (answer.outcome === "fail") return { outcome: "fail", detail: answer.detail, evidence, exchanges };
+    if (answer.outcome === "pass") return { outcome: "pass", evidence, exchanges };
+    return missing();
+  } finally {
+    try {
+      await leaveHistoryCurrent(fixture);
+    } finally {
+      await fixture.close();
+    }
+  }
+}
 
 const terminalPayload = lifecycleCase(
   "AS-44",

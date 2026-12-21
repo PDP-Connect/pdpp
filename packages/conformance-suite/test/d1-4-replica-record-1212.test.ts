@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type { CaseResult } from "../src/report/result.ts";
 import { capabilityAbsent } from "../src/tests/lifecycle-case.ts";
+import { staleReplicaOnlyVerdict } from "../src/tests/lifecycle-ordering.ts";
 
 const RECORD = "D1-4";
 const CASE = "AS-44/D1-4-stale-replica-returns-authoritative-instruction-or-unavailable";
@@ -37,8 +38,13 @@ test("D1-4 is planned from its own stale-replica case, which cites no other reco
 });
 
 test("D1-4: a declared-absent replica with no advertised endpoint reads Not applicable", () => {
-  const verdict = capabilityAbsent(deployment, "lifecycle-replica", declaredAbsentPath);
-  assert.ok(verdict?.outcome === "not-applicable");
+  const absence = capabilityAbsent(deployment, "lifecycle-replica", declaredAbsentPath);
+  assert.ok(absence?.outcome === "not-applicable");
+  const verdict = staleReplicaOnlyVerdict(absence);
+  assert.ok(verdict.outcome === "not-applicable");
+  const rowCondition = plan.cases.find(({ requirement }) => requirement.id === RECORD)?.requirement.trigger;
+  assert.equal(rowCondition?.kind, "core-condition");
+  assert.equal(verdict.applicability?.condition?.coreLine, 2685);
   const legacy = legacyAssertionResults(plan, [result(verdict)]).filter(({ caseId }) => caseId === `${CASE}@${RECORD}`);
   assert.equal(legacy.length, 1);
   assert.ok(legacy[0]?.outcome === "not-applicable" && !legacy[0].absentPath, JSON.stringify(legacy[0]));

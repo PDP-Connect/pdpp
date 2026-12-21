@@ -5705,7 +5705,18 @@ const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (fami
   return capturedTokenDigestStorage(storage);
 });
 
+const historyCompaction: FamilyCase<"tokens"> = {
+  caseId: "7.23-36b/token-history-compaction",
+  family: "tokens",
+  requirements: requirementRecords(["7.23-36b"]),
+  async run(_family, context) {
+    const { observeCompactionRecord } = await import("./lifecycle-erasure-evidence.ts");
+    return observeCompactionRecord(context?.lifecycleDeployment);
+  },
+};
+
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
+  historyCompaction,
   revocationStatus,
   binding,
   singleUseWindow,

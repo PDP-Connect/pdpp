@@ -19,20 +19,20 @@ test("a fake target's earlier-case grant is out of scope on a fresh client, in s
     grantsByClient.set(client, [...(grantsByClient.get(client) ?? []), ...own.map((grantId) => ({ grantId, readState: "active", effect: "end-grant" }))]);
     return own;
   };
-  assert.match(extraGrantsSetupError(grantsByClient.get("dedicated-app-ending") ?? [], issuePair("dedicated-app-ending")) ?? "", /stray/);
+  assert.match(extraGrantsSetupError(grantsByClient.get("dedicated-app-ending") ?? [], issuePair("dedicated-app-ending")) ?? "", /1 other grant\(s\)/);
   const fresh = freshEndingClientLabel();
   assert.equal(extraGrantsSetupError(grantsByClient.get(fresh) ?? [], issuePair(fresh)), undefined);
   const again = freshEndingClientLabel();
   assert.equal(extraGrantsSetupError(grantsByClient.get(again) ?? [], issuePair(again)), undefined);
 });
 
-test("the setup error names the extra grant and its issuing step", () => {
+test("the public setup error counts extra grants without identifying them", () => {
   const error = extraGrantsSetupError(
     [{ grantId: "own-1", readState: "active", effect: "end-grant" }, { grantId: "stray", readState: "active", effect: "end-grant" }],
-    ["own-1"],
-    (grantId) => (grantId === "stray" ? "fixture issue (client label dedicated-app-ending, fixture 3)" : undefined)
+    ["own-1"]
   );
-  assert.match(error ?? "", /stray \(active\/end-grant\) issued by fixture issue/);
+  assert.match(error ?? "", /1 other grant\(s\)/);
+  assert.doesNotMatch(error ?? "", /stray|own-1|active|fixture issue/);
   assert.match(error ?? "", /setup error, not a product verdict/);
   assert.equal(extraGrantsSetupError([{ grantId: "own-1" }], ["own-1"]), undefined);
 });

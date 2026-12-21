@@ -31,11 +31,11 @@ import {
 } from "./legacy-record-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
-test("resolved history compaction selects the rollback experiment, not a fixture placeholder", () => {
+test("resolved history compaction has its own typed token-family observation", () => {
   const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
   const cases = plan.cases.filter(({ requirement }) => requirement.id === "7.23-36b");
-  assert.ok(cases.some(({ caseId }) => caseId.includes("resolved-compaction-preserves-rollback-enforcement")));
-  assert.ok(cases.every(({ caseId }) => !caseId.includes("token-history-compaction")));
+  assert.ok(cases.some(({ caseId }) => caseId.includes("7.23-36b/token-history-compaction")));
+  assert.ok(cases.every(({ caseId }) => !caseId.includes("resolved-compaction-preserves-rollback-enforcement")));
 });
 
 // The plan now types its stops; these tests assert the label `legacy-view.ts` gives it.

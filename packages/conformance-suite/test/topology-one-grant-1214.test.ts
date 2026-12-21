@@ -87,12 +87,31 @@ it("a package case reads the product's reply even when the deployment declares n
   assert.match(JSON.stringify(result), /No answer to a request naming two data-access details was captured/u);
 });
 
-it("D1-4 is Not run, not Not applicable, when the deployment only declares that it keeps no replica", async () => {
+it("D1-4 is Not applicable when a source-backed non-offer agrees with issuer discovery", async () => {
   const stale = named(LIFECYCLE_ORDERING_CASES, "D1-4-stale-replica-returns-authoritative-instruction-or-unavailable");
   const result = await runWithWireEdit(stale, declared(lifecycleTarget(), NO_REPLICA), noPackageEndpoint);
-  assert.equal(result.outcome, "not-run", result.detail ?? "");
-  assert.equal(result.byRecord?.["D1-4"]?.outcome, "not-run", JSON.stringify(result.byRecord?.["D1-4"]));
-  assert.match(JSON.stringify(result.byRecord?.["D1-4"]), /a declaration is not an observation/u);
+  assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+  assert.equal(result.byRecord?.["D1-4"]?.outcome, "not-applicable");
+  assert.equal(result.applicability?.condition?.coreLine, 2685);
+  assert.match(result.applicability?.declaredAbsentPath?.discovery.observation ?? "", /names no replica or failover endpoint/u);
+});
+
+it("D1-4 remains Not run without matching issuer discovery despite the non-offer claim", async () => {
+  const stale = named(LIFECYCLE_ORDERING_CASES, "D1-4-stale-replica-returns-authoritative-instruction-or-unavailable");
+  const target = declared(lifecycleTarget(), NO_REPLICA);
+  const cases = [
+    [503, {}, /metadata.*not read.*503/u],
+    [200, {}, /matching issuer discovery/u],
+  ] as const;
+  for (const [status, body, reason] of cases) {
+    // biome-ignore lint/performance/noAwaitInLoops: Separate synthetic deployments cannot share their discovery result.
+    const result = await runWithWireEdit(stale, target, async (req) =>
+      req.url.includes(".well-known") ? json(status, body) : null
+    );
+    assert.equal(result.outcome, "not-run", JSON.stringify(result));
+    assert.equal(result.byRecord?.["D1-4"]?.outcome, "not-run");
+    assert.match(JSON.stringify(result), reason);
+  }
 });
 
 it("the restore rules keep their measured absent path in the stale-replica case, which no longer cites D1-4", async () => {

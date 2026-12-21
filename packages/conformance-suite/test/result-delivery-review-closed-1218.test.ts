@@ -15,12 +15,17 @@ import { runFor } from "./fixtures/kit-stand-in.ts";
 
 const pushed: string[] = [];
 
-async function trace(refused: boolean): Promise<string> {
+async function trace(refused: boolean, decision: "matched" | "wrong-state" | "missing" = "matched"): Promise<string> {
+  const posted: string[] = [];
+  let denies = 0;
   const server = createServer((incoming, outgoing) => {
     let body = "";
     incoming.on("data", (chunk: Buffer) => (body += chunk.toString()));
     incoming.on("end", () => {
-      if (incoming.url === "/par") pushed.push(body);
+      if (incoming.url === "/par") {
+        posted.push(body);
+        pushed.push(body);
+      }
       if (incoming.url?.startsWith("/review/")) {
         outgoing.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "access_denied", error_description: "not eligible" }));
         return;
@@ -47,7 +52,22 @@ async function trace(refused: boolean): Promise<string> {
         },
       },
     };
+    const decideOpenReview: PushedOwner["decideOpenReview"] = async (action, opened) => {
+      denies++;
+      assert.equal(action, "deny");
+      assert.equal(opened.outcome.kind, "stuck");
+      const sent = JSON.parse(posted.at(-1) ?? "{}") as { state?: unknown };
+      assert.ok(typeof sent.state === "string" && sent.state.length > 0);
+      return {
+        outcome: { kind: "returned", captures: [], finalOrigin: "http://127.0.0.1:9", ran: [] },
+        arrival: new URLSearchParams({
+          error: "access_denied",
+          state: decision === "wrong-state" ? "different-request" : sent.state,
+        }),
+      };
+    };
     const owner = {
+      ...(decision !== "missing" && { decideOpenReview }),
       client: () => ({ id: "c1", redirectUri: "http://127.0.0.1:9/callback" }),
       authorizationEndpoint: () => `${origin}/authorize`,
       ownerSession: async () => ({ cookie: "k=v", origin }),
@@ -58,7 +78,9 @@ async function trace(refused: boolean): Promise<string> {
     } as unknown as PushedOwner;
     const members = pushedSelectionMembers({ run, owner: async () => owner, sourceId: async () => "src", selectionSource: async () => ({ instanceId: "inst" }) as never });
     const fixture = await members?.selectionFixture();
-    return (await fixture?.resultDelivery?.().then(() => "", (error: Error) => error.message)) ?? "";
+    const detail = (await fixture?.resultDelivery?.().then(() => "", (error: Error) => error.message)) ?? "";
+    assert.equal(denies, refused && decision !== "missing" ? 1 : 0);
+    return detail;
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -68,8 +90,20 @@ it("a result-delivery request whose review did not open says what the page showe
   assert.match(await trace(false), /first request of the result-delivery trace.*the review route says nothing; page observation: page text \(20 characters\)/u);
 });
 
-it("a refused review names the review route's own answer", async () => {
-  assert.match(await trace(true), /HTTP 400 access_denied; the review route says HTTP 400 /u);
+it("a refused review names the protected 400 separately from the matched client callback", async () => {
+  assert.match(await trace(true), /registered callback.*HTTP 302 access_denied; the review route says HTTP 400 /u);
+});
+
+it("a missing deny member keeps the real review diagnostic without inventing a refusal", async () => {
+  const detail = await trace(true, "missing");
+  assert.match(detail, /push answered HTTP 201.*the review route says HTTP 400 /u);
+  assert.doesNotMatch(detail, /registered callback|not a function/u);
+});
+
+it("another request's callback cannot replace the protected review diagnostic", async () => {
+  const detail = await trace(true, "wrong-state");
+  assert.match(detail, /push answered HTTP 201.*the review route says HTTP 400 /u);
+  assert.doesNotMatch(detail, /registered callback/u);
 });
 
 it("the selection requests name the selection fixture source, not the cast source", async () => {

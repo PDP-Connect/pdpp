@@ -43,7 +43,6 @@ import {
 } from "./owner-lifecycle-kit.ts";
 import { deleteNotice, deleteNoticeReviewed, outageWarning } from "./owner-notice-observation.ts";
 import { extraGrantsSetupError, freshEndingClientLabel } from "./owner-ending-scope.ts";
-import { issuingStepOfGrant } from "../harness/families/flip-life-members.ts";
 import { joinWithReadings, withoutReading } from "./reading-statement.ts";
 import {
   absentProcessingArm,
@@ -494,7 +493,7 @@ const noDefault = ownerCase(
       // step, never a silent confirm over it and never a product failure.
       const review = surface.review ?? entryPoints.find((entry) => entry.review)?.review;
       if (review) {
-        const setupError = extraGrantsSetupError(list(body(await review(scope)).grants), [first.grantId, second.grantId], issuingStepOfGrant);
+        const setupError = extraGrantsSetupError(list(body(await review(scope)).grants), [first.grantId, second.grantId]);
         if (setupError) needOwnerEvidence(false, reason.fixture("owner-ending-scope-only-own-grants", setupError));
       }
       // The submission that fills every choice uses the same scope and entry point as the rejection.

@@ -2951,7 +2951,7 @@ export const SELECTION_RESOLUTION_CASES = [
       // connections and the declaration stay as they are. The real arm names this client's handle for a live instance of
       // another source the owner holds (it exists and is well formed); the ghost arm names the issued handle with its last
       // character changed. Both are run and recorded; the real arm decides when the target supplies one.
-      const arm = async (handle: string, label: string): Promise<CaseVerdict> => {
+      const arm = async (handle: string, label: string, realHandle = false): Promise<CaseVerdict> => {
         const ineligible = { ...optional, instance_ids: [handle] };
         const afterStep = await stepped(`required-ineligible arm (${label})`, async () =>
           finish(await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), undefined))
@@ -2980,6 +2980,12 @@ export const SELECTION_RESOLUTION_CASES = [
         if ("verdict" in optionalResult) {
           return optionalResult.verdict;
         }
+        if (realHandle && terminalSelectionRefusal(optionalResult.decision.outcome, "invalid_authorization_details")) {
+          return fail(
+            "The optional fallback returned invalid_authorization_details for an otherwise valid, owner-dependent selection.",
+            decisive(optionalResult.decision.outcome)
+          );
+        }
         if (refusedWithoutGrant(optionalResult.decision)) {
           return notRun(
             reason.productAnswered(
@@ -2997,6 +3003,9 @@ export const SELECTION_RESOLUTION_CASES = [
           return optionalVerdict;
         }
         if (!terminalDenial) {
+          if ("refused" in afterStep) {
+            return inconclusive(`${refusedText(afterStep.refused)}; no matched required callback was captured.`);
+          }
           return requiredResult && "verdict" in requiredResult
             ? requiredResult.verdict
             : inconclusive(
@@ -3010,7 +3019,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (!other) {
         return ghost;
       }
-      const real = await arm(other, "an instance of another source the owner holds");
+      const real = await arm(other, "an instance of another source the owner holds", true);
       // Both arms are recorded in the verdict that rests on the real instance. A ghost handle answered differently from a
       // real ineligible instance is an AS-54 equivalence finding.
       if (real.outcome === "fail") {

@@ -238,7 +238,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const listing = () => ownerGrantsListing(run, undefined, productSourceId(run, SELECTION_FIXTURE.source));
 
   /** What the product's review route answered for the request whose review the page refused (for a stop's text). */
-  let lastRefusedReview = "";
+  const refusedReviewNotes = new WeakMap<SelectionSubmission, string>();
   /** A request body a repeat key has sent: equal keys send the same state and challenge, so the product's digest of the body is equal too. */
   const repeated = new Map<string, { readonly verifier: string; readonly state: string }>();
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1] & { readonly uiLocales?: string }, redirectUriOverride?: string, redeemWithoutProof = false, onOpened?: (outcome: OwnerOutcome) => void): Promise<SelectionSubmission> => {
@@ -283,11 +283,15 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     }
     const refusal = await owner.shownRefusal();
     if (text(refusal?.error) !== undefined) {
-      lastRefusedReview = await refusedReviewNote(run, owner, opened.outcome.url);
+      const note = await refusedReviewNote(run, owner, opened.outcome.url);
       // The owner page has refused the review. Follow its real Return/deny
       // action; no synthetic status or decision-route JSON stands for a receipt.
-      const declined = await owner.decideOpenReview("deny", opened).catch(() => undefined);
-      return capturedCallback(declined?.arrival);
+      const declined = typeof owner.decideOpenReview === "function"
+        ? await owner.decideOpenReview("deny", opened).catch(() => undefined)
+        : undefined;
+      const observation = capturedCallback(declined?.arrival);
+      refusedReviewNotes.set(observation, note);
+      return observation;
     }
     const outcome = opened.outcome;
     if (outcome.kind !== "awaiting-decision" || !outcome.ran.some(({ task }) => task === "show") || tokenExchange === undefined) return submission;
@@ -445,7 +449,11 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       if (!(chosen && "review" in chosen)) {
         // The product's page opened no review for this request; what it shows is the only evidence of why.
         const words = (await owner.pageWords?.().catch(() => "")) ?? "";
-        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (push answered HTTP ${submission.outcome.status} ${publishedBody("the pushed response body", submission.outcome.body)}; the review route says ${lastRefusedReview || "nothing"}; page observation: ${words ? textClass("page text", words) : "no page text"})`);
+        const isCallback = submission.ownerEntry === "callback";
+        const answer = isCallback ? "registered callback (normalized)" : "push answered";
+        const body = publishedBody(isCallback ? "the callback response" : "the pushed response body", submission.outcome.body);
+        const note = refusedReviewNotes.get(submission) ?? "nothing";
+        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (${answer} HTTP ${submission.outcome.status} ${body}; the review route says ${note}; page observation: ${words ? textClass("page text", words) : "no page text"})`);
       }
       const approved = await chosen.review.approve();
       return approved === null ? undefined : { outcome: approved.outcome, callback: Object.fromEntries(owner.lastArrival() ?? []) as Record<string, string> };
