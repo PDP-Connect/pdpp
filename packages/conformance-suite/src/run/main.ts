@@ -11,15 +11,17 @@ import { runSubjectPins } from "./subject-pins.ts";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compareFolders, renderComparison } from "./compare.ts";
+import { declarationExecutor, declarationOnlyKitFile } from "./declaration-executor.ts";
 import type { Executor } from "./executor.ts";
 import { cleanup, redactorFor } from "./fence.ts";
-import { collectExecutorFor } from "./flip-collect-executor.ts";
+import { collectExecutor, collectionModeFor } from "./flip-collect-executor.ts";
 import { readGroupFile, hintsFrom, NO_HINTS } from "./flip-runtool-group.ts";
 import { joinFolders, writeMeasure } from "./flip-runtool-measure.ts";
 import { runInstances } from "./flip-runtool-parallel.ts";
 import { assembleParameters, parametersForRun, writeAssembled } from "./flip-zero-assemble.ts";
 import { EXIT, run } from "./lifecycle.ts";
 import { checkKit } from "./check-kit.ts";
+import { mixedCollectionExecutor } from "./mixed-collection-executor.ts";
 import { runAtKitRef, wantsKitRef } from "./kit-ref.ts";
 import { kitTest } from "./kit-test.ts";
 import { printErr, printOut, writePinsOutput } from "./output.ts";
@@ -46,6 +48,9 @@ const RUN_USAGE = `pdpp-conformance run — start a product from its contract fi
                            session: drive a client product through its routes against the suite's peers (default otherwise)
   --target T               a target module or JSON config, as the suite's own --target takes; overrides the suite's own
   --suite-arg ARG          extra argument for the suite command line (repeatable; not --target, --cases or an output option)
+  --executor collect       measure only collection-runtime on a kit that claims it
+                           A kit claiming collection-runtime plus a declaration role runs both by default,
+                           unless collect, session, or --target is explicit.
   --pass-env NAME          pass this runner environment variable to the launcher and the executor's child (repeatable; default none)
   --pin NAME=VALUE         set a pin of the parameters this run reads: product=SHA or components.NAME=DIGEST (repeatable);
                            the kit's files are not changed, and the suite pin cannot be set this way
@@ -178,8 +183,27 @@ async function runCommand(argv: string[]): Promise<number> {
     printErr(`${RUN_USAGE}\nGive --product DIR (or --declaration and --parameters) and --out.\n`);
     return EXIT.usage;
   }
-  if (values.executor && !["suite", "session"].includes(values.executor)) {
-    printErr(`--executor is suite or session, not "${values.executor}".\n`);
+  if (values.executor && !["suite", "session", "collect"].includes(values.executor)) {
+    printErr(`--executor is suite, session or collect, not "${values.executor}".\n`);
+    return EXIT.usage;
+  }
+  const collection = collectionModeFor({ declarationFile: resolve(declarationFile), executor: values.executor, target: values.target });
+  const declarationOnly = values.target === undefined && values.executor !== "session" && values.executor !== "collect" &&
+    declarationOnlyKitFile(resolve(declarationFile));
+  if (values.executor === "collect" && collection !== "collect") {
+    printErr("--executor collect needs a collection-runtime kit and does not take --target.\n");
+    return EXIT.usage;
+  }
+  if (collection === "mixed" && (values.instances !== undefined || values.group || list(values.select).length || list(values.skip).length)) {
+    printErr("A mixed collection/declaration run measures the whole kit without --instances, --group, --select or --skip.\n");
+    return EXIT.usage;
+  }
+  if (values.executor === "collect" && values.instances !== undefined) {
+    printErr("--instances partitions suite cases, not explicit collection runs.\n");
+    return EXIT.usage;
+  }
+  if (declarationOnly && values.instances !== undefined) {
+    printErr("--instances partitions suite cases, not a declaration document measurement.\n");
     return EXIT.usage;
   }
   // flip:runtool: --group joins --select; --instances shares the selection between instances; --before and --group write measure.json.
@@ -200,15 +224,21 @@ async function runCommand(argv: string[]): Promise<number> {
     });
   }
   const kind = values.executor ?? (values.target ? "suite" : "session");
-  if (kind === "suite" && list(values.skip).length > 0) {
+  if (kind === "suite" && !declarationOnly && list(values.skip).length > 0) {
     printErr("--skip is refused with the suite executor: the suite's command line has --cases but no --skip, so the run would not leave those records out. Use --select.\n");
     return EXIT.usage;
   }
-  // With no --target, a version 3 kit runs against the suite's own target, built from what intake checked.
+  // Keep the suite's existing target, flags and statement screening for the declaration leg.
+  const declarations = () => suiteExecutor({
+    ...(values.target && { target: resolve(values.target) }),
+    extraArgs: values["suite-arg"] ?? [],
+    ...(values["statements-dir"] && { statementsDir: resolve(values["statements-dir"]) }),
+  });
   const executor: Executor =
-    // flip:collect — a kit that claims only collection roles has no product to send cases to: the collect executor runs it.
-    collectExecutorFor({ declarationFile: resolve(declarationFile), executor: values.executor, target: values.target }) ??
-    (kind === "suite" ? suiteExecutor({ ...(values.target && { target: resolve(values.target) }), extraArgs: values["suite-arg"] ?? [], ...(values["statements-dir"] && { statementsDir: resolve(values["statements-dir"]) }) }) : sessionExecutor());
+    collection === "mixed" ? mixedCollectionExecutor(collectExecutor(), declarationExecutor()) :
+    collection === "collect" ? collectExecutor() :
+    declarationOnly ? declarationExecutor() :
+    kind === "suite" ? declarations() : sessionExecutor();
   const toMs = (value: string | undefined) => {
     const s = seconds(value);
     return s === undefined ? undefined : Math.round(s * 1000);
