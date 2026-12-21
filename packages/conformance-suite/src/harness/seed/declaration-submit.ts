@@ -52,10 +52,23 @@ function presetOf(preset: { readonly name: string; readonly streams: readonly st
   return { id: preset.name, name: preset.name, label: preset.name, streams: preset.streams.map((name) => ({ name, fields: ["*"] })) };
 }
 
-/** The stream descriptors the seed's templates take, from one submitted stream. Fields not in a schema are plain strings. */
+/** Core Section 4's blob reference: the object a record producer emits, before the resource server adds `fetch_url`. */
+const BLOB_REF_SCHEMA = {
+  type: "object",
+  properties: { blob_id: { type: "string" }, mime_type: { type: "string" }, size_bytes: { type: "integer" }, sha256: { type: "string" } },
+  required: ["blob_id", "mime_type", "size_bytes", "sha256"],
+} as const;
+
+/** The schema of a fixture field with no declared schema: `blob_ref` is Core's blob object, every other field a string. */
+export function fixtureFieldSchema(field: string, format?: "date" | "date-time"): Record<string, unknown> {
+  if (field === "blob_ref") return BLOB_REF_SCHEMA;
+  return format === undefined ? { type: "string" } : { type: "string", format };
+}
+
+/** The stream descriptors the seed's templates take, from one submitted stream. Fields not in a schema use fixtureFieldSchema. */
 function descriptorOf(stream: SourceDeclarationSubmission["streams"][number]) {
   const schema = plainObject(stream.schema);
-  const properties = Object.keys(plainObject(schema.properties)).length > 0 ? plainObject(schema.properties) : Object.fromEntries(stream.fields.map((field) => [field, { type: "string" }]));
+  const properties = Object.keys(plainObject(schema.properties)).length > 0 ? plainObject(schema.properties) : Object.fromEntries(stream.fields.map((field) => [field, fixtureFieldSchema(field)]));
   return {
     name: stream.name,
     properties,

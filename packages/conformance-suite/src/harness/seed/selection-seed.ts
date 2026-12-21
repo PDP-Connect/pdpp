@@ -21,7 +21,7 @@ import { baseValues, connectionOf, type KitRun, routeContext } from "../kit/kit-
 import { callRoute, expandTemplate, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import { withSourceViews } from "../kit/source-views.ts";
-import { declarationDocumentMember } from "./declaration-submit.ts";
+import { declarationDocumentMember, fixtureFieldSchema } from "./declaration-submit.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { sourceCredential } from "./source-connection.ts";
 
@@ -109,7 +109,7 @@ export function selectionDescriptors(): { readonly document: Record<string, unkn
       primaryKey: stream.primaryKey ?? ["id"],
       required: [...stream.requiredFields],
       properties: Object.fromEntries(
-        stream.fields.map((field) => [field, timed.has(field) ? { type: "string", format: timed.get(field) } : { type: "string" }])
+        stream.fields.map((field) => [field, fixtureFieldSchema(field, timed.get(field))])
       ),
       ...(stream.cursorField && { cursorField: stream.cursorField }),
       ...(stream.consentTime && { consentTimeField: stream.consentTime.field }),
