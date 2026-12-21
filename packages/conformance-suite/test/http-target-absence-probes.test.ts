@@ -30,7 +30,7 @@ const declaration = (source: string, item = "evidence-profiles") => ({
   items: { [item]: { answer: false, source } },
 });
 
-async function setupFor(product: StandIn, declared: unknown) {
+async function setupFor(product: StandIn, declared: unknown, readRepoFile = (path: string) => FILES[path]) {
   const adapter = new HttpTargetAdapter({
     targetId: "stand-in",
     targetVersion: "0",
@@ -41,7 +41,7 @@ async function setupFor(product: StandIn, declared: unknown) {
     streams: [],
     ownerToken: OWNER_TOKEN,
     kit: runFor(product.origin, false),
-    ...(declared !== undefined && { declaration: declared as Record<string, unknown>, readRepoFile: (path: string) => FILES[path] }),
+    ...(declared !== undefined && { declaration: declared as Record<string, unknown>, readRepoFile }),
   });
   await adapter.setup();
   return adapter;
@@ -111,6 +111,25 @@ describe("setup() probes what the declaration says is absent", () => {
       try {
         assert.deepEqual(adapter.declarations?.inapplicable ?? [], []);
         assert.equal(adapter.absenceDecision?.notRun.length, 1);
+      } finally {
+        await adapter.teardown();
+      }
+    } finally {
+      await product.close();
+    }
+  });
+
+  it("a refusal while probing leaves the probes unbuilt and still finishes setup, so every other case runs", async () => {
+    const product = await standIn();
+    product.flags.clientReads = true;
+    try {
+      const refused = () => {
+        throw new Error("issueGrant answered HTTP 400 invalid_authorization_details");
+      };
+      const adapter = await setupFor(product, declaration("repo:src/evidence.ts#L1"), refused);
+      try {
+        assert.equal(adapter.absenceDecision, undefined);
+        assert.deepEqual(adapter.declarations?.inapplicable ?? [], []);
       } finally {
         await adapter.teardown();
       }

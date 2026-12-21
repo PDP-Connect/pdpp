@@ -42,6 +42,7 @@ import type {
   TargetReviewIdentity,
 } from "../harness/adapter.ts";
 import { CaseStop, stop } from "../harness/case-stop.ts";
+import { isBootCredentialAdoptionError } from "../harness/boot-adoption-error.ts";
 import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { type InProcessResponse, type PdppResponse, request } from "../harness/http.ts";
@@ -829,7 +830,14 @@ export class HttpTargetAdapter implements TargetAdapter {
           ? await this.observeReceipts({ queryBase, seeded: { ...seeded, fixture: seeded.fixture }, grant: grantFor })
           : undefined;
       if (kit && seeded?.fixture && !seeded.error) {
-        await this.probeAbsence({ queryBase, seeded: { fixture: seeded.fixture }, grant: grantFor });
+        // A product's refusal while probing is the product's answer to those probes, not a reason to end the run: the
+        // probe rows stay unset, so each absence case is not run with that answer, and every other case still runs.
+        try {
+          await this.probeAbsence({ queryBase, seeded: { fixture: seeded.fixture }, grant: grantFor });
+        } catch (error) {
+          if (isBootCredentialAdoptionError(error)) throw error;
+          process.stderr.write(`absence probes not built: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
       }
       const runChannel = caseChannelFromEnv();
       const wholeStoreBackup = runChannel && channelWholeStore(runChannel, await runChannel.abilities());
