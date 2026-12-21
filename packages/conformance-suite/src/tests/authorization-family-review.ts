@@ -68,7 +68,7 @@ import {
 import { retainedViewName } from "./retained-selection-names.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import type { PageReadingKind } from "./reading-statement.ts";
-import { joinWithReadings, PAGE_READING_SECTIONS, pageReadingText, readingPending } from "./reading-statement.ts";
+import { joinWithReadings, maskedText, PAGE_READING_SECTIONS, pageReadingText, readingPending, visibleText as readableText } from "./reading-statement.ts";
 import {
   BOUND_THEN_DELETE,
   BOUND_THEN_OTHER,
@@ -2641,6 +2641,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           revision: review.revision,
           readBinding: accepted && setDisplayValue ? () => readDeclarationDisplayFrame(review) : undefined,
           declarationText: review.semanticReview?.declarationText,
+          requesterLabel: review.shown?.requesterLabel,
           locale: vector.locale,
           entryRefusals: review.entryRefusals ?? [],
           expected,
@@ -2758,8 +2759,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // AS item 34 binds EACH declaration display value shown, and these vectors vary only the source's name. The name's
     // binding therefore decides the record only where an independent reader of each approved page found no other
     // declaration-authored text on it; a page that shows more leaves those values' binding unmeasured by this case.
-    const eachShownValue = (readings: readonly ("name-only" | "more-shown" | null | undefined)[]): AssertionOutcome =>
-      readings.some((value) => value === "more-shown")
+    const eachShownValue = (): AssertionOutcome =>
+      accepting.some(({ declarationText }) => declarationText === "more-shown")
         ? {
             outcome: "not-run" as const,
             reason: reason.fixture(
@@ -2767,15 +2768,24 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "Approvals that each change one other declaration display value the final review shows (stream or field label, stream description, preset or view label or meaning), to see that value bound into the artifact, the review revision and the retained evidence; these vectors change only the source's name."
             ),
           }
-        : readings.every((value) => value === "name-only")
-          ? binding
-          : {
-              outcome: "not-run" as const,
-              reason: reason.input(
-                INPUT.review("human-reading-of-declaration-text-beyond-name"),
-                "Human reading of each approved final review page (the run's pages folder): whether it shows declaration-authored text other than the source's display name. The source's name is the only value these vectors change."
-              ),
-            };
+        : (() => {
+            const unresolved = accepting.filter(({ declarationText }) => declarationText !== "name-only");
+            if (unresolved.length === 0) return binding;
+            const pages = unresolved.map(({ renderedHtml, requesterLabel }) =>
+              renderedHtml ? maskedText(readableText(renderedHtml), requesterLabel) : "");
+            if (pages.some((page) => page === "")) {
+              return {
+                outcome: "not-run" as const,
+                reason: reason.fixture("rendered-owner-review", "The captured final page for every approval whose declaration display inventory is unknown."),
+              };
+            }
+            return joinWithReadings(pages.map((text) => readingPending({
+              kind: "declaration-text-name-only",
+              text,
+              asks: "whether the source's display name is the only declaration-authored value this approved page shows (another such value needs its own observed binding check)",
+              ...(binding.outcome === "pass" && { observed: binding.evidence }),
+            })));
+          })();
     const legacyRevisionBinding: AssertionOutcome =
       binding.outcome !== "pass"
         ? binding
@@ -2791,7 +2801,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 outcome: "inconclusive" as const,
                 reason: reason.rerun("Approvals under two different chosen labels are needed to see the review revision bind the label."),
               }
-            : eachShownValue(accepting.map(({ declarationText }) => declarationText));
+            : eachShownValue();
     // Only the additional AS-34c record uses these optional disposable controls. The
     // localization, direction and retained-name records keep their own observations.
     let revisionBinding = legacyRevisionBinding;

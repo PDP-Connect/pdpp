@@ -7,7 +7,8 @@
 // (`observedPass`), the words go into `readings` with their digest, and the record waits for a statement. A statement
 // closes it only for those exact words (report/attestation.ts). Nothing here reads the words for a verdict.
 
-import type { AssertionOutcome } from "../report/result.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
+import type { AssertionOutcome, Evidence as CapturedExchange } from "../report/result.ts";
 import type { ReadingToSign } from "../report/readings.ts";
 import { readingOf } from "../report/readings.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
@@ -18,11 +19,11 @@ type NotRun = Extract<AssertionOutcome, { outcome: "not-run"; reason: Reason<Nee
 type Evidence = NonNullable<NotRun["evidence"]>;
 
 /** The values that differ between runs of the same words, replaced by a name for what they are. */
-export function maskedText(text: string, requesterLabel?: string | null): string {
+export function maskedText(text: string, requesterLabel?: string | null, keepTimes = false): string {
   const named = requesterLabel ? text.split(requesterLabel).join("{requester}") : text;
-  return named
+  const dated = keepTimes ? named : named.replace(/\b\d{4}-\d{2}-\d{2}T[\d:.]+Z/gu, "{time}");
+  return dated
     .replace(/0x[0-9a-fA-F]{8,}/gu, "{handle}")
-    .replace(/\b\d{4}-\d{2}-\d{2}T[\d:.]+Z/gu, "{time}")
     .replace(/\bgrt_[0-9a-zA-Z]+/gu, "{grant}")
     .replace(/\bconn_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gu, "{connection}");
 }
@@ -115,6 +116,25 @@ export function readingPending(input: {
     ],
     observedPass: true,
     readings: [reading],
+  };
+}
+
+/**
+ * The same for a case that returns one `CaseVerdict` and cites the exchanges it captured. `why` says what stopped the
+ * machine decision. Several texts of one review wait together.
+ */
+export function caseReading(
+  texts: readonly { readonly kind: string; readonly text: string; readonly asks: string }[],
+  options: { readonly observed?: readonly CapturedExchange[]; readonly why?: string } = {}
+): Extract<CaseVerdict, { outcome: "not-run" }> & { readonly readings: readonly ReadingToSign[] } {
+  const readings = texts.map(({ kind, text, asks }) => readingOf(kind, text, asks));
+  const asked = `A signed statement of a person's reading of the captured ${[...new Set(texts.map(({ kind }) => kind))].join(", ")}: ${[...new Set(texts.map(({ asks }) => asks))].join("; ")}`;
+  return {
+    outcome: "not-run",
+    reason: reason.input(INPUT.statementList, options.why ? `${options.why} ${asked}` : asked),
+    ...(options.observed && { evidence: options.observed }),
+    observedPass: true,
+    readings,
   };
 }
 

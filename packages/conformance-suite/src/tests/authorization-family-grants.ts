@@ -277,12 +277,11 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
       `The review's time explanation omits the declared meaning of the time field. Review time explanation: ${shownReviewText(wording)}`
     );
   }
-  const wordingNotMatched = (lacks: string): AssertionOutcome => ({
-    outcome: "not-run" as const,
-    reason: reason.input(
-      "review:owner-temporal-explanation",
-      `A human reading of the review's time explanation: ${lacks} Core asks that the review convey it, not that it use set words.`
-    ),
+  // The sampled bounds are fixed fixture values, not per-run timestamps.
+  const wordingNotMatched = (): AssertionOutcome => readingPending({
+    kind: "owner-temporal-date-bounds",
+    text: maskedText(wording, undefined, true),
+    asks: `whether this explanation includes the start day ${DATE_RANGE.since} and excludes the end day ${DATE_RANGE.until}`,
   });
   switch (sampleReviewBounds(wording, DATE_RANGE, "date")) {
     case "wrong-bound":
@@ -307,9 +306,7 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
         ""
       );
     default:
-      return wordingNotMatched(
-        "the suite could not decide both exact bounds and their inclusive and exclusive meaning from the sampled ISO or unambiguous English wording."
-      );
+      return wordingNotMatched();
   }
 }
 
@@ -4139,13 +4136,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         return observed(source, false, "", `The review denies that ${what}: ${quote(judged.denied)}. ${read}`);
       }
       if (cues.test(ownerShown)) {
-        return {
-          outcome: "not-run" as const,
-          reason: reason.input(
-            "review:owner-temporal-explanation",
-            `A human reading of whether the review discloses that ${what}: the suite found no sentence that states it, and other words can convey it.`
-          ),
-        };
+        return readingPending({
+          kind: kind === "outside" ? "owner-temporal-outside-content" : "owner-temporal-records-leave",
+          text: maskedText(ownerShown, review.shown?.requesterLabel),
+          asks: `whether the owner review explains that ${what}`,
+        });
       }
       return observed(source, false, "", `The review does not disclose in any wording that ${what}. ${read}`);
     };

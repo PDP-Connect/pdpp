@@ -694,6 +694,8 @@ function undecidedOutcome(
         outcome: "not-run",
         reason: stopped as Reason<NeedCode>,
         ...(residue && { observedPass: true as const, evidence: observed }),
+        // Without the readings a statement would close the record for any words the product shows.
+        ...(residue && result.readings && result.readings.length > 0 && { readings: result.readings }),
       };
     }
   }

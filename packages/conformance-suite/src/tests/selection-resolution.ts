@@ -34,6 +34,7 @@ import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { readDateMeaning, readStatementPeriod } from "./review-temporal-wording.ts";
+import { caseReading, maskedText } from "./reading-statement.ts";
 import { sampleReviewBounds } from "./consent-review-bounds.ts";
 import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
@@ -1065,7 +1066,7 @@ function checkTemporalWording(
   expected: readonly string[],
   contradictions: readonly string[],
   additionalWording: readonly string[] = []
-) {
+): CaseVerdict {
   if (text === undefined) {
     return notRun(
       reason.fixture("owner-temporal-explanation", "The owner-facing temporal explanation was not captured.")
@@ -1082,11 +1083,14 @@ function checkTemporalWording(
   if (lines.some((line) => !(expected.includes(line) || additionalWording.includes(line)))) {
     // Core 5.R879 lets the AS use any phrasing. Wording the suite does not recognise is never a failure:
     // only an exact known misstatement (above) fails; everything else needs a person to read it.
-    return notRun(
-      reason.input(
-        "review:owner-temporal-explanation",
-        `The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording. Shown: ${JSON.stringify(text)}`
-      )
+    const shape = expected.includes(INSTANT_START) ? "instant" : expected.includes(OPEN_FUTURE) ? "since" : "bounded";
+    return caseReading(
+      [{
+        kind: `owner-temporal-selection-${shape}`,
+        text: maskedText(text ?? "", undefined, true),
+        asks: `whether the owner's review conveys, in its own words: ${expected.join(" ")}`,
+      }],
+      { observed: witness }
     );
   }
   return expected.every((line) => lines.includes(line))
@@ -1329,17 +1333,20 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
       : [["approval artifact", artifact, [INSTANT_START, INSTANT_END]] as const]),
   ] as const;
   let missing: CaseVerdict | undefined = bindingFault;
+  const unread: Parameters<typeof caseReading>[0][number][] = [];
   const witness = decisive(result.decision.outcome);
   for (const [label, terms, expected] of wording) {
     const verdict = instantWording(terms, witness, expected);
     if (verdict.outcome === "fail") {
       return fail(`${label}: ${verdict.detail}`);
     }
-    if (isUndecidedOutcome(verdict)) {
+    if ("readings" in verdict && verdict.readings) {
+      unread.push(...verdict.readings);
+    } else if (isUndecidedOutcome(verdict)) {
       missing ??= notRun(reason.input("capability:live-passthrough", `${label}: ${verdict.reason.text}`));
     }
   }
-  return missing ?? pass(witness);
+  return missing ?? (unread.length > 0 ? caseReading(unread, { observed: witness }) : pass(witness));
 }
 
 /**

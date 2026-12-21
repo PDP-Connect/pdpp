@@ -19,11 +19,14 @@ import {
   statementSha256,
   subjectSha256,
 } from "../src/report/attestation.ts";
+import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import type { SubjectPins } from "../src/report/subject.ts";
 import { reason as typedReason } from "../src/report/verdict.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+import { judgeProseReading, proseDigest } from "../src/tests/prose-reading.ts";
+import { caseReading, maskedText, readingPending } from "../src/tests/reading-statement.ts";
 
 const SIGNATURE_WORD = /signature/iu;
 const MAX_AGE_WORD = /maxAgeDays/u;
@@ -155,6 +158,64 @@ describe("a statement that passes every machine check", () => {
     assert.equal(screened.report.exitCode, report.exitCode);
     assert.equal(screened.report.exitCode, 2);
   });
+});
+
+it("asks for a signed reading of prose nobody has read, and lets a recorded reading decide", () => {
+  const lines = ["The restored history is checked before opening another access window."];
+  const clauses = [{ id: "first", text: "Does the service check restored history before opening another window?" }];
+  for (const name of ["durability-statement", "recovery-review-statement"]) {
+    const base = { name, core: "Core", lines, clauses };
+    const read = { reader: "Independent reader", proseDigest: proseDigest(lines) };
+    const stale = { ...read, proseDigest: proseDigest(["Another text."]), findings: { first: "affirmed" as const } };
+    for (const pending of [judgeProseReading({ ...base, reading: undefined }), judgeProseReading({ ...base, reading: stale })]) {
+      assert.equal(pending.outcome, "not-run", name);
+      assert.ok("readings" in pending && pending.readings?.length === 1, name);
+    }
+    assert.equal(judgeProseReading({ ...base, reading: { ...read, findings: { first: "affirmed" } } }).outcome, "pass", name);
+    const adverse = judgeProseReading({ ...base, reading: { ...read, findings: { first: "contradicted" } } });
+    assert.equal(adverse.outcome, "fail", name);
+  }
+});
+
+it("binds owner wording to the exact normalized reading and never scores it as observed", () => {
+  const kinds = [
+    "owner-temporal-date-bounds", "owner-temporal-outside-content", "owner-temporal-records-leave",
+    "owner-temporal-selection-instant", "owner-temporal-selection-since", "owner-temporal-selection-bounded",
+    "declaration-text-name-only", "durability-statement", "recovery-review-statement",
+  ];
+  for (const kind of kinds) {
+    const text = (wording: string, requester: string, handle: string) =>
+      maskedText(`${requester} ${handle}: ${wording}`, requester, true);
+    const pending = readingPending({ kind, text: text("The end is excluded.", "Client A", "0x11111111"), asks: "Is the end excluded?" });
+    const changed = readingPending({ kind, text: text("The end is included.", "Client B", "0x22222222"), asks: "Is the end excluded?" });
+    const stable = readingPending({ kind, text: text("The end is excluded.", "Client B", "0x22222222"), asks: "Is the end excluded?" });
+    const exact = pending.readings?.[0]?.sha256;
+    const other = changed.readings?.[0]?.sha256;
+    assert.ok(exact && other, kind);
+    assert.equal(exact, stable.readings?.[0]?.sha256, kind);
+    assert.notEqual(exact, other, kind);
+    const assessment = buildAssessmentReport({
+      subject: { id: "operator-app", version: "1", limits: [] },
+      plan: [{ caseId: "slot/statement", requirement: STATEMENT_SLOT }],
+      results: [{ caseId: "slot/statement", ...pending }],
+    });
+    assert.equal(screenAttestations(assessment, [selfSigned({ readings: [other] })], context).slots.length, 0, kind);
+    const matched = screenAttestations(assessment, [selfSigned({ readings: [exact] })], context);
+    assert.equal(matched.slots[0]?.label, "Attested, not reviewed", kind);
+    assert.equal(matched.report.required.find(({ caseId }) => caseId === "slot/statement")?.outcome, "not-run", kind);
+  }
+  assert.notEqual(maskedText("Before 2026-01-01T00:00:00Z", undefined, true),
+    maskedText("Before 2026-01-02T00:00:00Z", undefined, true));
+});
+
+it("keeps the words a one-verdict case captured, so a statement about other words leaves its record open", () => {
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const caseId = "AS-44/D4-owner-discloses-durability-and-cache-limits";
+  const waiting = caseReading([{ kind: "durability-statement", text: "History is kept.", asks: "whether it says so" }]);
+  const [result] = legacyAssertionResults(plan, [{ caseId, ...waiting } as never]).filter((item) => item.caseId === `${caseId}@7.23-1`);
+  assert.ok(result?.outcome === "not-run" && "readings" in result, JSON.stringify(result));
+  assert.equal(result.observedPass, true);
+  assert.deepEqual(result.readings, waiting.readings);
 });
 
 describe("a statement that fails a machine check never closes a slot, and the report says why", () => {

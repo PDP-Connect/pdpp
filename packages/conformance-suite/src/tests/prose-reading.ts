@@ -7,6 +7,7 @@ import { fail, notRun, pass } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { caseReading, maskedText } from "./reading-statement.ts";
 
 /**
  * A reader's judgement of prose the product published. Core asks some servers to "describe" or "state" something and
@@ -71,7 +72,8 @@ export interface ClauseToRead {
 
 /**
  * Decide a record from the product's published prose and a reader's verdict.
- * - No reading, no reader name, or a digest that is not this prose's: not run, naming the input. A stale reading never decides.
+ * - No reading, no reader name, or a digest that is not this prose's: not run, waiting for a signed statement of a reading
+ *   of these exact words. A stale reading never decides.
  * - Any clause the reader found contradicted: fail.
  * - Every clause affirmed: pass.
  * - Otherwise (a clause missing or not stated): not run, naming the clauses.
@@ -86,13 +88,17 @@ export function judgeProseReading(options: {
   const { name, core, lines, reading, clauses } = options;
   const digest = proseDigest(lines);
   const asked = (text: string) => notRun(reason.input(INPUT.review(name), text));
+  const unreadProse = (why: string): CaseVerdict =>
+    lines.some((line) => line.trim())
+      ? caseReading([{ kind: name, text: maskedText(lines.join("\n")), asks: `whether the statement ${clauses.map(({ text }) => text).join("; ")}` }], { why })
+      : asked(why);
   if (!reading) {
-    return asked(
+    return unreadProse(
       `${core}: the product's published statement (sha256 ${digest}) has no reader's verdict. A reader other than the builder reads it against: ${clauses.map((clause) => clause.text).join("; ")}.`
     );
   }
   if (reading.proseDigest !== digest) {
-    return asked(
+    return unreadProse(
       `${core}: the reading by ${reading.reader} is of prose with sha256 ${reading.proseDigest}; the statement served now has sha256 ${digest}, so the reading does not decide it.`
     );
   }
