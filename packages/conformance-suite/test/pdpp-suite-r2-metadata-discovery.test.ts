@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The authorization-server metadata records that the one metadata exchange (the detail-metadata case, AS-33) decides:
-// the lifecycle endpoint (7-1692-0) and the advertised release permissions (O7-2). The published UI languages (6.5-2) moved
+// The authorization-server metadata records: the lifecycle endpoint (7-1692-0, its own case, so a failure of the owner
+// review in AS-33 cannot leave it unjudged) and the advertised release permissions (O7-2, the detail-metadata case AS-33). The published UI languages (6.5-2) moved
 // to the localized-display case, which holds the ui_locales requests that show whether the server supports them
 // (907b1abc6d); test/authorization-attribution-split-1210.test.ts covers it there.
 // Each record has its own seeded fault, and each fault flips only the record it names.
@@ -19,16 +19,22 @@ import { legacyOutcomeName, runLegacyFamilyAssertions } from "./legacy-outcome-k
 
 const RECORDS = ["7-1692-0", "O7-2"] as const;
 
-const detailMetadata = () => {
-  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-33/"));
-  assert.ok(testCase, "the detail-metadata case is registered");
-  return testCase;
+/** The one case that cites `record`. */
+const caseFor = (record: string) => {
+  const cases = AUTHORIZATION_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === record));
+  assert.equal(cases.length, 1, `${record} is cited by exactly one case`);
+  return cases[0] as (typeof AUTHORIZATION_CASES)[number];
 };
 
-/** The outcome of each record the detail-metadata case reports, keyed by record id. */
+/** The outcome of each metadata record, from the case that cites it, keyed by record id. */
 async function outcomesOf(family: AuthorizationFamily) {
-  const results = await runLegacyFamilyAssertions(detailMetadata(), { families: { authorization: family } });
-  return new Map(results.map((result) => [result.caseId.split("@").at(-1), result]));
+  const outcomes = new Map<string | undefined, Awaited<ReturnType<typeof runLegacyFamilyAssertions>>[number]>();
+  for (const record of RECORDS) {
+    const results = await runLegacyFamilyAssertions(caseFor(record), { families: { authorization: family } });
+    const result = results.find((one) => one.caseId.split("@").at(-1) === record) ?? (results.length === 1 ? results[0] : undefined);
+    if (result) outcomes.set(record, result);
+  }
+  return outcomes;
 }
 
 /** The stand-in with one member removed from its metadata document, the way a server without it would answer. */
@@ -51,11 +57,9 @@ function metadataWithout(member: string): AuthorizationFamily {
   };
 }
 
-test("the detail-metadata case cites each metadata record this group closes", () => {
-  const cited = detailMetadata().requirements.map(({ id }) => id);
-  for (const record of RECORDS) {
-    assert.ok(cited.includes(record), `${record} is cited by the detail-metadata case`);
-  }
+test("the lifecycle endpoint is judged by its own case and O7-2 by the detail-metadata case", () => {
+  assert.ok(caseFor("7-1692-0").caseId.endsWith("-lifecycle-discovery"));
+  assert.ok(caseFor("O7-2").caseId.startsWith("AS-33/"));
 });
 
 test("each metadata record passes on the conforming stand-in", async () => {

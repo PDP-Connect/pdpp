@@ -1502,7 +1502,7 @@ async function withMetadataFor<T>(
 
 it("blocks lifecycle scenarios on issuer-bound missing discovery but does not assert that breach for an unbound issuer", async () => {
   const dependent = lifecycleCase(
-    "7.15-1",
+    "AS-32",
     "missing-lifecycle-discovery",
     "A lifecycle operation must not run without its discovered endpoint.",
     "protocol-visible",

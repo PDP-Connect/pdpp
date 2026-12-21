@@ -98,7 +98,9 @@ test("AS-33 and 7.22-1: a server that cannot show an issued grant leaves the rec
   assert.equal(legacyOutcomeName(records["AS-33"]?.outcome), "not-verified", reason(records["AS-33"]));
   // The metadata records do not depend on a grant.
   assert.equal(legacyOutcomeName(records["8.4-1"]?.outcome), "pass", reason(records["8.4-1"]));
-  assert.equal(legacyOutcomeName(records["7-1692-0"]?.outcome), "pass", reason(records["7-1692-0"]));
+  // The lifecycle endpoint is its own case: no owner review is needed to judge it.
+  const lifecycle = await recordsOf("7-1692-0/authorization-family-lifecycle-discovery", noOwner);
+  assert.equal(legacyOutcomeName(lifecycle["7-1692-0"]?.outcome), "pass", reason(lifecycle["7-1692-0"]));
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

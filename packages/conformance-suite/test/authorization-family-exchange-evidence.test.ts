@@ -117,7 +117,9 @@ test("an unavailable OAuth entry point blocks selection verdicts and retains ind
 
   const metadata = await results("-detail-metadata");
   assert.equal(metadata.find(({ caseId }) => caseId.endsWith("@6.9-7"))?.outcome, "not-verified");
-  assert.equal(metadata.find(({ caseId }) => caseId.endsWith("@7-1692-0"))?.outcome, "fail");
+  // The lifecycle endpoint's own case still judges the metadata while the entry point is down.
+  const lifecycle = await results("-lifecycle-discovery");
+  assert.equal(lifecycle[0]?.outcome, "fail");
 });
 
 test("authorization evidence refuses a Pass when only the control exchange was decoded", async () => {
