@@ -12,25 +12,32 @@
 //   multi-instance            a second instance of the source is written; the owner's list names one instance only
 //   views                     a request by a view name the suite's own declaration publishes is refused
 //   processing-permissions    the AS advertises none, and a request for the registered permission is refused
-//   provider-actions          a PDPP data token cannot write
+//   provider-actions          no proof of capability absence from a generic data-token write
 //   live-passthrough          a read of a source the product holds nothing of serves nothing
 //   multi-grant-credentials   two grants for one client are two credentials
 //   expansions                an owner read with a declared `expand` carries no expanded record
 // `declaration-retrieval` is not written: it needs the suite's `declaration-host` peer and a product route that takes a
 // declaration pointer, and the suite has neither.
 
-import type { AbsenceCheck } from "../harness/absence-probes.ts";
 import type { ProbeSpec } from "./absence-3.ts";
 
-const answered: AbsenceCheck = {
-  role: "control",
-  kind: "status",
-  anyOf: [200, 201, 202, 204, 400, 403, 404, 405, 415, 422],
-  why: "the product answered the request itself (not a credential refusal or a failure of its own)",
-};
 const base = { target: "rs", needs: "procedure" } as const;
 
 export const PROCEDURE_PROBES: Readonly<Record<string, readonly ProbeSpec[]>> = {
+  "separated-topology": [
+    {
+      ...base,
+      label: "bound authorization and resource discovery identify the deployed topology",
+      credential: "none",
+      procedure: "checkedDiscoveryTopology",
+      path: "the bound authorization and resource discovery documents",
+      checks: [
+        { role: "control", kind: "status", anyOf: [200], why: "both discovery documents were read" },
+        { role: "control", kind: "member-present", path: "metadataSha256", why: "the suite recorded a bound discovery pair" },
+        { role: "absence", kind: "member-equals", path: "topology", value: "co-located", why: "the two bound documents describe a co-located deployment" },
+      ],
+    },
+  ],
   "multi-instance": [
     {
       ...base,
@@ -78,20 +85,8 @@ export const PROCEDURE_PROBES: Readonly<Record<string, readonly ProbeSpec[]>> = 
       ],
     },
   ],
-  "provider-actions": [
-    {
-      ...base,
-      label: "a PDPP data token is refused for a write",
-      credential: "client",
-      procedure: "dataTokenWrite",
-      path: "a write sent with the client's data token",
-      checks: [
-        answered,
-        { role: "control", kind: "member-equals", path: "read.status", value: 200, why: "the same token reads the stream" },
-        { role: "absence", kind: "status", anyOf: [400, 401, 403, 404, 405, 415, 422], why: "the write was refused, not performed" },
-      ],
-    },
-  ],
+  // A resource record write and a provider-permissioned action are different operations.
+  // Refusing the former does not show whether an ordinary provider action exists.
   "live-passthrough": [
     {
       ...base,

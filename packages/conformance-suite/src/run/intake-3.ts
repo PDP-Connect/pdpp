@@ -162,7 +162,7 @@ const TEXT_FOR: Readonly<Record<string, readonly string[]>> = {
 export const PROBE_ITEMS: readonly string[] = [
   "multi-instance", "views", "processing-permissions", "refresh-tokens", "evidence-profiles", "provider-actions",
   "live-passthrough", "multiple-http-contracts", "non-expiring-tokens", "multi-grant-credentials", "expansions",
-  "signed-blob-redirect", "declaration-retrieval", "freshness-metadata",
+  "signed-blob-redirect", "declaration-retrieval", "freshness-metadata", "separated-topology",
 ];
 
 // The names route templates fill (route-template.ts TOKEN), "_" included: a name intake cannot see would go unchecked.

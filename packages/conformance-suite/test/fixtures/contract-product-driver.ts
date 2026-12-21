@@ -6,8 +6,9 @@
 // sends the routes the file binds. It is the part of the suite that will own this work; here it proves a kit that is
 // a product (a launcher and an HTTP interface) can be driven with nothing else.
 
-import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,36 @@ import { promisify } from "node:util";
 import { guardedChildEnvironment, LoopbackGrants } from "./loopback-grant.ts";
 
 const run = promisify(execFile);
+
+/** The launcher prints one fixed line after committing the env file, never a secret or file path. */
+export function waitForReferenceClientReady(up: ChildProcess, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const { stdout, stderr } = up;
+    if (!stdout || !stderr) {
+      reject(new Error("Reference launcher readiness pipes are unavailable."));
+      return;
+    }
+    const lines = createInterface({ input: stdout });
+    let tail = "";
+    let settled = false;
+    const diagnostics = () => ["EADDRINUSE", "ERR_MODULE_NOT_FOUND", "ENOENT", "EACCES", "The app did not say it was ready."]
+      .filter((detail) => tail.includes(detail)).join("; ") || "no recognized startup diagnostic";
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      lines.close();
+      stdout.resume();
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => finish(new Error(`Reference launcher timed out waiting for its env-ready receipt (${diagnostics()}).`)), timeoutMs);
+    stderr.setEncoding("utf8").on("data", (chunk: string) => { if (!settled) tail = (tail + chunk).slice(-4096); });
+    up.once("error", () => finish(new Error("Reference launcher could not be spawned.")));
+    up.once("close", (code, signal) => finish(new Error(`Reference launcher closed before its env-ready receipt (exit ${code ?? "none"}, signal ${signal ?? "none"}; stderr: ${diagnostics()}).`)));
+    lines.on("line", (line) => { if (line === "PDPP_REFERENCE_CLIENT_READY") finish(); });
+  });
+}
 const KIT_DIR = new URL("../../src/targets/reference-client/", import.meta.url).pathname;
 
 interface Route {
@@ -139,7 +170,7 @@ export async function withProduct<T>(
     assertExit(await verb("prepare"), "prepare");
     // `up` runs in the foreground in its own process group; the suite stops it by sending SIGTERM to the group.
     const [command = "", ...args] = parameters.launcher.command;
-    const up = spawn(command, [...args, "up"], { cwd: KIT_DIR, env: environment, detached: true, stdio: "ignore" });
+    const up = spawn(command, [...args, "up"], { cwd: KIT_DIR, env: environment, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     stopUp = () => {
       if (up.pid !== undefined) {
         try {
@@ -149,25 +180,14 @@ export async function withProduct<T>(
         }
       }
     };
-    const deadline = Date.now() + 60_000;
-    while (!existsSync(environment.PDPP_ENV_FILE)) {
-      if (Date.now() > deadline) {
-        throw new Error("The product did not write its env file.");
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    const deadline = Date.now() + 75_000;
+    await waitForReferenceClientReady(up, Math.max(1, deadline - Date.now()));
     Object.assign(values, JSON.parse(readFileSync(environment.PDPP_ENV_FILE, "utf8")) as Values);
     values["actor.secret"] = fill(parameters.identities.appUser.secret, values);
-    for (;;) {
-      const health = await fetch(String(fill(parameters.addresses.health, values))).catch(() => undefined);
-      if (health?.ok) {
-        break;
-      }
-      if (Date.now() > deadline) {
-        throw new Error("The product did not answer its health address.");
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
+    const health = await fetch(String(fill(parameters.addresses.health, values)), {
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+    }).catch(() => undefined);
+    if (!health?.ok) throw new Error("Reference launcher reported ready; the product health check did not succeed.");
     return await body({
       values,
       verb,

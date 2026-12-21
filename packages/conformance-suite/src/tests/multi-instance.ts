@@ -285,8 +285,8 @@ async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undef
     return inconclusive(`The two-instance selection answered ${status === 0 ? "no HTTP response" : `HTTP ${status}`}, so no decision was observed.`, evidence);
   }
   if (!(status >= 400)) {
-    return inconclusive(
-      "The authorization server did not refuse the two-instance selection, so a fan-in grant should have been arranged.",
+    return notRun(
+      reason.fixture("issued-fan-in-grant", "A witnessed two-instance client grant and a fixture capable of reading the affected stream are required after the selection was not refused."),
       evidence
     );
   }

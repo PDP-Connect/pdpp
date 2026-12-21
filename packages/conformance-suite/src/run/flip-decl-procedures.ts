@@ -156,13 +156,6 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
     return { request, answer: { ...metadata, body: JSON.stringify(body) } };
   };
 
-  /** Core 1975: a PDPP data grant does not authorize an action. A write sent with the client's data token is refused. */
-  const dataTokenWrite: ProbeProcedure = async () => {
-    const read = await send({ credential: "client", method: "GET", url: withQuery(records, { limit: "1" }) });
-    const request: AbsenceProbeRequest = { credential: "client", method: "POST", url: records };
-    const write = await send({ ...request, headers: { "content-type": "application/json" }, body: "{}" });
-    return { request, answer: answerFor(write.status, { read: { status: read.status }, write: { status: write.status } }) };
-  };
 
   /** A read that names a source the product holds nothing of. A product that reads live from the platform would serve it. */
   const unheldSource: ProbeProcedure = async () => {
@@ -206,5 +199,5 @@ export function declProcedures(input: DeclProcedureInput): Record<string, ProbeP
     };
   };
 
-  return { secondInstance, selectByView, processingPermission, dataTokenWrite, unheldSource, twoGrants, ownerExpand };
+  return { secondInstance, selectByView, processingPermission, unheldSource, twoGrants, ownerExpand };
 }

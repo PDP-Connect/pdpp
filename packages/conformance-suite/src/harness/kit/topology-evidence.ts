@@ -88,6 +88,28 @@ async function readDocument(url: string, issuer?: string): Promise<unknown> {
   }
 }
 
+/** A checked discovery pair, independent of a kit's declared boolean. A mismatched pair shows nothing. */
+export async function observeBoundTopology(input: {
+  readonly authorizationServerUrl: string;
+  readonly authorizationServerIssuer: string;
+  readonly resourceServerUrl: string;
+}): Promise<ReturnType<typeof topologyEvidenceFor>> {
+  const [authorizationServer, resourceServer] = await Promise.all([
+    readDocument(input.authorizationServerUrl, input.authorizationServerIssuer),
+    readDocument(input.resourceServerUrl),
+  ]);
+  if (authorizationServer === undefined || resourceServer === undefined) return undefined;
+  const rs = obj(resourceServer);
+  const resource = typeof rs.resource === "string" ? URL.parse(rs.resource) : null;
+  const rsDocument = URL.parse(input.resourceServerUrl);
+  const issuer = obj(authorizationServer).issuer;
+  const named = list(rs.authorization_servers);
+  if (!resource || !rsDocument || resource.origin !== rsDocument.origin ||
+      typeof issuer !== "string" || !named.includes(issuer)) return undefined;
+  const state = observedState(authorizationServer, resourceServer, input.resourceServerUrl);
+  return topologyEvidenceFor(state, { ...input, authorizationServer, resourceServer });
+}
+
 /** Read the product's two discovery documents and offer the evidence they give for the declared topology, if any. */
 export async function readTopologyEvidence(input: {
   readonly declared: unknown;

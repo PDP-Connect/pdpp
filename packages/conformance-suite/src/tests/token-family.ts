@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { requireProductRepair, restartStepFits } from "../harness/case-time-limit.ts";
+import { restoreStage } from "../harness/restore-timeline.ts";
 import type { CaseStop } from "../harness/case-stop.ts";
 import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
@@ -1965,8 +1966,8 @@ const confidentialDisposition = disruptiveCase(defineCase(
       family.controls?.advanceTo ?? family.controls?.advanceBriefly,
       reason.control("tokens.controls.advanceTo", "Controlled clock for revocation and retry")
     );
-    const as = await oauth(family);
-    const first = await issue(family, as);
+    const as = await restoreStage("grant-setup", () => oauth(family));
+    const first = await restoreStage("grant-setup", () => issue(family, as));
     const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
     const rotated = await as.refresh(refresh);
     established(rotated.status === 200, reason.fixture("successful-refresh-rotation", "Successful refresh rotation"));
@@ -2023,8 +2024,8 @@ const confidentialDisposition = disruptiveCase(defineCase(
       )
     );
     family.capture.unacknowledgedRevocation();
-    await restart();
-    const after = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    await restoreStage("start", restart);
+    const after = lifecycleObservation(await restoreStage("product-read", () => as.lifecycle(first.id), (value) => value.status), first.id);
     const afterAnswer = after.answer ?? {};
     const source = "Confidential revocation and lifecycle query after restart";
     const erasedAfterRestart = lifecycleCheck(

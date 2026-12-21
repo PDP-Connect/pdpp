@@ -6,7 +6,8 @@ import { performance } from "node:perf_hooks";
 
 const MAX_STAGES = 128;
 export type RestoreStage = "snapshot" | "restore" | "start" | "boot-adoption" | "handoff" |
-  "owner-proof" | "owner-credential" | "preflight-read" | "protected-read" | "history-repair";
+  "owner-proof" | "owner-credential" | "preflight-read" | "protected-read" | "history-repair" |
+  "clock-step" | "grant-setup" | "product-read" | "owner-read" | "evidence-finalize";
 export type RestoreCredentialSource = "bootstrap-bearer" | "owner-cookie" | "none";
 export interface RestoreStageRow {
   readonly stage: RestoreStage;
@@ -21,6 +22,10 @@ type MutableRow = { stage: RestoreStage; start: number; end?: number; result: Re
   httpStatus?: number; credentialSource?: RestoreCredentialSource; credentialGeneration?: number };
 const timeline = new AsyncLocalStorage<{ start: number; rows: MutableRow[] }>();
 const elapsed = (n: number) => Math.max(0, Math.round(n));
+
+export function activeRestoreStage(): RestoreStage | undefined {
+  return timeline.getStore()?.rows.filter(({ result }) => result === "pending").at(-1)?.stage;
+}
 
 export async function withRestoreTimeline<T>(run: () => Promise<T>): Promise<{ value: T; restoreTimeline: readonly RestoreStageRow[] }> {
   const log = { start: performance.now(), rows: [] as MutableRow[] };

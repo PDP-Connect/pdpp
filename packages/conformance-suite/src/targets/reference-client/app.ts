@@ -121,4 +121,5 @@ createServer((request, response) => {
   if (readyFile) {
     writeFileSync(readyFile, process.env.PDPP_READY_NONCE ?? "", { mode: 0o600 });
   }
+  process.send?.({ referenceClientReady: process.env.PDPP_READY_NONCE });
 });

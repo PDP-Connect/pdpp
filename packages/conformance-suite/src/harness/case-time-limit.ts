@@ -16,6 +16,8 @@ import { type CaseChannelClient, caseChannelFromEnv, providesProductOwnerProof }
 import { CaseRecoveryError, caseEpoch } from "./case-lifecycle-fence.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { activeRestoreStage, restoreStage } from "./restore-timeline.ts";
 import { stop } from "./stop.ts";
 
 /**
@@ -100,6 +102,22 @@ export function caseAbortSignal(): AbortSignal | undefined {
 export function caseTimeLeftMs(now: number = Date.now()): number | undefined {
   const held = caseEpoch.getStore();
   return held === undefined ? undefined : Math.max(0, held.deadlineAt - now);
+}
+
+/** A legitimate real-time clock step, with no timer left running after the case expires. */
+export async function waitForCaseWallClock(
+  delayMs: number,
+  wait: (ms: number, signal?: AbortSignal) => Promise<void> = async (ms, signal) => {
+    await sleep(ms, undefined, signal ? { signal } : {});
+  }
+): Promise<void> {
+  const signal = caseAbortSignal();
+  signal?.throwIfAborted();
+  const remaining = caseTimeLeftMs();
+  if (remaining !== undefined && delayMs >= remaining) {
+    throw stop.input("real-wait", "The product clock cannot reach the requested instant inside this case's remaining time.");
+  }
+  await restoreStage("clock-step", () => wait(delayMs, signal));
 }
 
 /**
@@ -189,13 +207,15 @@ export function startCaseTimeLimit(
   const expire = (runBudget: boolean) => {
     if (signal.aborted) return;
     expiredByRun = runBudget;
+    const activeStage = activeRestoreStage();
+    const stageDetail = activeStage === undefined ? "" : ` Pending stage: ${activeStage}.`;
     timedOutCount += 1;
     const seconds = Math.round((Math.max(0, runEndsAt - startedAt)) / 100) / 10;
     controller.abort(
       stop.suiteError(
         runBudget
           ? `Case ${caseId} was not decided: the run's time budget ended (${RUN_DEADLINE_VARIABLE}) ${runEndsAt <= startedAt ? "before it started" : `${seconds} s after it started`}; the runner recorded it as an Error and did the same for the cases after it.`
-          : `Case ${caseId} timed out after ${Math.round(ownLimitMs / 100) / 10} s; the runner stopped it and went on to the next case.`
+          : `Case ${caseId} timed out after ${Math.round(ownLimitMs / 100) / 10} s; the runner stopped it and went on to the next case.${stageDetail}`
       )
     );
   };

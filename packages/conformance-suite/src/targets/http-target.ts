@@ -103,7 +103,7 @@ import type { ResourceControls, ResourceGrant, ResourceIntrospectionFacet, Resou
 import type { IntrospectedIssuance } from "../harness/separated-introspection.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Evidence } from "../report/result.ts";
-import { readTopologyEvidence } from "../harness/kit/topology-evidence.ts";
+import { observeBoundTopology } from "../harness/kit/topology-evidence.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { AbsenceProbeRow } from "../harness/absence-probes.ts";
@@ -348,6 +348,9 @@ export class HttpTargetAdapter implements TargetAdapter {
    * The kit's declared topology, with the evidence the product's own discovery documents give for it (harness/kit/
    * topology-evidence.ts). Nothing is set when the documents do not show the declared state.
    */
+  private checkedDiscoveryTopology?: Awaited<ReturnType<typeof observeBoundTopology>>;
+  private checkedDiscoveryUrl?: string;
+
   private async observeTopology(): Promise<void> {
     const kit = this.config.kit;
     const declaration = this.config.declaration;
@@ -355,13 +358,14 @@ export class HttpTargetAdapter implements TargetAdapter {
     const metadataIssuer = kit.bases.as ?? this.baseUrl;
     const authorizationServerUrl = rfc8414MetadataUrl(metadataIssuer);
     if (!authorizationServerUrl) return;
-    const topology = await readTopologyEvidence({
-      declared: declaration.topology,
+    const topology = await observeBoundTopology({
       authorizationServerUrl,
       authorizationServerIssuer: metadataIssuer,
       resourceServerUrl: new URL(this.wellKnownPath ?? "/.well-known/oauth-protected-resource", this.baseUrl).href,
     });
-    if (topology) this.applicability = { ...this.applicability, topology };
+    this.checkedDiscoveryTopology = topology;
+    this.checkedDiscoveryUrl = authorizationServerUrl;
+    if (topology && topology.state === declaration.topology) this.applicability = { ...this.applicability, topology };
   }
 
   /**
@@ -1116,9 +1120,18 @@ export class HttpTargetAdapter implements TargetAdapter {
     // flip:decl the multi-request probes (run/flip-decl-procedures.ts), built when a probe of an answered-false item needs one.
     const kitRun = this.config.kit;
     const session = probed && kitRun ? await this.openJourney(kitRun).then((journey) => journey.ownerSession()).catch(() => undefined) : undefined;
+    const extra = async () => {
+      const observed = this.checkedDiscoveryTopology;
+      const entry = observed?.evidence.find((row) => row.kind === "verified-metadata");
+      if (!(observed && entry && this.checkedDiscoveryUrl)) return undefined;
+      return {
+        request: { credential: "none" as const, method: "GET" as const, url: this.checkedDiscoveryUrl },
+        answer: { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ topology: observed.state, metadataSha256: entry.sha256 }) },
+      };
+    };
     const procedures = probed && stream
       ? (send: ProbeWorld["send"]) =>
-          declProcedures({
+          ({ ...declProcedures({
             addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
             ...(kitRun && { kit: kitRun, ownerReadScope: ownerReadScopeOf(kitRun, fixture.sourceId, kitRun.parameters.sourceAliases?.[fixture.sourceId] ?? fixture.sourceId) }),
             ...(session && { session }),
@@ -1130,8 +1143,8 @@ export class HttpTargetAdapter implements TargetAdapter {
             send,
             sourceId: fixture.sourceId,
             stream: { name: stream.name, fields: stream.fields },
-          })
-      : undefined;
+          }), checkedDiscoveryTopology: extra })
+      : () => ({ checkedDiscoveryTopology: extra });
     const world = probeWorldFor({
       addresses: { as: this.config.kit?.bases.as ?? origin, rs: this.config.kit?.bases.rs ?? origin },
       ...(clientGrantStop && { clientGrantStop }),

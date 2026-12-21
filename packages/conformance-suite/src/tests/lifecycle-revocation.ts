@@ -5,6 +5,7 @@ import type { MeasuredBuild } from "../harness/answering-build.ts";
 import { comparisonNote, measureAnsweringBuild } from "../harness/answering-build.ts";
 import { withExchangeLog } from "../harness/case-exchanges.ts";
 import { caseTimeLeftMs, restartStepFits } from "../harness/case-time-limit.ts";
+import { restoreStage } from "../harness/restore-timeline.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -247,9 +248,10 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
         )
       );
     }
-    const clock = await lifecycleClock(fixture);
-    const grant = await fixture.issue({ refresh: true });
-    if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
+    const firstLegAt = Date.now();
+    const clock = await restoreStage("clock-step", () => lifecycleClock(fixture));
+    const grant = await restoreStage("grant-setup", () => fixture.issue({ refresh: true }));
+    if (!(grant?.refreshToken && matches(entry(await restoreStage("product-read", () => query(grant), (value) => value.status), grant), "active", "permitted"))) {
       return crashUnverified(
         "No live family for the retry fixture.",
         reason.fixture("live-refresh-family-for-retry", "A live refresh family for the retry fixture")
@@ -291,7 +293,7 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
     const { retry, after } = retried;
     const entryAfter = entry(after, grant);
     const afterExchanges = [...retryExchanges];
-    const receipt = await recordedReceipt(fixture, grant, choseAt, afterExchanges);
+    const receipt = await restoreStage("owner-read", () => recordedReceipt(fixture, grant, choseAt, afterExchanges));
     const unfinished =
       retry !== 200 ||
       entryAfter.read_state !== "revoked" ||
@@ -312,8 +314,11 @@ const crashAndRetry = disruptiveCase(lifecycleCase(
       [beforeExchanges],
       [beforeResponse.evidence]
     );
+    sweepCost.maxMs = Math.max(sweepCost.maxMs, Date.now() - firstLegAt);
     const retainedAt = Date.now();
-    const retained = await retainedNotReplaced(fixture, query, clock, request, choseAt);
+    const retained = restartStepFits(0, sweepCost.maxMs)
+      ? await restoreStage("evidence-finalize", () => retainedNotReplaced(fixture, query, clock, request, choseAt))
+      : notRun(reason.fixture("kill-points-within-case-time", "Remaining budget for the additional restart and retained receipt"));
     sweepCost.maxMs = Math.max(sweepCost.maxMs, Date.now() - retainedAt);
     // The kills above land after the product answered, so they cannot show the order inside the request; the sweep can.
     const sweep = await inRequestSweep(fixture, query, request, choseAt, sweepCost);

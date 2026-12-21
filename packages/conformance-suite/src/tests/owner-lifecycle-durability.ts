@@ -21,6 +21,7 @@
 import { performControl } from "../controls/perform.ts";
 import { preflightCaseHistory, requireCaseHistoryRepair } from "../harness/case-product-history.ts";
 import { budgetRestartSteps, requireProductRepair, restartStepFits } from "../harness/case-time-limit.ts";
+import { restoreStage } from "../harness/restore-timeline.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
@@ -357,7 +358,7 @@ const recordedBeforeDisclosure = disruptiveCase(ownerFixtureCase(
     const exchangeRefresh = needed(fixture.exchangeRefresh, control("exchangeRefresh", "The refresh exchange"));
     const legs: Leg[] = [];
     const restart = budgetRestartSteps(crash);
-    const missingRestart = () => notRun("restart-budget", "Remaining time for the next restart and verified hand-back.");
+    const missingRestart = () => notRun("restart-budget", "Remaining time for the next deciding observation and any required restart and verified hand-back.");
     const finish = (incomplete?: AssertionOutcome): Outcomes => {
       const outcome = worst(...legs.map((leg) => leg.outcome), ...(incomplete ? [incomplete] : []));
       return { "AS-44b": outcome, "7.23-17": outcome };
@@ -367,7 +368,14 @@ const recordedBeforeDisclosure = disruptiveCase(ownerFixtureCase(
 
     // 1. Issuance: the grant, its identifier and its first credentials were disclosed by the token response.
     if (!restartStepFits()) return finish(missingRestart());
-    const first = await issue(fixture, { refresh: true });
+    let legStarted = Date.now();
+    let legCost = 0;
+    const nextLegFits = () => {
+      legCost = Math.max(legCost, Date.now() - legStarted);
+      legStarted = Date.now();
+      return restartStepFits(0, legCost);
+    };
+    const first = await restoreStage("grant-setup", () => issue(fixture, { refresh: true }));
     grantIds.add(first.grantId);
     const refresh1 = needed(first.refreshToken, reason.fixture("refresh-credential", "A refresh credential from the issuance"));
     if (!(await restart())) return finish(missingRestart());
@@ -382,7 +390,8 @@ const recordedBeforeDisclosure = disruptiveCase(ownerFixtureCase(
     });
 
     // 2. Refresh supersession: the exchange disclosed a new refresh credential and superseded the old one.
-    const rotated = await decidingRun(() => exchangeRefresh(refresh1));
+    if (!nextLegFits()) return finish(missingRestart());
+    const rotated = await restoreStage("product-read", () => decidingRun(() => exchangeRefresh(refresh1)), (value) => value.status);
     const refresh2 = rotated.refreshToken;
     established(
       refresh2 !== undefined && tokenDecision(rotated.status, rotated.tokenResponseBody) === "issued",
@@ -403,9 +412,10 @@ const recordedBeforeDisclosure = disruptiveCase(ownerFixtureCase(
     });
 
     // 3. An erasure instruction: its identifier and acceptance were disclosed to the owner and the client.
-    const erased = await issue(fixture, {});
+    if (!nextLegFits()) return finish(missingRestart());
+    const erased = await restoreStage("grant-setup", () => issue(fixture, {}));
     grantIds.add(erased.grantId);
-    const erasure = await decidingRun(() => fixture.ownerErase(erased.grantId, "now"));
+    const erasure = await restoreStage("owner-read", () => decidingRun(() => fixture.ownerErase(erased.grantId, "now")));
     established(
       erasure.acknowledged && erasure.instruction,
       reason.fixture("acknowledged-erasure-instruction", "An acknowledged erasure request that names its instruction")
@@ -424,8 +434,9 @@ const recordedBeforeDisclosure = disruptiveCase(ownerFixtureCase(
     });
 
     // 4. Identifiers are never reused: a grant and an instruction created after the restarts are new.
-    const later = await issue(fixture, {});
-    const laterErasure = await decidingRun(() => fixture.ownerErase(later.grantId, "now"));
+    if (!nextLegFits()) return finish(missingRestart());
+    const later = await restoreStage("grant-setup", () => issue(fixture, {}));
+    const laterErasure = await restoreStage("owner-read", () => decidingRun(() => fixture.ownerErase(later.grantId, "now")));
     const laterInstruction = laterErasure.instruction?.id;
     legs.push({
       name: "no reuse",
@@ -442,7 +453,8 @@ const recordedBeforeDisclosure = disruptiveCase(ownerFixtureCase(
     legs.push({ name: "pairwise identifier", outcome: judgePairwiseAfterCrash(subjectId(first), subjectId(later)) });
 
     // 6. A consumed single-use window and a redeemed code (the one authorization code is spent when the window opens).
-    legs.push({ name: "single-use window", outcome: await singleUseSurvivesCrash(fixture, restart) });
+    if (!nextLegFits()) return finish(missingRestart());
+    legs.push({ name: "single-use window", outcome: await restoreStage("evidence-finalize", () => singleUseSurvivesCrash(fixture, restart)) });
 
     return finish();
   }

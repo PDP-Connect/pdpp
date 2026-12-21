@@ -38,7 +38,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
-import { detail } from "./selection-request-shape.ts";
+import { detail, terminalSelectionRefusal } from "./selection-request-shape.ts";
 import { reachedReview } from "./selection-validation.ts";
 
 const NO_VIEW_HOOK =
@@ -207,7 +207,9 @@ async function undefinedViewInReview(adapter: TargetAdapter): Promise<CaseVerdic
       shown
     );
   }
-  return decision.outcome.ownerPageRefusal !== undefined || (decision.outcome.status >= 400 && !isProductAnswerNonDecision(decision.outcome.status))
+  return decision.outcome.ownerPageRefusal !== undefined ||
+    (decision.outcome.status >= 400 && !isProductAnswerNonDecision(decision.outcome.status)) ||
+    terminalSelectionRefusal(decision.outcome, SELECTION_ERROR)
     ? pass(shown)
     : inconclusive(`The review ended with HTTP ${decision.outcome.status}, which neither refuses nor issues the request.`, shown);
 }

@@ -10,7 +10,8 @@
 
 import { type HoldingProxy, lifecycleOperationOf, startHoldingProxy } from "./holding-proxy.ts";
 import { stop } from "./case-stop.ts";
-import { requireProductRepair } from "./case-time-limit.ts";
+import { requireProductRepair, waitForCaseWallClock } from "./case-time-limit.ts";
+import { restoreStage } from "./restore-timeline.ts";
 import { CaseChannelError, type CaseChannelAbilities, type CaseChannelClient, type SecondInstance } from "./case-channel-client.ts";
 import { publishedFailure } from "./published-failure.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
@@ -256,7 +257,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
               await restart();
               restartedForClock = true;
             }
-            await channelAction("clock", () => channel.moveClock({ advance: move }));
+            await restoreStage("clock-step", () => channelAction("clock", () => channel.moveClock({ advance: move })));
             offsetMs += move * 1000;
             return;
           }
@@ -269,7 +270,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
               `A clock the suite can move: the launcher offers no clock verb, and ${Math.ceil(ahead / 1000)} s is past the suite's real-time wait cap of ${REAL_WAIT_CAP_MS / 1000} s`,
             );
           }
-          await new Promise((done) => setTimeout(done, ahead));
+          await waitForCaseWallClock(ahead);
         },
         restartAfterCrash: async () => {
           await channelAction("crash", () => channel.crash());

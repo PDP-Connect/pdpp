@@ -13,19 +13,12 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LIFECYCLE_CLIENT_SECRET } from "../../harness/client-issuer.ts";
 
 const NOT_OFFERED = 3;
 const START_LIMIT_MS = 60_000;
-const readFileOrEmpty = (file: string): string => {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return "";
-  }
-};
 const VERBS = ["prepare", "up", "down", "release", "clock", "collect"];
 const flags = process.argv.slice(2);
 const verb = flags.find((argument) => VERBS.includes(argument)) ?? "";
@@ -52,7 +45,7 @@ async function up() {
       PDPP_READY_FILE: readyFile,
       PDPP_READY_NONCE: readyNonce,
     },
-    stdio: "inherit",
+    stdio: ["inherit", "inherit", "inherit", "ipc"],
   });
   // A stop the suite asked for (its SIGTERM) ends `up` with exit 0; the app ending on its own is the app's exit code.
   let stopping = false;
@@ -61,20 +54,30 @@ async function up() {
     stopping = true;
     child.kill("SIGTERM");
   });
-  // Ready means the app wrote this run's nonce to the file; a file left by another process does not count. A wait the suite's
-  // own limit would end anyway is also ended here, so a hung app is named.
-  const deadline = Date.now() + START_LIMIT_MS;
-  while (readFileOrEmpty(readyFile) !== readyNonce) {
-    if (Date.now() > deadline) {
-      console.error("The app did not say it was ready.");
-      child.kill("SIGTERM");
-      process.exit(1);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  // The app acknowledges this launch's nonce only after its HTTP listener is running.
+  const ready = await new Promise<boolean>((resolve) => {
+    const onMessage = (message: unknown) => {
+      if (typeof message === "object" && message !== null && "referenceClientReady" in message && message.referenceClientReady === readyNonce) {
+        clearTimeout(timer);
+        child.off("message", onMessage);
+        resolve(true);
+      }
+    };
+    const timer = setTimeout(() => {
+      child.off("message", onMessage);
+      resolve(false);
+    }, START_LIMIT_MS);
+    child.on("message", onMessage);
+  });
+  if (!ready) {
+    console.error("The app did not say it was ready.");
+    child.kill("SIGTERM");
+    process.exit(1);
   }
   writeFileSync(envFile, JSON.stringify({ APP_CLIENT_SECRET: LIFECYCLE_CLIENT_SECRET, APP_TEST_SIGNIN_CODE: signInCode }), {
     mode: 0o600,
   });
+  process.stdout.write("PDPP_REFERENCE_CLIENT_READY\n");
 }
 
 switch (verb) {

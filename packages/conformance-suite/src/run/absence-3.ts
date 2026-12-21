@@ -37,7 +37,7 @@ const obj = (value: unknown): Json => (value && typeof value === "object" && !Ar
 
 /** The Core lines each declaration item derives from: the contract's table in section 7.1, line for line. */
 export const ITEM_CORE_LINES: Readonly<Record<string, readonly number[]>> = {
-  "separated-topology": [107, 2581],
+  "separated-topology": [107, 2014, 2534, 2581, 2603],
   "multi-instance": [914, 1398, 2336],
   views: [914],
   "localized-review": [49, 1075, 2175],
@@ -69,6 +69,7 @@ export interface ProbeWorld {
   /** Values the run arranged before the probes: a stream with records, the token response of a grant it made. */
   readonly arrangement?: {
     readonly blobFetchUrl?: string;
+    readonly blobMediaType?: string;
     readonly instance?: string;
     readonly recordId?: string;
     readonly stream?: string;
@@ -182,9 +183,8 @@ const PROBES: Readonly<Record<string, readonly ProbeSpec[]>> = {
       needs: "blob",
       path: "{blobFetchUrl}",
       checks: [
-        ok200,
-        { role: "control", kind: "header-present", name: "content-type", why: "the answer is a blob response" },
-        { role: "absence", kind: "header-absent", name: "location", why: "no Location header (no redirect to a signed URL)" },
+        { role: "control", kind: "member-present", path: "delivery", why: "the authorized fixture blob returned its expected media or a valid redirect" },
+        { role: "absence", kind: "member-equals", path: "delivery", value: "direct", why: "the response directly served the fixture blob rather than redirecting" },
       ],
     },
   ],
@@ -248,10 +248,14 @@ const sharedLines = (item: string): ReadonlySet<number> => {
 export function recordsForItem(item: string, records: readonly RequirementRecord[], roles: ReadonlySet<string>): readonly RequirementRecord[] {
   const lines = new Set(ITEM_CORE_LINES[item] ?? []);
   const shared = sharedLines(item);
+  const separatedConditions = new Set(["A separated RS", "For a separated AS and RS", "In a separated deployment"]);
   return records.filter(({ trigger, role }) => {
     if (trigger.kind === "unconditional" || !lines.has(trigger.coreLine) || !roles.has(role)) {
       return false;
     }
+    // Discovery describes the deployed topology. It cannot excuse unconditional or co-located duties
+    // and says nothing about local caching or whether a particular action happened.
+    if (item === "separated-topology") return separatedConditions.has(trigger.condition);
     return !shared.has(trigger.coreLine) || (trigger.kind === "optional-capability" && trigger.capability.includes(item));
   });
 }
@@ -287,6 +291,27 @@ function filled(spec: ProbeSpec, world: ProbeWorld): string | undefined {
   return base === undefined ? undefined : `${base.replace(/\/$/u, "")}${path}`;
 }
 
+/**
+ * Project the response to closed observations; do not follow or retain a redirect destination,
+ * and do not treat an error or negotiation response as direct blob delivery.
+ */
+function blobDeliveryReading(
+  observed: AbsenceProbeAnswer, requestedUrl: string, expectedMedia: string | undefined
+): AbsenceProbeAnswer {
+  const header = (name: string) => Object.entries(observed.headers).find(([key]) => key.toLowerCase() === name)?.[1];
+  const location = header("location");
+  const destination = location === undefined ? null : URL.parse(location, requestedUrl);
+  const media = (value: string | undefined) => value?.split(";", 1)[0]?.trim().toLowerCase();
+  const redirect = [302, 303, 307, 308].includes(observed.status) && destination?.protocol === "https:";
+  const direct = observed.status === 200 && !location && Boolean(media(expectedMedia)) &&
+    media(header("content-type")) === media(expectedMedia) && observed.body.length > 0;
+  return {
+    status: observed.status,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(redirect ? { delivery: "redirect" } : direct ? { delivery: "direct" } : {}),
+  };
+}
+
 type Sent = { readonly state: "passed" | "failed" | "unobserved"; readonly detail: string; readonly row: AbsenceProbeRow };
 
 async function sendProbe(
@@ -314,7 +339,8 @@ async function sendProbe(
     return { state, detail, row };
   }
   const request: AbsenceProbeRequest = { credential: spec.credential, method: "GET", url };
-  const answer = spec.needs === "token-response" ? (world.arrangement?.tokenResponse as AbsenceProbeAnswer) : await world.send({ ...request, ...(spec.headers && { headers: spec.headers }) });
+  const observed = spec.needs === "token-response" ? (world.arrangement?.tokenResponse as AbsenceProbeAnswer) : await world.send({ ...request, ...(spec.headers && { headers: spec.headers }) });
+  const answer = spec.needs === "blob" ? blobDeliveryReading(observed, url, world.arrangement?.blobMediaType) : observed;
   const row: RequestedAbsenceProbe = { kind: "request", label: spec.label, request, answer, checks: spec.checks, ...meta };
   const { state, detail } = judgeAbsenceProbe(row);
   return { state, detail, row };
