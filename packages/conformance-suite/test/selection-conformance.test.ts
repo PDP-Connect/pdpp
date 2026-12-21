@@ -1581,7 +1581,7 @@ it("routes alternative budget-date wording to human review", async () => {
     // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate capture.
     const result = await runCase(testCase, makeContext(adapter, []));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-    assert.ok(legacyDetail(result).includes("Human review"));
+    assert.ok(legacyDetail(result).includes("signed statement of a person's reading"));
   }
 });
 
@@ -1647,7 +1647,7 @@ it("discriminates consent defects on one observed surface at a time", async () =
     [instant, "false-relative-instant-label", "fail", "final review"],
     [instant, "inclusive-artifact-until", "fail", "approval artifact"],
     [instant, "change-retained-instant-until", "fail", "retained consent evidence"],
-    [instant, "alternative-instant-wording", "not-verified", "Human review"],
+    [instant, "alternative-instant-wording", "not-verified", "signed statement of a person's reading"],
     [instant, "unread-approval-artifact", "not-verified", "approval artifact"],
     [instant, "unread-issued-grant", "not-verified", "issued grant"],
     [optionalChoice, "show-preview-scope-on-final-review", "fail", "final owner review"],
