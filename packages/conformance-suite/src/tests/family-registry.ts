@@ -6,7 +6,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { familyPlanItems } from "../harness/runner.ts";
 import type { AssertionPlanItem } from "../report/result.ts";
 import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
-import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+import { AUTHORIZATION_CASES, LIFECYCLE_DISCOVERY_CASE } from "./authorization-family.ts";
 import { HOSTED_C9_CASES } from "./held-data-family-held.ts";
 import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
@@ -64,7 +64,12 @@ import { OWNER_QUOTA_MOVABLE_CLOCK_CASES } from "./owner-quota-movable-clock.ts"
  * and each reports the missing family adapter as a named input.
  */
 export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
-  authorization: [...AUTHORIZATION_CASES, ...NOTEST_N2_01_CASES, ...NOTEST_VAC_04_CASES],
+  authorization: [
+    ...AUTHORIZATION_CASES.filter(({ caseId }) => caseId !== LIFECYCLE_DISCOVERY_CASE.caseId),
+    ...NOTEST_N2_01_CASES,
+    ...NOTEST_VAC_04_CASES,
+  ],
+  authorizationDiscovery: [LIFECYCLE_DISCOVERY_CASE],
   heldData: [
     ...HELD_DATA_FAMILY_CASES.map((stored) => HOSTED_C9_CASES.find(({ caseId }) => caseId === stored.caseId) ?? stored),
     ...HOSTED_CLIENT_PROTOCOL_CASES,

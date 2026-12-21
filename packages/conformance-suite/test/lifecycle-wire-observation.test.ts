@@ -25,10 +25,12 @@ import type {
 } from "../src/harness/lifecycle-wire-trace.ts";
 import { claimsDigest, evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
+import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { stop } from "../src/harness/case-stop.ts";
+import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { lifecycleCase } from "../src/tests/lifecycle-case.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
@@ -1515,8 +1517,71 @@ it("blocks lifecycle scenarios on issuer-bound missing discovery but does not as
   assert.equal(blocked.reason?.code, "blocked-by:7-1692-0");
   const unbound = await withMetadataFor(() => ({ issuer: ISSUER }), run);
   assert.equal(unbound.outcome, "inconclusive");
+  for (const suffix of ["?", "?not-an-issuer=1", "#", " ", "\\"]) {
+    const malformed = await withMetadataFor((origin) => ({ issuer: origin + suffix }), run);
+    assert.equal(malformed.outcome, "inconclusive", suffix);
+  }
   const transient = await withMetadataFor((origin) => ({ issuer: origin }), run, 503);
   assert.equal(transient.outcome, "inconclusive");
+});
+
+it("decides mandatory lifecycle discovery at the RFC 8414 path even when client registration fails", async () => {
+  const seen: string[] = [];
+  let origin = "";
+  const path = "/.well-known/oauth-authorization-server/tenant";
+  const server = createServer((req, res) => {
+    seen.push(req.method + " " + req.url);
+    if (req.url === path) {
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+        issuer: origin + "/tenant",
+        authorization_endpoint: origin + "/authorize",
+        token_endpoint: origin + "/token",
+      }));
+    } else {
+      res.writeHead(req.url === "/tenant/register" ? 503 : 404).end();
+    }
+  });
+  await listenLoopback(server);
+  origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const mode = process.env.PDPP_CONFORMANCE_SUITE_AUTHORIZATION;
+  process.env.PDPP_CONFORMANCE_SUITE_AUTHORIZATION = "suite";
+  const target = new HttpTargetAdapter({
+    baseUrl: origin,
+    roles: ["authorization-server"],
+    streams: [],
+    targetId: "discovery",
+    targetVersion: "1",
+    capabilities: {
+      incrementalSync: false, ownerTokens: false, selfExport: false, separatedDeployment: false,
+      singleUseGrants: false, views: false,
+    },
+    kit: {
+      bases: { as: origin + "/tenant" },
+      multiInstance: false,
+      secrets: {},
+      parameters: {
+        pages: [],
+        clients: [{ name: "client", registration: "route" }],
+        routes: { clientRegister: { as: "none", method: "POST", url: "{as}/register" } },
+      },
+    },
+  });
+  try {
+    await target.setup();
+    assert.equal(target.families?.authorization, undefined);
+    assert.ok(seen.includes("POST /tenant/register"), JSON.stringify(seen));
+    const primary = registeredFamilyCaseList().find(({ caseId }) => caseId === "7-1692-0/authorization-family-lifecycle-discovery");
+    assert.ok(primary);
+    const results = await runFamilyAssertions(primary, target);
+    assert.equal(results[0]?.outcome, "fail", JSON.stringify(results));
+    assert.ok(seen.includes("GET " + path));
+    assert.ok(!seen.includes("GET /tenant/.well-known/oauth-authorization-server"));
+  } finally {
+    if (mode === undefined) delete process.env.PDPP_CONFORMANCE_SUITE_AUTHORIZATION;
+    else process.env.PDPP_CONFORMANCE_SUITE_AUTHORIZATION = mode;
+    await target.teardown();
+    await closeLoopback(server);
+  }
 });
 
 const withMetadata = <T>(run: (metadataUrl: string, origin: string) => Promise<T>) =>

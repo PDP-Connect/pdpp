@@ -18,6 +18,7 @@ export interface FamilyControls {
 
 export interface FamilyAdapters {
   readonly authorization: AuthorizationFamily;
+  readonly authorizationDiscovery: ConformanceFamily<"authorizationDiscovery"> & Pick<AuthorizationFamily, "metadataUrl" | "request">;
   readonly heldData: HeldDataFamily;
   readonly resources: ResourcesFamily;
   readonly sourceArtifacts: SourceArtifactsFamily;

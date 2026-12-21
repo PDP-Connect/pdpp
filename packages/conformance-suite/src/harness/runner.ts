@@ -189,6 +189,23 @@ function isSourcedFailure(outcome: AssertionOutcome | undefined): boolean {
   return outcome?.outcome === "fail" && hasNamedObservation(outcome);
 }
 
+function familyFrom<Kind extends keyof FamilyAdapters>(
+  adapter: Pick<TargetAdapter, "families">,
+  kind: Kind
+): FamilyAdapters[Kind] | undefined {
+  const direct = adapter.families?.[kind];
+  if (direct || kind !== "authorizationDiscovery") return direct;
+  const authorization = adapter.families?.authorization;
+  if (!authorization) return;
+  const discovery: FamilyAdapters["authorizationDiscovery"] = {
+    kind: "authorizationDiscovery",
+    limits: authorization.limits,
+    metadataUrl: authorization.metadataUrl,
+    request: authorization.request.bind(authorization),
+  };
+  return discovery as FamilyAdapters[Kind];
+}
+
 function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   family: FamilyAdapters[Kind],
@@ -213,7 +230,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
           ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId))
           : undefined;
         await opened?.arrange?.();
-        const used = opened ? (opened.adapter.families?.[testCase.family] as FamilyAdapters[Kind] | undefined) : family;
+        const used = opened ? familyFrom(opened.adapter, testCase.family) : family;
         if (!used) {
           throw stop.control(`families.${testCase.family}`, "The disposable server supplies no such family adapter.");
         }
@@ -286,7 +303,7 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
   adapter: Pick<TargetAdapter, "families" | "applicability" | "controls" | "disposableTarget">
 ): Promise<AssertionResult> {
   const { caseId } = testCase;
-  const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
+  const family = guardFamily(familyFrom(adapter, testCase.family));
   if (!family) {
     return { caseId, ...familyAdapterAbsent(testCase.family) };
   }
@@ -349,7 +366,7 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
 ): Promise<readonly AssertionResult[]> {
-  const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
+  const family = guardFamily(familyFrom(adapter, testCase.family));
   if (!family) {
     return testCase.requirements.map((record) => ({
       caseId: assertionId(testCase, record),

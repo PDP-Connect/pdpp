@@ -12,6 +12,18 @@ export const FIXTURE_AS_PATHS = {
   lifecycle: "/grant-lifecycle",
 };
 
+/** Derive the RFC 8414 address from a strict HTTP(S) issuer, including a path-qualified issuer. */
+export function rfc8414MetadataUrl(issuer: unknown): string | null {
+  if (typeof issuer !== "string" || !/^https?:\/\/[^/]+/iu.test(issuer)) return null;
+  if (issuer.includes("?") || issuer.includes("#") || issuer.includes("\\") || /\s/u.test(issuer)) return null;
+  if (Array.from(issuer).some((char) => (char.codePointAt(0) ?? 0) <= 32 || char.codePointAt(0) === 127)) return null;
+  const authority = issuer.slice(issuer.indexOf("//") + 2).split("/")[0];
+  if (authority?.includes("@")) return null;
+  const url = URL.parse(issuer);
+  if (!url || url.username || url.password) return null;
+  return new URL(FIXTURE_AS_PATHS.metadata + url.pathname.replace(/\/$/u, ""), url).href;
+}
+
 export const REFERENCE_TOKEN_PATH = "/oauth/token";
 
 export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";

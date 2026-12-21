@@ -286,10 +286,10 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
     return {
       verdict: options?.acceptRequired
         ? fail(
-            `fail, under review: product page disables Approve for a Core-valid request. The owner page served at ${page.url} refused approval: ${page.reason}`
+            "fail, under review: product page disables Approve for a Core-valid request. The owner page refused approval."
           )
         : inconclusive(
-            `The owner page served at ${page.url} refused approval (${page.reason}); neither a grant nor a denial happened.`
+            "The owner page refused approval; neither a grant nor a denial happened."
           ),
     };
   }

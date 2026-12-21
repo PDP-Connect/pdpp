@@ -8,7 +8,7 @@
 // `{actor.login}` come from the suite. Neither is ever logged or kept in a capture. The suite owns everything else: the browser, the loop that reads where the owner is, what is
 // captured, and when the owner has been sent back to the client.
 
-import { protocolValue, publishedFailure, SuiteStepError, textClass } from "../published-failure.ts";
+import { publishedFailure, SuiteStepError, textClass } from "../published-failure.ts";
 import type { BrowserPage } from "./cdp-browser.ts";
 import { type PageRender, type RenderReadConfig, renderReaderScript } from "../consent-render.ts";
 
@@ -431,7 +431,7 @@ async function runCommand(
     const found = finder(by, fillSelector(control, values));
     const deadline = Date.now() + OFFERED_MS;
     while (!(await page.evaluate<boolean>(`${found} !== null`))) {
-      if (Date.now() > deadline) throw new PageTaskNotOffered(`The page does not offer ${control}.`);
+      if (Date.now() > deadline) throw new PageTaskNotOffered("The page does not offer the declared control.", ` Selector: ${control}`);
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     return;
@@ -445,7 +445,7 @@ async function runCommand(
     let retries = 0;
     let lastPress = 0;
     while (!(await page.evaluate<boolean>(`${targetFound} !== null`))) {
-      if (Date.now() > deadline) throw new SuiteStepError(`The page did not show ${target} after the owner pressed ${control}.`, await nearbyControls(page, target));
+      if (Date.now() > deadline) throw new SuiteStepError("The page did not show the declared target after the owner pressed the declared control.", ` Selectors: ${target}; ${control}.${await nearbyControls(page, target)}`);
       const failed = await page.evaluate<boolean>(`${failedFound} !== null`);
       if (failed) {
         // The page's own failed state: wait, then press the "Try again" button inside it, at most three times.
@@ -472,7 +472,7 @@ async function runCommand(
   while (!(await exists())) {
     if (Date.now() > deadline) {
       if (optional) return;
-      throw new SuiteStepError(`The page offers nothing matching ${selector}.`, await nearbyControls(page, selector));
+      throw new SuiteStepError("The page offers nothing matching the declared control.", ` Selector: ${selector}.${await nearbyControls(page, selector)}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -481,16 +481,15 @@ async function runCommand(
       `(() => { const el = ${find}; return { type: el instanceof HTMLInputElement ? el.type : "", min: el.min ?? "", max: el.max ?? "" }; })()`
     );
     const typed = fill(command[3] as string, secrets, values);
-    // A typed secret is never shown; a case value (a date bound, a choice) is a bounded protocol value.
-    const shown = /\$\{/u.test(command[3] as string) ? "the typed secret" : protocolValue(typed);
+    // The public result describes the attempted input; it never renders a typed value or DOM attribute.
     const value = controlValue(typed, control.type);
     if (value === null) {
-      throw new SuiteStepError(`The page's ${protocolValue(control.type)} control cannot hold ${shown} as it is, so the owner's choice would change.`);
+      throw new SuiteStepError("The page control cannot hold the requested value as it is, so the owner's choice would change.");
     }
     if (control.type === "date" || control.type === "datetime-local") {
       const at = boundAt(value);
       if ((control.min && at < boundAt(control.min)) || (control.max && at > boundAt(control.max))) {
-        throw new SuiteStepError(`The page's control allows ${control.min ? protocolValue(control.min) : "any"} to ${control.max ? protocolValue(control.max) : "any"}, which does not take ${shown}.`);
+        throw new SuiteStepError("The page's control bounds do not take the requested date or time.");
       }
     }
     // The element's own setter, so a control the page keeps in its own state (a React input) sees the owner's value.
@@ -508,11 +507,11 @@ async function runCommand(
       // approval then carries what the page keeps (a required field stays ticked).
       if (state.disabled && optional) return;
       if (state.disabled) {
-        throw new SuiteStepError(`The page keeps ${selector} ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`);
+        throw new SuiteStepError(`The page keeps the declared control ${state.checked ? "ticked" : "unticked"} and does not let the owner change it.`, ` Selector: ${selector}.`);
       }
       await page.evaluate(`${find}.click()`);
       const after = await page.evaluate<boolean>(`${find}.checked === true`);
-      if (after !== wanted) throw new SuiteStepError(`The page did not keep ${selector} ${wanted ? "ticked" : "unticked"} after the owner pressed it.`);
+      if (after !== wanted) throw new SuiteStepError(`The page did not keep the declared control ${wanted ? "ticked" : "unticked"} after the owner pressed it.`, ` Selector: ${selector}.`);
     }
   } else if (action === "click") {
     await page.evaluate(`${find}.click()`);
@@ -540,27 +539,27 @@ export async function runCommands(
     if (!onDeclared(url, origins)) {
       const origin = originOf(url);
       throw new SuiteStepError(
-        `The browser is on ${origin === "null" ? "a page with no origin" : protocolValue(origin)}, which is not one of the origins the product declared. The ${command[0]} command did not run and no secret was typed there.`,
-        origin === "null" ? ` (${url === "" ? "its address could not be read" : url.slice(0, 40)})` : ""
+        `The browser is not on an origin the product declared. The ${command[0]} command did not run and no secret was typed there.`,
+        origin === "null" ? " No usable origin was observed." : " A different origin was observed."
       );
     }
     const startedAt = Date.now();
     await runCommand(page, command, secrets, values, captured, settled);
     // A page command that held the owner a second or more: what a grant with a short lifetime is lost to.
     const took = Date.now() - startedAt;
-    if (took >= 1000) console.error(`[owner-pages] ${command[0]} ${typeof command[2] === "string" ? command[2].slice(0, 80) : ""} took ${took} ms`);
+    if (took >= 1000) console.error(`[owner-pages] ${command[0]} took ${took} ms`);
     if (command[0] === "wait") settled = true;
   }
 }
 
-/** The names (never the values) of the cookies the browser sends to `url`, so a stop shows whether a page session was held. */
+/** Only the count of cookies is public, never their names or values. */
 async function heldCookies(page: BrowserPage, url: string): Promise<string> {
   const header = await page.cookieHeader(url).catch(() => "");
   const names = header
     .split(";")
     .map((pair) => pair.split("=")[0]?.trim() ?? "")
     .filter((name) => name !== "");
-  return names.length === 0 ? " The browser sends no cookie to that address." : ` The browser sends cookies named ${names.join(", ")} to that address.`;
+  return names.length === 0 ? " The browser sends no cookie to that address." : ` The browser sends ${names.length} cookie(s) to that address.`;
 }
 
 /** The presence of page text is public; only private evidence retains the page. */
@@ -640,12 +639,12 @@ async function playOwnerInner(options: {
     if (!onDeclared(url, origins)) {
       return stuck(
         addressOf(url),
-        `The browser is on ${originOf(url)}, which is not one of the origins the product declared. No command ran and no secret was typed there.`
+        "The browser is not on an origin the product declared. No command ran and no secret was typed there."
       );
     }
     const here = script.filter(({ match }) => addressMatches(fill(match, undefined, values), url));
     if (here.length === 0) {
-      return stuck(url, `No page of the browser script matches the page the owner is on, ${addressOf(url)}.${await said(page)}${await heldCookies(page, url)}`);
+      return stuck(url, `No page of the browser script matches the page the owner is on.${await said(page)}${await heldCookies(page, url)}`);
     }
     const task = (decision === "none" ? ["sign-in", "choose-accounts", "show"] : ["sign-in", "choose-accounts", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))
@@ -669,7 +668,7 @@ async function playOwnerInner(options: {
     try {
       commands = expandCommands(task.commands, lists);
     } catch (error) {
-      return stuck(url, error instanceof Error ? error.message : String(error));
+      return stuck(url, publishedFailure(error));
     }
     ran.set(`${url}\n${task.task}`, 1);
     // A request that picks no account needs no choice: the task has nothing to do and the owner stays where they are.
@@ -734,7 +733,7 @@ export async function signInOwner(options: {
   await page.navigate(startUrl);
   const url = await page.url();
   if (!onDeclared(url, origins)) {
-    return result(false, `The browser is on ${originOf(url)}, which is not one of the origins the product declared. No command ran and no secret was typed there.`);
+    return result(false, "The browser is not on an origin the product declared. No command ran and no secret was typed there.");
   }
   const task = script.find(({ task: name, match }) => name === "sign-in" && addressMatches(fill(match, undefined, values), url));
   if (!task) {
@@ -745,7 +744,7 @@ export async function signInOwner(options: {
   try {
     await runCommands(page, task.commands, origins, secrets, values);
   } catch (error) {
-    return result(false, error instanceof Error ? error.message : String(error));
+    return result(false, publishedFailure(error));
   }
   await page.waitForLoad();
   // A session cookie is not enough: a tracking cookie and an error page would pass. The owner must also be left on a
@@ -753,7 +752,7 @@ export async function signInOwner(options: {
   // signed in at its sign-in address to that same address, so the field the first command typed into is the proof.
   const ended = await page.url().catch(() => "");
   if (!onDeclared(ended, origins)) {
-    return result(false, `The sign-in ended on ${originOf(ended)}, which is not one of the origins the product declared.`);
+    return result(false, "The sign-in ended outside the origins the product declared.");
   }
   const [, by, selector] = task.commands[0] as PageCommand;
   const stillAsking = await page.evaluate<boolean>(`${finder(by, selector as string)} !== null`).catch(() => false);

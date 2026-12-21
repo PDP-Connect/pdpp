@@ -340,7 +340,7 @@ export class OwnerPages {
       const here = await page.url().catch(() => "");
       if (!addressMatches(fillBase(this.#run, task.match), here)) {
         await watch.settle();
-        return { kind: "stuck", reason: `The "${name}" page opened ${withoutQuery(here)}, which its match does not name: the product sent the owner elsewhere.`, url: withoutQuery(here), writes: watch.writes };
+        return { kind: "stuck", reason: `The "${name}" page opened an address its declared match does not name.`, url: withoutQuery(here), writes: watch.writes };
       }
       try {
         await runCommands(page, task.commands, origins, {}, values, captured);

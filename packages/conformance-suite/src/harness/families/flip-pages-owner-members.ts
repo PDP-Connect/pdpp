@@ -68,7 +68,7 @@ export function erasureOnPage(effect: string | undefined, timing: "now" | "at-en
 function ranOrStop(where: string, outcome: OwnerTaskOutcome): Extract<OwnerTaskOutcome, { kind: "ran" }> | undefined {
   if (outcome.kind === "not-offered") return;
   if (outcome.kind === "stuck") {
-    throw stop.control(`owner-page.${where}`, `The owner's "${where}" page task did not run to its end on ${outcome.url}: ${outcome.reason}`);
+    throw stop.control(`owner-page.${where}`, `The owner's "${where}" page task did not run to its end: ${outcome.reason}`);
   }
   return outcome;
 }

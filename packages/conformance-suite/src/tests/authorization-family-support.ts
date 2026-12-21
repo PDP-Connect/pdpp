@@ -541,7 +541,7 @@ export const record = (value: unknown): Detail => object(value) ?? {};
 /** The exchange that returned each metadata record `discovery` handed out, so a verdict can cite what it read. */
 const metadataExchanges = new WeakMap<object, Parameters<typeof capturedExchangeEvidence>[0]>();
 
-export async function discovery(family: AuthorizationFamily) {
+export async function discovery(family: Pick<AuthorizationFamily, "metadataUrl" | "request">) {
   const response = await family.request(new Request(family.metadataUrl));
   if (response.status !== 200) {
     throw new ProductAnswer("request", { status: response.status });

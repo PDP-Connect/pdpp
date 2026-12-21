@@ -3626,11 +3626,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
                   return undefined;
                 }
                 // The trust and logo records above are already decided; a harness failure in this third review is
-                // charged to the two records it judges, with its message, and does not void the other two.
+                // charged to the two records it judges; the diagnostic stays private and does not void the other two.
                 const failed = {
                   outcome: "error" as const,
                   reason: reason.suiteError(
-                    `The hosted-client review did not complete: ${error instanceof Error ? error.message : String(error)}`
+                    "The hosted-client review did not complete."
                   ),
                 };
                 return { "6.R1033-1-m": failed, "6.R1033-2": failed };

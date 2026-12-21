@@ -7,7 +7,7 @@ import type { StopOutcome } from "../harness/case-stop.ts";
 import { stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
-import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
+import { FIXTURE_AS_PATHS, rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -584,6 +584,32 @@ export function preservesRequestedBounds(
   return Object.keys(requested).length > 0 &&
     ["since", "until"].every((bound) => issued[bound] === requested[bound]);
 }
+
+async function runLifecycleDiscovery(family: Pick<AuthorizationFamily, "metadataUrl" | "request">) {
+  const metadata = await discovery(family).catch((error: unknown) => {
+    if (error instanceof SyntaxError) throw stop.rerun("Lifecycle discovery did not provide an endpoint for this query.");
+    throw error;
+  });
+  if (rfc8414MetadataUrl(metadata.issuer) !== family.metadataUrl) {
+    throw stop.rerun("Lifecycle discovery did not provide an endpoint for this query.");
+  }
+  return citingMetadata(
+    observed(
+      "RFC 8414 metadata",
+      lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint) !== null,
+      "The metadata advertises pdpp_grant_lifecycle_endpoint as a URL.",
+      "The metadata does not advertise pdpp_grant_lifecycle_endpoint as a URL."
+    ),
+    metadata
+  );
+}
+
+export const LIFECYCLE_DISCOVERY_CASE: FamilyCase<"authorizationDiscovery"> = {
+  caseId: "7-1692-0/authorization-family-lifecycle-discovery",
+  family: "authorizationDiscovery",
+  requirements: requirementRecords(["7-1692-0"]),
+  run: runLifecycleDiscovery,
+};
 
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   publicRegistration,
@@ -1170,24 +1196,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     verdict: "per-record" as const,
   },
   // Core 1692: independent of owner review, extension or request availability.
-  defineAuthorizationCase(["7-1692-0"], "lifecycle-discovery", async (family) => {
-    const metadata = await discovery(family).catch((error: unknown) => {
-      if (error instanceof SyntaxError) throw stop.rerun("Lifecycle discovery did not provide an endpoint for this query.");
-      throw error;
-    });
-    if (!lifecycleEndpoint(metadata.issuer) || !issuerBoundMetadata(metadata, family.metadataUrl)) {
-      throw stop.rerun("Lifecycle discovery did not provide an endpoint for this query.");
-    }
-    return citingMetadata(
-      observed(
-        "RFC 8414 metadata",
-        lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint) !== null,
-        "The metadata advertises pdpp_grant_lifecycle_endpoint as a URL.",
-        "The metadata does not advertise pdpp_grant_lifecycle_endpoint as a URL."
-      ),
-      metadata
-    );
-  }),
+  defineAuthorizationCase(["7-1692-0"], "lifecycle-discovery", runLifecycleDiscovery),
   {
     ...defineAuthorizationCase(
       ["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn", "O7-2", "O7-1"],

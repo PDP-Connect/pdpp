@@ -33,6 +33,7 @@
 import { withBeginningSyncInventory } from "../harness/grant-inventory.ts";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import { rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
 import type {
   GrantRequest,
   IssuedGrant,
@@ -635,7 +636,8 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (!runOffersLifecycle(abilities)) {
       return;
     }
-    const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
+    const metadataUrl = rfc8414MetadataUrl(kit.bases.as ?? this.baseUrl);
+    if (!metadataUrl) return;
     // The operator, not the kit or target, supplies independent readings. An absent or unusable
     // file leaves the normal missing-input verdict; the judge still binds each reading to its captured text.
     const proseReadingsPath = process.env.PDPP_CONFORMANCE_READINGS;
@@ -649,7 +651,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       abilities,
       adapterId: this.targetId,
       channel,
-      metadataUrl: `${as}/.well-known/oauth-authorization-server`,
+      metadataUrl,
       ...(kit.parameters.revocationEndpoint && { revocationUrl: kit.parameters.revocationEndpoint.url.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole).replace(/([^:])\/\/+/gu, "$1/") }),
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
       ...(kit.parameters.persistedGrantVersions && { persistedGrantVersions: kit.parameters.persistedGrantVersions }),
@@ -747,6 +749,23 @@ export class HttpTargetAdapter implements TargetAdapter {
       this.subject = config.subject;
     }
     this.roles = config.roles;
+    if (this.roles.includes("authorization-server")) {
+      const metadataUrl = rfc8414MetadataUrl(kit?.bases.as ?? config.baseUrl);
+      if (metadataUrl) {
+        this.families = {
+          ...this.families,
+          authorizationDiscovery: {
+            kind: "authorizationDiscovery",
+            limits: [],
+            metadataUrl,
+            request: (outbound) => {
+              if (outbound.url !== metadataUrl) throw new Error("The discovery case tried an address other than the configured metadata URL.");
+              return fetch(outbound, { redirect: "manual" });
+            },
+          },
+        };
+      }
+    }
     this.capabilities = config.capabilities;
     // A kit that states declaration acceptance is public (parameters.declarationAcceptance.scope) establishes that the
     // seeded source's capabilities are public: selection cases then judge a refusal at entry, not in owner review.

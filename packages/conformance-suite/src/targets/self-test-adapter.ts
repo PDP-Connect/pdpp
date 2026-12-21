@@ -607,7 +607,7 @@ export class SelfTestAdapter implements TargetAdapter {
   }
 
   async beginFamilyCase(family: keyof FamilyAdapters, options?: FamilyCaseNeeds): Promise<void> {
-    await this.familySupply?.begin(family, options);
+    await this.familySupply?.begin(family === "authorizationDiscovery" ? "authorization" : family, options);
   }
 
   async declaredViews(): Promise<
