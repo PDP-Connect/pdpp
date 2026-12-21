@@ -69,7 +69,7 @@ import { kitIntrospect, kitIntrospectByScope } from "../harness/seed/token-intro
 import { kitLocalIntrospection } from "../harness/kit/local-introspection.ts";
 import { otherOwnerServerOpener } from "../harness/seed/other-owner-server.ts";
 import { type RevocationInterruption, revocationInterruption } from "../harness/families/revocation-interruption.ts";
-import { caseChannelFromEnv, onProductBoot, operatorDiagnosticControl } from "../harness/case-channel-client.ts";
+import { caseChannelFromEnv, onProductBoot, onProductRecovery, operatorDiagnosticControl } from "../harness/case-channel-client.ts";
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
@@ -693,6 +693,13 @@ export class HttpTargetAdapter implements TargetAdapter {
   constructor(config: HttpTargetConfig) {
     this.config = config;
     onProductBoot(() => this.takeTheNewBoot());
+    onProductRecovery(async () => {
+      const kit = this.config.kit;
+      // Use the declared owner control with the just-refreshed private values, not a retry of the failed case.
+      const mint = kit && routeContext(kit).mintOwnerToken;
+      if (!mint) throw new Error("no declared owner credential readiness control");
+      await mint({});
+    });
     const kit = config.kit;
     this.members = kit
       ? kitTargetMembers({

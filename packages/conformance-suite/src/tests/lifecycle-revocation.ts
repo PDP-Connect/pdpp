@@ -269,8 +269,10 @@ const crashAndRetry = lifecycleCase(
         )
       );
     }
+    const firstRecoveryAt = Date.now();
     await advance(fixture, clock, clock.T0 + 4 * clock.HOUR);
     await fixture.restartAfterRevocationCrash();
+    const sweepCost = { maxMs: Date.now() - firstRecoveryAt };
     // The state the owner and the client would see between the interruption and the retry: a lifecycle read, no effect.
     // The suite keeps its own record of that reply; S10-revocation-17 is decided on it.
     const { value: beforeResponse, exchanges: beforeExchanges } = await withExchangeLog(() => query(grant));
@@ -306,11 +308,13 @@ const crashAndRetry = lifecycleCase(
       [beforeExchanges],
       [beforeResponse.evidence]
     );
+    const retainedAt = Date.now();
     const retained = await retainedNotReplaced(fixture, query, clock, request, choseAt);
+    sweepCost.maxMs = Math.max(sweepCost.maxMs, Date.now() - retainedAt);
     // The kills above land after the product answered, so they cannot show the order inside the request; the sweep can.
-    const sweep = await inRequestSweep(fixture, query, request, choseAt);
+    const sweep = await inRequestSweep(fixture, query, request, choseAt, sweepCost);
     // The scope arm "including grants already ended" needs a family whose grant had already ended.
-    const endedScope = await inRequestEndedSweep(fixture, query, request, choseAt);
+    const endedScope = await inRequestEndedSweep(fixture, query, request, choseAt, sweepCost);
     const retention = both(both(retained, sweep.retention), endedScope);
     // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
     const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
@@ -682,7 +686,8 @@ async function inRequestSweep(
   fixture: LifecycleFixture,
   query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
   request: { readonly disposition: "delete"; readonly reportedAt: number },
-  choseAt: number
+  choseAt: number,
+  sweepCost: { maxMs: number }
 ): Promise<{ readonly ordering: CaseVerdict; readonly retention: CaseVerdict }> {
   const { crashDuringRevocation, restartAfterRevocationCrash, revokeToken } = fixture;
   if (!(crashDuringRevocation && restartAfterRevocationCrash && revokeToken)) {
@@ -697,7 +702,7 @@ async function inRequestSweep(
   let round = 0;
   let lastPointMs: number | undefined;
   for (let index = 0; ; index += 1) {
-    if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+    if (!sweepPointFits(sweepCost.maxMs)) {
       short = true;
       break;
     }
@@ -752,6 +757,7 @@ async function inRequestSweep(
       });
     }
     lastPointMs = Date.now() - pointStartedAt;
+    sweepCost.maxMs = Math.max(sweepCost.maxMs, lastPointMs);
   }
   const allPoints = (verdict: CaseVerdict): CaseVerdict =>
     short && verdict.outcome === "pass"
@@ -882,7 +888,8 @@ async function inRequestEndedSweep(
   fixture: LifecycleFixture,
   query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
   request: { readonly disposition: "delete"; readonly reportedAt: number },
-  choseAt: number
+  choseAt: number,
+  sweepCost: { maxMs: number }
 ): Promise<CaseVerdict> {
   const { crashDuringRevocation, restartAfterRevocationCrash, revokeToken } = fixture;
   if (!(crashDuringRevocation && restartAfterRevocationCrash && revokeToken)) {
@@ -896,7 +903,7 @@ async function inRequestEndedSweep(
   let round = 0;
   let lastPointMs: number | undefined;
   for (let index = 0; ; index += 1) {
-    if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+    if (!sweepPointFits(sweepCost.maxMs)) {
       return shortSweep(
         samples,
         deciding,
@@ -974,6 +981,7 @@ async function inRequestEndedSweep(
     }
     samples.push({ afterMs, answered: status !== null, state, detail });
     lastPointMs = Date.now() - pointStartedAt;
+    sweepCost.maxMs = Math.max(sweepCost.maxMs, lastPointMs);
   }
   return onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent);
 }

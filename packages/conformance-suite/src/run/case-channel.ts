@@ -17,6 +17,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from "node:path";
 import type { CaseChannelAbilities } from "../harness/case-channel-client.ts";
 import { STORED_CHANGES } from "../harness/case-channel-client.ts";
+import { caseLifecycleFence, withRecoveryBudget } from "../harness/case-lifecycle-fence.ts";
 import type { ExecContext, InstanceView } from "./executor.ts";
 
 /** The variable the executor's child reads the channel's address from. */
@@ -102,7 +103,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
   let refusal: string | undefined;
   /** True only between a clean stop and the next start or crash: when the operator events file is complete. */
   let stoppedClean = false;
-  let queue: Promise<unknown> = Promise.resolve();
+  const fence = caseLifecycleFence();
   let made = 0;
 
   const expectDown = async (what: string) => {
@@ -116,6 +117,24 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
       throw new ChannelError(409, `${what}, but the product's health address ${health} does not answer`);
     }
   };
+
+  const recover = async (signal: AbortSignal) => {
+    // The runner, not the abandoned client, owns stop/start and the private context commit.
+    const current = context.instance();
+    stoppedClean = false;
+    await context.crash();
+    await expectDown("the suite cleared the expired case's product");
+    signal.throwIfAborted();
+    await context.startAgain();
+    signal.throwIfAborted();
+    const view = context.instance();
+    if (view.contextFile !== current.contextFile) throw new ChannelError(409, "recovery changed the shared context path");
+    const ready = await answers(view.health);
+    if (!ready.up || ready.date === undefined || Math.abs(ready.date - Date.now()) > 5_000) {
+      throw new ChannelError(409, "recovered product did not answer on its default clock");
+    }
+  };
+
 
   const actions: Record<string, (body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
     abilities: async () => ({ ...channelAbilities(context) }),
@@ -292,9 +311,10 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
       return;
     }
     const name = (request.url ?? "/").replace(/^\//u, "");
+    const recovery = name === "recover-expired";
     const action = Object.hasOwn(actions, name) ? actions[name] : undefined;
-    if (!(action && request.method === "POST")) {
-      reply(404, { error: `no action ${name}: POST one of ${Object.keys(actions).join(", ")}` });
+    if ((!action && !recovery) || request.method !== "POST") {
+      reply(404, { error: "unknown case-channel action or method" });
       return;
     }
     let body: Record<string, unknown>;
@@ -304,11 +324,19 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
       reply(400, { error: (error as Error).message });
       return;
     }
-    // One action at a time: a crash during a start, or two clock moves, would make each observation meaningless.
-    const turn = queue.then(() => action(body));
-    queue = turn.catch(() => undefined);
     try {
-      reply(200, { ok: true, ...(await turn) });
+      if (recovery) {
+        if (typeof body.expiredEpoch !== "string" || !/^[a-f0-9-]{36}$/u.test(body.expiredEpoch)) {
+          throw new ChannelError(400, "recovery requires a valid expired epoch");
+        }
+        // Revoke before joining: a queued action cannot begin while recovery waits.
+        await withRecoveryBudget((signal) => fence.recover(body.expiredEpoch as string, signal, recover));
+        reply(200, { ok: true });
+      } else {
+        const value = await fence.enqueue(typeof body.caseEpoch === "string" ? body.caseEpoch : undefined,
+          () => action!(body));
+        reply(200, { ok: true, ...value });
+      }
     } catch (error) {
       reply(error instanceof ChannelError ? error.status : 500, { error: (error as Error).message });
     }
@@ -324,6 +352,8 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
     address,
     refusal: () => refusal,
     close: async () => {
+      // Do not race run cleanup against a parent lifecycle operation that was already in flight.
+      await fence.drain();
       for (const view of seconds.values()) {
         await context.endSecond(view).catch(() => undefined);
       }

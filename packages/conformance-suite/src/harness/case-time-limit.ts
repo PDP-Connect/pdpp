@@ -11,8 +11,9 @@
 // here; it keeps running until it ends on its own.
 
 import { resetProductClock, restoreProductClock } from "./browser/product-clock.ts";
-import { caseChannelFromEnv } from "./case-channel-client.ts";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { CASE_CHANNEL_VARIABLE, caseChannelFromEnv } from "./case-channel-client.ts";
+import { caseEpoch } from "./case-lifecycle-fence.ts";
+import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { stop } from "./stop.ts";
 
@@ -22,7 +23,7 @@ import { stop } from "./stop.ts";
  */
 export const CASE_TIME_LIMIT_MS = 400_000;
 
-const caseSignals = new AsyncLocalStorage<{ readonly signal: AbortSignal; readonly deadlineAt: number }>();
+let quarantinedCaseChannel: string | undefined;
 let timedOutCount = 0;
 
 /**
@@ -35,7 +36,7 @@ export function casesTimedOut(): number {
 
 /** The abort signal of the case running in this async context, if any. */
 export function caseAbortSignal(): AbortSignal | undefined {
-  return caseSignals.getStore()?.signal;
+  return caseEpoch.getStore()?.signal;
 }
 
 /**
@@ -44,7 +45,7 @@ export function caseAbortSignal(): AbortSignal | undefined {
  * the samples already taken are judged, instead of the case ending as a suite-error timeout with none of them read.
  */
 export function caseTimeLeftMs(now: number = Date.now()): number | undefined {
-  const held = caseSignals.getStore();
+  const held = caseEpoch.getStore();
   return held === undefined ? undefined : Math.max(0, held.deadlineAt - now);
 }
 
@@ -147,31 +148,44 @@ export function startCaseTimeLimit(
     timer = setTimeout(expire, limitMs);
   }
   const { signal } = controller;
+  const id = randomUUID();
   return {
     async within<T>(run: () => Promise<T>): Promise<T> {
-      if (signal.aborted) {
-        throw signal.reason;
+      const channel = caseChannelFromEnv();
+      if (channel && quarantinedCaseChannel === process.env[CASE_CHANNEL_VARIABLE]) {
+        throw stop.suiteError("Infrastructure: the shared product is quarantined after case timeout recovery could not verify a current instance.");
       }
+      if (signal.aborted) throw signal.reason;
       const timedOut = new Promise<never>((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
       resetProductClock();
-      const finished = Promise.race([caseSignals.run({ signal, deadlineAt: startedAt + limitMs }, run), timedOut]);
-      // Whatever the case did to the product's clock is undone when it ends, so a case that shares the instance after it is not judged on a moved clock.
-      const restore = async () => await restoreProductClock(caseChannelFromEnv());
-      let value: T;
-      try {
-        value = await finished;
-      } catch (error) {
+      const work = caseEpoch.run({ id, signal, deadlineAt: startedAt + limitMs }, async () => {
+        let value: T;
         try {
-          await restore();
-        } catch {
-          // Keep the original case error when cleanup also fails.
+          value = await run();
+        } catch (error) {
+          if (!signal.aborted) await restoreProductClock(channel).catch(() => undefined);
+          throw error;
+        }
+        signal.throwIfAborted();
+        await restoreProductClock(channel);
+        return value;
+      });
+      try {
+        return await Promise.race([work, timedOut]);
+      } catch (error) {
+        if (signal.aborted && channel) {
+          try {
+            if (!channel.recoverExpired) throw new Error("case-channel recovery is unavailable");
+            await channel.recoverExpired(id);
+            resetProductClock();
+          } catch {
+            quarantinedCaseChannel = process.env[CASE_CHANNEL_VARIABLE];
+          }
         }
         throw error;
       }
-      await restore();
-      return value;
     },
     end() {
       clearTimeout(timer);
