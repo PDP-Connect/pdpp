@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
 import { publishedCode } from "../harness/published-failure.ts";
-import { arrange } from "../harness/runner.ts";
+import { disruptiveCase, arrange } from "../harness/runner.ts";
 import type { ResourceSyncHistory, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
@@ -285,7 +285,7 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
   return seen.outcome();
 });
 
-const horizonRetention = defineCase(
+const horizonRetention = disruptiveCase(defineCase(
   "unexpired-sync-horizons-and-controlled-history-loss",
   ["RS-20b"],
   async (family) => {
@@ -483,6 +483,6 @@ const horizonRetention = defineCase(
     );
     return seen.outcome();
   }
-);
+));
 
 export const SYNC_RETENTION_CASES = [everyStream, horizonRetention];

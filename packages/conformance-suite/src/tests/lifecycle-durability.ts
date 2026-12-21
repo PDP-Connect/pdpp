@@ -19,7 +19,7 @@ import type {
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
+import { disruptiveCase, fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { SECURITY_ENDING_DECLARED_NOT_OBSERVED, securityEndingDecision } from "../requirements/applicability.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -1463,7 +1463,7 @@ export async function loseNewestHistory(
 /** The owner stages that say a terminal event is recorded: an applied delete is shown at one of these, never as pending. */
 const RECORDED_OR_LATER: ReadonlySet<string> = new Set(["recorded", "sent", "receipt-reported", "completed"]);
 
-const historyLoss = lifecycleCase(
+const historyLoss = disruptiveCase(lifecycleCase(
   "AS-44",
   "D4-history-loss-pends-owner-action-and-fails-closed",
   "D4. During a detected history loss the AS fails closed, records the owner's pending revocation and applies it before the first recovered answer.",
@@ -1571,7 +1571,7 @@ const historyLoss = lifecycleCase(
     });
     return labelHistoryLossVerdict(decided, lost.variant);
   }
-);
+));
 
 /**
  * Core 1826: while its history is unavailable the AS "MUST record each such request durably before it acknowledges it, and
@@ -1581,7 +1581,7 @@ const historyLoss = lifecycleCase(
  * ending route is the only way in. A refusal passes. An acknowledgement passes only if the record the owner reads, and
  * the first answer after the history is back, show the action: otherwise the AS acknowledged a request it did not keep.
  */
-const pendingRecordFailure = lifecycleCase(
+const pendingRecordFailure = disruptiveCase(lifecycleCase(
   "AS-44",
   "D4-pending-action-record-failure-is-not-acknowledged",
   "D4. While history is unavailable, an owner action the AS cannot record durably is not acknowledged, or is applied before the first recovered answer.",
@@ -1658,7 +1658,7 @@ const pendingRecordFailure = lifecycleCase(
       lost.variant
     );
   }
-);
+));
 
 /**
  * A package scenario when the adapter declares packages absent. Core 1987 makes the extended access profile, and with it

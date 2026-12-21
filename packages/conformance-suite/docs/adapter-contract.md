@@ -499,7 +499,14 @@ The suite checks `current: true` before changing history; unavailable controls a
 On hand-back the suite adopts the restarted instance, uses that recovery only after a protected `current: false`
 read, and verifies `current: true` afterward. A marked reboot requires actual fresh owner proof: the declared
 `ownerTokenMint`, or an independently authenticated `lifecycleHistory` read. Public health alone is not proof.
-The suite keeps a slice closed if hand-back fails and preserves a fatal credential adoption error.
+The suite runs ordinary legacy and family cases before any case in the same group that declares a disruptive control.
+Disruptive cases can stop, restart, restore or otherwise leave the shared instance unable to support later observations.
+The suite keeps the slice closed if hand-back fails, reports only the failed proof's closed reason and numeric status
+when available, and preserves a fatal credential adoption error.
+
+Where ordinary observations cannot establish privacy equivalence across every supported entry point, the suite requests
+a signed operator statement that the observable answer on every supported route, including noninteractive routes, is
+equivalent to an ordinary owner decline. Missing equivalence evidence is Not run, not Pass or a suite error.
 
 An optional `declarationRead` reads the AS's independently stored declaration for `{source}` or `{sourceAlias}`.
 It is a same-AS GET with no request body, sent signed out or with the legitimate owner session. Map the complete returned

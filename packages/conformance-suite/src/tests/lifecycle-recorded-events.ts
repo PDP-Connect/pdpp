@@ -13,7 +13,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { disruptiveCase, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, T0 } from "./held-data.ts";
@@ -422,7 +422,7 @@ function recoveredResults(
   return { committed };
 }
 
-const multiGrantResults = lifecycleCase(
+const multiGrantResults = disruptiveCase(lifecycleCase(
   "AS-44",
   "P1a-partial-multi-grant-action-records-each-grant",
   "P1a. When a write is interrupted during a three-grant disconnect, acknowledged endings and dispositions survive reopening the store. A retry completes missing results without replacing recorded ones.",
@@ -579,7 +579,7 @@ const multiGrantResults = lifecycleCase(
       ? pass()
       : fail("The retry changed a recorded result or failed to durably record every grant's ending and disposition.");
   }
-);
+));
 
 export const LIFECYCLE_RECORDED_EVENT_CASES = [
   orderedComputation,

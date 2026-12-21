@@ -9,7 +9,7 @@ import type {
   PersistedReaderObservation,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { disruptiveCase, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, T0 } from "./held-data.ts";
@@ -520,7 +520,7 @@ async function readable(fixture: LifecycleFixture, grant: LifecycleGrantFixture)
   );
 }
 
-const upgrade = lifecycleCase(
+const upgrade = disruptiveCase(lifecycleCase(
   "AS-21",
   "upgrade-requires-fresh-consent-for-unlinked-family",
   "A version upgrade invalidates a live family lacking persisted bearer linkage and allows a fresh authorization.",
@@ -590,7 +590,7 @@ const upgrade = lifecycleCase(
     }
     return pass([...(unlinkedVerdict.evidence ?? []), ...(fresh.evidence ?? [])]);
   }
-);
+));
 
 /**
  * Revocation arm (Core 1477, AS item 21; Core 2781): a family the upgrade left without bearer linkage is state the AS
@@ -899,7 +899,7 @@ async function checkReaderSurfaces(
 }
 
 const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-binding") =>
-  lifecycleCase(
+  disruptiveCase(lifecycleCase(
     "AS-21",
     `persisted-reader-rejects-${example}`,
     "The current authorization reader rejects an unsupported record before introspection or route handling and accepts fresh consent.",
@@ -958,7 +958,7 @@ const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-
         ? pass()
         : inconclusive("Fresh authorization under the current reader did not produce an observed working grant.");
     }
-  );
+  ));
 
 export const TOKEN_LIFECYCLE_CASES = [
   expiry,

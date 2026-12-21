@@ -18,9 +18,9 @@ import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts
 test("an accepted recovery must reread current=true, and unavailable proof must not trigger a write", async () => {
   let writes = 0;
   const reestablishHistory = async () => { writes++; return { status: 202, body: {} }; };
-  await assert.rejects(restoreCaseHistory({ readRestoreHistory: async () => ({ status: 401, body: {} }), reestablishHistory }, 0), /did not establish currency/);
+  await assert.rejects(restoreCaseHistory({ readRestoreHistory: async () => ({ status: 401, body: {} }), reestablishHistory }, 0), /history read: HTTP 401/u);
   assert.equal(writes, 0);
-  await assert.rejects(restoreCaseHistory({ readRestoreHistory: async () => ({ status: 200, body: { current: false } }), reestablishHistory }, 0), /did not confirm current=true/);
+  await assert.rejects(restoreCaseHistory({ readRestoreHistory: async () => ({ status: 200, body: { current: false } }), reestablishHistory }, 0), /history read: still not current/u);
   assert.equal(writes, 1);
   await restoreCaseHistory({ readRestoreHistory: async () => ({ status: 200, body: { current: true } }), reestablishHistory }, 0);
   assert.equal(writes, 1);
@@ -114,7 +114,13 @@ for (const mode of ["return", "early-stop", "timeout", "owner-refuses", "fatal-a
         return "original result";
       });
       if (mode === "fatal-adoption") await assert.rejects(body, (error: unknown) => error === fatal);
-      else if (mode === "owner-refuses" || mode === "no-owner-proof") await assert.rejects(body, /product left degraded by case degrading-case/);
+      else if (mode === "owner-refuses" || mode === "no-owner-proof") await assert.rejects(body, (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /product left degraded by case degrading-case/u);
+        assert.match(error.message, mode === "owner-refuses" ? /owner verification: failed/u : /owner verification: unavailable/u);
+        assert.doesNotMatch(error.message, /private fixture detail/u);
+        return true;
+      });
       else if (mode === "early-stop") await assert.rejects(body, /original early stop/);
       else if (mode === "timeout") await assert.rejects(body, /timed out/);
       else assert.equal(await body, "original result");

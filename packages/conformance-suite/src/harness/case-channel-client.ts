@@ -166,10 +166,12 @@ export { BootCredentialAdoptionError } from "./boot-adoption-error.ts";
 export class CaseChannelError extends Error {
   readonly action: string;
   readonly status: number;
-  constructor(action: string, status: number, message: string) {
+  readonly publicCode: "restart-not-ready" | undefined;
+  constructor(action: string, status: number, message: string, publicCode?: "restart-not-ready") {
     super(`the run could not ${action}: ${message}`);
     this.action = action;
     this.status = status;
+    this.publicCode = publicCode;
   }
 }
 
@@ -262,7 +264,11 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
             } else {
               // Only the parent's receipt that the action changed nothing settles a failed boot-changing action.
               if (value.changed !== false) unanswered();
-              fail(new CaseChannelError(action, response.statusCode ?? 0, typeof value.error === "string" ? value.error : `answer ${response.statusCode}`));
+              fail(new CaseChannelError(
+                action, response.statusCode ?? 0,
+                typeof value.error === "string" ? value.error : `answer ${response.statusCode}`,
+                value.code === "restart-not-ready" ? value.code : undefined
+              ));
             }
           });
         },
@@ -295,11 +301,13 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       const expiresAt = Date.now() + budget;
       await withRecoveryBudget(async (signal) => {
         const result = await call("recover-expired", { expiredEpoch: id, deadlineAt, unadopted }, signal).catch((error: unknown) => {
-          throw new CaseRecoveryError(
-            error instanceof CaseChannelError && error.status >= 400 ? "restart" : "transport",
-            "failed",
-            { cause: error }
-          );
+          if (error instanceof CaseChannelError && error.publicCode === "restart-not-ready") {
+            throw new CaseRecoveryError("restart", "not ready", { cause: error });
+          }
+          if (error instanceof CaseChannelError && error.status >= 400) {
+            throw new CaseRecoveryError("restart", "failed", { cause: error, status: error.status });
+          }
+          throw new CaseRecoveryError("transport", "failed", { cause: error });
         });
         signal.throwIfAborted();
         const seen = unverifiedRecoveries.get(id);
@@ -326,7 +334,8 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
               const accepted = await verify();
               ownerProved ||= providesProof && accepted === true;
             } catch (error) {
-              if (error instanceof BootCredentialAdoptionError) throw error;
+              if (error instanceof BootCredentialAdoptionError || error instanceof CaseRecoveryError) throw error;
+              if (error instanceof Error && error.cause instanceof CaseRecoveryError) throw error.cause;
               // biome-ignore lint/style/useErrorCause: the cause is passed in the third (options) argument.
               throw new CaseRecoveryError("owner verification", "failed", { cause: error });
             }

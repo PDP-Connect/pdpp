@@ -18,6 +18,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
 import { protocolValue, publishedCode, textClass } from "../harness/published-failure.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { disruptiveCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { entry, object } from "./lifecycle-case.ts";
@@ -473,7 +474,7 @@ async function fourthVariant(
   return { "D4-9": attach(reading), "D4-10": undeclared };
 }
 
-const restoredHistory = open(
+const restoredHistory = disruptiveCase(open(
   "token-family-restored-history-fails-closed",
   ["AS-44a", "AS-44d", "AS-44e", "D4-1", "D4-3", "D4-6", "D4-7", "D4-8", "D4-9", "D4-10"],
   async (fixture, query) => {
@@ -513,7 +514,7 @@ const restoredHistory = open(
       ...fourth,
     };
   }
-);
+));
 
 type ErasureAnswer = Awaited<ReturnType<OwnerLifecycleFixture["ownerErase"]>>;
 
@@ -570,7 +571,7 @@ async function evidenceFailure(fixture: OwnerLifecycleFixture): Promise<Assertio
   return judgeEvidenceRefusal(unfaulted, attempt);
 }
 
-const restoreAcrossPaths = open(
+const restoreAcrossPaths = disruptiveCase(open(
   "token-family-restore-across-issuance-paths",
   ["D1-1", "D1-2", "D1a-1", "D1a-3", "D1a-4", "D1a-8"],
   async (fixture, query) => {
@@ -603,7 +604,7 @@ const restoreAcrossPaths = open(
       "D1a-8": await singleUseAfterRecovery(fixture),
     };
   }
-);
+));
 
 /** D1a-3: a lifecycle write authenticated by a token the restore alone revived. */
 async function lifecycleWrite(query: Query, grant: OwnerLifecycleGrant): Promise<AssertionOutcome> {
@@ -718,7 +719,7 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
  * detected, and which must fail closed (7.23-2); the statement is the product's own words as the owner route serves them,
  * judged by a reader who is not the builder (7.23-30, 7.23-31, 7.23-32).
  */
-const statementMatchesExercise = open(
+const statementMatchesExercise = disruptiveCase(open(
   "token-family-durability-statement-matches-exercise",
   ["D4-2", "7.23-2", "7.23-30", "7.23-31", "7.23-32"],
   async (fixture, query) => {
@@ -756,7 +757,7 @@ const statementMatchesExercise = open(
       "7.23-32": credentials,
     };
   }
-);
+));
 
 /** The history is lost (the product's own loss of history, declared detected) and the owner's grant answers fail-closed. */
 async function historyLossClosed(fixture: OwnerLifecycleFixture, query: Query): Promise<AssertionOutcome> {

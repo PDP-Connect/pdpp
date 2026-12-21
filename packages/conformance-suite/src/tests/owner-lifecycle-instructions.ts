@@ -4,6 +4,7 @@
 import { redactCredentials } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { disruptiveCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -343,7 +344,7 @@ async function acknowledgementSurvivesKill(
     : outcome;
 }
 
-const durability = ownerCase(
+const durability = disruptiveCase(ownerCase(
   "owner-erasure-acknowledgement-follows-durable-record",
   ["AS-42a"],
   async (fixture, query) => {
@@ -461,7 +462,7 @@ const durability = ownerCase(
     }
     return { "AS-42a": durabilityOutcome };
   }
-);
+));
 
 /** The advance-erasure case waits for three real short grants to end, so a target that holds its clock arranges it on the real one. */
 const advancementOnRealTime: FamilyCase<"tokens"> = { ...advancement, realTime: true };

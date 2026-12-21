@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
-import { arrange } from "../harness/runner.ts";
+import { arrange, disruptiveCase } from "../harness/runner.ts";
 import type { ResourceFailureKind, ResourceFailureProbe, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange, MIXED_EXISTING_FIELD, MIXED_INVENTED_FIELD } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -305,7 +305,7 @@ async function expiredByRestore(family: ResourcesFamily) {
   return judgeEnvelope(seen, reply, "cursor_expired");
 }
 
-const expired = defineCase("expired-checkpoint-error-envelope", ["8.L2430a"], async (family) => {
+const expired = disruptiveCase(defineCase("expired-checkpoint-error-envelope", ["8.L2430a"], async (family) => {
   const probe = await family.openFailureProbe?.("expired-checkpoint").catch(() => undefined);
   if (!probe) {
     return expiredByRestore(family);
@@ -315,7 +315,7 @@ const expired = defineCase("expired-checkpoint-error-envelope", ["8.L2430a"], as
   } finally {
     await probe.close();
   }
-});
+}));
 
 const unsafeProjection = storageCase(
   "8.L2427a",

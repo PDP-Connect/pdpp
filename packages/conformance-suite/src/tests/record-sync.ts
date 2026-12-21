@@ -552,6 +552,7 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
     caseId: "RS-23/missing-reference-history-expires-the-original-checkpoint",
     requirementId: "RS-23",
     observation: { kind: "adapter-observed" },
+    disruptive: true,
     assertion:
       "A checkpoint that previously replayed a redacted reference expires after losing just its dependency history.",
     async run(context) {

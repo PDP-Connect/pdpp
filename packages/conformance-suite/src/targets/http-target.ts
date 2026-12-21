@@ -43,6 +43,7 @@ import type {
   TargetCapabilities,
   TargetReviewIdentity,
 } from "../harness/adapter.ts";
+import { CaseRecoveryError } from "../harness/case-lifecycle-fence.ts";
 import { CaseStop, stop } from "../harness/case-stop.ts";
 import { publishedFailure } from "../harness/published-failure.ts";
 import { isBootCredentialAdoptionError } from "../harness/boot-adoption-error.ts";
@@ -716,8 +717,12 @@ export class HttpTargetAdapter implements TargetAdapter {
       }
       if (!protectedHistory) return false;
       const { reply } = await sendBootstrapHistory(kit, "lifecycleHistory");
-      return reply.status === 200 && typeof reply.json === "object" && reply.json !== null &&
-        "current" in reply.json && reply.json.current === true;
+      if (reply.status !== 200) throw new CaseRecoveryError("history read", "failed", { status: reply.status });
+      if (typeof reply.json !== "object" || reply.json === null || !("current" in reply.json) || typeof reply.json.current !== "boolean") {
+        throw new CaseRecoveryError("history read", "invalid response");
+      }
+      if (!reply.json.current) throw new CaseRecoveryError("history read", "still not current");
+      return true;
     }, { providesOwnerProof: Boolean(kit?.parameters.routes?.ownerTokenMint || protectedHistory) });
     this.members = kit
       ? kitTargetMembers({

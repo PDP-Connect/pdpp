@@ -3,7 +3,7 @@
 
 import { setTimeout as delay } from "node:timers/promises";
 import { isBootCredentialAdoptionError } from "./boot-adoption-error.ts";
-import { caseEpoch } from "./case-lifecycle-fence.ts";
+import { CaseRecoveryError, caseEpoch } from "./case-lifecycle-fence.ts";
 import { requireProductRepair } from "./case-time-limit.ts";
 
 type HistoryReply = { readonly status: number; readonly body?: unknown };
@@ -41,29 +41,42 @@ export async function preflightCaseHistory(fixture: HistoryRepair): Promise<stri
 
 /** Infrastructure only; never evidence of the failing-closed behavior under test. No write on a missing/unreadable state. */
 export async function restoreCaseHistory(fixture: HistoryRepair, pollMs = 250): Promise<void> {
-  if (!fixture.readRestoreHistory) throw new Error("the kit did not declare an owner history read");
+  const read = fixture.readRestoreHistory;
+  if (!read) throw new CaseRecoveryError("history read", "unavailable");
+  const readCurrent = async (): Promise<boolean> => {
+    const reply = await read().catch((error: unknown) => {
+      if (isBootCredentialAdoptionError(error) || error instanceof CaseRecoveryError) throw error;
+      throw new CaseRecoveryError("history read", "failed", { cause: error });
+    });
+    const value = current(reply);
+    if (value === undefined) throw new CaseRecoveryError("history read", "invalid response", reply.status === 200 ? undefined : { status: reply.status });
+    return value;
+  };
   const signal = caseEpoch.getStore()?.signal;
-  const before = current(await fixture.readRestoreHistory());
-  if (before === true) return;
-  if (before !== false) throw new Error("the owner history read did not establish currency");
+  if (await readCurrent()) return;
   signal?.throwIfAborted();
   if (fixture.reestablishHistory) {
-    const reply = await fixture.reestablishHistory();
-    if (reply.status < 200 || reply.status >= 300) throw new Error("the kit's owner history recovery was refused");
+    const reply = await fixture.reestablishHistory().catch((error: unknown) => {
+      if (isBootCredentialAdoptionError(error) || error instanceof CaseRecoveryError) throw error;
+      throw new CaseRecoveryError("history re-establish", "failed", { cause: error });
+    });
+    if (reply.status < 200 || reply.status >= 300) throw new CaseRecoveryError("history re-establish", "failed", { status: reply.status });
   } else if (fixture.restoreAuthoritativeHistory) {
-    await fixture.restoreAuthoritativeHistory();
+    await fixture.restoreAuthoritativeHistory().catch((error: unknown) => {
+      if (isBootCredentialAdoptionError(error) || error instanceof CaseRecoveryError) throw error;
+      throw new CaseRecoveryError("history re-establish", "failed", { cause: error });
+    });
   } else {
-    throw new Error("the kit did not declare owner history recovery");
+    throw new CaseRecoveryError("history re-establish", "unavailable");
   }
   // A successful control response is not recovery. Re-read the same protected owner route.
   for (let index = 0; index < 9; index += 1) {
     signal?.throwIfAborted();
-    const verified = current(await fixture.readRestoreHistory());
-    if (verified === true) return;
-    if (verified !== false || index === 8) break;
+    if (await readCurrent()) return;
+    if (index === 8) break;
     await delay(pollMs, undefined, signal ? { signal } : {});
   }
-  throw new Error("the owner history read did not confirm current=true after declared recovery");
+  throw new CaseRecoveryError("history read", "still not current");
 }
 
 /** Register before the first operation which can leave the shared disposable product degraded. */

@@ -207,7 +207,7 @@ for (const scenario of [
         .catch((failure: unknown) => failure);
       const outcome = stopOutcomeOf(error);
       assert.ok(outcome);
-      assert.match(outcome.reason.text, /restart: failed/);
+      assert.match(outcome.reason.text, /restart: HTTP 500/);
       const caseId = "RS-1/timeout-recovery";
       const requirement = CORE_RECORDS.find((record) => record.id === "5.R879-1");
       assert.ok(requirement);
@@ -217,7 +217,7 @@ for (const scenario of [
         results: [{ caseId, ...outcome }],
       });
       const text = JSON.stringify(assessment);
-      assert.match(text, /restart: failed/);
+      assert.match(text, /restart: HTTP 500/);
       assert.ok(!text.includes(privateDetail));
     } else if (scenario === "no-op") {
       assert.equal(await next.within(async () => used), "initial");

@@ -20,7 +20,7 @@ import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { arrange } from "../harness/runner.ts";
+import { disruptiveCase, arrange } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
@@ -1937,7 +1937,7 @@ async function asConfidentialClient(family: CapturingTokenFamily): Promise<Captu
   return { ...family, client: await family.confidentialClient() };
 }
 
-const confidentialDisposition = defineCase(
+const confidentialDisposition = disruptiveCase(defineCase(
   "AS-25",
   "token-family-retired-refresh-disposition-after-interruption",
   async (offered) => {
@@ -2106,7 +2106,7 @@ const confidentialDisposition = defineCase(
   },
   ["P4-2", "P4-6", "P4-8", "P4-9", "S10-revocation-12a", "S10-revocation-12b"],
   "per-record"
-);
+));
 
 const refreshResult = defineCase("AS-32", "token-family-refresh-returns-frozen-grant", async (family) => {
   const as = await oauth(family);
@@ -5718,6 +5718,7 @@ const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (fami
 
 const historyCompaction: FamilyCase<"tokens"> = {
   caseId: "7.23-36b/token-history-compaction",
+  disruptive: true,
   family: "tokens",
   requirements: requirementRecords(["7.23-36b"]),
   async run(_family, context) {

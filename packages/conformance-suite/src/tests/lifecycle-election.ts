@@ -6,7 +6,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { disruptiveCase, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { CLOCK_SLACK_MS } from "./held-data-pass-through.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
@@ -420,7 +420,7 @@ const endingFields = (answer: WireObject) => {
  * state under the set-back clock. A server that judged the ending against its current clock would answer the grant
  * live again. Isolated control: a throwaway machine whose clock is moved; never the measured deployment.
  */
-const holdsWhenClockGoesBack = lifecycleCase(
+const holdsWhenClockGoesBack = disruptiveCase(lifecycleCase(
   "AS-42",
   "immediate-erasure-deadlines-hold-when-the-system-clock-goes-back",
   "An immediate erasure's ending, effective time and stop-use deadline do not move, and use stays ended, when the AS's system clock is set back and the server restarts.",
@@ -504,7 +504,7 @@ const holdsWhenClockGoesBack = lifecycleCase(
       pass();
     return labelHistoryLossVerdict(verdict, SYSTEM_CLOCK_SET_BACK);
   }
-);
+));
 
 /** The label the record of the clock set-back carries (driver ruling on 7.14-1, 12-12 02:17Z). */
 export const SYSTEM_CLOCK_SET_BACK = "system clock set back from outside the product";

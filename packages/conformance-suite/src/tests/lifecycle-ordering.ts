@@ -6,7 +6,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
+import { disruptiveCase, fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { judgeTerminalOrder, terminalGrantDigest } from "../harness/terminal-order-receipt.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
@@ -302,7 +302,7 @@ const staleReplicaD14 = lifecycleCase(
   }
 );
 
-const survivesReopen = lifecycleCase(
+const survivesReopen = disruptiveCase(lifecycleCase(
   "AS-44",
   "acknowledged-instruction-survives-disposable-service-reopen",
   "Acknowledged erasure survives discarding volatile state and reopening the latest durable history.",
@@ -358,7 +358,7 @@ const survivesReopen = lifecycleCase(
       ? inconclusive("Post-reopen lifecycle reads did not decide both grants.", evidence)
       : pass(evidence);
   }
-);
+));
 
 const faultBeforeAck = lifecycleCase(
   "AS-44",

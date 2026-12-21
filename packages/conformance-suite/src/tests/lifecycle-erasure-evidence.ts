@@ -9,7 +9,7 @@ import { isNonDecision, request } from "../harness/http.ts";
 import { rfc8414Document } from "../harness/evidence-routes.ts";
 import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
+import { disruptiveCase, fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
@@ -348,7 +348,7 @@ async function readDurabilityNotice(fixture: LifecycleFixture) {
   return { view, verdict: undefined };
 }
 
-const singleDiskClaim = lifecycleCase(
+const singleDiskClaim = disruptiveCase(lifecycleCase(
   "AS-44",
   "D4-owner-durability-makes-no-disk-loss-survival-claim",
   "An AS that keeps its history on a single disk does not claim the record survives loss of that disk.",
@@ -409,7 +409,7 @@ const singleDiskClaim = lifecycleCase(
       "Core 1828: the owner statement claims the record survives loss of the only disk holding history."
     );
   }
-);
+));
 
 /**
  * The owner's notice for a history that is unavailable (Core 1826). It is served only while the history is unavailable.

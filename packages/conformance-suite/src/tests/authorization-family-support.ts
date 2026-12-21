@@ -25,6 +25,7 @@ import {
   DECLARATION_ACCEPTANCE_INPUT,
   SELECTION_FIXTURE as FIXTURE,
   privacyEquivalenceGap,
+  privacyEquivalenceStatement,
 } from "../harness/selection-fixture.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import type { NeedCode, Owner, Reason } from "../report/verdict.ts";
@@ -2588,10 +2589,11 @@ export function deferralOutcome(
         ),
       }
     : {
-        outcome: "error" as const,
-        reason: reason.suiteError(
-          undecided.length > 0 ? `${gap} Undecided: ${undecided.map(({ lacks }) => lacks).join("; ")}.` : gap
-        ),
+        outcome: "not-run" as const,
+        reason: privacyEquivalenceStatement(entries, [
+          ...(ended.length > 0 ? [`The owner's decision ended: ${ended.join("; ")}.`] : []),
+          ...(undecided.length > 0 ? [`Undecided: ${undecided.map(({ lacks }) => lacks).join("; ")}.`] : []),
+        ].join(" ")),
       };
 }
 

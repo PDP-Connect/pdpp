@@ -1068,6 +1068,7 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
     run: checkOverwriteAfterFirstPage,
   },
   {
+    disruptive: true,
     caseId: "4.4-7/unavailable-history-refuses-the-original-checkpoint",
     clauseId: "4.4-7",
     observation: { kind: "adapter-observed" },

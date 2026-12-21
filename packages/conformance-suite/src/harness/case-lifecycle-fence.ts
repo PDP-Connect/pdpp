@@ -11,10 +11,14 @@ export const caseEpoch = new AsyncLocalStorage<{
 
 /** Public reasons use only closed recovery stages and classes, never the underlying error's message. */
 export class CaseRecoveryError extends Error {
-  readonly stage: "budget" | "transport" | "restart" | "adopt" | "owner verification";
-  readonly classification: "unavailable" | "failed" | "invalid receipt" | "timed out";
-  constructor(stage: CaseRecoveryError["stage"], classification: CaseRecoveryError["classification"], options?: ErrorOptions) {
-    super(`${stage}: ${classification}`, options);
+  readonly stage: "budget" | "transport" | "restart" | "adopt" | "owner verification" | "owner mint" | "history read" | "history re-establish";
+  readonly classification: "unavailable" | "failed" | "invalid receipt" | "timed out" | "not ready" | "invalid response" | "still not current";
+  readonly diagnostic: string;
+  constructor(stage: CaseRecoveryError["stage"], classification: CaseRecoveryError["classification"], options?: ErrorOptions & { readonly status?: number }) {
+    const status = options?.status;
+    const diagnostic = `${stage}: ${status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP ${status}` : classification}`;
+    super(diagnostic, options);
+    this.diagnostic = diagnostic;
     this.stage = stage;
     this.classification = classification;
   }

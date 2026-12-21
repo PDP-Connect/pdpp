@@ -73,6 +73,8 @@ export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
  */
 export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly caseId: string;
+  /** This case can stop, restart, or leave the shared product unable to serve later observations. */
+  readonly disruptive?: true;
   /**
    * A time limit for a case whose honest wait is longer than the runner's generic one (case-time-limit.ts), with the
    * reason in the case. Absent: the generic limit.
@@ -631,7 +633,19 @@ export type CaseVerdict = {
   | TypedCaseVerdict
 );
 
+export function splitDisruptiveCases<T extends { readonly disruptive?: true }>(cases: readonly T[]): { readonly ordinary: T[]; readonly disruptive: T[] } {
+  const ordinary: T[] = [];
+  const disruptive: T[] = [];
+  for (const entry of cases) (entry.disruptive ? disruptive : ordinary).push(entry);
+  return { ordinary, disruptive };
+}
+
+export function disruptiveCase<T>(entry: T): T & { readonly disruptive: true } {
+  return { ...entry, disruptive: true };
+}
+
 export type ConformanceCase = CaseScope & {
+  readonly disruptive?: true;
   /**
    * Gate on declared capability, seeded stream inventory, or both. When false
    * the body does not run and the case is Not run: a declaration cannot remove a

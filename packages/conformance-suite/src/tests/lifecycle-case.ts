@@ -428,7 +428,10 @@ export function lifecycleCase(
     return verdict.outcome === "pass" && !verdict.evidence?.length && decided
       ? { ...verdict, evidence: [decided] }
       : verdict;
-  }, options?.lifetimes && { lifetimes: options.lifetimes });
+  }, {
+    ...(options?.lifetimes && { lifetimes: options.lifetimes }),
+    ...((options?.restores || options?.verifiedHandback) && { disruptive: true }),
+  });
 }
 
 /**
@@ -521,7 +524,7 @@ export function deploymentCase(
    * fixture started with these short lifetimes so the wait it needs is a few minutes, not the product's ordinary hour.
    * A deployment that moves a virtual clock keeps the ordinary fixture.
    */
-  options?: { readonly lifetimes?: DeploymentLifetimes }
+  options?: { readonly lifetimes?: DeploymentLifetimes; readonly disruptive?: true }
 ): ConformanceCase {
   const caseId = `${requirementId}/${suffix}`;
   return {
@@ -529,6 +532,7 @@ export function deploymentCase(
     requirementId,
     assertion,
     observation: { kind },
+    ...(options?.disruptive && { disruptive: true }),
     async run({ adapter }) {
       const deployment = adapter.lifecycleDeployment;
       if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {

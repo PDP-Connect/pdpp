@@ -60,9 +60,11 @@ export interface CaseChannel {
 
 class ChannelError extends Error {
   readonly status: number;
-  constructor(status: number, message: string, options?: { readonly cause?: unknown }) {
+  readonly publicCode: "restart-not-ready" | undefined;
+  constructor(status: number, message: string, options?: ErrorOptions & { readonly publicCode?: "restart-not-ready" }) {
     super(message, options);
     this.status = status;
+    this.publicCode = options?.publicCode;
   }
 }
 
@@ -141,7 +143,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       signal.throwIfAborted();
       if ((await answers(view.health)).up) break;
       if (Date.now() >= readyBy) {
-        throw new ChannelError(409, `recovered product's health address ${view.health} does not answer`);
+        throw new ChannelError(409, "the recovered product did not become ready", { publicCode: "restart-not-ready" });
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
@@ -362,7 +364,12 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       }
     } catch (error) {
       const unchanged = !started || (error instanceof ChannelError && error.status === 400);
-      reply(error instanceof ChannelError ? error.status : 500, { error: (error as Error).message, ...(unchanged && { changed: false }) });
+      const publicCode = error instanceof ChannelError ? error.publicCode : undefined;
+      reply(error instanceof ChannelError ? error.status : 500, {
+        error: (error as Error).message,
+        ...(publicCode && { code: publicCode }),
+        ...(unchanged && { changed: false }),
+      });
     }
   };
 

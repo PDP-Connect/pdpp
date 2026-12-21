@@ -30,7 +30,7 @@ const pendingRecovery = new WeakMap<
   { readonly id: string; readonly error: string; attemptedFor?: string }
 >();
 const recoveryReason = (error: unknown): string =>
-  error instanceof CaseRecoveryError ? `${error.stage}: ${error.classification}` : "adopt: failed";
+  error instanceof CaseRecoveryError ? error.diagnostic : "credential adoption or hand-back: failed";
 const recoveryStop = (reason: string) =>
   stop.suiteError(`Infrastructure: case timeout recovery could not verify a current instance (${reason}); recovery is retried before the next case.`);
 let timedOutCount = 0;
@@ -38,7 +38,7 @@ let timedOutCount = 0;
 // Only deliberately degrading fixtures opt in. Keep this state outside the evidence body's
 // cancellation because that body can still be exiting when the runner owns cleanup.
 const repairs = new Map<string, Array<() => Promise<void>>>();
-const degraded = new WeakMap<CaseChannelClient, string>();
+const degraded = new WeakMap<CaseChannelClient, { readonly caseId: string; readonly diagnostic: string }>();
 
 export function requireProductRepair(verify?: () => Promise<void>): void {
   const current = caseEpoch.getStore();
@@ -52,8 +52,8 @@ export function requireProductRepair(verify?: () => Promise<void>): void {
   repairs.set(current.id, list);
 }
 
-const productDegraded = (caseId: string) =>
-  stop.suiteError(`Infrastructure: product left degraded by case ${caseId}; this slice cannot make further product observations.`);
+const productDegraded = ({ caseId, diagnostic }: { readonly caseId: string; readonly diagnostic: string }) =>
+  stop.suiteError(`Infrastructure: product left degraded by case ${caseId}; hand-back proof failed (${diagnostic}); this slice cannot make further product observations.`);
 
 export const MIN_RESTART_STEP_MS = 45_000;
 
@@ -61,6 +61,22 @@ export const MIN_RESTART_STEP_MS = 45_000;
 export function restartStepFits(extraWaitMs = 0, previousStepMs = 0): boolean {
   const left = caseTimeLeftMs();
   return left === undefined || left > Math.max(MIN_RESTART_STEP_MS, previousStepMs * 1.5) + extraWaitMs + 15_000;
+}
+
+/** Budget each repeated step before it can arm a destructive control. The longest elapsed step is the next estimate. */
+export function budgetRestartSteps(
+  restart: () => Promise<void>,
+  fits = restartStepFits,
+  now = Date.now
+): () => Promise<boolean> {
+  let slowest = 0;
+  return async () => {
+    if (!fits(0, slowest)) return false;
+    const started = now();
+    await restart();
+    slowest = Math.max(slowest, now() - started);
+    return true;
+  };
 }
 
 /**
@@ -294,12 +310,13 @@ export function startCaseTimeLimit(
           if (!signal.aborted) controller.abort(new Error("case evidence collection ended"));
           if (primaryAdoptionFailed) {
             // Preserve the runner-fatal adoption failure. Do not try another boot to classify it.
-            degraded.set(channel, caseId);
+            degraded.set(channel, { caseId, diagnostic: "credential adoption: failed" });
           } else {
             if (!channel.recoverExpired || Date.now() >= runEndsAt) {
-              degraded.set(channel, caseId);
+              const failure = { caseId, diagnostic: !channel.recoverExpired ? "restart: unavailable" : "budget: unavailable" };
+              degraded.set(channel, failure);
               // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
-              throw productDegraded(caseId);
+              throw productDegraded(failure);
             }
             try {
               await channel.recoverExpired(id, deadline, {
@@ -314,11 +331,12 @@ export function startCaseTimeLimit(
               resetProductClock();
               pendingRecovery.delete(channel);
             } catch (error) {
-              degraded.set(channel, caseId);
+              const failure = { caseId, diagnostic: recoveryReason(error) };
+              degraded.set(channel, failure);
               // biome-ignore lint/correctness/noUnsafeFinally: the runner must see a new fatal error from credential adoption.
               if (isBootCredentialAdoptionError(error)) throw error;
               // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
-              throw productDegraded(caseId);
+              throw productDegraded(failure);
             }
           }
         }

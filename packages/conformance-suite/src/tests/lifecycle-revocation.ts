@@ -9,7 +9,7 @@ import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import type { CaseVerdictForRecord, Evidence } from "../report/result.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { disruptiveCase, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { judgeTerminalOrder, terminalGrantDigest } from "../harness/terminal-order-receipt.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -220,7 +220,7 @@ function crashUnverified(detail: string, need: Reason<NeedCode>): CaseVerdict {
   };
 }
 
-const crashAndRetry = lifecycleCase(
+const crashAndRetry = disruptiveCase(lifecycleCase(
   "AS-44",
   "P4-revocation-completes-after-durable-request-crash",
   "P4. An authenticated delete request interrupted after durable retention completes on retry with the same credential and receipt time.",
@@ -362,7 +362,7 @@ const crashAndRetry = lifecycleCase(
       ),
     };
   }
-);
+));
 
 /** Report only the existing stage verdicts, not identifiers, wire messages, or timing. */
 export function withRevocationStageOutcomes(
@@ -1051,7 +1051,7 @@ export function nextKillPoints(samples: readonly InRequestSample[], round: numbe
  * in-request sweep. Before any retry the grant must read as it did (untouched) or carry the request's delete, its
  * instruction and the request's receipt time (complete); a grant whose state changed without them fails.
  */
-const consumedScopeInRequest = lifecycleCase(
+const consumedScopeInRequest = disruptiveCase(lifecycleCase(
   "AS-44",
   "P4-consumed-grant-delete-survives-in-request-kill",
   "P4. A delete revocation of a consumed grant's token, killed inside the request, leaves the grant untouched or with the request's delete, instruction and receipt time.",
@@ -1187,7 +1187,7 @@ const consumedScopeInRequest = lifecycleCase(
       })()
     ),
   { lifetimes: { accessTokenSeconds: CONSUMED_TOKEN_SECONDS } }
-);
+));
 
 /** The consumed-grant case decides only S10-revocation-16, so its verdict is that record's, as crashRecords names it. */
 function asRetentionRecord(verdict: CaseVerdict): CaseVerdict {
@@ -1224,7 +1224,7 @@ function objectInstruction(entryResult: Readonly<Record<string, unknown>>): bool
   return typeof entryResult.erasure === "object" && entryResult.erasure !== null;
 }
 
-const durableFamilyRevocation = lifecycleCase(
+const durableFamilyRevocation = disruptiveCase(lifecycleCase(
   "AS-44",
   "P4-family-delete-survives-takeover-and-reopen",
   "The AS keeps an acknowledged family revocation, its original erasure instruction and the owner's receipt through replica takeover and durable restart.",
@@ -1369,7 +1369,7 @@ const durableFamilyRevocation = lifecycleCase(
             [initial, takeover, reopen].flatMap((stage) => (stage.outcome === "pass" ? (stage.evidence ?? []) : []))
           ));
   }
-);
+));
 
 export const LIFECYCLE_REVOCATION_CASES = [
   revokeCurrent(true),

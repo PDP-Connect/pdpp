@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { INPUT, reason } from "../report/verdict.ts";
 import type { OwnerRecordCountObservation } from "./core-route-reads.ts";
 import type { AuthorizationPrivacyTranscript, SelectionOutcome } from "./adapter.ts";
 import type { CapturedRequest } from "./http-evidence-shape.ts";
@@ -108,6 +109,13 @@ export const DECLARATION_ACCEPTANCE_INPUT =
  */
 export const privacyEquivalenceGap = (observed: readonly string[]) =>
   `Privacy equivalence (Core 1216, 1228, 1232) is not established by the suite: it does not show identical observable answers to an ordinary owner decline on every supported entry point, including a noninteractive one. Entry points observed: ${observed.length > 0 ? observed.join(", ") : "none"}.`;
+
+export function privacyEquivalenceStatement(observed: readonly string[], detail?: string) {
+  return reason.input(
+    INPUT.statementList,
+    `A signed operator statement that every supported entry point answers like an ordinary owner decline. ${privacyEquivalenceGap(observed)}${detail ? ` ${detail}` : ""}`
+  );
+}
 
 /** A declaration display value exactly as rendered, with the language the AS attributed to it (null for none). */
 export interface DeclarationLabel {

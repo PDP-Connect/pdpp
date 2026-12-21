@@ -6,7 +6,7 @@ import { unavailableHook } from "../harness/adapter.ts";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type {
   DeclarationAcceptance,
   OwnerSelection,
@@ -16,7 +16,7 @@ import type {
 } from "../harness/selection-fixture.ts";
 import {
   SELECTION_FIXTURE as FIXTURE,
-  privacyEquivalenceGap,
+  privacyEquivalenceStatement,
 } from "../harness/selection-fixture.ts";
 import type { CaseScope, Evidence } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason } from "../report/verdict.ts";
@@ -350,7 +350,7 @@ export function reviewOutcome(decision: SelectionDecision | null, variation: Sha
       `${variation.label} was deferred to owner review, which ended for the client in a client-visible invalid_authorization_details instead of an owner decline (Core 1222, 2543).`
     );
   }
-  return suiteError(`${privacyEquivalenceGap([FIXTURE_ENTRY])} ${endOfDecision(decision, result)}`, undefined);
+  return notRun(privacyEquivalenceStatement([FIXTURE_ENTRY], endOfDecision(decision, result)));
 }
 
 /** What the owner's decision ended in, so a stop that is not a verdict says what the product answered. */

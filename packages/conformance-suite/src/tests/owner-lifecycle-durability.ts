@@ -20,11 +20,12 @@
 
 import { performControl } from "../controls/perform.ts";
 import { preflightCaseHistory, requireCaseHistoryRepair } from "../harness/case-product-history.ts";
-import { requireProductRepair } from "../harness/case-time-limit.ts";
+import { budgetRestartSteps, requireProductRepair, restartStepFits } from "../harness/case-time-limit.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { disruptiveCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { entry, matches, object, time } from "./lifecycle-case.ts";
@@ -194,7 +195,7 @@ async function firstAnswer(query: Query, grant: OwnerLifecycleGrant) {
   }
 }
 
-const unavailableHistory = ownerFixtureCase(
+const unavailableHistory = disruptiveCase(ownerFixtureCase(
   "token-family-history-unavailable-owner-requests",
   ["AS-44g", "7.23-22b", "7.23-23b", "7.23-23", "D4-4"],
   async (fixture, query): Promise<Outcomes> => {
@@ -225,6 +226,7 @@ const unavailableHistory = ownerFixtureCase(
       (await fixture.ownerEnd([scratch.grantId], { [scratch.grantId]: "keep" })).acknowledged,
       reason.fixture("acknowledged-scratch-ending", "An ordinary ending that moves the evidence ahead of the backup")
     );
+    established(restartStepFits(45_000), control("restart-budget", "Time to restore, observe pending actions and restart before case hand-back."));
     requireCaseHistoryRepair(fixture);
     await restoreBackup(fixture, snapshot, scratch.grantId);
     const lossAt = Date.now();
@@ -278,6 +280,7 @@ const unavailableHistory = ownerFixtureCase(
             );
 
     // Durable before acknowledged: the process is killed after the acknowledgements and started again.
+    established(restartStepFits(), control("restart-budget", "Time to verify the restart before case hand-back."));
     await crash();
     const reopened = await readHistory(fixture);
     const same = recorded.pending.every((before) => {
@@ -334,7 +337,7 @@ const unavailableHistory = ownerFixtureCase(
       "AS-44g": worst(accepted, shown, durable, applied),
     };
   }
-);
+));
 
 // ---------------------------------------------------------------------------------------------------------------------
 // AS-44b
@@ -345,7 +348,7 @@ interface Leg {
   readonly outcome: AssertionOutcome;
 }
 
-const recordedBeforeDisclosure = ownerFixtureCase(
+const recordedBeforeDisclosure = disruptiveCase(ownerFixtureCase(
   "token-family-events-recorded-before-disclosure",
   ["AS-44b", "7.23-17"],
   async (fixture, query): Promise<Outcomes> => {
@@ -353,14 +356,21 @@ const recordedBeforeDisclosure = ownerFixtureCase(
     const introspect = needed(fixture.introspect, control("introspect", "Token introspection"));
     const exchangeRefresh = needed(fixture.exchangeRefresh, control("exchangeRefresh", "The refresh exchange"));
     const legs: Leg[] = [];
+    const restart = budgetRestartSteps(crash);
+    const missingRestart = () => notRun("restart-budget", "Remaining time for the next restart and verified hand-back.");
+    const finish = (incomplete?: AssertionOutcome): Outcomes => {
+      const outcome = worst(...legs.map((leg) => leg.outcome), ...(incomplete ? [incomplete] : []));
+      return { "AS-44b": outcome, "7.23-17": outcome };
+    };
     const grantIds = new Set<string>();
     const instructionIds = new Set<string>();
 
     // 1. Issuance: the grant, its identifier and its first credentials were disclosed by the token response.
+    if (!restartStepFits()) return finish(missingRestart());
     const first = await issue(fixture, { refresh: true });
     grantIds.add(first.grantId);
     const refresh1 = needed(first.refreshToken, reason.fixture("refresh-credential", "A refresh credential from the issuance"));
-    await crash();
+    if (!(await restart())) return finish(missingRestart());
     const afterIssue = entry(await decidingRun(() => query(first)), first);
     const active = object(await introspect(first.accessToken)).active === true;
     legs.push({
@@ -378,7 +388,7 @@ const recordedBeforeDisclosure = ownerFixtureCase(
       refresh2 !== undefined && tokenDecision(rotated.status, rotated.tokenResponseBody) === "issued",
       reason.fixture("refresh-exchange", "A refresh exchange that issued a new refresh credential")
     );
-    await crash();
+    if (!(await restart())) return finish(missingRestart());
     const successor = await decidingRun(() => exchangeRefresh(refresh2 as string));
     const replay = await decidingRun(() => exchangeRefresh(refresh1));
     const successorIssued = tokenDecision(successor.status, successor.tokenResponseBody) === "issued";
@@ -403,7 +413,7 @@ const recordedBeforeDisclosure = ownerFixtureCase(
     const instruction = erasure.instruction as { readonly id: string; readonly acceptedAt: number };
     instructionIds.add(instruction.id);
     const before = object(entry(await decidingRun(() => query(erased)), erased).erasure);
-    await crash();
+    if (!(await restart())) return finish(missingRestart());
     const after = object(entry(await decidingRun(() => query(erased)), erased).erasure);
     legs.push({
       name: "erasure instruction",
@@ -424,7 +434,7 @@ const recordedBeforeDisclosure = ownerFixtureCase(
           ? fail("A grant identifier or instruction identifier created after the restarts repeated one disclosed before them.")
           : laterInstruction === undefined
             ? undecided("The later erasure request did not name its instruction, so its identifier could not be compared.")
-            : pass(`After two kills and restarts a new grant (${later.grantId}) and a new instruction (${laterInstruction}) repeated none of the identifiers disclosed before.`),
+            : pass(`After the kills and restarts a new grant (${later.grantId}) and a new instruction (${laterInstruction}) repeated none of the identifiers disclosed before.`),
     });
 
     // 5. The pairwise identifier: the issuance disclosed the owner and client pair's identifier, so a grant for the same
@@ -432,14 +442,13 @@ const recordedBeforeDisclosure = ownerFixtureCase(
     legs.push({ name: "pairwise identifier", outcome: judgePairwiseAfterCrash(subjectId(first), subjectId(later)) });
 
     // 6. A consumed single-use window and a redeemed code (the one authorization code is spent when the window opens).
-    legs.push({ name: "single-use window", outcome: await singleUseSurvivesCrash(fixture, crash) });
+    legs.push({ name: "single-use window", outcome: await singleUseSurvivesCrash(fixture, restart) });
 
-    const verdict = worst(...legs.map((leg) => leg.outcome));
-    return { "AS-44b": verdict, "7.23-17": verdict };
+    return finish();
   }
-);
+));
 
-async function singleUseSurvivesCrash(fixture: OwnerLifecycleFixture, crash: () => Promise<void>): Promise<AssertionOutcome> {
+async function singleUseSurvivesCrash(fixture: OwnerLifecycleFixture, restart: () => Promise<boolean>): Promise<AssertionOutcome> {
   const { stageSingleUseCode, read } = fixture;
   if (!(stageSingleUseCode && read)) {
     return {
@@ -456,7 +465,7 @@ async function singleUseSurvivesCrash(fixture: OwnerLifecycleFixture, crash: () 
   if (opened.status !== 200 || typeof token !== "string" || (await read(token)) !== 200) {
     return notRun("usable-first-single-use-window", "No first redemption and usable single-use window.");
   }
-  await crash();
+  if (!(await restart())) return notRun("restart-budget", "Remaining time for the single-use restart and verified hand-back.");
   // Core 7 (single_use): the window "does not limit the client to one request". The token the first redemption issued
   // may still read until the window ends, so a read after the restart is not judged. What must survive the kill is the
   // consumption itself: the AS recorded it before it answered, so the same code cannot open a second window.

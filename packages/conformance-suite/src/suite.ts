@@ -9,7 +9,7 @@ import { guidedDeselection } from "./cli/guided-start-catalog.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
-import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
+import { assertionId, makeContext, notRun, runCases, runFamilyAssertions, splitDisruptiveCases } from "./harness/runner.ts";
 import { withAbsenceProbes } from "./report/absence-probes.ts";
 import { subjectSha256 } from "./report/attestation.ts";
 import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
@@ -382,6 +382,7 @@ export async function assessFamiliesObserved(
   roles: ConformanceReport["target"]["roles"],
   options: {
     readonly legacyResults?: readonly CaseResult[];
+    readonly finishLegacy?: () => Promise<readonly CaseResult[]>;
     readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
     readonly capabilityResourceRead?: CapabilityObservations["resourceRead"];
     /** Without `previous` (a group run), a case outside `caseIds` is skipped, not carried. */
@@ -418,7 +419,13 @@ export async function assessFamiliesObserved(
   const earlier = new Map(options.rerun?.previous?.map((unit) => [unit.caseId, unit.results]));
   // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
   const family: FamilyCaseResults[] = [];
-  for (const testCase of registeredFamilyCaseList()) {
+  const phase = splitDisruptiveCases(registeredFamilyCaseList());
+  let legacyResults = options.legacyResults;
+  for (const testCase of [...phase.ordinary, undefined, ...phase.disruptive]) {
+    if (testCase === undefined) {
+      if (options.finishLegacy) legacyResults = await options.finishLegacy();
+      continue;
+    }
     if (!runsUnderPlan(testCase, planned)) {
       // A case the plan no longer runs (every record held by a worksheet No) still carries what an earlier run
       // observed for it, so the hold below cannot replace that observation.
@@ -449,7 +456,7 @@ export async function assessFamiliesObserved(
     family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
   }
   const familyResults = family.flatMap((unit) => unit.results);
-  const legacy = legacyAssertionResults(plan, options.legacyResults ?? [], {
+  const legacy = legacyAssertionResults(plan, legacyResults ?? [], {
     answersInProcess: adapter.answersInProcess === true,
   });
   // A worksheet No holds a case back; it does not hide what the run observed for it. A family case that ran for
@@ -483,7 +490,7 @@ export async function assessFamiliesObserved(
         adapter.declarations,
         options.capabilityAnswers,
         options.capabilityResourceRead,
-        options.legacyResults
+        legacyResults
       );
   const assessed = assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
@@ -675,7 +682,8 @@ async function runWithWorksheets(
   const capabilityConsistency =
     answers === undefined ? undefined : capabilityConsistencyReport(answers, captured ?? {});
   const held = answers && legacyWorksheetHolds(planned, roles, answers);
-  const ran = await runCases(held ? planned.filter(({ caseId }) => !held.has(caseId)) : planned, context);
+  const phase = splitDisruptiveCases(held ? planned.filter(({ caseId }) => !held.has(caseId)) : planned);
+  const ran = await runCases(phase.ordinary, context);
   const holds = planned.flatMap((entry) => {
     const item = held?.get(entry.caseId);
     return item ? [legacyWorksheetResult(entry, item)] : [];
@@ -685,6 +693,7 @@ async function runWithWorksheets(
     capabilityResourceRead: captured?.resourceRead,
     held: new Set(holds.map(({ caseId }) => caseId)),
     results: [...ran, ...holds],
+    finishDisruptive: () => runCases(phase.disruptive, context),
   };
 }
 
@@ -696,6 +705,7 @@ interface RunParts {
   readonly options: SuiteOptions;
   /** The cases this invocation ran. */
   readonly results: readonly CaseResult[];
+  readonly finishDisruptive: () => Promise<readonly CaseResult[]>;
   /** Cases a worksheet No held back in this invocation: their results are holds, not observations. */
   readonly held?: ReadonlySet<string>;
   readonly roles: ConformanceReport["target"]["roles"];
@@ -710,6 +720,7 @@ async function assembleRun({
   capabilityConsistency,
   capabilityResourceRead,
   fixedTime,
+  finishDisruptive,
   held,
   options,
   results,
@@ -719,7 +730,25 @@ async function assembleRun({
   withAssessment,
 }: RunParts) {
   const { rerun } = options;
-  const legacy = rerun ? carryForward(rerun.previous.legacy, results, held) : results;
+  let finalResults: Promise<readonly CaseResult[]> | undefined;
+  const finishLegacy = () => (finalResults ??= finishDisruptive().then((remaining) => [...results, ...remaining]));
+  const carriedLegacy = async () => {
+    const ran = await finishLegacy();
+    return rerun ? carryForward(rerun.previous.legacy, ran, held) : ran;
+  };
+  const observed = withAssessment
+    ? await assessFamiliesObserved(adapter, roles, {
+        finishLegacy: carriedLegacy,
+        capabilityAnswers: options.capabilityAnswers,
+        capabilityResourceRead,
+        ...(rerun && { rerun: { caseIds: rerun.caseIds.family, previous: rerun.previous.family } }),
+        ...(options.group && {
+          rerun: { caseIds: options.group.family },
+          group: options.group,
+        }),
+      })
+    : undefined;
+  const [legacy, executedLegacy] = await Promise.all([carriedLegacy(), finishLegacy()]);
   const finishedAt = fixedTime ?? new Date().toISOString();
   const report = buildReport({
     suite: { ...SUITE, ...readSuiteRevision() },
@@ -737,18 +766,6 @@ async function assembleRun({
     },
     cases: legacy,
   });
-  const observed = withAssessment
-    ? await assessFamiliesObserved(adapter, roles, {
-        legacyResults: legacy,
-        capabilityAnswers: options.capabilityAnswers,
-        capabilityResourceRead,
-        ...(rerun && { rerun: { caseIds: rerun.caseIds.family, previous: rerun.previous.family } }),
-        ...(options.group && {
-          rerun: { caseIds: options.group.family },
-          group: options.group,
-        }),
-      })
-    : undefined;
   const assessment = observed?.assessment && {
     ...observed.assessment,
     ...(report.target.subject && { subjectPinDigest: subjectSha256(report.target.subject) }),
@@ -773,7 +790,7 @@ async function assembleRun({
       family,
       finishedAt,
       ran: {
-        legacy: new Set(results.map(({ caseId }) => caseId)),
+        legacy: new Set(executedLegacy.map(({ caseId }) => caseId)),
         family: new Set(ranFamily.map(({ caseId }) => caseId)),
       },
       startedAt,
@@ -824,7 +841,7 @@ export async function runAssessedSuite(
     const planned = roles.includes("client")
       ? isolateAccessorCases(scopedCases, adapter, target, options.createClientTarget)
       : scopedCases;
-    const { capabilityConsistency, capabilityResourceRead, held, results } = await runWithWorksheets(
+    const { capabilityConsistency, capabilityResourceRead, finishDisruptive, held, results } = await runWithWorksheets(
       adapter,
       planned,
       roles,
@@ -836,6 +853,7 @@ export async function runAssessedSuite(
       capabilityConsistency,
       capabilityResourceRead,
       fixedTime,
+      finishDisruptive,
       held,
       options,
       results,
