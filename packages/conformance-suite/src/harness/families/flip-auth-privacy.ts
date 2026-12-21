@@ -32,7 +32,7 @@ import { baseValues, connectionOf, declaredOrigins, type KitRun, routeContext } 
 import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import { sentRequestOf } from "../journey/api-approval.ts";
-import { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import { AuthorizationJourney, matchingOwnerCallback } from "../journey/authorization-journey.ts";
 import { textClass } from "../published-failure.ts";
 import { declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { SELECTION_CONNECTION, selectionDescriptors, selectionDocumentFor } from "../seed/selection-seed.ts";
@@ -104,20 +104,23 @@ export async function deliverCallback(callback: string, http: typeof fetch = fet
   }
 }
 
-/** The callback delivered to the client's listener, as the transcript shape, naming the recorded delivery. */
-const callbackOf = async (arrival: URLSearchParams, redirectUri: string, requestState: string): Promise<AuthorizationPrivacyTranscript> => {
-  const callback = `${redirectUri}?${arrival}`;
-  const delivered = await deliverCallback(callback).catch(() => undefined);
+/** A callback from this review's actual listener, not from a replay or a parsed redirect. */
+export function recordedReviewCallback(
+  arrivalUrl: string | undefined, redirectUri: string, requestState: string
+): AuthorizationPrivacyTranscript | undefined {
+  const arrived = arrivalUrl === undefined ? null : URL.parse(arrivalUrl);
+  const observed = arrived && matchingOwnerCallback([arrived], 0, { state: requestState, redirectUri });
+  if (!observed) return undefined;
   return {
     status: 200,
     body: null,
     headers: {},
-    callback: Object.fromEntries(arrival),
+    callback: Object.fromEntries(observed.searchParams),
     requestState,
     transactionStates: [],
-    recorded: { method: "GET", url: delivered ?? callback },
+    recorded: { method: "GET", url: observed.href },
   };
-};
+}
 
 /** The kit's run for the second instance: the same parameters, that instance's addresses and launcher values. */
 export function secondRunOf(run: KitRun, second: SecondInstance): KitRun {
@@ -306,7 +309,14 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   if (requestUri === undefined) {
     return { events, receipt };
   }
-  const opened = await openRecovering(run, () => owner.openReview(entryOf(run, values, requestUri)));
+  const expected = { state, redirectUri: client.redirectUri };
+  const opened = await openRecovering(run, () => owner.openReview(entryOf(run, values, requestUri), undefined, expected));
+  let arrivalUrl: string | undefined;
+  const chooseDeny = async (): Promise<PageEnding> => {
+    const decided = await owner.decideOpenReview("deny", opened).catch(() => undefined);
+    arrivalUrl = decided?.arrivalUrl;
+    return pageEndingOf(decided);
+  };
   // The pushed receipt is already the product's answer: an ineligible page that explains/returns instead of
   // awaiting a decision still leaves the paired receipts to judge (AS-52 capability:par must not mask them).
   // It may also be the only place the owner-facing explanation appears (the signed adapter read it from the
@@ -321,24 +331,22 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
     }
-    // End through the owner's page first (the signed run's refused flow kept the page's "Return to the app"
-    // callback): a page that already returned the owner left that callback as the last arrival, and a refused
-    // page still showing its return control is ended with the kit's `deny` task on it. Either arrival carries
-    // the client's state; the server deny route, whose redirect does not, is only for a page with no control.
+    // An early callback alone does not prove that the authenticated owner saw or completed a review.
     const endedEarly = await endPairedReview(
       async (): Promise<PageEnding> => {
-        if (opened.outcome.kind !== "returned") {
-          return pageEndingOf(await owner.decideOpenReview("deny", opened).catch(() => undefined));
-        }
-        const arrival = owner.lastArrival();
-        return arrival === undefined ? { pageHasNoControl: true } : { arrival, pageHasNoControl: false };
+        if (opened.outcome.kind !== "returned") return chooseDeny();
+        arrivalUrl = opened.arrivalUrl;
+        return opened.arrival === undefined
+          ? { pageHasNoControl: true }
+          : { arrival: opened.arrival, pageHasNoControl: false };
       },
       serverDenyOf(run, owner, reviewUrl)
     );
-    if (endedEarly !== undefined) {
-      if (explainedEarly === undefined) events.push({ kind: "owner-authenticated" });
+    const callback = endedEarly === undefined || explainedEarly === undefined
+      ? undefined
+      : recordedReviewCallback(arrivalUrl, client.redirectUri, state);
+    if (callback !== undefined) {
       events.push({ kind: "owner-interaction-completed" });
-      const callback = await callbackOf(endedEarly.arrival, client.redirectUri, state);
       events.push({ kind: "client", transcript: callback });
       return { events, receipt, callback };
     }
@@ -350,15 +358,10 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   // End through the owner's page first: the page's decline is what sends the client its callback carrying the
   // request's state (and iss), as in the signed run. The server deny route answers a redirect with the error
   // alone, so it is only the fallback for a page that offers no decision control.
-  const ended = await endPairedReview(
-    async () => pageEndingOf(await owner.decideOpenReview("deny", opened).catch(() => undefined)),
-    serverDenyOf(run, owner, opened.outcome.url)
-  );
-  if (ended === undefined) {
-    return { events, receipt };
-  }
+  const ended = await endPairedReview(chooseDeny, serverDenyOf(run, owner, opened.outcome.url));
+  const callback = ended === undefined ? undefined : recordedReviewCallback(arrivalUrl, client.redirectUri, state);
+  if (callback === undefined) return { events, receipt };
   events.push({ kind: "owner-interaction-completed" });
-  const callback = await callbackOf(ended.arrival, client.redirectUri, state);
   events.push({ kind: "client", transcript: callback });
   return { events, receipt, callback };
 }
@@ -375,7 +378,7 @@ async function approvedFlow(run: KitRun, owner: PushedOwner, state: string, deta
   const { sent, values, verifier } = await push(run, client, state, details);
   const requestUri = sent.reply.status >= 200 && sent.reply.status < 300 ? text(plainObject(sent.reply.json).request_uri) : undefined;
   if (requestUri === undefined) return undefined;
-  const opened = await owner.openReview(entryOf(run, values, requestUri));
+  const opened = await owner.openReview(entryOf(run, values, requestUri), undefined, { state, redirectUri: client.redirectUri });
   if (opened.outcome.kind !== "awaiting-decision") return undefined;
   let instanceId = seededInstance;
   const reviewRoute = run.parameters.routes?.reviewRead;
@@ -492,7 +495,8 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       const control = eligible?.callback && ineligible?.callback ? await controlPair(run, owner, state, details).catch(() => undefined) : undefined;
       // Both instances, before the second stops: the ineligible flow's redirect comes from the second instance's origin.
       const authorizationOrigins = [...new Set([...await authorizationOriginsOf(run.bases), ...await authorizationOriginsOf(ineligibleRun.bases)])];
-      const successful = await approvedFlow(run, owner, state, details, seeded.instanceId).catch(() => undefined);
+      const approvalState = randomBytes(12).toString("base64url");
+      const successful = await approvedFlow(run, owner, approvalState, details, seeded.instanceId).catch(() => undefined);
       return {
         ...(archive && { archive }),
         ...(eligible && ineligible && { pushed: { eligible: eligible.receipt, ineligible: ineligible.receipt } }),

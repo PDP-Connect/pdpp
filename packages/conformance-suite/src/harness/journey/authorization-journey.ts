@@ -414,6 +414,7 @@ export class AuthorizationJourney {
       const arrival = () => this.callbackSince(arrivedBefore, callback);
       const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", () => arrival() !== undefined, choice);
       const arrivalUrl = arrival();
+      if (arrivalUrl !== undefined) recordProductExchange({ method: "GET", url: arrivalUrl.href, status: 200 });
       return { outcome, arrivedBefore, ...(callback && { callback }), ...(arrivalUrl && { arrival: arrivalUrl.searchParams, arrivalUrl: arrivalUrl.href }) };
     });
     this.queue = next.catch(() => undefined);

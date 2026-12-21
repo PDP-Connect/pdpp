@@ -187,13 +187,11 @@ test("with the resources move off, a kit resource read keeps its pre-B11 verdict
 
 test("the resource lifetime case cannot pass on the kit's local validation projection with the move on", (t) => {
   setResourcesMode(t, "suite");
+  // The kit's projection alone asks for the operator's signed statement; it never reaches the result builder as a pass.
   const projected = lifetimeDecision(lifetimeSample);
-  assert.equal(projected.outcome, "pass");
-  const report = assess(lifetimeItem, passOn(lifetimeItem.caseId, [...projected.evidence, captured]));
-  const [assertion] = report.required;
-  assert.equal(assertion?.outcome, "error");
-  assert.ok(assertion && "reason" in assertion);
-  assert.match(assertion.reason.text, SUPPLIED_BY_KIT);
+  assert.equal(projected.outcome, "not-run");
+  assert.ok("reason" in projected);
+  assert.equal(projected.reason.code, "input:statement-list");
 });
 
 test("each audited pass decided on a kit-supplied control is refused by the result builder", () => {
