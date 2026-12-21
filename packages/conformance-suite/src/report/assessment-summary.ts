@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { assessmentText } from "./assessment-view.ts";
-import type { AssessmentReport } from "./result.ts";
+import { type AssessmentReport, statementMismatchText } from "./result.ts";
 
 const LIMIT = 10;
 const gapVerdicts = new Set(["not-run", "inconclusive", "error"]);
-const byText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const byText = (a: string, b: string) => {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+};
 
 export function markdownInline(value: string): string {
   return assessmentText(value).replace(/[\\`*_[\]|!~#]/gu, (character) => `\\${character}`);
@@ -20,7 +23,9 @@ function actor(code: string): string {
 }
 
 function contractLink(code: string, revision: string | null | undefined): string {
-  const anchor = code.startsWith("control:") ? "62-routes" : code.startsWith("fixture:") ? "22-writing-a-kit-step-by-step" : "";
+  let anchor = "";
+  if (code.startsWith("control:")) anchor = "62-routes";
+  else if (code.startsWith("fixture:")) anchor = "22-writing-a-kit-step-by-step";
   if (!anchor) return "";
   const pin = revision && /^[a-f0-9]{40}$/u.test(revision) ? revision : "main";
   return `[Adapter contract](https://github.com/PDP-Connect/pdpp/blob/${pin}/packages/conformance-suite/docs/adapter-contract.md#${anchor})`;
@@ -39,6 +44,8 @@ export function assessmentSummary(report: AssessmentReport, verdict: string): st
       case "pass": case "fail": case "not-run": case "inconclusive": case "error":
         counts[row.verdict] += 1;
         break;
+      default:
+        break;
     }
     if (row.verdict === "fail") {
       const violation = row.violations?.[0];
@@ -54,11 +61,15 @@ export function assessmentSummary(report: AssessmentReport, verdict: string): st
       else causes.set(key, { count: 1, text: primary?.text ?? "No reason was recorded." });
     }
   }
+  const subjectRevision = report.statementMismatch?.assessedRevision ?? report.implementationStatement?.revision;
   const ranked = [...causes].sort(([a, ac], [b, bc]) => bc.count - ac.count || byText(a, b));
   const table = (cells: readonly string[]) => `| ${cells.map(markdownInline).join(" | ")} |`;
   return [
     `# Assessment: ${markdownInline(report.subject.id)} v${markdownInline(report.subject.version)}`, "",
-    `Verdict: ${markdownInline(verdict.replace(/[.!?]$/u, ""))}.`, "",
+    `Verdict: ${markdownInline(verdict.replace(/[.!?]$/u, ""))}.`,
+    ...(subjectRevision === undefined ? [] : [`Subject revision: ${markdownInline(subjectRevision)}`]),
+    ...(report.statementMismatch === undefined ? [] : [markdownInline(statementMismatchText(report.statementMismatch))]),
+    "",
     "| Role | Pass | Fail | Not measured |", "| --- | ---: | ---: | --- |",
     ...[...roles].sort(([a], [b]) => byText(a, b)).map(([role, counts]) => {
       const total = counts["not-run"] + counts.inconclusive + counts.error;

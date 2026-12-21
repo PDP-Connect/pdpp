@@ -1164,7 +1164,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     ? "; for a route-only /3 client kit use --executor session for the supported smoke cases (see the client-kit quickstart)"
     : "";
   say(
-    `run ${String(manifest.status)}: decided ${decidedRecords} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")})${controlSummary}; exit ${exit}${failureSummary(manifest.failure)}; result folder ${outDir}${clientKitHint}\n`
+    `run ${String(manifest.status)}: decided ${decidedRecords} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")})${controlSummary}${clientKitHint}; exit ${exit}${failureSummary(manifest.failure)}; result folder ${outDir}\n`
   );
   return exit;
 }

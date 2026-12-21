@@ -38,6 +38,19 @@ test("ranks the primary reasons by distinct selected record and shows the failed
 test("identical detail evidence is shown once with its count without collapsing different sources", () => {
   const same = "  Evidence: One exchange (source: first)";
   const other = "  Evidence: One exchange (source: second)";
-  assert.deepEqual(collapseEvidence([same, other, ...Array<string>(17).fill(same), "  Core: keep"]),
+  assert.deepEqual(collapseEvidence([same, other, ...new Array<string>(17).fill(same), "  Core: keep"]),
     [same + " (×18)", other, "  Core: keep"]);
+});
+
+test("the assessed revision and a mismatched maker statement appear before the totals", () => {
+  const report = {
+    subject: { id: "example", version: "measurement" },
+    statementMismatch: { assessedRevision: "current-revision", reviewedRevision: "prior-revision" },
+    records: [],
+  } as unknown as AssessmentReport;
+  const summary = assessmentSummary(report, "evidence incomplete");
+  const table = summary.findIndex((entry) => entry.startsWith("| Role"));
+  assert.ok(table > 0);
+  assert.ok(summary.slice(0, table).includes("Subject revision: current-revision"));
+  assert.ok(summary.slice(0, table).includes("Implementation statement reviewed for prior-revision, not for current-revision"));
 });

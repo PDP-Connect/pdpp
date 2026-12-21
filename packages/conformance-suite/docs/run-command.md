@@ -21,7 +21,7 @@ complete pass, 1 a record failed, 2 evidence incomplete, 64 contract or usage re
 not start or a result was refused as not measured (below), 75 cleanup could not be confirmed, 128+n a signal. Exit status of `compare`: 0 no difference, 1 a difference,
 2 not comparable.
 
-For exit 70, the terminal receipt's `failure` object and the summary's `cause PHASE/KIND` give a suite-authored classification. These codes are not product verdicts and do not contain launcher text. For example, `assessment/assessment-refused` means the child assessment was rejected, while `lifecycle-finalization/failed-lifecycle-verb` can follow an accepted assessment. Look at private diagnostics separately to find the underlying error. The cause does not guess a case when the runner cannot prove which case owned the failure.
+For exit 70, the terminal receipt's `failure` object and the summary's `cause PHASE/KIND` give a suite-authored classification. These codes are not product verdicts and do not contain launcher text. For example, `assessment/assessment-refused` means the child assessment was rejected, while `lifecycle-finalization/failed-lifecycle-verb` can follow an accepted assessment. Look at private diagnostics separately to find the underlying error. The cause does not guess a case when the runner cannot prove which case owned the failure. The `result folder` field is last in the run summary. A `cause` may appear before it; consumers should read structured `run.json` where available.
 
 ## Joining result folders
 

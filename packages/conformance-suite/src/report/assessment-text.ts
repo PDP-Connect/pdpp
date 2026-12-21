@@ -29,7 +29,7 @@ function findingLabel(item: Finding): string {
 
 export function collapseEvidence(lines: readonly string[]): string[] {
   const repetitions = new Map<string, number>();
-  const evidence = (line: string) => /^  (?:Measured evidence|Violation evidence|Evidence): /u.test(line);
+  const evidence = (line: string) => /^ {2}(?:Measured evidence|Violation evidence|Evidence): /u.test(line);
   for (const line of lines) if (evidence(line)) repetitions.set(line, (repetitions.get(line) ?? 0) + 1);
   const printed = new Set<string>();
   return lines.flatMap((line) => {

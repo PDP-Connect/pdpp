@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 import { startForeground } from "../src/run/launcher.ts";
 import { failureSummary } from "../src/run/result-folder.ts";
+import { Root } from "../src/run/safe-remove.ts";
 
 test("offline join gives a structured and one-line error for a missing part", (t) => {
-  const top = mkdtempSync(join(tmpdir(), "pdpp-failure-receipt-"));
-  t.after(() => rmSync(top, { recursive: true, force: true }));
-  const out = join(top, "result");
+  const sandbox = Root.make("pdpp-failure-receipt-");
+  t.after(() => sandbox.dispose());
+  const top = sandbox.path;
+  const out = join(top, "out");
   const cli = new URL("../src/cli.ts", import.meta.url).pathname;
   const result = spawnSync(process.execPath, ["--import", "tsx", cli, "run", "join", "--out", out, join(top, "absent")], {
     encoding: "utf8", timeout: 60_000,
