@@ -151,6 +151,21 @@ export function operatorDiagnosticControl(channel: CaseChannelClient) {
 }
 export type OperatorDiagnosticControl = ReturnType<typeof operatorDiagnosticControl>;
 
+/**
+ * The transition (start-again, clock move, fault) already happened server-side, but adopting the new boot's
+ * credentials failed. Distinct from a transition failure: a runner failure (the exit-70 path), and no caller may
+ * retry the transition, which would move the clock twice or re-apply the fault.
+ */
+export class BootCredentialAdoptionError extends Error {
+  readonly runnerFailure = true;
+  readonly exitCode = 70;
+  readonly transitionApplied = true;
+  constructor(cause: unknown) {
+    super("the product booted again but the case did not adopt its new boot credentials; the transition already happened and must not be retried", { cause });
+    this.name = "BootCredentialAdoptionError";
+  }
+}
+
 export class CaseChannelError extends Error {
   readonly action: string;
   readonly status: number;
@@ -195,7 +210,7 @@ async function booted(): Promise<void> {
   } finally {
     bootTransitions.delete(transition);
   }
-  if (failures.length) throw new Error("the case did not adopt the product's new boot credentials", { cause: failures[0] });
+  if (failures.length) throw new BootCredentialAdoptionError(failures[0]);
 }
 
 export function caseChannelFromEnv(env: NodeJS.ProcessEnv = process.env): CaseChannelClient | undefined {

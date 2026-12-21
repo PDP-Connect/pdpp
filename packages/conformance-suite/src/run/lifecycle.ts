@@ -750,6 +750,16 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
     const env = { ...view.env };
     const values = { ...view.values };
     let changed = false;
+    // The rewritten env file is the new boot's snapshot: an allowed name it no longer gives (or gives unusably)
+    // is a removal, published like a change, so held views, the context file and credentialsChanged all move.
+    for (const name of Object.keys(env)) {
+      if (!allowedEnv.has(name) || RESERVED.has(name)) continue;
+      const value = (again as Record<string, unknown>)[name];
+      if (typeof value === "string" && value.length >= MIN_SECRET) continue;
+      delete env[name];
+      delete values[name];
+      changed = true;
+    }
     for (const [name, value] of Object.entries(again)) {
       if (typeof value !== "string" || value.length < MIN_SECRET || !allowedEnv.has(name) || RESERVED.has(name) || env[name] === value) continue;
       learn(value);

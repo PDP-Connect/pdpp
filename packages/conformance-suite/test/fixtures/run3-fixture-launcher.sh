@@ -5,6 +5,9 @@
 #   --no-env-file  `up` starts the product but never writes the env file
 #   --short-secret `up` writes FIXTURE_SECRET as a 2-character string
 #   --rotate-owner-credential  mint a different private fixture credential on every up
+#   --drop-owner-on-restart  with --rotate-owner-credential, only the first up gives OWNER_TOKEN
+#   --fault-drop-owner  `fault` rewrites the env file with the same FIXTURE_SECRET and no OWNER_TOKEN (removal only)
+#   --clock-rotate-owner  `clock` rewrites the env file with a new OWNER_TOKEN (the boot the move makes)
 #   --ignore-term  the product ignores SIGTERM, so only SIGKILL ends it
 #   --clock-wrong  `clock` moves the product's clock 10 s further than asked
 #   --fail-on-stop `up` stops the product on SIGTERM and then exits 1 (a launcher that reports a clean stop as a failure)
@@ -13,7 +16,7 @@
 #   --built SHA    `prepare` reports SHA as the product commit it built (section 6.4); without it, it reports nothing
 # `clock --advance N` / `--set-back N` moves the clock the product reports in its Date header (section 4.8).
 set -u
-verb="" built="" fail_on_stop=0 exit_early=0 no_env_file=0 short_secret=0 rotate_owner=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
+verb="" built="" fail_on_stop=0 exit_early=0 no_env_file=0 short_secret=0 rotate_owner=0 drop_owner_restart=0 fault_drop_owner=0 clock_rotate_owner=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     prepare|up|down|release|clock|fault) verb="$1" ;;
@@ -28,6 +31,9 @@ while [ "$#" -gt 0 ]; do
     --no-env-file) no_env_file=1 ;;
     --short-secret) short_secret=1 ;;
     --rotate-owner-credential) rotate_owner=1 ;;
+    --drop-owner-on-restart) drop_owner_restart=1 ;;
+    --fault-drop-owner) fault_drop_owner=1 ;;
+    --clock-rotate-owner) clock_rotate_owner=1 ;;
     --ignore-term) ignore_term=1 ;;
   esac
   shift
@@ -50,6 +56,10 @@ case "$verb" in
     if [ "$clock_wrong" = 1 ]; then seconds=$((seconds + 10)); fi
     if [ "$move" = "--advance" ]; then offset=$((offset + seconds)); else offset=$((offset - seconds)); fi
     echo "$offset" > "$PDPP_STATE_DIR/clock-offset"
+    if [ "$clock_rotate_owner" = 1 ]; then
+      clock_owner="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')" || exit 1
+      printf '{"FIXTURE_SECRET":"%s","OWNER_TOKEN":"%s"}' "s3cret-value-not-for-logs" "$clock_owner" > "$PDPP_ENV_FILE"
+    fi
     # A real launcher's move boots the product again: one that is down is started on the state folder.
     if [ -n "${PDPP_LISTEN_APP:-}" ] && ! curl -s -o /dev/null "http://127.0.0.1:$PDPP_LISTEN_APP/health"; then
       cd "$PDPP_STATE_DIR" || exit 1
@@ -64,6 +74,8 @@ case "$verb" in
     if [ "$exit_early" = 1 ]; then echo "fixture: cannot start, the data folder is read-only" >&2; exit 1; fi
     cd "$PDPP_STATE_DIR" || exit 1
     if [ "$no_restart" = 1 ] && [ -f started ]; then echo "fixture: will not start again on this state folder" >&2; exit 1; fi
+    restart=0
+    if [ -f started ]; then restart=1; fi
     : > started
     printf '%s' "$config" > "$PDPP_STATE_DIR/config.json"
     printf '%s' "$PDPP_INSTANCE" > "$PDPP_STATE_DIR/instance-role"
@@ -84,7 +96,7 @@ case "$verb" in
       done
       secret="s3cret-value-not-for-logs"
       if [ "$short_secret" = 1 ]; then secret="ab"; fi
-      if [ "$rotate_owner" = 1 ]; then
+      if [ "$rotate_owner" = 1 ] && ! { [ "$drop_owner_restart" = 1 ] && [ "$restart" = 1 ]; }; then
         printf '{"FIXTURE_SECRET":"%s","OWNER_TOKEN":"%s"}' "$secret" "$owner_credential" > "$PDPP_ENV_FILE"
       else
         printf '{"FIXTURE_SECRET":"%s"}' "$secret" > "$PDPP_ENV_FILE"
@@ -94,7 +106,11 @@ case "$verb" in
     ;;
   fault)
     # The product comes back on the same state with a credential made again at its boot, and says so by writing the env file again.
-    printf '{"FIXTURE_SECRET":"s3cret-made-again-after-fault"}' > "$PDPP_ENV_FILE"
+    if [ "$fault_drop_owner" = 1 ]; then
+      printf '{"FIXTURE_SECRET":"s3cret-value-not-for-logs"}' > "$PDPP_ENV_FILE"
+    else
+      printf '{"FIXTURE_SECRET":"s3cret-made-again-after-fault"}' > "$PDPP_ENV_FILE"
+    fi
     printf '{"before":{"version":"1.0.0"},"after":{"version":"9000.1.0"}}\n'
     ;;
   *) exit 3 ;;

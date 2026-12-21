@@ -202,7 +202,7 @@ test("declarationExecutor screens a fixture statements directory end to end", as
     const outputs = new Map<string, string>();
     const ctx = context(JSON.stringify(gmailLike)) as unknown as Record<string, unknown>;
     ctx.declaration = { roles: declRoles, product: { name: "gmail-like", version: "1" } };
-    ctx.parameters = { subject: { id: "gmail-like" }, subjects: [{ kind: "source-declaration", name: "gmail-like", origin: "published" }] };
+    ctx.parameters = { subject: { id: "gmail-like" }, subjects: [{ kind: "source-declaration", name: "gmail-like", version: "1", origin: "published" }] };
     ctx.preparedBuildVerified = true;
     ctx.subjectPins = pins;
     ctx.put = (path: string, text: string) => { outputs.set(path, text); return path; };

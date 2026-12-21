@@ -173,4 +173,32 @@ describe("after the run starts the instance again", () => {
       else process.env.PDPP_RUN_CONTEXT = before;
     }
   });
+  it("with no runner context it adopts from the launcher env file, and with neither it fails adoption", async () => {
+    class Probe extends HttpTargetAdapter {
+      refresh() {
+        return this.afterProductRestart();
+      }
+    }
+    const kit = run("http://127.0.0.1:9");
+    const target = new Probe({ ...base, baseUrl: "http://127.0.0.1:9", kit });
+    const folder = mkdtempSync(join(tmpdir(), "restart-env-"));
+    const envFile = join(folder, "env.json");
+    writeFileSync(envFile, JSON.stringify({ OWNER_TOKEN: "owner-token-after-restart" }));
+    const beforeContext = process.env.PDPP_RUN_CONTEXT;
+    const beforeEnv = process.env.PDPP_ENV_FILE;
+    delete process.env.PDPP_RUN_CONTEXT;
+    process.env.PDPP_ENV_FILE = envFile;
+    try {
+      await target.refresh();
+      assert.equal(kit.secrets.OWNER_TOKEN, "owner-token-after-restart", "the no-context kit adopted the new boot");
+      delete process.env.PDPP_ENV_FILE;
+      await assert.rejects(target.refresh(), /neither a private product context nor a launcher env file/u,
+        "adoption with no snapshot source is a failure, not a quiet success on the old boot");
+    } finally {
+      if (beforeContext === undefined) delete process.env.PDPP_RUN_CONTEXT;
+      else process.env.PDPP_RUN_CONTEXT = beforeContext;
+      if (beforeEnv === undefined) delete process.env.PDPP_ENV_FILE;
+      else process.env.PDPP_ENV_FILE = beforeEnv;
+    }
+  });
 });

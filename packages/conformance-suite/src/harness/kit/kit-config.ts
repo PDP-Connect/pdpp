@@ -350,18 +350,17 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   const credentials: Partial<Record<Actor, string>> = {};
   const identities: Readonly<Partial<Record<string, KitIdentity>>> = run.parameters.identities ?? {};
   for (const [actor, identity] of Object.entries(identities)) {
-    if (secretOf(identity?.credential, run.secrets) !== undefined) {
-      // Read from the run's private values each time, until a renewal sets it: a product that started again printed new ones.
-      let renewed: { value: string; boot: number } | undefined;
-      Object.defineProperty(credentials, actor, {
-        configurable: true,
-        enumerable: true,
-        get: () => renewed?.boot === productBoots() ? renewed.value : secretOf(identity?.credential, run.secrets),
-        set: (value: string) => {
-          renewed = { value, boot: productBoots() };
-        },
-      });
-    }
+    // Defined whether or not this boot issued the credential yet: a later boot may issue it first, or drop it.
+    // Read from the run's private values each time, until a renewal sets it: a product that started again printed new ones.
+    let renewed: { value: string; boot: number } | undefined;
+    Object.defineProperty(credentials, actor, {
+      configurable: true,
+      enumerable: true,
+      get: () => renewed?.boot === productBoots() ? renewed.value : secretOf(identity?.credential, run.secrets),
+      set: (value: string) => {
+        renewed = { value, boot: productBoots() };
+      },
+    });
   }
   const origins = declaredOrigins(run);
   const signIn = run.parameters.routes?.signIn;
@@ -383,9 +382,20 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   for (const [actor, identity] of Object.entries(identities)) {
     const page = (identity as { pageSession?: { name: string; credential: string; at?: string } } | undefined)?.pageSession;
     const name = identity?.presentation?.kind === "cookie" ? identity.presentation.name : page?.name;
-    const value = secretOf(identity?.presentation?.kind === "cookie" ? identity.credential : page?.credential, run.secrets);
+    const reference = identity?.presentation?.kind === "cookie" ? identity.credential : page?.credential;
     const at = (page?.at ?? "{app}").replace(/^\{(as|rs|app)\}/u, (whole, base: string) => (run.bases as Record<string, string | undefined>)[base] ?? whole);
-    if (name && value && URL.canParse(at)) cookies[actor as Actor] = { cookie: `${name}=${value}`, origin: new URL(at).origin };
+    if (!(name && reference && URL.canParse(at))) continue;
+    const origin = new URL(at).origin;
+    // Boot-aware like `credentials`, and defined even when this boot has issued no session yet: a held context
+    // presents the current boot's cookie, a first-issued one appears, and a dropped one disappears.
+    Object.defineProperty(cookies, actor, {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        const value = secretOf(reference, run.secrets);
+        return value === undefined ? undefined : { cookie: `${name}=${value}`, origin };
+      },
+    });
   }
   return { credentials, origins, secrets: run.secrets, renew, cookies, ...(mintOwnerToken && { mintOwnerToken }), ...(session && { session }) };
 }

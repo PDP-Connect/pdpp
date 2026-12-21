@@ -47,7 +47,7 @@ import {
   withRecordedExchanges,
 } from "./case-exchanges.ts";
 import type { StopOutcome } from "./case-stop.ts";
-import { CaseStop, isStop, stop, stopEvidence, stopOutcomeOf } from "./case-stop.ts";
+import { CaseStop, isBootCredentialAdoptionError, isStop, stop, stopEvidence, stopOutcomeOf } from "./case-stop.ts";
 import type { CaseTimeLimit } from "./case-time-limit.ts";
 import { startCaseTimeLimit } from "./case-time-limit.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
@@ -775,7 +775,7 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
   try {
     return await step();
   } catch (error) {
-    if (isStop(error) || error instanceof ObservedConformanceFailure) {
+    if (isStop(error) || isBootCredentialAdoptionError(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
     throw unsupportedControl(label, error) ?? stop.adapterError(`${label} failed while arranging the case${causeSuffix(error)}`, error);
@@ -817,7 +817,7 @@ export function guardArrangement(adapter: TargetAdapter): TargetAdapter {
 
 /** A throw from a family adapter member that is not already a stop, a product answer or an observed failure. */
 function adapterThrew(member: string, error: unknown): unknown {
-  if (isStop(error) || error instanceof ObservedConformanceFailure) {
+  if (isStop(error) || isBootCredentialAdoptionError(error) || error instanceof ObservedConformanceFailure) {
     return error;
   }
   const said = error instanceof Error ? error.message : String(error);
@@ -864,7 +864,7 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
     }
     return applies;
   } catch (error) {
-    if (isStop(error) || error instanceof ObservedConformanceFailure) {
+    if (isStop(error) || isBootCredentialAdoptionError(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
     throw stop.suiteError("Applicability could not be determined while arranging the case.", error);

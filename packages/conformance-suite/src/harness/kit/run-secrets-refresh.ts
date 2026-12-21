@@ -17,21 +17,26 @@ function read(file: string | undefined): Record<string, unknown> | undefined {
   try { return object(JSON.parse(readFileSync(file, "utf8"))); } catch { return undefined; }
 }
 
-/** Adopt the runner's filtered, atomic credential snapshot. Never overlay a launcher-owned file on it. */
+/**
+ * Adopt the current boot's credential snapshot: the runner's filtered, atomic context file when the run has one,
+ * else the launcher's env file (the older/no-context path). Either snapshot is authoritative, so a name the new
+ * boot no longer gives is deleted, never kept from the previous boot. A named snapshot that cannot be read after
+ * a boot is a runner failure (the caller turns it into the exit-70 path), never silent stale values; only having
+ * no snapshot source at all returns no change, and adoption callers must refuse that case themselves.
+ */
 export function refreshRunSecrets(run: KitRun, contextFile: string | undefined, envFile: string | undefined = process.env.PDPP_ENV_FILE): readonly string[] {
   const env = contextFile === undefined ? read(envFile) : object(read(contextFile)?.env);
   if (!env) {
-    if (contextFile !== undefined) throw new Error("the suite's private product context could not be read");
+    if (contextFile !== undefined) throw new Error("the suite's private product context could not be read after the product booted again");
+    if (envFile) throw new Error("the launcher env file could not be read after the product booted again");
     return [];
   }
   const secrets = run.secrets as Record<string, string>;
   const changed: string[] = [];
-  if (contextFile !== undefined) {
-    for (const name of Object.keys(secrets)) {
-      if (!Object.hasOwn(env, name) || typeof env[name] !== "string") {
-        delete secrets[name];
-        changed.push(name);
-      }
+  for (const name of Object.keys(secrets)) {
+    if (!Object.hasOwn(env, name) || typeof env[name] !== "string") {
+      delete secrets[name];
+      changed.push(name);
     }
   }
   for (const [name, value] of Object.entries(env)) {

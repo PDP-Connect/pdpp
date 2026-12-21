@@ -664,10 +664,16 @@ export class HttpTargetAdapter implements TargetAdapter {
    */
   protected async afterProductRestart(): Promise<void> {
     const kit = this.config.kit;
-    const path = process.env.PDPP_RUN_CONTEXT;
-    if (!(kit && path)) {
+    if (!kit) {
       return;
     }
+    const path = process.env.PDPP_RUN_CONTEXT;
+    if (!path && !process.env.PDPP_ENV_FILE) {
+      // No snapshot to adopt from: reporting adoption success would leave later cases presenting the previous
+      // boot's credential, so this is an adoption failure, not a quiet return.
+      throw new Error("the product booted again but the run has neither a private product context nor a launcher env file to adopt its new credentials from");
+    }
+    // With no runner context (an older kit), refreshRunSecrets reads the launcher env file instead.
     refreshRunSecrets(kit, path);
     const secrets = kit.secrets as Record<string, string>;
     const { signer } = ownerSignerEntry(kit.parameters, secrets);
