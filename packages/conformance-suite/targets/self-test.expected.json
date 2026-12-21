@@ -2837,7 +2837,7 @@
     "7.23-34": "pass|-",
     "7.23-35": "pass|-",
     "7.23-36": "uncovered|permission",
-    "7.23-36b": "not-run|fixture:compaction-restore-read-captures",
+    "7.23-36b": "pass",
     "7.23-37": "not-run|input:statement-list",
     "7.23-4": "pass|-",
     "7.23-5": "pass|-",
