@@ -23,7 +23,7 @@ test("the ordinary selection declaration requires every primary-key field", () =
   }
 });
 
-test("a kit declaration refusal carries its structured JSON into the product reason", () => {
+test("a kit declaration refusal carries its status and registered code into the product reason, not its prose", () => {
   const json = { error: { code: "invalid_request", message: "Stream 'orders' has no schema properties" } };
   const reply = {
     status: 400,
@@ -37,7 +37,7 @@ test("a kit declaration refusal carries its structured JSON into the product rea
   const outcome = stopOutcomeOf(routeRefusal("declarationSubmit", "declaration route", reply, true));
   assert.equal(outcome.reason.code, "product-answered:declarationSubmit");
   assert.match(outcome.reason.text, /HTTP 400 \(invalid_request\)/u);
-  assert.match(outcome.reason.text, /Stream 'orders' has no schema properties/u);
+  assert.doesNotMatch(outcome.reason.text, /has no schema properties/u);
   const permission = stopOutcomeOf(routeRefusal("declarationSubmit", "declaration route", { ...reply, status: 401 }, true));
   assert.equal(permission.reason.code, "control:kit.identities");
 });

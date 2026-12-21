@@ -87,7 +87,7 @@ test("a product answer keeps the status and a registered error code, and never t
   assert.doesNotMatch(text, PRODUCT_WORDS);
   const report = stopOutcomeOf(answer);
   assert.equal(report.reason.code, "product-answered:authorization.review");
-  assert.ok(report.reason.text.includes("client_display must be an object"));
+  assert.ok(!report.reason.text.includes("client_display must be an object"));
   assert.ok(!JSON.stringify(report).includes("abc123secretvalue"));
   for (const prose of ["The client_display was wrong", { code: "Client Display Wrong!" }, { code: "x".repeat(80) }]) {
     const unregistered = new ProductAnswer("m", { status: 400, body: { error: prose } });
@@ -312,24 +312,15 @@ test("a stop thrown inside an arrangement hook is not rewrapped as a failed prec
 
 void evidence;
 
-test("the product-answered reason quotes only bounded structured refusal text", () => {
-  const marker = "sensitive-cookie-4317";
+test("a product-answered reason carries the status and registered code, never the product's prose", () => {
+  // A short secret echoed in ordinary prose, with no label a filter could catch.
+  const marker = "k9f2q";
   const answer = new ProductAnswer("declarationSubmit", {
     status: 400,
-    body: { error: { code: "invalid_connector_manifest",
-      message: "Stream 'orders' blob_ref must be an object; cookie=" + marker } },
+    body: { error: { code: "invalid_connector_manifest", message: `Stream orders refused for session ${marker} because blob_ref is not an object` } },
   });
-  const text = stopOutcomeOf(answer).reason.text;
-  assert.match(text, /HTTP 400 \(invalid_connector_manifest\)/u);
-  assert.match(text, /Stream 'orders' blob_ref must be an object/u);
-  assert.ok(!text.includes(marker));
-  const long = new ProductAnswer("declarationSubmit", {
-    status: 400, body: { error: "invalid_request", error_description: "invalid schema ".repeat(100) },
-  });
-  assert.ok(long.diagnostic && long.diagnostic.length <= 240);
-  const raw = new ProductAnswer("declarationSubmit", { status: 400, body: { error: "raw response " + marker } });
-  assert.equal(raw.diagnostic, undefined);
-  assert.equal(new ProductAnswer("declarationSubmit", {
-    status: 502, body: { error: "invalid_request", error_description: marker },
-  }).diagnostic, undefined);
+  const stop = stopOutcomeOf(answer);
+  assert.match(stop.reason.text, /HTTP 400 \(invalid_connector_manifest\)/u);
+  assert.ok(!JSON.stringify(stop).includes(marker));
+  assert.ok(!JSON.stringify(stop).includes("blob_ref is not an object"));
 });
