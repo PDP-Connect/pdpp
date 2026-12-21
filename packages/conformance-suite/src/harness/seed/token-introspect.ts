@@ -6,8 +6,10 @@
 // A product whose owner credential only mints scoped credentials answers an owner token of the wrong scope as inactive,
 // so the question is sent under a credential minted for the case's source, when the kit declares the mint route.
 
-import type { PdppResponse } from "../http.ts";
-import { baseValues, type KitRun, routeContext } from "../kit/kit-config.ts";
+import { stop } from "../case-stop.ts";
+import { type PdppResponse, request } from "../http.ts";
+import { baseValues, type KitRun, routeContext, secretOf } from "../kit/kit-config.ts";
+import { machineIntrospectionRoute } from "../kit/route-rules.ts";
 import { callRoute, type RouteContext, type TemplateValues } from "../kit/route-template.ts";
 import { mintSourceWideCredential } from "./source-connection.ts";
 
@@ -32,6 +34,37 @@ export function kitIntrospect(
 ): ((token: string, asOwner?: string) => Promise<IntrospectionAnswer>) | undefined {
   const route = run.parameters.routes?.introspect;
   if (!route) return undefined;
+  if (route.as === "none") {
+    return async (token) => {
+      const caller = run.parameters.introspectionCaller;
+      const as = run.bases.as;
+      const base = typeof as === "string" ? URL.parse(as) : null;
+      const url = base && machineIntrospectionRoute(route)
+        ? URL.parse(`${base.href.replace(/\/$/u, "")}${route.url.slice(4)}`)
+        : null;
+      if (!base || !url || url.origin !== base.origin || !["http:", "https:"].includes(url.protocol) ||
+        url.username || url.password || url.search || url.hash || base.search || base.hash) {
+        throw stop.control("routes.introspect", "A machine introspection route on the authorization-server base is required.");
+      }
+      const id = secretOf(caller?.clientId, run.secrets);
+      const secret = secretOf(caller?.secret, run.secrets);
+      if (!id || !secret || id.includes(":")) {
+        throw stop.control("introspectionCaller", "The launcher must provide the resource-server machine credential for this run.");
+      }
+      const encoded = Buffer.from(`${id}:${secret}`, "utf8").toString("base64");
+      const response = await request(url.href, "", {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          authorization: `Basic ${encoded}`,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ token }).toString(),
+        redirect: "manual",
+      });
+      return { status: response.status, body: response.json, response };
+    };
+  }
   const mint = run.parameters.routes?.ownerTokenMint;
   let kept: { readonly at: number; readonly value: Promise<string | undefined> } | undefined;
   const minted = (context: RouteContext): Promise<string | undefined> => {

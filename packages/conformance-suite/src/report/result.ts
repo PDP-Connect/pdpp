@@ -702,6 +702,16 @@ function declaredRecord(
             { verdict: "not-run", reason: reason.input(INPUT.hostedClientDuties, HOSTED_DUTIES_UNDECLARED) },
           ])
         : { state: "not-applicable", record, caseIds, basis: dataHolderBasis(declaration.duty) };
+    case "absent-mandatory":
+      return selectedRecord(record, caseIds, [{
+        verdict: "fail",
+        reason: reason.violation(`The deployment declares ${declaration.action} not offered (declaration.json / notOffered). Core line ${declaration.coreLine} requires this surface.`),
+      }]);
+    case "absent-prerequisite":
+      return selectedRecord(record, caseIds, [{
+        verdict: "not-run",
+        reason: reason.blockedBy(declaration.recordId, `The case depends on ${declaration.action}, which the deployment declares not offered.`),
+      }]);
     case "not-applicable":
       return capabilityRecord(record, caseIds, declaration.condition, declaration.evidence, "declaration");
     case "statement":

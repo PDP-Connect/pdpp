@@ -10,6 +10,8 @@
 // one for one. test/intake-3.test.ts runs the whole set through them.
 
 import { CORE_QUERY_MEMBERS, REFERENCE_NAME } from "../harness/kit/kit-config.ts";
+import { machineIntrospectionRoute } from "../harness/kit/route-rules.ts";
+import type { RouteTemplate } from "../harness/kit/route-template.ts";
 import { DEFAULT_SOURCE } from "../harness/client-selection.ts";
 import { SHARED_SOURCE_ID } from "../harness/client-issuer.ts";
 import { FOREIGN_SOURCE } from "../harness/seed/flip-res-foreign-source.ts";
@@ -380,6 +382,13 @@ export interface Intake3Review {
 function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): { bad: string[]; gaps: string[] } {
   const bad: string[] = [];
   const roles = new Set(list(declaration.roles).map(str));
+  const machine = obj(obj(parameters.routes).introspect);
+  if (machine.as === "none" && (!parameters.introspectionCaller || !machineIntrospectionRoute(machine as unknown as RouteTemplate))) {
+    bad.push("Machine introspection needs runtime credential references and a static {as} POST with only token in the form body.");
+  }
+  if (parameters.introspectionCaller && machine.as !== "none") {
+    bad.push("introspectionCaller requires machine introspection.");
+  }
   const kind = str(obj(parameters.instance).kind);
   const pins = obj(obj(parameters.subject).pins);
   if (Object.keys(pins).length > 0 && pins.suite !== world.suitePin) bad.push("pins.suite is not the running suite (section 3.4)");
@@ -522,6 +531,9 @@ function crossChecks(declaration: Json, parameters: Json, world: IntakeWorld): {
     "owner-review.approve": tasks.has("approve"),
     "owner-review.deny": tasks.has("deny"),
     "lifecycle.end": routes.has("grantEnd") || tasks.has("end"),
+    "identities.grantor": "grantor" in named,
+    "owner-review.approve-as-grantor": tasks.has("approve-as-grantor"),
+    "lifecycle.disable-token": routes.has("tokenDisable"),
     "seed.ingest": routes.has("ingest"),
     "seed.delete": routes.has("ingestDelete"),
     "app-driver.authorize": routes.has("appAuthorize") || commands.has("appAuthorize"),

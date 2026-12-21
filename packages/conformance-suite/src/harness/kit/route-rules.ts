@@ -61,7 +61,7 @@ export const ROUTE_RULES: Readonly<Partial<Record<KitRouteName, RouteRule>>> = {
   grantConsent: { actors: ["owner"], requires: [["grantId"]] },
   ownerClientEnd: { actors: ["owner"], requires: [["client.id"]] },
   // Section 6.2: the token the suite asks the product about, carried in the request body as the product's own form wants it.
-  introspect: { actors: ["owner"], requires: [["token"]] },
+  introspect: { actors: ["owner", "none"], requires: [["token"]] },
   // The owner's reads of what a disposition would apply to: one named grant, and a decommission's affected set.
   ownerOffer: { actors: ["owner"], requires: [["grantId"]] },
   ownerClientOffer: { actors: ["owner"], requires: [["client.id"]] },
@@ -146,9 +146,24 @@ function sentFields(route: RouteTemplate): [string, string][] {
   return found;
 }
 
+/** Dedicated machine introspection is intentionally not a generic credential-bearing template. */
+export function machineIntrospectionRoute(route: RouteTemplate): boolean {
+  return route.as === "none" && route.method === "POST" &&
+    /^\{as\}\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/u.test(route.url) &&
+    route.body === "token={token}" && route.bodyBytes === undefined &&
+    Object.keys(route.headers ?? {}).length === 0 && Object.keys(route.returns ?? {}).length === 0;
+}
+
 /** Refuse a kit whose route breaks a rule, before anything is sent. */
 export function checkRouteRules(parameters: KitParameters): void {
   const { routes = {}, addresses = {}, authorizationEntry } = parameters;
+  const introspect = routes.introspect;
+  if (introspect?.as === "none" && (!parameters.introspectionCaller || !machineIntrospectionRoute(introspect))) {
+    throw kitFault("routes", "Machine introspection needs introspectionCaller and a POST to a static {as} path with exactly token={token} as its form body and no custom headers or return mappings.");
+  }
+  if (parameters.introspectionCaller && introspect?.as !== "none") {
+    throw kitFault("routes", "introspectionCaller requires routes.introspect to use the machine form.");
+  }
   const flow = authorizationEntry?.flow;
   for (const name of FLOW_ROUTES[flow ?? ""] ?? []) {
     if (!routes[name]) {

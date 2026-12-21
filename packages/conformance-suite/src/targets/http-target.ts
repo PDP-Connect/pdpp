@@ -30,6 +30,7 @@
 
 // biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this adapter reads operator-supplied config.
 
+import { declaredAbsentSurfaces } from "../harness/declared-surface-classification.ts";
 import { withBeginningSyncInventory } from "../harness/grant-inventory.ts";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -694,6 +695,8 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
+    const absentSurfaces = declaredAbsentSurfaces(config.declaration);
+    if (absentSurfaces.length > 0) this.declarations = { absentSurfaces };
     this.stopBootListener = onProductBoot(() => this.takeTheNewBoot());
     this.stopRecoveryListener = onProductRecovery(async () => {
       const kit = this.config.kit;

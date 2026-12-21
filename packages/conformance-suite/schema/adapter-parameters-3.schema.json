@@ -734,6 +734,16 @@
         "unbounded"
       ]
     },
+    "introspectionCaller": {
+      "description": "Runtime credential references for the resource-server machine caller used only by routes.introspect with as:none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clientId", "secret"],
+      "properties": {
+        "clientId": { "$ref": "#/$defs/reference" },
+        "secret": { "$ref": "#/$defs/reference" }
+      }
+    },
     "internalSubject": {
       "description": "A `${NAME}` launcher value holding the subject the product keeps the owner under (an address, for a product that keys the owner by one). The launcher computes it outside the product. The suite compares what the product's introspection answers say of a client token, and of an owner token, with it; it is not taken from those answers.",
       "$ref": "#/$defs/reference"
@@ -1913,7 +1923,7 @@
           ]
         },
         "introspect": {
-          "description": "The product's answer to a token question, asked with the owner's credential (the resource server's channel). {token} names the token in the body.",
+          "description": "The product's answer to a token question, asked with the owner credential or the runtime resource-server machine caller. {token} names the token in the body.",
           "allOf": [
             {
               "$ref": "#/$defs/route"
@@ -1922,7 +1932,8 @@
               "properties": {
                 "as": {
                   "enum": [
-                    "owner"
+                    "owner",
+                    "none"
                   ]
                 },
                 "method": {

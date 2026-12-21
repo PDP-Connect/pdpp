@@ -235,7 +235,9 @@ run or a procedure (section 4 says which form each action takes).
 | Situation | When the suite learns it | Record outcome |
 |---|---|---|
 | No binding, and not in `notOffered` | intake (listed as a gap) | `not-run`, reason names the missing binding |
-| In `notOffered` with a reason | intake | `not-run`, reason quotes the declaration |
+| In `notOffered`: an identified Core-required product surface for a claimed role | static review | The owning record `fail` cites the action and its Core line; a case that requires that surface only for setup remains `not-run` with `blocked-by:<record>` |
+| In `notOffered`: a product surface that Core conditions on support | static review | `not-applicable` with the record's Core condition and the declared absence |
+| In `notOffered`: a test affordance, or a binding the suite cannot equate with a Core product surface | intake | `not-run`; never a product failure |
 | Both bound and in `notOffered` (an action on the required table of section 3.3, or a `subject` action) | intake | refusal |
 | A configuration a case needs (section 4.1) that `configurations.builds` does not list | intake | `not-run`, reason names the configuration |
 | A verb or command exits 3 the first time the run calls that action, and the kit does not claim the action | run time | `not-run` for that action in every case of the run |
@@ -2208,3 +2210,10 @@ against the old one. Round 3 removed `declare.convert`, made `items` required an
 `timings.lifetimes`, adds an item and narrows argv, conflict statuses and case value positions), but no one has written
 a document against `/3` yet: every builder still writes `/2` and moves once, to this text. So round 4 stays `/3`. The
 first document written against `/3` freezes it; from then on this rule takes a new id for any such change.
+
+For `routes.introspect`, the legacy `as: "owner"` binding is unchanged. An AS that requires a resource-server
+machine caller may use `as: "none"` with `introspectionCaller.clientId` and `introspectionCaller.secret`, both
+launcher or hosted runtime references. This route is a POST to a static path under `{as}`, with exactly
+`token={token}` as its form body and no custom headers or return mappings. The suite constructs the HTTP Basic
+header directly; machine credentials are never template values or included in public evidence. A missing runtime
+credential does not fall back to the owner. Redirects are not followed.

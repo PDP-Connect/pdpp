@@ -75,3 +75,9 @@ A reader of an old report finds the old words (`not-verified`, `advisory`, `out-
 `src/report/legacy-import.ts`, which reads them as input and writes the typed vocabulary.
 
 This contract is not proof that every case uses the decoder. Each case's own tests show how it decodes.
+
+An explicit `declaration.json / notOffered` entry can settle a classified product surface by static review: an
+unconditional Core duty for a claimed role fails, a Core-conditional duty is not applicable if its support condition
+is false, and a dependent case names the failed record using `blocked-by`. This is not a wire observation. A missing
+binding alone, an ambiguous mapping or an unavailable test affordance does not fail the product. The public reason
+identifies the declared action and Core line without repeating arbitrary kit prose.

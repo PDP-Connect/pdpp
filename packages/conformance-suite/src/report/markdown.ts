@@ -12,6 +12,7 @@
 // visible rather than implied by omission. This module holds no opinion on
 // conformance status: it states what a `ConformanceReport` already recorded.
 
+import { recordHeadline } from "./record-headline.ts";
 import type { CaseResult, RequirementResult, RoleCoverage } from "./result.ts";
 import { exitCodeFor, testedCount } from "./result.ts";
 import type { RollUp } from "./roll-up.ts";
@@ -96,6 +97,7 @@ function renderHeader(report: ReportView, failedRecords: readonly string[] | und
         ? "Technical result: failed Core record finding"
         : "Technical result: no failed Core records; check the selected records for incomplete evidence.",
     "",
+    ...(report.records ? [...recordHeadline(report.records, markdownText), ""] : []),
     failedRecords === undefined ? "## Coverage" : "## Legacy case coverage (diagnostic only)",
     "",
     `Coverage (tested/applicable): ${totalTested}/${totalApplicable} (${formatPercent(totalTested, totalApplicable)})`,

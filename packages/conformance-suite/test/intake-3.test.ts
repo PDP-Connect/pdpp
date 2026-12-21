@@ -236,6 +236,17 @@ describe("version 3 intake of the owner-history and ending routes", () => {
     assert.match(reviewOf({ grantEnd: { method: "POST", url: "{as}/api/grants/{grantId}/end", as: "owner", body: { s: "{authorizationDetails.0.source.id}" } } }), /authorizationDetails\.0\.source\.id/u);
   });
 
+  it("refuses an explicit absence when the lifecycle control is bound", () => {
+    const declaration = read("../examples/adapter-3/server/declaration.json");
+    const parameters = read("../examples/adapter-3/server/parameters.json");
+    const result = reviewContract3(
+      { ...declaration, notOffered: [{ action: "lifecycle.disable-token", reason: "the fixture does not offer this control" }] },
+      { ...parameters, routes: { ...parameters.routes as Json, tokenDisable: { as: "operator", method: "POST", url: "{as}/disable" } } },
+      worldOf({})
+    );
+    assert.match(result.refusals.join("\n"), /lifecycle\.disable-token is both bound and not offered/u);
+  });
+
   it("accepts {token} in the body of the introspection route, and nowhere else", () => {
     const introspect = (route: Record<string, unknown>) => ({ method: "POST", url: "{as}/introspect", as: "owner", ...route });
     assert.doesNotMatch(reviewOf({ introspect: introspect({ body: "token={token}" }) }), /\{token\}/u);

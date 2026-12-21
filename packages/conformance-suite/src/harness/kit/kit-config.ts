@@ -149,6 +149,7 @@ export interface KitIdentityClient {
 export type ConnectionAlias = string | { readonly first: string; readonly second: string };
 
 export interface KitParameters {
+  readonly introspectionCaller?: { readonly clientId: string; readonly secret: string };
   readonly addresses?: Readonly<Partial<Record<KitAddressName, string>>>;
   readonly authorizationEntry?: {
     readonly flow: "authorization-code" | "pushed-authorization-request" | "device" | "api-approval";
@@ -517,6 +518,10 @@ const SCOPE_VALUES: ReadonlySet<string> = new Set(["{source}", "{sourceAlias}"])
  * Every refusal is a stop that names the kit; the product is not judged.
  */
 export function validateKit(run: KitRun): void {
+  const caller = run.parameters.introspectionCaller;
+  if (caller && !(REFERENCE.test(caller.clientId) && REFERENCE.test(caller.secret))) {
+    throw kitFault("introspectionCaller", "The machine caller id and secret must each be a launcher credential reference.");
+  }
   const { addresses = {}, authorizationEntry, clients = [], connectionAliases = {}, identities = {}, pages = [], ownerReadScope = {}, routes = {} } =
     run.parameters;
   // The contract's lists are closed: a name outside them is never read, so a kit that writes one meant something the suite
@@ -559,6 +564,12 @@ export function validateKit(run: KitRun): void {
   // A connection alias is a handle, never a credential: it may name launcher values, but not a value used as an
   // identity credential, password/secret, or client secret, and it may not be empty (section 6.4).
   const credentialNames = new Set<string>();
+  if (caller) {
+    for (const reference of [caller.clientId, caller.secret]) {
+      const name = REFERENCE.exec(reference)?.[1];
+      if (name !== undefined) credentialNames.add(name);
+    }
+  }
   for (const identity of Object.values(identities)) {
     for (const reference of [identity?.credential, identity?.secret]) {
       const name = reference === undefined ? undefined : REFERENCE.exec(reference)?.[1];

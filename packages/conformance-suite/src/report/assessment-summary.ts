@@ -3,6 +3,7 @@
 
 import type { AttestationLabel, SlotAttestation } from "./attestation.ts";
 import { assessmentText } from "./assessment-view.ts";
+import { recordHeadline } from "./record-headline.ts";
 import { type AssessmentReport, statementMismatchText } from "./result.ts";
 
 const LIMIT = 10;
@@ -141,6 +142,7 @@ export function assessmentSummary(report: AssessmentReport, verdict: string): st
     ...(subjectRevision === undefined ? [] : [`Subject revision: ${markdownInline(subjectRevision)}`]),
     ...(report.statementMismatch === undefined ? [] : [markdownInline(statementMismatchText(report.statementMismatch))]),
     "",
+    ...recordHeadline(report.records, markdownInline), "",
     "| Role | Pass | Fail | Attested (maker statement) | Not measured |", "| --- | ---: | ---: | --- | --- |",
     ...[...roles].sort(([a], [b]) => byText(a, b)).map(([role, counts]) => {
       const total = counts["not-run"] + counts.inconclusive + counts.error;

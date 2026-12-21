@@ -5,6 +5,7 @@
 // decides an observed verdict: the plan keeps the cases it would have run, and a Pass, Fail or Not applicable
 // those cases observe stands. A declaration fills only what no case observed.
 
+import { classifiedAbsence } from "../harness/declared-surface-classification.ts";
 import type { AssertionEvidence } from "../report/result.ts";
 import type { CoreCondition, RequirementRecord } from "./catalog.ts";
 import type { HostedClientDuty, HostedClientService, OtherPartyDuty } from "./other-party.ts";
@@ -38,6 +39,7 @@ export interface ImplementationStatement {
 
 /** What a target declares for the plan. A target that declares nothing is planned exactly as before. */
 export interface TargetDeclarations {
+  readonly absentSurfaces?: readonly string[];
   readonly hostedClientDuties?: Readonly<Record<string, HostedClientDuty>>;
   /** Records whose duty falls on the party that holds the data. */
   readonly hostedClientService?: HostedClientService;
@@ -52,6 +54,8 @@ export interface TargetDeclarations {
 
 /** The outcome a declaration would give a record no case observed. */
 export type PlannedDeclaration =
+  | { readonly kind: "absent-mandatory"; readonly action: string; readonly coreLine: number }
+  | { readonly kind: "absent-prerequisite"; readonly action: string; readonly coreLine: number; readonly recordId: string }
   | { readonly kind: "other-party"; readonly duty: OtherPartyDuty }
   | {
       readonly condition: CoreCondition;
@@ -103,6 +107,8 @@ export function declarationFor(
   if (!declarations) {
     return core && { kind: "other-party", duty: core };
   }
+  const absence = classifiedAbsence(record, declarations.absentSurfaces ?? []);
+  if (absence) return absence;
   const inapplicable = declarations.inapplicable?.find(({ recordId }) => recordId === record.id);
   if (inapplicable && !inapplicabilityProblem(record, inapplicable)) {
     return { kind: "not-applicable", condition: inapplicable.condition, evidence: inapplicable.evidence };
