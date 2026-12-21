@@ -11,6 +11,7 @@ import { runSubjectPins } from "./subject-pins.ts";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compareFolders, renderComparison } from "./compare.ts";
+import { declarationExecutor, declarationOnlyKitFile } from "./declaration-executor.ts";
 import type { Executor } from "./executor.ts";
 import { cleanup, redactorFor } from "./fence.ts";
 import { collectExecutor, collectionModeFor } from "./flip-collect-executor.ts";
@@ -187,6 +188,8 @@ async function runCommand(argv: string[]): Promise<number> {
     return EXIT.usage;
   }
   const collection = collectionModeFor({ declarationFile: resolve(declarationFile), executor: values.executor, target: values.target });
+  const declarationOnly = values.target === undefined && values.executor !== "session" && values.executor !== "collect" &&
+    declarationOnlyKitFile(resolve(declarationFile));
   if (values.executor === "collect" && collection !== "collect") {
     printErr("--executor collect needs a collection-runtime kit and does not take --target.\n");
     return EXIT.usage;
@@ -197,6 +200,10 @@ async function runCommand(argv: string[]): Promise<number> {
   }
   if (values.executor === "collect" && values.instances !== undefined) {
     printErr("--instances partitions suite cases, not explicit collection runs.\n");
+    return EXIT.usage;
+  }
+  if (declarationOnly && values.instances !== undefined) {
+    printErr("--instances partitions suite cases, not a declaration document measurement.\n");
     return EXIT.usage;
   }
   // flip:runtool: --group joins --select; --instances shares the selection between instances; --before and --group write measure.json.
@@ -217,7 +224,7 @@ async function runCommand(argv: string[]): Promise<number> {
     });
   }
   const kind = values.executor ?? (values.target ? "suite" : "session");
-  if (kind === "suite" && list(values.skip).length > 0) {
+  if (kind === "suite" && !declarationOnly && list(values.skip).length > 0) {
     printErr("--skip is refused with the suite executor: the suite's command line has --cases but no --skip, so the run would not leave those records out. Use --select.\n");
     return EXIT.usage;
   }
@@ -228,8 +235,9 @@ async function runCommand(argv: string[]): Promise<number> {
     ...(values["statements-dir"] && { statementsDir: resolve(values["statements-dir"]) }),
   });
   const executor: Executor =
-    collection === "mixed" ? mixedCollectionExecutor(collectExecutor(), declarations()) :
+    collection === "mixed" ? mixedCollectionExecutor(collectExecutor(), declarationExecutor()) :
     collection === "collect" ? collectExecutor() :
+    declarationOnly ? declarationExecutor() :
     kind === "suite" ? declarations() : sessionExecutor();
   const toMs = (value: string | undefined) => {
     const s = seconds(value);

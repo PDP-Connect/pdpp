@@ -48,7 +48,7 @@ export function mixedCollectionExecutor(collect: Executor, declarations: Executo
         notes: [
           ...runtime.notes.map((note) => "collection: " + note),
           ...documents.notes.map((note) => "declarations: " + note),
-          "The common records.json combines both roles; executor/declarations/assessment.json is declaration-phase evidence only.",
+          "The common records.json combines both phases; the declarations directory contains only the declaration-phase evidence.",
         ],
         verified: [...(runtime.verified ?? []), ...(documents.verified ?? [])],
         ...(failed && { failed }),
