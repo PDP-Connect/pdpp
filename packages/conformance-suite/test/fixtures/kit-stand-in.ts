@@ -229,6 +229,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
       const origin = `http://${request.headers.host}`;
       if (path === "/.well-known/oauth-authorization-server") {
         return json(response, 200, {
+          issuer: origin,
           authorization_endpoint: `${state.flags.authorizeOn ?? origin}/authorize${state.flags.authorizeSuffix ?? ""}`,
           token_endpoint: `${origin}/token${state.flags.tokenSuffix ?? ""}`,
         });
