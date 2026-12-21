@@ -7,6 +7,7 @@
 
 import type { Evidence } from "../report/result.ts";
 import { parseReasonCode } from "../report/verdict.ts";
+import { redactCredentials } from "./adapter.ts";
 import type { SentRequest, Translation } from "./answer-attribution.ts";
 import { capturedExchangeEvidence } from "./http.ts";
 import { captureBodyShape } from "./http-evidence-shape.ts";
@@ -33,6 +34,36 @@ export function registeredCode(body: unknown): string | undefined {
   return typeof code === "string" && REGISTERED_ERROR_CODE.test(code) ? code : undefined;
 }
 
+const ERROR_TEXT_INPUT_LIMIT = 4096;
+const ERROR_TEXT_LIMIT = 240;
+const UNSAFE_ERROR_TEXT = /[\p{Cc}\p{Cf}]/gu;
+const PRIVATE_LOCATION = /(?:https?:\/\/|file:\/\/)[^\s"<>]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/giu;
+const OPAQUE_VALUE = /\b[A-Za-z0-9_+/=-]{28,}\b/gu;
+const PRIVATE_TAIL = /(?:[;\n]\s*|\s+)(?:set[-_ ]?cookie|cookie|authorization|password|passwd|secret|access[-_ ]?token|refresh[-_ ]?token|api[-_ ]?key)\s*[:=].*$/isu;
+
+function errorObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Readonly<Record<string, unknown>>
+    : undefined;
+}
+
+/** Only the safe, bounded text field of a structured refusal, never its raw body or response headers. */
+function responseDiagnostic(body: unknown): string | undefined {
+  if (!registeredCode(body)) return undefined;
+  const envelope = errorObject(body);
+  const nested = errorObject(envelope?.error);
+  const raw = nested?.message ?? envelope?.error_description ?? envelope?.message;
+  if (typeof raw !== "string" || raw.length > ERROR_TEXT_INPUT_LIMIT) return undefined;
+  const safe = redactCredentials(raw.replace(PRIVATE_TAIL, " [credential details withheld]"))
+    .replace(UNSAFE_ERROR_TEXT, " ")
+    .replace(PRIVATE_LOCATION, "[location withheld]")
+    .replace(OPAQUE_VALUE, "[value withheld]")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!safe) return undefined;
+  return safe.length > ERROR_TEXT_LIMIT ? safe.slice(0, ERROR_TEXT_LIMIT - 1).trimEnd() + "…" : safe;
+}
+
 /** What the product answered: the member that asked, the status, the registered code, the exchange. */
 /** Suite-owned provenance; carries no response body or credential values. */
 export interface AnswerAttributionReceipt {
@@ -47,7 +78,7 @@ export interface AnswerAttributionReceipt {
 
 export interface ProductAnswerDetail extends ErrorOptions {
   readonly attribution?: AnswerAttributionReceipt;
-  /** The decoded JSON body, when the answer had one. Only its shape and a registered error code are kept. */
+  /** Decoded JSON body; only shape, registered code and a sanitized refusal diagnostic may survive. */
   readonly body?: unknown;
   /** An exchange already captured for this answer, kept when the suite re-raises it with its own provenance. */
   readonly exchange?: Evidence;
@@ -66,7 +97,9 @@ export class ProductAnswer extends Error {
   readonly status: number;
   /** Only a registered-shape code, never prose. */
   readonly errorCode?: string;
-  /** Request summary and response shape. Header values and body text are never kept. */
+  /** Sanitized product diagnostic for a deciding refusal, not part of the Error message or raw evidence. */
+  readonly diagnostic?: string;
+  /** Request summary and response shape. Header values and raw body text are never kept. */
   readonly exchange: Evidence;
   /** Decoded parameters the product received, for a request an adapter translated. */
   readonly sent?: SentParameters;
@@ -86,6 +119,10 @@ export class ProductAnswer extends Error {
     if (errorCode) {
       this.errorCode = errorCode;
     }
+    const diagnostic = status >= 400 && status < 500 && !isProductAnswerNonDecision(status)
+      ? responseDiagnostic(detail.body)
+      : undefined;
+    if (diagnostic) this.diagnostic = diagnostic;
     if (detail.sent) {
       this.sent = detail.sent;
     }

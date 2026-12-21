@@ -31,7 +31,7 @@ export type NotRunCode = BlockedByCode | NeedCode;
 export type ErrorCode = "adapter-error" | "suite-error";
 export type ReasonCode = ViolationCode | WarningCode | RerunCode | NotRunCode | ErrorCode;
 
-/** `text` is suite-authored. It may quote a status and a registered OAuth or PDPP error code, never product prose. */
+/** Suite-authored text may quote bounded, redacted diagnostics from a structured product refusal, never raw response content. */
 export interface Reason<C extends ReasonCode = ReasonCode> {
   readonly code: C;
   readonly text: string;

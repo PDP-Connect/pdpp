@@ -897,8 +897,9 @@ function decideAggregates(rows: readonly RecordResult[], entries: readonly Plann
 }
 
 /**
- * Section 5.2: after folding evidence, T failed: keep. T undecided: follow its reasons. A missing, cyclic,
- * unselected or passing T cannot supply the blocking Fail and is a suite error.
+ * Section 5.2: after folding evidence, T failed: keep. T undecided: follow its reasons.
+ * A case slice can omit a real Core prerequisite. This is missing suite coverage, not a
+ * product error. Keep the canonical dependency available for the join to resolve.
  */
 function resolveBlockedBy(
   rows: readonly RecordResult[],
@@ -906,37 +907,50 @@ function resolveBlockedBy(
   unselected: readonly RecordResult[]
 ): readonly RecordResult[] {
   const byId = new Map([...unselected, ...rows].map((row) => [row.record.id, row]));
+  const prerequisite = "suite-prerequisite:";
+  const blocker = (code: Reason["code"]): string | undefined => {
+    const key = keyOf(code);
+    if (kindOf(code) === "blocked-by") return key;
+    if (kindOf(code) === "input" && key?.startsWith(prerequisite)) return key.slice(prerequisite.length);
+    return undefined;
+  };
   const follow = (blocked: Reason, visited: ReadonlySet<string>): readonly Reason[] => {
-    const target = keyOf(blocked.code) ?? "";
+    const target = blocker(blocked.code) ?? "";
     const row = byId.get(target);
     if (!row) {
-      return [reason.suiteError(`Blocks on ${target}, which is not in the catalogue`)];
+      return CORE_RECORDS.some(({ id }) => id === target)
+        ? [reason.input(`${prerequisite}${target}`, `The suite prerequisite ${target} is outside this case slice; run or join its case before judging this duty.`)]
+        : [reason.suiteError(`Blocks on ${target}, which is not in the catalogue`)];
     }
     if (visited.has(target)) {
       return [reason.suiteError(`Blocks on ${target} through a cycle`)];
     }
     if (row.state !== "selected") {
-      return [reason.suiteError(`Blocks on ${target}, which this run does not select`)];
+      return kindOf(blocked.code) === "input"
+        ? [blocked]
+        : [reason.suiteError(`Blocks on ${target}, which this run does not select`)];
     }
     if (row.verdict === "fail") {
-      return [blocked];
+      return kindOf(blocked.code) === "blocked-by"
+        ? [blocked]
+        : [reason.blockedBy(target, `The observed failure of ${target} blocks this duty.`)];
     }
     if (!blocksClaim(row.verdict)) {
       return [reason.suiteError(`Blocks on ${target}, but no violation made that record fail`)];
     }
     return row.reasons.flatMap((inner) =>
-      kindOf(inner.code) === "blocked-by"
+      blocker(inner.code) !== undefined
         ? follow(inner, new Set([...visited, target]))
         : [{ code: inner.code, text: `needs ${target} first: ${inner.text}` }]
     );
   };
   return rows.map((row) => {
-    if (!(row.state === "selected" && row.reasons.some(({ code }) => kindOf(code) === "blocked-by"))) {
+    if (!(row.state === "selected" && row.reasons.some(({ code }) => blocker(code) !== undefined))) {
       return row;
     }
     const reasons = sortedReasons(
       row.reasons.flatMap((each) =>
-        kindOf(each.code) === "blocked-by" ? follow(each, new Set([row.record.id])) : [each]
+        blocker(each.code) !== undefined ? follow(each, new Set([row.record.id])) : [each]
       )
     );
     const [first, ...rest] = reasons.map(({ code }) => verdictOf(code));
@@ -954,10 +968,10 @@ function resolveBlockedBy(
 /** Fold a witnessed violation into its governing record, without making other rows fail for it. */
 function foldBlockedViolations(
   rows: readonly RecordResult[],
-  assessed: ReadonlyMap<string, AssessedAssertion>
+  assessed: Iterable<AssessedAssertion>
 ): readonly RecordResult[] {
   const byRecord = new Map<string, RecordViolation[]>();
-  for (const row of assessed.values()) {
+  for (const row of assessed) {
     if (row.outcome !== "not-run" || !("violation" in row) || !row.violation) {
       continue;
     }
@@ -978,16 +992,35 @@ function foldBlockedViolations(
       return row;
     }
     const previous = row.violations ?? [];
-    const reasons = sortedReasons([...row.reasons, ...observed.map(({ detail }) => reason.violation(detail))]);
+    const seen = new Set(previous.map((item) => JSON.stringify(item)));
+    const fresh = observed.filter((item) => {
+      const key = JSON.stringify(item);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (!fresh.length) return row;
+    const reasons = sortedReasons([...row.reasons, ...fresh.map(({ detail }) => reason.violation(detail))]);
     const folded = foldLevel(row.record, "fail", reasons);
     const { testedOn: _testedOn, scope: _scope, ...rest } = row;
     return {
       ...rest,
       ...folded,
-      violations: [...previous, ...observed],
+      violations: [...previous, ...fresh],
       evidenceMode: evidenceModeOf(folded.reasons, row.evidenceMode),
     };
   });
+}
+
+/** Settle cross-slice dependencies only from the joined plan and its witnessed violations. */
+export function settleJoinedPrerequisites(
+  records: readonly RecordResult[],
+  assertions: Iterable<AssessedAssertion>
+): readonly RecordResult[] {
+  // A record with no deciding case in any slice cannot be converted to a standalone Fail.
+  const candidate = records.filter((row) => row.state === "selected" && row.caseIds.length > 0);
+  const folded = new Map(foldBlockedViolations(candidate, assertions).map((row) => [row.record.id, row]));
+  return resolveBlockedBy(records.map((row) => folded.get(row.record.id) ?? row), []);
 }
 
 /** Join planned records to the assessed cases. A record takes the worst verdict of its cases. */
@@ -1000,7 +1033,7 @@ export function assessRecords(
   const ctx = { assessed, signedStatements };
   const rows = foldBlockedViolations(
     entries.map((entry) => assessEntry(entry, ctx)),
-    assessed
+    assessed.values()
   );
   return resolveBlockedBy(decideAggregates(checkRecordComponents(rows, entries), entries), unselected);
 }

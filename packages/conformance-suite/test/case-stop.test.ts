@@ -85,6 +85,10 @@ test("a product answer keeps the status and a registered error code, and never t
   const text = JSON.stringify(answer.exchange);
   assert.equal(answer.exchange.response.status, 400);
   assert.doesNotMatch(text, PRODUCT_WORDS);
+  const report = stopOutcomeOf(answer);
+  assert.equal(report.reason.code, "product-answered:authorization.review");
+  assert.ok(report.reason.text.includes("client_display must be an object"));
+  assert.ok(!JSON.stringify(report).includes("abc123secretvalue"));
   for (const prose of ["The client_display was wrong", { code: "Client Display Wrong!" }, { code: "x".repeat(80) }]) {
     const unregistered = new ProductAnswer("m", { status: 400, body: { error: prose } });
     assert.equal(unregistered.errorCode, undefined, JSON.stringify(prose));
@@ -307,3 +311,25 @@ test("a stop thrown inside an arrangement hook is not rewrapped as a failed prec
 });
 
 void evidence;
+
+test("the product-answered reason quotes only bounded structured refusal text", () => {
+  const marker = "sensitive-cookie-4317";
+  const answer = new ProductAnswer("declarationSubmit", {
+    status: 400,
+    body: { error: { code: "invalid_connector_manifest",
+      message: "Stream 'orders' blob_ref must be an object; cookie=" + marker } },
+  });
+  const text = stopOutcomeOf(answer).reason.text;
+  assert.match(text, /HTTP 400 \(invalid_connector_manifest\)/u);
+  assert.match(text, /Stream 'orders' blob_ref must be an object/u);
+  assert.ok(!text.includes(marker));
+  const long = new ProductAnswer("declarationSubmit", {
+    status: 400, body: { error: "invalid_request", error_description: "invalid schema ".repeat(100) },
+  });
+  assert.ok(long.diagnostic && long.diagnostic.length <= 240);
+  const raw = new ProductAnswer("declarationSubmit", { status: 400, body: { error: "raw response " + marker } });
+  assert.equal(raw.diagnostic, undefined);
+  assert.equal(new ProductAnswer("declarationSubmit", {
+    status: 502, body: { error: "invalid_request", error_description: marker },
+  }).diagnostic, undefined);
+});

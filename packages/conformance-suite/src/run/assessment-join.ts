@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } fr
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { publicAssessmentReport } from "../report/publish.ts";
-import { assessmentExitCode, countRecords, type AssessmentReport, type RecordResult } from "../report/result.ts";
+import { assessmentExitCode, countRecords, settleJoinedPrerequisites, type AssessmentReport, type RecordResult } from "../report/result.ts";
 import type { SuiteRevision } from "../suite-revision.ts";
 import { checkAssessment } from "./assessment-check.ts";
 import { requirementRecordKey } from "./catalog-view.ts";
@@ -96,7 +96,7 @@ export async function joinAssessments(
       byRecord.set(key, list);
     }
   }
-  const records = [...byRecord.values()].flatMap((rows) => {
+  const selected = [...byRecord.values()].flatMap((rows) => {
     const contributing = rows.filter(({ row }) => contributes(row));
     const available = contributing.length ? contributing : rows;
     // Keep the complete winning row: a verdict, its evidence mode and its reasons are not interchangeable.
@@ -105,6 +105,10 @@ export async function joinAssessments(
       .slice(0, 1)
       .map(({ row }) => row);
   });
+  const required = distinct(reports.flatMap((report) => report.required));
+  const should = distinct(reports.flatMap((report) => report.should));
+  const may = distinct(reports.flatMap((report) => report.may));
+  const records = settleJoinedPrerequisites(selected, [...required, ...should, ...may]);
   const undecided = new Set(records.filter((row) => row.state === "selected" && ["not-run", "inconclusive", "error"].includes(row.verdict)).map((row) => row.record.id));
   const statementMismatch = reports.find((report) => report.statementMismatch)?.statementMismatch;
   const assessment: AssessmentReport = {
@@ -115,9 +119,9 @@ export async function joinAssessments(
     ...(base.subjectPinDigest !== undefined && { subjectPinDigest: base.subjectPinDigest }),
     ...(base.implementationStatement && { implementationStatement: base.implementationStatement }),
     ...(statementMismatch && { statementMismatch }),
-    required: distinct(reports.flatMap((report) => report.required)),
-    should: distinct(reports.flatMap((report) => report.should)),
-    may: distinct(reports.flatMap((report) => report.may)),
+    required,
+    should,
+    may,
     signedStatements: distinct(reports.flatMap((report) => report.signedStatements)),
     slots: distinct(reports.flatMap((report) => report.slots ?? [])).filter((slot) => undecided.has(slot.requirementId)),
     refused: distinct(reports.flatMap((report) => report.refused ?? [])),

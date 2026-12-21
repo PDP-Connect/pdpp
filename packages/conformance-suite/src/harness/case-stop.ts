@@ -113,11 +113,12 @@ export function stopOutcomeOf(error: unknown): StopOutcome | undefined {
       [{ source: error.member, observation: error.message }]
     );
   }
+  const diagnostic = error.diagnostic ? ` The product reported: “${error.diagnostic}”.` : "";
   return {
     outcome: "not-run",
     reason: reason.productAnswered(
       error.member,
-      `The product answered HTTP ${error.status}${error.errorCode ? ` (${error.errorCode})` : ""} to the ${error.member} step. Make that step succeed before running the case again.`
+      `The product answered HTTP ${error.status}${error.errorCode ? ` (${error.errorCode})` : ""} to the ${error.member} step.${diagnostic} Make that step succeed before running the case again.`
     ),
   };
 }

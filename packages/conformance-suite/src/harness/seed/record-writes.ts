@@ -57,7 +57,7 @@ export function routeRefusal(member: string, what: string, reply: PdppResponse, 
     const code = registeredCode(reply.json);
     return kitFault("identities", `credential or session was refused by the ${what} (HTTP ${reply.status}${code ? ` ${code}` : ""}), so the product was not asked the question.`);
   }
-  return new ProductAnswer(member, { status: reply.status, exchange: reply.evidence });
+  return new ProductAnswer(member, { status: reply.status, body: reply.json, exchange: reply.evidence });
 }
 
 const EMITTED = "2026-03-01T00:00:00Z";

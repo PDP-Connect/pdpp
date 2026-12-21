@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
-import { buildAssessmentReport } from "../src/report/result.ts";
+import { buildAssessmentReport, settleJoinedPrerequisites } from "../src/report/result.ts";
 import type { CoreCondition } from "../src/requirements/catalog.ts";
+import { reason } from "../src/report/verdict.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyRecord } from "./legacy-record-kit.ts";
 
@@ -163,4 +165,41 @@ test("detail-backed failures survive while malformed signed and conditional asse
     "not-verified"
   );
   assert.equal(report.exitCode, 1);
+});
+
+test("a slice that omits AS-1 carries its witnessed block without manufacturing a suite error", () => {
+  const subject = { id: "fixture", version: "1", limits: [] };
+  const dependent = { caseId: "dependent", requirement: requirementRecord("AS-2a") };
+  const prerequisite = { caseId: "prerequisite", requirement: requirementRecord("AS-1") };
+  const partial = buildAssessmentReport({
+    subject,
+    plan: [dependent],
+    results: [{
+      caseId: dependent.caseId,
+      outcome: "not-run",
+      reason: reason.blockedBy("AS-1", "The valid control failed."),
+      violation: { recordId: "AS-1", detail: "A valid authorization was refused.", evidence: [
+        { source: "peer response", observation: "HTTP 400 to the ordinary valid control." },
+      ] },
+    }],
+  });
+  const row = partial.records[0];
+  assert.ok(row?.state === "selected");
+  assert.equal(row.verdict, "not-run");
+  assert.equal(row.reasons[0]?.code, "input:suite-prerequisite:AS-1");
+  const other = buildAssessmentReport({
+    subject,
+    plan: [prerequisite],
+    results: [{ caseId: prerequisite.caseId, outcome: "pass", evidence: [
+      { source: "peer response", observation: "A separate valid control passed." },
+    ] }],
+  });
+  const joined = settleJoinedPrerequisites([...partial.records, ...other.records], [...partial.required, ...other.required]);
+  const actual = joined.find(({ record }) => record.id === "AS-1");
+  assert.ok(actual?.state === "selected");
+  assert.equal(actual.verdict, "fail");
+  const waiting = joined.find(({ record }) => record.id === "AS-2a");
+  assert.ok(waiting?.state === "selected");
+  assert.equal(waiting.verdict, "not-run");
+  assert.equal(waiting.reasons[0]?.code, "blocked-by:AS-1");
 });
