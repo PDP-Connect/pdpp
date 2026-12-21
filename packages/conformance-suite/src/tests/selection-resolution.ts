@@ -2986,6 +2986,18 @@ export const SELECTION_RESOLUTION_CASES = [
             decisive(optionalResult.decision.outcome)
           );
         }
+        if (!realHandle && terminalSelectionRefusal(optionalResult.decision.outcome, "invalid_authorization_details")) {
+          // The ghost handle alone cannot decide this record: a malformed-details answer may refuse the
+          // nonexistent handle itself rather than the ineligible optional stream, so it is neither the
+          // required omission (pass) nor a wrong refusal of a real ineligible instance (fail).
+          return notRun(
+            reason.fixture(
+              "real-ineligible-instance",
+              "A live instance of another source the owner holds (controls.otherSourceInstance): the ghost handle alone cannot decide whether invalid_authorization_details answers the ineligible optional stream or the nonexistent handle."
+            ),
+            decisive(optionalResult.decision.outcome)
+          );
+        }
         if (refusedWithoutGrant(optionalResult.decision)) {
           return notRun(
             reason.productAnswered(

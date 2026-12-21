@@ -4,7 +4,7 @@
 import { measureAnsweringBuild } from "../harness/answering-build.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
-import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
@@ -237,15 +237,32 @@ export function staleReplicaOnlyVerdict(absence: CaseVerdict): CaseVerdict {
   );
 }
 
+/** The declared-no-replica verdict, with D1-4's own entry; undefined when no absence is declared. */
+async function staleReplicaAbsentVerdict(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment
+): Promise<CaseVerdict | undefined> {
+  const absent = await replicaAbsent(fixture, deployment);
+  // The replica-only verdict must not decide shared restore duties.
+  return absent ? { ...absent, byRecord: { "D1-4": staleReplicaOnlyVerdict(absent) } } : undefined;
+}
+
 const staleReplicaScenario: LifecycleScenario = async (...inputs) => {
   const [fixture, , deployment] = inputs;
-  const absent = await replicaAbsent(fixture, deployment);
+  const absent = await staleReplicaAbsentVerdict(fixture, deployment);
   if (absent) {
-    // The replica-only verdict must not decide shared restore duties.
-    return { ...absent, byRecord: { "D1-4": staleReplicaOnlyVerdict(absent) } };
+    return absent;
   }
   return observeStaleReplica(...inputs);
 };
+
+/**
+ * Discovery that provides no lifecycle endpoint still decides the declared-no-replica path: matching
+ * issuer discovery is Not applicable, and unreadable or non-matching discovery is Not run naming the
+ * metadata read (replicaAbsent), never the generic discovery inconclusive.
+ */
+const onDiscoveryMissing = async (fixture: LifecycleFixture, deployment: LifecycleDeployment) =>
+  staleReplicaAbsentVerdict(fixture, deployment);
 
 const staleReplica = lifecycleCase(
   "AS-44",
@@ -256,6 +273,16 @@ const staleReplica = lifecycleCase(
   async (...inputs) => {
     const { byRecord: _d14, ...verdict } = await staleReplicaScenario(...inputs);
     return verdict as CaseVerdict;
+  },
+  {
+    onDiscoveryMissing: async (fixture, deployment) => {
+      const absent = await onDiscoveryMissing(fixture, deployment);
+      if (!absent) {
+        return undefined;
+      }
+      const { byRecord: _d14, ...verdict } = absent;
+      return verdict as CaseVerdict;
+    },
   }
 );
 
@@ -265,7 +292,14 @@ const staleReplicaD14 = lifecycleCase(
   "Queried after the originally scheduled time, a replica frozen with an advance election returns the authoritative effective instruction or temporarily_unavailable, never the old effective_at or stop_use_by.",
   "protocol-visible",
   // D1-4 alone (Core 1820 and 2685): the same scenario, handing this case its own record's verdict.
-  onlyRecord("D1-4", staleReplicaScenario)
+  onlyRecord("D1-4", staleReplicaScenario),
+  {
+    onDiscoveryMissing: async (fixture, deployment) => {
+      const absent = await onDiscoveryMissing(fixture, deployment);
+      const decided = absent?.byRecord?.["D1-4"];
+      return decided ? ({ ...decided, byRecord: { "D1-4": decided } } as CaseVerdict) : undefined;
+    },
+  }
 );
 
 const survivesReopen = lifecycleCase(

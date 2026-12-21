@@ -746,19 +746,24 @@ export function withOwnerStepNotes(run: Parameters<typeof defineAuthorizationCas
   return async (family, ...rest) => {
     const notes = new Set<string>();
     const review = family.review;
-    const noting: typeof family = {
-      ...family,
-      ...(review && {
-        review: async (location, choice) => {
+    // A proxy, not a spread: spreading copies only own enumerable members, so a member the adapter
+    // exposes through a getter, prototype or proxy (observeReviewEntry, the refused review's deny
+    // path) would silently vanish and a matched client callback could never be observed.
+    const noting: typeof family = new Proxy(family, {
+      get(target, property, receiver) {
+        if (property !== "review" || !review) {
+          return Reflect.get(target, property, receiver);
+        }
+        return async (location: Parameters<typeof review>[0], choice: Parameters<typeof review>[1]) => {
           try {
             return await review(location, choice);
           } finally {
             const note = family.ownerStepNote?.(location);
             if (note) notes.add(note);
           }
-        },
-      }),
-    };
+        };
+      },
+    });
     const result = await run(noting, ...rest);
     const annotate = (outcome: AssertionOutcome): AssertionOutcome =>
       notes.size > 0 && "evidence" in outcome && outcome.evidence

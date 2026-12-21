@@ -344,7 +344,19 @@ export function lifecycleCase(
    * `restores`: the restore path the case takes. The case ends at once on a path the deployment does not declare detected.
    * `lifetimes`: short lifetimes a case that waits one out on the product's real clock asks the deployment to start with.
    */
-  options?: { readonly restores?: RestorePath; readonly lifetimes?: DeploymentLifetimes }
+  options?: {
+    readonly restores?: RestorePath;
+    readonly lifetimes?: DeploymentLifetimes;
+    /**
+     * A verdict the scenario can reach without the lifecycle endpoint (a declared absent path checked
+     * against discovery itself). Consulted when discovery provides no endpoint, before the generic
+     * inconclusive: unreadable or non-matching discovery is that verdict's to name, not a rerun.
+     */
+    readonly onDiscoveryMissing?: (
+      fixture: LifecycleFixture,
+      deployment: LifecycleDeployment
+    ) => Promise<CaseVerdict | undefined>;
+  }
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment, adapter) => {
     const undetected = options?.restores && restorePathGate(deployment, options.restores);
@@ -355,6 +367,10 @@ export function lifecycleCase(
     const wire = rfc8414Document(fixture.metadataIssuer, fixture.metadataUrl, { status: metadata.status, headers: metadata.headers, body: metadata.json });
     const endpoint = lifecycleEndpoint(wire?.pdpp_grant_lifecycle_endpoint);
     if (!endpoint) {
+      const absent = await options?.onDiscoveryMissing?.(fixture, deployment);
+      if (absent) {
+        return absent;
+      }
       const text = "Lifecycle discovery did not provide an endpoint for this query.";
       const blocked = lifecycleDiscoveryBlock(metadata, fixture.metadataUrl, text, fixture.metadataIssuer);
       if (blocked) throw blocked;
