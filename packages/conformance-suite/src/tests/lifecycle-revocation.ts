@@ -4,7 +4,7 @@
 import type { MeasuredBuild } from "../harness/answering-build.ts";
 import { comparisonNote, measureAnsweringBuild } from "../harness/answering-build.ts";
 import { withExchangeLog } from "../harness/case-exchanges.ts";
-import { caseTimeLeftMs, nextSweepPointFits } from "../harness/case-time-limit.ts";
+import { caseTimeLeftMs, restartStepFits } from "../harness/case-time-limit.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -257,6 +257,10 @@ const crashAndRetry = lifecycleCase(
     }
     // The owner's chosen time is a moment before the request is sent: the case's own start on the real clock.
     const choseAt = clock.real ? clock.T0 : T0 + HOUR;
+    if (!restartStepFits(clock.real ? Math.max(0, clock.T0 + 4 * clock.HOUR - Date.now()) : 0)) {
+      return crashUnverified("The time left cannot contain the required wait and restart.",
+        reason.fixture("kill-points-within-case-time", "Time for the required wait, restart and its deciding observation"));
+    }
     await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
     const request = { disposition: "delete" as const, reportedAt: choseAt };
     await fixture.crashAfterRetainingRevocation();
@@ -556,7 +560,7 @@ export const IN_REQUEST_KILL_MS = [0, 2, 5, 10, 20, 40, 80, 160] as const;
 export const REFINED_POINTS_ROOM = 6;
 
 /** Whether another kill point fits in the case's remaining time (case-time-limit.ts). */
-const sweepPointFits = (lastPointMs: number | undefined): boolean => nextSweepPointFits(caseTimeLeftMs(), lastPointMs);
+const sweepPointFits = (lastPointMs: number | undefined): boolean => restartStepFits(0, lastPointMs);
 
 /** What one interrupted request left behind, read on the lifecycle route before any retry. */
 export interface InRequestSample {
@@ -1061,8 +1065,13 @@ const consumedScopeInRequest = lifecycleCase(
         }
         // Every grant is issued first, so one real wait closes every window.
         const grants: LifecycleGrantFixture[] = [];
+        let issuanceMs = 0;
         for (let issued = 0; issued < CONSUMED_GRANTS; issued += 1) {
+          // Hold a real expiry wait and a whole boot in reserve during setup, before a kill is armed.
+          if (!restartStepFits(CONSUMED_TOKEN_SECONDS * 1000 + issuanceMs)) break;
+          const began = Date.now();
           const grant = await fixture.issue({ accessMode: "single_use", clientAuthentication: "confidential" });
+          issuanceMs = Math.max(issuanceMs, Date.now() - began);
           if (!grant?.lifecycleAuthentication) {
             return notRun(
               reason.fixture(
@@ -1073,7 +1082,13 @@ const consumedScopeInRequest = lifecycleCase(
           }
           grants.push(grant);
         }
+        if (grants.length === 0) {
+          return notRun(reason.fixture("kill-points-within-case-time", "Time to stage a grant, wait for expiry and observe at least one restart"));
+        }
         const closesAt = Math.max(...grants.map(({ tokenExpiresAt }) => tokenExpiresAt));
+        if (!restartStepFits(Math.max(0, closesAt + 1000 - Date.now()))) {
+          return notRun(reason.fixture("kill-points-within-case-time", "Time remaining for expiry and one verified restart"));
+        }
         if (closesAt - Date.now() > longestCaseWaitMs()) {
           return missingLifetime(
             "accessTokenSeconds",
@@ -1094,7 +1109,7 @@ const consumedScopeInRequest = lifecycleCase(
         let round = 0;
         let lastPointMs: number | undefined;
         for (let index = 0; index < grants.length; index += 1) {
-          if (samples.length > 0 && !sweepPointFits(lastPointMs)) {
+          if (!sweepPointFits(lastPointMs)) {
             return isolatedControl(
               shortSweep(
                 samples,
@@ -1161,12 +1176,14 @@ const consumedScopeInRequest = lifecycleCase(
               : "ended-with-other-values";
           }
           samples.push({ afterMs, answered: status !== null, state, detail });
-          lastPointMs = Date.now() - pointStartedAt;
+          lastPointMs = Math.max(lastPointMs ?? 0, Date.now() - pointStartedAt);
         }
         const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
-        return isolatedControl(
-          boundToBuild(onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent), build)
-        );
+        const verdict = grants.length < CONSUMED_GRANTS && samples.length < IN_REQUEST_KILL_MS.length
+          ? shortSweep(samples, deciding, sent, judgeInRequestEndedScope,
+              notRun(reason.fixture("kill-points-within-case-time", `The budget left ${samples.length} sampled kill points; the remaining coarse points were not run.`)))
+          : onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent);
+        return isolatedControl(boundToBuild(verdict, build));
       })()
     ),
   { lifetimes: { accessTokenSeconds: CONSUMED_TOKEN_SECONDS } }

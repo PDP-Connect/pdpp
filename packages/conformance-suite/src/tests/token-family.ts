@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { requireProductRepair, restartStepFits } from "../harness/case-time-limit.ts";
 import type { CaseStop } from "../harness/case-stop.ts";
 import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
@@ -2004,7 +2005,14 @@ const confidentialDisposition = defineCase(
             "A delete conveyed without current client authentication was recorded as an erasure instruction."
           );
 
+    if (!restartStepFits(Math.max(0, endedAt + 120_000 - Date.now()))) {
+      return unresolved("Interrupted confidential revocation", "Time for the declared clock steps, restart and a deciding reply");
+    }
     await advance(endedAt + 60_000);
+    if (!restartStepFits()) {
+      return unresolved("Interrupted confidential revocation", "Time remaining for a restart before the case limit");
+    }
+    requireProductRepair();
     await crash();
     const interruption = await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
     established(
@@ -2034,12 +2042,13 @@ const confidentialDisposition = defineCase(
       "Recording the disposition changed the read_state or ended_at of an already revoked grant."
     );
 
-    await advance(endedAt + 120_000);
-    const retried = await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
-    const retry = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    const canRetry = restartStepFits(Math.max(0, endedAt + 120_000 - Date.now()));
+    if (canRetry) await advance(endedAt + 120_000);
+    const retried = canRetry ? await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined) : undefined;
+    const retry = canRetry ? lifecycleObservation(await as.lifecycle(first.id), first.id) : undefined;
     const retrySource = "Revocation retry and lifecycle query after the retry";
     const retryCompletes: AssertionOutcome =
-      retried?.status === 200
+      retried?.status === 200 && retry
         ? lifecycleCheck(
             retrySource,
             retry,
@@ -2055,7 +2064,7 @@ const confidentialDisposition = defineCase(
             "Revocation retry response after durable lifecycle state was observed",
             `A decoded HTTP 200 retry acknowledgment; observed HTTP ${retried?.status ?? "no response"}.`
           );
-    const retryKeepsInstruction: AssertionOutcome = afterAnswer.erasure
+    const retryKeepsInstruction: AssertionOutcome = afterAnswer.erasure && retry
       ? lifecycleCheck(
           retrySource,
           retry,
@@ -2065,7 +2074,9 @@ const confidentialDisposition = defineCase(
         )
       : unresolved(
           "Revocation retry against an existing instruction",
-          "An instruction recorded before the retry; none existed after the interrupted request"
+          canRetry
+            ? "An instruction recorded before the retry; none existed after the interrupted request"
+            : "Time remaining for the clock move and a deciding retry"
         );
 
     return {

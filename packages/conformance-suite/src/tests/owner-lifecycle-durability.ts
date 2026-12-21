@@ -19,6 +19,7 @@
 // record is labelled "isolated control". No product code, state edit or clock move is used.
 
 import { performControl } from "../controls/perform.ts";
+import { requireCaseHistoryRepair } from "../harness/case-product-history.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
@@ -214,6 +215,7 @@ const unavailableHistory = ownerFixtureCase(
     }
     // A backup of the database, then an ordinary ending of a scratch grant (so the evidence moves ahead of the database),
     // then the backup is put back: the three grants are in the restored history, which is behind the evidence.
+    requireCaseHistoryRepair(fixture);
     const snapshot = await captureMain();
     const scratch = await issue(fixture, {});
     established(

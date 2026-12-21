@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { requireCaseHistoryRepair } from "../harness/case-product-history.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isNonDecision, request } from "../harness/http.ts";
 import { rfc8414Document } from "../harness/evidence-routes.ts";
@@ -430,6 +431,10 @@ async function readPendingNotice(
     }
     variant = lost.variant;
     read = await readDurabilityNotice(fixture);
+  } else if (read.view && "prose" in read.view && read.view.pending) {
+    // A notice already served may mean the shared instance was already unavailable on entry.
+    // Verify it on hand-back instead of leaving even a no-fault path degraded.
+    requireCaseHistoryRepair(fixture);
   }
   return { ...read, variant };
 }

@@ -10,6 +10,7 @@
 
 import { type HoldingProxy, lifecycleOperationOf, startHoldingProxy } from "./holding-proxy.ts";
 import { stop } from "./case-stop.ts";
+import { requireProductRepair } from "./case-time-limit.ts";
 import { CaseChannelError, type CaseChannelAbilities, type CaseChannelClient, type SecondInstance } from "./case-channel-client.ts";
 import { publishedFailure } from "./published-failure.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
@@ -190,6 +191,16 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
       // `crashAfterRetainingRevocation`: a kill once the product acknowledged it, the answer dropped) and whether it happened.
       let revocationCrash: { readonly afterMs?: number } | undefined;
       let revocationCrashed = false;
+      let recoveryArmed = false;
+      const armRecovery = () => {
+        if (recoveryArmed) return;
+        requireProductRepair(() => {
+          revocationCrash = undefined;
+          revocationCrashed = false;
+          return Promise.resolve();
+        });
+        recoveryArmed = true;
+      };
       // The product was started again for a clock move while it was killed (see advanceTo).
       let restartedForClock = false;
       const restart = async () => await channelAction("start-again", () => channel.startAgain(configuration));
@@ -380,10 +391,12 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ...(abilities.crash && {
           // Core 1816, 1822: a kill of the product from outside, in the middle of a revocation or right after it was acknowledged.
           crashDuringRevocation: async (afterMs: number) => {
+            armRecovery();
             revocationCrash = { afterMs };
             revocationCrashed = false;
           },
           crashAfterRetainingRevocation: async () => {
+            armRecovery();
             revocationCrash = {};
             revocationCrashed = false;
           },

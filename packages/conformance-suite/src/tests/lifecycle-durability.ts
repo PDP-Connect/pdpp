@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
+import { requireCaseHistoryRepair } from "../harness/case-product-history.ts";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
@@ -1436,9 +1437,12 @@ export async function loseNewestHistory(
 ): Promise<{ readonly stopped: CaseVerdict } | { readonly variant: string }> {
   const { captureMain, issue, ownerEnd, loseHistory } = fixture;
   if (!(captureMain && fixture.restoreMain)) {
-    await loseHistory?.();
+    if (!loseHistory) return { stopped: notRun(reason.control("lifecycleDeployment.open.loseHistory", "A declared history-loss or database-only restore control")) };
+    requireCaseHistoryRepair(fixture);
+    await loseHistory();
     return { variant: HISTORY_LOSS_VARIANT.removed };
   }
+  requireCaseHistoryRepair(fixture);
   const snapshot = await captureMain();
   const scratch = await issue({});
   if (!(scratch && (await ownerEnd([scratch.grantId], { [scratch.grantId]: "keep" })).acknowledged)) {

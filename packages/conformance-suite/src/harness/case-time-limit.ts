@@ -35,6 +35,31 @@ const recoveryStop = (reason: string) =>
   stop.suiteError(`Infrastructure: case timeout recovery could not verify a current instance (${reason}); recovery is retried before the next case.`);
 let timedOutCount = 0;
 
+// Only deliberately degrading fixtures opt in. Keep this state outside the evidence body's
+// cancellation because that body can still be exiting when the runner owns cleanup.
+const repairs = new Map<string, Array<() => Promise<void>>>();
+const degraded = new WeakMap<CaseChannelClient, string>();
+
+export function requireProductRepair(verify?: () => Promise<void>): void {
+  const current = caseEpoch.getStore();
+  if (!current || !caseChannelFromEnv()) return;
+  current.signal.throwIfAborted();
+  const list = repairs.get(current.id) ?? [];
+  if (verify) list.push(verify);
+  repairs.set(current.id, list);
+}
+
+const productDegraded = (caseId: string) =>
+  stop.suiteError(`Infrastructure: product left degraded by case ${caseId}; this slice cannot make further product observations.`);
+
+export const MIN_RESTART_STEP_MS = 45_000;
+
+/** Budget before arming, including a first point with no prior timing. This is a guard, not a duration guarantee. */
+export function restartStepFits(extraWaitMs = 0, previousStepMs = 0): boolean {
+  const left = caseTimeLeftMs();
+  return left === undefined || left > Math.max(MIN_RESTART_STEP_MS, previousStepMs * 1.5) + extraWaitMs + 15_000;
+}
+
 /**
  * How many cases of this process ran over their limit. Their abandoned work (a real wait, a timer) can keep the
  * process alive after the run is complete, so the CLI ends the process itself when this is not zero (cli.ts).
@@ -173,6 +198,8 @@ export function startCaseTimeLimit(
   return {
     async within<T>(run: () => Promise<T>): Promise<T> {
       const channel = caseChannelFromEnv();
+      const poisonedBy = channel ? degraded.get(channel) : undefined;
+      if (poisonedBy) throw productDegraded(poisonedBy);
       checkDeadline();
       const pending = channel ? pendingRecovery.get(channel) : undefined;
       if (channel && pending) {
@@ -223,7 +250,7 @@ export function startCaseTimeLimit(
         return await Promise.race([work, timedOut]);
       } catch (error) {
         if (isBootCredentialAdoptionError(error)) throw error;
-        if (signal.aborted && channel) {
+        if (signal.aborted && channel && !repairs.has(id)) {
           let recovered = false;
           let failure: string | undefined;
           // A run-wide deadline is for recording the remaining verdicts, not for starting another boot.
@@ -251,6 +278,38 @@ export function startCaseTimeLimit(
         throw error;
       } finally {
         signal.removeEventListener("abort", onTimeout);
+        const repair = repairs.get(id);
+        repairs.delete(id);
+        if (channel && repair) {
+          clearTimeout(timer);
+          // Fence the original epoch even when it returned early or the last mutation replied normally.
+          // This makes a stopped or already-restarted product pass the same adoption and owner-proof path.
+          if (!signal.aborted) controller.abort(new Error("case evidence collection ended"));
+          if (!channel.recoverExpired || Date.now() >= runEndsAt) {
+            degraded.set(channel, caseId);
+            // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
+            throw productDegraded(caseId);
+          }
+          try {
+            await channel.recoverExpired(id, deadline, {
+              force: true,
+              beforeOwnerProof: async () => {
+                for (const verify of repair) {
+                  caseEpoch.getStore()?.signal.throwIfAborted();
+                  await verify();
+                }
+              },
+            });
+            resetProductClock();
+            pendingRecovery.delete(channel);
+          } catch (error) {
+            degraded.set(channel, caseId);
+            // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
+            if (isBootCredentialAdoptionError(error)) throw error;
+            // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
+            throw productDegraded(caseId);
+          }
+        }
         // A boot-changing action of this case that got no answer, timed out or not, and whether or not the case went on:
         // the next case recovers and verifies the boot before its body runs.
         if (channel?.unresolvedFor?.(id) && !pendingRecovery.has(channel)) {

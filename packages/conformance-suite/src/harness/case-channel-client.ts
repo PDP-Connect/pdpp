@@ -81,7 +81,10 @@ export interface SecondInstance {
 export interface CaseChannelClient {
   readonly abilities: () => Promise<CaseChannelAbilities>;
   /** Fence one expired case and verify the recovered product before another case runs. */
-  readonly recoverExpired?: (epoch: string, deadlineAt?: number) => Promise<void>;
+  readonly recoverExpired?: (epoch: string, deadlineAt?: number, repair?: {
+    readonly force: boolean;
+    readonly beforeOwnerProof: () => Promise<void>;
+  }) => Promise<void>;
   /**
    * Whether a boot-changing action of this case epoch ended with its outcome unknown (cancelled, the reply lost, or a
    * failure the parent does not say changed nothing): the product may then run on a boot no case adopted, so the next
@@ -279,10 +282,10 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     });
   return {
     unresolvedFor: (id) => abandonedCalls.has(id),
-    recoverExpired: async (id, deadlineAt) => {
+    recoverExpired: async (id, deadlineAt, repair) => {
       // Preserve the original signal even if the request never reaches the parent or its reply is lost.
       if ([...bootTransitions.values()].includes(id)) abandonedCalls.add(id);
-      const unadopted = abandonedCalls.has(id);
+      const unadopted = repair?.force === true || abandonedCalls.has(id);
       const budget = recoveryTimeLeft(deadlineAt);
       const expiresAt = Date.now() + budget;
       await withRecoveryBudget(async (signal) => {
@@ -297,7 +300,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
         const seen = unverifiedRecoveries.get(id);
         const generation = result.generation;
         if (result.expiredEpoch !== id) throw new CaseRecoveryError("transport", "invalid receipt");
-        if (generation === null && seen === undefined && !abandonedCalls.has(id)) return;
+        if (generation === null && seen === undefined && !unadopted) return;
         if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation <= 0 ||
           (seen !== undefined && generation < seen)) {
           throw new CaseRecoveryError("transport", "invalid receipt");
@@ -307,6 +310,10 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
         signal.throwIfAborted();
         await caseEpoch.run({ id: `recovery-${id}`, signal, deadlineAt: expiresAt }, async () => {
           await booted();
+          signal.throwIfAborted();
+          // Case-local history recovery must precede the fresh owner proof; the product can legitimately
+          // refuse minting until its own history is current. Never repair an unmarked case this way.
+          if (repair) await repair.beforeOwnerProof();
           signal.throwIfAborted();
           for (const verify of recoveryListeners) {
             try {
