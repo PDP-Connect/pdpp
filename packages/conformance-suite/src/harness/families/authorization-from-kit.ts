@@ -51,6 +51,8 @@ function withClientState(address: string): string {
 
 
 const REQUEST_TIMEOUT_MS = 30_000;
+/** The Accept header a browser sends when it navigates to a page (the authorization endpoint is a navigation). */
+const BROWSER_NAVIGATION_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
 const plainObjectOf = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -235,15 +237,18 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // (a redirect to its sign-in page, say) is what a client's browser sees, and it must not depend on who the owner is.
     // The owner's own browser, which the journey drives, carries the session when the case follows to the review.
     const clientArrival = parts.run?.parameters.authorizationEntry?.flow === "pushed-authorization-request";
-    if (!clientArrival && outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname) {
+    const navigation = outbound.method === "GET" && url.origin === authorizationEndpoint.origin && url.pathname === authorizationEndpoint.pathname;
+    // A browser navigation asks for a page: a product that answers API callers and browsers differently (a JSON 401 for
+    // one, a redirect to its sign-in page for the other) gives the suite the answer a browser gets.
+    const headers = new Headers(outbound.headers);
+    if (navigation && !headers.has("accept")) headers.set("accept", BROWSER_NAVIGATION_ACCEPT);
+    if (!clientArrival && navigation) {
       const session = await journey.signedInOwner();
       if (session !== undefined && session.origin === url.origin) {
-        const headers = new Headers(outbound.headers);
         headers.set("cookie", session.cookie);
-        return fetch(new Request(outbound, { headers, redirect: "manual", signal }));
       }
     }
-    return fetch(new Request(outbound, { redirect: "manual", signal }));
+    return fetch(new Request(outbound, { headers, redirect: "manual", signal }));
   };
   const kit0: KitRun | undefined = parts.run;
   const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
