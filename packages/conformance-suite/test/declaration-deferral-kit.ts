@@ -22,7 +22,9 @@ export const TIME_RECORDS = ["AS-27b", "6.11-16", "6.11-17", "6.R1202-1", "6.11-
 export const OWNER = { declarationAcceptance: "owner" } as const satisfies StandInOptions;
 export const CLIENT_VISIBLE = /client-visible/u;
 export const NONINTERACTIVE = /noninteractive/u;
+// The suite cannot compare a deferral with an ordinary decline on every entry point; the operator signs that statement.
 export const SUITE_CAUSE = /"cause":"suite"/u;
+export const OPERATOR_STATEMENT = /A signed operator statement that every supported entry point answers like an ordinary owner decline/u;
 export const TARGET_CAUSE = /"cause":"target"/u;
 export const MATCHED_VALID_REQUEST = /matched valid request/u;
 export const AUTHORIZATION_CODE = /authorization code/u;

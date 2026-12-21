@@ -95,10 +95,11 @@ describe("a refusal the client's callback carried", () => {
     const verdict = reviewOutcome({ outcome, issuance: [] } as never, { label: "a request" } as never);
     assert.equal(verdict.outcome, "pass");
   });
-  it("stays a gap in the suite's evidence when the outcome names no callback address", async () => {
+  it("asks for the operator's equivalence statement when the outcome names no callback address", async () => {
     const { reviewOutcome } = await import("../src/tests/selection-request-shape.ts");
     const outcome = { status: 302, body: { error: "access_denied" }, errorCode: "access_denied" };
     const verdict = reviewOutcome({ outcome, issuance: [] } as never, { label: "a request" } as never);
-    assert.equal(verdict.outcome, "error");
+    assert.equal(verdict.outcome, "not-run");
+    assert.match(JSON.stringify(verdict), /A signed operator statement that every supported entry point answers like an ordinary owner decline/u);
   });
 });

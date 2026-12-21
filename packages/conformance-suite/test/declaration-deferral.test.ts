@@ -40,7 +40,7 @@ import {
   REVIEW,
   reason,
   recordsOf,
-  SUITE_CAUSE,
+  OPERATOR_STATEMENT,
   same,
   TIME_RECORDS,
   TYPED,
@@ -96,7 +96,7 @@ test("a server that defers declaration-dependent checks to owner review reads No
     assert.match(reason(results[id]), PRIVACY_EQUIVALENCE, id);
     assert.match(reason(results[id]), ENTRIES_OBSERVED, id);
     assert.match(reason(results[id]), NONINTERACTIVE, id);
-    assert.match(reason(results[id]), SUITE_CAUSE, id);
+    assert.match(reason(results[id]), OPERATOR_STATEMENT, id);
   }
 });
 

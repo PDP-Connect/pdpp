@@ -2588,7 +2588,13 @@ export function deferralOutcome(
           undecided.length > 0 ? `${gap} Undecided: ${undecided.map(({ lacks }) => lacks).join("; ")}.` : gap
         ),
       }
-    : {
+    : undecided.some(({ owner }) => owner === "suite")
+      ? {
+          // The suite failed to observe an entry point: that is the suite's gap, not an operator statement to sign.
+          outcome: "error" as const,
+          reason: reason.suiteError(`${gap} Undecided: ${undecided.map(({ lacks }) => lacks).join("; ")}.`),
+        }
+      : {
         outcome: "not-run" as const,
         reason: privacyEquivalenceStatement(entries, [
           ...(ended.length > 0 ? [`The owner's decision ended: ${ended.join("; ")}.`] : []),
