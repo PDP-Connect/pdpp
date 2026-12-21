@@ -486,3 +486,35 @@ test("resolved grants require explicit frozen stream authorization facts", () =>
     !reversedGrant.ok && reversedGrant.failures.some(({ code }) => code === "source.grant.invalid_time_constraint")
   );
 });
+
+test("SourceDeclaration has_one foreign_key names a field on the related stream, as for has_many", () => {
+  const folders: SourceDeclarationStream = {
+    ...issuesStream,
+    name: "folders",
+    schema: {
+      ...issuesStream.schema,
+      properties: {
+        ...(issuesStream.schema.properties as Record<string, unknown>),
+        single_issue_id: { type: "string" },
+      },
+    },
+  };
+  const withRelationship = (foreign_key: string): SourceDeclaration => ({
+    ...declaration,
+    streams: [
+      { ...issuesStream, relationships: [{ cardinality: "has_one", foreign_key, name: "folder", stream: "folders" }] },
+      folders,
+    ],
+  });
+  assert.deepEqual(validateSourceDeclarationSemantics(withRelationship("single_issue_id")), { ok: true });
+  assert.deepEqual(validateSourceDeclarationSemantics(withRelationship("updated_at_missing")), {
+    failures: [
+    {
+      code: "source.declaration.unknown_schema_field",
+      path: "/streams/0/relationships/0/foreign_key",
+      reference: "updated_at_missing",
+    },
+    ],
+    ok: false,
+  });
+});

@@ -591,11 +591,11 @@ function validateRelationships(
         });
         continue;
       }
-      const foreignKeyStream = relationship.cardinality === "has_many" ? relatedStream : stream;
+      // Core Section 4: the foreign key is a field on the related stream, for has_one as for has_many.
       pushUnknownFields(
         failures,
         [relationship.foreign_key],
-        schemaFieldNames(foreignKeyStream),
+        schemaFieldNames(relatedStream),
         `${basePath}/foreign_key`
       );
     }
