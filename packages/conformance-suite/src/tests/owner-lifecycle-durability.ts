@@ -19,7 +19,8 @@
 // record is labelled "isolated control". No product code, state edit or clock move is used.
 
 import { performControl } from "../controls/perform.ts";
-import { requireCaseHistoryRepair } from "../harness/case-product-history.ts";
+import { preflightCaseHistory, requireCaseHistoryRepair } from "../harness/case-product-history.ts";
+import { requireProductRepair } from "../harness/case-time-limit.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
@@ -197,6 +198,8 @@ const unavailableHistory = ownerFixtureCase(
   "token-family-history-unavailable-owner-requests",
   ["AS-44g", "7.23-22b", "7.23-23b", "7.23-23", "D4-4"],
   async (fixture, query): Promise<Outcomes> => {
+    const gap = await preflightCaseHistory(fixture);
+    established(gap === undefined, reason.fixture("history-handback", gap ?? "A protected owner history read and recovery"));
     const captureMain = needed(fixture.captureMain, control("captureMain", "A backup of the authorization history"));
     needed(fixture.restoreMain ?? fixture.controls?.restart, control("restoreMain", "The operator's restore of that backup"));
     const ownerReview = needed(fixture.ownerReview, control("ownerReview", "The owner's review of pending actions"));
@@ -215,13 +218,14 @@ const unavailableHistory = ownerFixtureCase(
     }
     // A backup of the database, then an ordinary ending of a scratch grant (so the evidence moves ahead of the database),
     // then the backup is put back: the three grants are in the restored history, which is behind the evidence.
-    requireCaseHistoryRepair(fixture);
+    requireProductRepair();
     const snapshot = await captureMain();
     const scratch = await issue(fixture, {});
     established(
       (await fixture.ownerEnd([scratch.grantId], { [scratch.grantId]: "keep" })).acknowledged,
       reason.fixture("acknowledged-scratch-ending", "An ordinary ending that moves the evidence ahead of the backup")
     );
+    requireCaseHistoryRepair(fixture);
     await restoreBackup(fixture, snapshot, scratch.grantId);
     const lossAt = Date.now();
     const unavailable = await readHistory(fixture);

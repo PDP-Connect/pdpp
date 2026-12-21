@@ -179,13 +179,18 @@ export class CaseChannelError extends Error {
  * values and sessions. Whoever holds values of the earlier boot registers here and takes the new ones after each such action.
  */
 const bootListeners = new Set<() => Promise<void>>();
-const recoveryListeners = new Set<() => Promise<void>>();
+const recoveryListeners = new Map<() => Promise<boolean | void>, boolean>();
 const bootTransitions = new Map<Promise<void>, string | undefined>();
 let defaultChannel: { address: string; bearer: string; client: CaseChannelClient } | undefined;
-export const onProductRecovery = (listener: () => Promise<void>): (() => void) => {
-  recoveryListeners.add(listener);
+export const onProductRecovery = (
+  listener: () => Promise<boolean | void>,
+  options?: { readonly providesOwnerProof: boolean }
+): (() => void) => {
+  recoveryListeners.set(listener, options?.providesOwnerProof === true);
   return () => recoveryListeners.delete(listener);
 };
+
+export const providesProductOwnerProof = (): boolean => [...recoveryListeners.values()].includes(true);
 let boots = 0;
 export const onProductBoot = (listener: () => Promise<void>): (() => void) => {
   bootListeners.add(listener);
@@ -315,9 +320,11 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
           // refuse minting until its own history is current. Never repair an unmarked case this way.
           if (repair) await repair.beforeOwnerProof();
           signal.throwIfAborted();
-          for (const verify of recoveryListeners) {
+          let ownerProved = false;
+          for (const [verify, providesProof] of recoveryListeners) {
             try {
-              await verify();
+              const accepted = await verify();
+              ownerProved ||= providesProof && accepted === true;
             } catch (error) {
               if (error instanceof BootCredentialAdoptionError) throw error;
               // biome-ignore lint/style/useErrorCause: the cause is passed in the third (options) argument.
@@ -325,6 +332,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
             }
             signal.throwIfAborted();
           }
+          if (repair && !ownerProved) throw new CaseRecoveryError("owner verification", "unavailable");
         });
         signal.throwIfAborted();
         unverifiedRecoveries.delete(id);

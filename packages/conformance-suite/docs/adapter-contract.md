@@ -492,6 +492,15 @@ values included: its whole body is `{document}` and a kit may not rebuild it (th
 admission cases that judge a product's answer to a document member use it. A kit may point it at the same URL as
 `declarationSubmit` when the product takes Core documents there.
 
+Destructive history cases on a shared instance require both the protected owner GET `lifecycleHistory` and
+the owner POST `lifecycleReestablish` under the independently provisioned owner session. These controls must
+work while history is unavailable; they cannot reference `{ownerToken}` or rely on a source-scoped token mint.
+The suite checks `current: true` before changing history; unavailable controls are Not run, not permission to mutate.
+On hand-back the suite adopts the restarted instance, uses that recovery only after a protected `current: false`
+read, and verifies `current: true` afterward. A marked reboot requires actual fresh owner proof: the declared
+`ownerTokenMint`, or an independently authenticated `lifecycleHistory` read. Public health alone is not proof.
+The suite keeps a slice closed if hand-back fails and preserves a fatal credential adoption error.
+
 An optional `declarationRead` reads the AS's independently stored declaration for `{source}` or `{sourceAlias}`.
 It is a same-AS GET with no request body, sent signed out or with the legitimate owner session. Map the complete returned
 Core declaration as `returns.artifact` (for example, a product envelope may carry it under a nested key). The suite checks the

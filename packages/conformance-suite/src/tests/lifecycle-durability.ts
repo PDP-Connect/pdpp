@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
-import { requireCaseHistoryRepair } from "../harness/case-product-history.ts";
+import { preflightCaseHistory, requireCaseHistoryRepair } from "../harness/case-product-history.ts";
+import { requireProductRepair } from "../harness/case-time-limit.ts";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
@@ -1436,13 +1437,15 @@ export async function loseNewestHistory(
   deployment: LifecycleDeployment
 ): Promise<{ readonly stopped: CaseVerdict } | { readonly variant: string }> {
   const { captureMain, issue, ownerEnd, loseHistory } = fixture;
+  const gap = await preflightCaseHistory(fixture);
+  if (gap !== undefined) return { stopped: notRun(reason.fixture("history-handback", gap)) };
   if (!(captureMain && fixture.restoreMain)) {
     if (!loseHistory) return { stopped: notRun(reason.control("lifecycleDeployment.open.loseHistory", "A declared history-loss or database-only restore control")) };
     requireCaseHistoryRepair(fixture);
     await loseHistory();
     return { variant: HISTORY_LOSS_VARIANT.removed };
   }
-  requireCaseHistoryRepair(fixture);
+  requireProductRepair();
   const snapshot = await captureMain();
   const scratch = await issue({});
   if (!(scratch && (await ownerEnd([scratch.grantId], { [scratch.grantId]: "keep" })).acknowledged)) {
@@ -1452,6 +1455,7 @@ export async function loseNewestHistory(
       ),
     };
   }
+  requireCaseHistoryRepair(fixture);
   const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, scratch.grantId, "database-only");
   return stopped ? { stopped } : { variant: HISTORY_LOSS_VARIANT.backup };
 }

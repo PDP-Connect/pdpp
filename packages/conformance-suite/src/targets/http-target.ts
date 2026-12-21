@@ -77,6 +77,7 @@ import { caseChannelFromEnv, onProductBoot, onProductRecovery, operatorDiagnosti
 import { noteProductRestarted } from "../harness/seed/minted-owner.ts";
 import { declaredFieldsOfDeclaration } from "../harness/families/owner-page-choice.ts";
 import { refreshRunSecrets } from "../harness/kit/run-secrets-refresh.ts";
+import { bootstrapHistoryRoute, sendBootstrapHistory } from "../harness/kit/history-recovery.ts";
 import type { DeploymentLifetimes, LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { parseProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "../harness/whole-store-backup.ts";
@@ -704,13 +705,20 @@ export class HttpTargetAdapter implements TargetAdapter {
     const absentSurfaces = declaredAbsentSurfaces(config.declaration);
     if (absentSurfaces.length > 0) this.declarations = { absentSurfaces };
     this.stopBootListener = onProductBoot(() => this.takeTheNewBoot());
-    this.stopRecoveryListener = onProductRecovery(async () => {
-      const kit = this.config.kit;
-      // No declared mint control preserves the kit's existing owner-coverage gap.
-      const mint = kit && routeContext(kit).mintOwnerToken;
-      if (mint) await mint({});
-    });
     const kit = config.kit;
+    const protectedHistory = kit && bootstrapHistoryRoute(kit, "lifecycleHistory");
+    this.stopRecoveryListener = onProductRecovery(async () => {
+      if (!kit) return false;
+      const mint = routeContext(kit).mintOwnerToken;
+      if (mint) {
+        await mint({});
+        return true;
+      }
+      if (!protectedHistory) return false;
+      const { reply } = await sendBootstrapHistory(kit, "lifecycleHistory");
+      return reply.status === 200 && typeof reply.json === "object" && reply.json !== null &&
+        "current" in reply.json && reply.json.current === true;
+    }, { providesOwnerProof: Boolean(kit?.parameters.routes?.ownerTokenMint || protectedHistory) });
     this.members = kit
       ? kitTargetMembers({
           run: kit,

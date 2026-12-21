@@ -7,17 +7,36 @@
 
 import { baseValues, defaultOwnerSourceValues, type KitRun, routeContext } from "./kit-config.ts";
 import { plainObject } from "./reply-reading.ts";
-import { callRoute, type RouteTemplate } from "./route-template.ts";
+import { callRoute, expandAddress, kitFault, type RouteTemplate } from "./route-template.ts";
 
-const sendAsOwner = (run: KitRun, route: RouteTemplate) =>
-  callRoute(route, { ...baseValues(run), ...defaultOwnerSourceValues(run) }, routeContext(run));
+type HistoryRoute = "lifecycleHistory" | "lifecycleReestablish";
+
+/** These protected controls use the owner's independently provisioned bootstrap credential, even while the AS fails closed. */
+export function bootstrapHistoryRoute(run: KitRun, name: HistoryRoute): RouteTemplate | undefined {
+  const route = run.parameters.routes?.[name];
+  if (route?.as !== "owner" || route.method.toUpperCase() !== (name === "lifecycleHistory" ? "GET" : "POST")) return undefined;
+  return /\{ownerToken\??\}/u.test(JSON.stringify([route.url, route.headers, route.body])) ? undefined : route;
+}
+
+export async function sendBootstrapHistory(run: KitRun, name: HistoryRoute) {
+  const route = bootstrapHistoryRoute(run, name);
+  if (!route) throw kitFault(name, "owner history control requires an independent protected bootstrap route");
+  const context = routeContext(run);
+  const values = { ...baseValues(run), ...defaultOwnerSourceValues(run) };
+  const target = new URL(expandAddress(route.url, values, context.secrets));
+  const bootstrap = () => Boolean(context.credentials.owner || context.cookies?.owner?.origin === target.origin);
+  if (!bootstrap()) await context.renew?.("owner");
+  if (!bootstrap()) throw kitFault(name, "owner history control has no bootstrap credential");
+  // Keep the actor/session and allowed origins, but no first or fallback source mint. A 401 stands if
+  // ordinary owner-session renewal did not suffice.
+  const { mintOwnerToken: _mint, scopedOwnerFirst: _scoped, ...independent } = context;
+  return await callRoute(route, values, independent);
+}
 
 /** True only when the owner's history read answers 200 with `current: false`; false when the route is not declared or does not answer. */
 export async function historyNotCurrent(run: KitRun): Promise<boolean> {
-  const { lifecycleHistory } = run.parameters.routes ?? {};
-  if (lifecycleHistory === undefined) return false;
   try {
-    const sent = await sendAsOwner(run, lifecycleHistory as RouteTemplate);
+    const sent = await sendBootstrapHistory(run, "lifecycleHistory");
     return sent.reply.status === 200 && plainObject(sent.reply.json).current === false;
   } catch {
     return false;
@@ -26,10 +45,8 @@ export async function historyNotCurrent(run: KitRun): Promise<boolean> {
 
 /** The owner's declared recovery of a history found not current. True when the product answered 2xx. */
 export async function reestablishHistory(run: KitRun): Promise<boolean> {
-  const { lifecycleReestablish } = run.parameters.routes ?? {};
-  if (lifecycleReestablish === undefined) return false;
   try {
-    const sent = await sendAsOwner(run, lifecycleReestablish as RouteTemplate);
+    const sent = await sendBootstrapHistory(run, "lifecycleReestablish");
     return sent.reply.status >= 200 && sent.reply.status < 300;
   } catch {
     return false;

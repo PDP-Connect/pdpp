@@ -12,7 +12,7 @@
 
 import { isBootCredentialAdoptionError } from "./boot-adoption-error.ts";
 import { resetProductClock, restoreProductClock } from "./browser/product-clock.ts";
-import { type CaseChannelClient, caseChannelFromEnv } from "./case-channel-client.ts";
+import { type CaseChannelClient, caseChannelFromEnv, providesProductOwnerProof } from "./case-channel-client.ts";
 import { CaseRecoveryError, caseEpoch } from "./case-lifecycle-fence.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
@@ -44,6 +44,9 @@ export function requireProductRepair(verify?: () => Promise<void>): void {
   const current = caseEpoch.getStore();
   if (!current || !caseChannelFromEnv()) return;
   current.signal.throwIfAborted();
+  if (!providesProductOwnerProof()) {
+    throw stop.control("caseHandback.ownerProof", "A declared owner mint or independent protected history read to verify owner access after restart.");
+  }
   const list = repairs.get(current.id) ?? [];
   if (verify) list.push(verify);
   repairs.set(current.id, list);
@@ -246,10 +249,14 @@ export function startCaseTimeLimit(
         checkDeadline();
         return value;
       });
+      let primaryAdoptionFailed = false;
       try {
         return await Promise.race([work, timedOut]);
       } catch (error) {
-        if (isBootCredentialAdoptionError(error)) throw error;
+        if (isBootCredentialAdoptionError(error)) {
+          primaryAdoptionFailed = true;
+          throw error;
+        }
         if (signal.aborted && channel && !repairs.has(id)) {
           let recovered = false;
           let failure: string | undefined;
@@ -285,29 +292,34 @@ export function startCaseTimeLimit(
           // Fence the original epoch even when it returned early or the last mutation replied normally.
           // This makes a stopped or already-restarted product pass the same adoption and owner-proof path.
           if (!signal.aborted) controller.abort(new Error("case evidence collection ended"));
-          if (!channel.recoverExpired || Date.now() >= runEndsAt) {
+          if (primaryAdoptionFailed) {
+            // Preserve the runner-fatal adoption failure. Do not try another boot to classify it.
             degraded.set(channel, caseId);
-            // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
-            throw productDegraded(caseId);
-          }
-          try {
-            await channel.recoverExpired(id, deadline, {
-              force: true,
-              beforeOwnerProof: async () => {
-                for (const verify of repair) {
-                  caseEpoch.getStore()?.signal.throwIfAborted();
-                  await verify();
-                }
-              },
-            });
-            resetProductClock();
-            pendingRecovery.delete(channel);
-          } catch (error) {
-            degraded.set(channel, caseId);
-            // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
-            if (isBootCredentialAdoptionError(error)) throw error;
-            // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
-            throw productDegraded(caseId);
+          } else {
+            if (!channel.recoverExpired || Date.now() >= runEndsAt) {
+              degraded.set(channel, caseId);
+              // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
+              throw productDegraded(caseId);
+            }
+            try {
+              await channel.recoverExpired(id, deadline, {
+                force: true,
+                beforeOwnerProof: async () => {
+                  for (const verify of repair) {
+                    caseEpoch.getStore()?.signal.throwIfAborted();
+                    await verify();
+                  }
+                },
+              });
+              resetProductClock();
+              pendingRecovery.delete(channel);
+            } catch (error) {
+              degraded.set(channel, caseId);
+              // biome-ignore lint/correctness/noUnsafeFinally: the runner must see a new fatal error from credential adoption.
+              if (isBootCredentialAdoptionError(error)) throw error;
+              // biome-ignore lint/correctness/noUnsafeFinally: a product the case could not hand back replaces the case's result on purpose.
+              throw productDegraded(caseId);
+            }
           }
         }
         // A boot-changing action of this case that got no answer, timed out or not, and whether or not the case went on:

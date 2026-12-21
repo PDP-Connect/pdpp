@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { setTimeout as delay } from "node:timers/promises";
+import { isBootCredentialAdoptionError } from "./boot-adoption-error.ts";
 import { caseEpoch } from "./case-lifecycle-fence.ts";
 import { requireProductRepair } from "./case-time-limit.ts";
 
@@ -16,6 +17,27 @@ const current = (r: HistoryReply): boolean | undefined => {
   if (r.status !== 200 || !r.body || typeof r.body !== "object" || !("current" in r.body)) return undefined;
   return typeof r.body.current === "boolean" ? r.body.current : undefined;
 };
+
+export function historyRepairMissing(fixture: HistoryRepair): string | undefined {
+  if (!fixture.readRestoreHistory) return "A protected owner history read that does not require minting a source token.";
+  if (!(fixture.reestablishHistory || fixture.restoreAuthoritativeHistory)) {
+    return "A protected owner history recovery that does not require minting a source token.";
+  }
+  return undefined;
+}
+
+/** Check eligibility and an actual current baseline before any capture or mutation. Read only. */
+export async function preflightCaseHistory(fixture: HistoryRepair): Promise<string | undefined> {
+  const missing = historyRepairMissing(fixture);
+  if (missing) return missing;
+  try {
+    const reply = await fixture.readRestoreHistory?.();
+    if (reply && current(reply) === true) return undefined;
+  } catch (error) {
+    if (isBootCredentialAdoptionError(error)) throw error;
+  }
+  return "A protected owner history read reporting current=true before the destructive control.";
+}
 
 /** Infrastructure only; never evidence of the failing-closed behavior under test. No write on a missing/unreadable state. */
 export async function restoreCaseHistory(fixture: HistoryRepair, pollMs = 250): Promise<void> {

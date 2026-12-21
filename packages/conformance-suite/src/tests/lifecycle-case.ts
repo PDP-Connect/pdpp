@@ -358,6 +358,8 @@ export function lifecycleCase(
    */
   options?: {
     readonly restores?: RestorePath;
+    /** This scenario registers verified repair with the shared case runner. */
+    readonly verifiedHandback?: true;
     readonly lifetimes?: DeploymentLifetimes;
     /**
      * A verdict the scenario can reach without the lifecycle endpoint (a declared absent path checked
@@ -418,7 +420,7 @@ export function lifecycleCase(
     } finally {
       // A restore the product detects leaves its history behind the anchor, and it issues no token until the owner
       // re-establishes it. The next case on this instance asks for grants, so the case that restored hands it back current.
-      if (options?.restores) {
+      if (options?.restores && !options.verifiedHandback) {
         await leaveHistoryCurrent(fixture);
       }
     }

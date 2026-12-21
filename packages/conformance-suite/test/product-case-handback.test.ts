@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
+import { BootCredentialAdoptionError } from "../src/harness/boot-adoption-error.ts";
 import { CASE_CHANNEL_VARIABLE, onProductBoot, onProductRecovery } from "../src/harness/case-channel-client.ts";
 import { requireCaseHistoryRepair, restoreCaseHistory } from "../src/harness/case-product-history.ts";
 import { RUN_DEADLINE_VARIABLE, caseAbortSignal, requireProductRepair, restartStepFits, startCaseTimeLimit } from "../src/harness/case-time-limit.ts";
@@ -31,7 +32,7 @@ test("before the first sample, a restart must fit the available budget", async (
   finally { limit.end(); }
 });
 
-for (const mode of ["return", "early-stop", "timeout", "owner-refuses"] as const) {
+for (const mode of ["return", "early-stop", "timeout", "owner-refuses", "fatal-adoption", "no-owner-proof"] as const) {
   test(`destructive case hand-back: ${mode}`, { timeout: 12000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "pdpp-case-handback-"));
     const saved = [CASE_CHANNEL_VARIABLE, "PDPP_RUN_TOKEN", RUN_DEADLINE_VARIABLE].map((name) => [name, process.env[name]] as const);
@@ -42,6 +43,8 @@ for (const mode of ["return", "early-stop", "timeout", "owner-refuses"] as const
     let boot = 1;
     let adopted = boot;
     let oldBodyEnded = false;
+    let crashCalls = 0;
+    const fatal = new BootCredentialAdoptionError(new Error("synthetic boot adoption failure"));
     const events: string[] = [];
     const server = createServer((req, res) => {
       if (!up) { req.socket.destroy(); return; }
@@ -56,7 +59,12 @@ for (const mode of ["return", "early-stop", "timeout", "owner-refuses"] as const
       instance: view,
       parameters: {} as ChannelContext["parameters"],
       clock: async () => "not-offered",
-      crash: async () => { up = false; return 1; },
+      crash: async () => {
+        crashCalls++;
+        if (mode === "fatal-adoption") throw new Error("secondary recovery failure");
+        up = false;
+        return 1;
+      },
       startAgain: async () => { up = true; boot++; return view(); },
       endSecond: async () => ({ clean: true }),
       restoreState: () => undefined,
@@ -72,7 +80,9 @@ for (const mode of ["return", "early-stop", "timeout", "owner-refuses"] as const
       events.push("mint");
       assert.ok(up && current && adopted === boot);
       if (mode === "owner-refuses") throw new Error("private fixture detail");
-    });
+      if (mode === "no-owner-proof") return;
+      return true;
+    }, { providesOwnerProof: true });
     t.after(async () => {
       offBoot(); offProof();
       for (const [name, value] of saved) {
@@ -94,6 +104,7 @@ for (const mode of ["return", "early-stop", "timeout", "owner-refuses"] as const
         });
         requireProductRepair();
         current = false;
+        if (mode === "fatal-adoption") throw fatal;
         if (mode === "early-stop") throw stop.suiteError("original early stop");
         if (mode === "timeout") {
           const signal = caseAbortSignal();
@@ -102,22 +113,26 @@ for (const mode of ["return", "early-stop", "timeout", "owner-refuses"] as const
         }
         return "original result";
       });
-      if (mode === "owner-refuses") await assert.rejects(body, /product left degraded by case degrading-case/);
+      if (mode === "fatal-adoption") await assert.rejects(body, (error: unknown) => error === fatal);
+      else if (mode === "owner-refuses" || mode === "no-owner-proof") await assert.rejects(body, /product left degraded by case degrading-case/);
       else if (mode === "early-stop") await assert.rejects(body, /original early stop/);
       else if (mode === "timeout") await assert.rejects(body, /timed out/);
       else assert.equal(await body, "original result");
     } finally {
       run.end();
     }
-    assert.deepEqual(events, ["adopt", "restore", "mint"]);
-    assert.ok(up && current);
+    assert.deepEqual(events, mode === "fatal-adoption" ? [] : ["adopt", "restore", "mint"]);
+    if (mode === "fatal-adoption") {
+      assert.equal(crashCalls, 0);
+      assert.equal(current, false);
+    } else assert.ok(up && current);
     if (mode === "timeout") assert.equal(oldBodyEnded, true);
 
     const next = startCaseTimeLimit("dependent-case", 500);
     let invoked = false;
     try {
       const body = next.within(async () => { invoked = true; });
-      if (mode === "owner-refuses") {
+      if (mode === "owner-refuses" || mode === "fatal-adoption" || mode === "no-owner-proof") {
         await assert.rejects(body, (error: unknown) => {
           const said = String(error);
           return said.includes("product left degraded by case degrading-case") && !said.includes("private fixture detail");
@@ -126,6 +141,6 @@ for (const mode of ["return", "early-stop", "timeout", "owner-refuses"] as const
         await body;
       }
     } finally { next.end(); }
-    assert.equal(invoked, mode !== "owner-refuses");
+    assert.equal(invoked, mode !== "owner-refuses" && mode !== "fatal-adoption" && mode !== "no-owner-proof");
   });
 }

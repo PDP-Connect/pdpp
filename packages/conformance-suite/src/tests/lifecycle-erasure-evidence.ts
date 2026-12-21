@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { requireCaseHistoryRepair } from "../harness/case-product-history.ts";
+import { historyRepairMissing, preflightCaseHistory, requireCaseHistoryRepair } from "../harness/case-product-history.ts";
+import { requireProductRepair } from "../harness/case-time-limit.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isNonDecision, request } from "../harness/http.ts";
 import { rfc8414Document } from "../harness/evidence-routes.ts";
@@ -26,7 +27,6 @@ import {
   lifecycleClock,
   lifecycleControlGap,
   lifecycleEndpoint,
-  leaveHistoryCurrent,
   restorePathGate,
   matches,
   object,
@@ -432,8 +432,8 @@ async function readPendingNotice(
     variant = lost.variant;
     read = await readDurabilityNotice(fixture);
   } else if (read.view && "prose" in read.view && read.view.pending) {
-    // A notice already served may mean the shared instance was already unavailable on entry.
-    // Verify it on hand-back instead of leaving even a no-fault path degraded.
+    const gap = historyRepairMissing(fixture);
+    if (gap !== undefined) return { stopped: notRun(reason.fixture("history-handback", gap)) };
     requireCaseHistoryRepair(fixture);
   }
   return { ...read, variant };
@@ -606,6 +606,8 @@ async function compactionScenario(
       "No declared restore, normal compaction, durable reopen and terminal history readback."
     );
   }
+  const gap = await preflightCaseHistory(fixture);
+  if (gap !== undefined) return notRun(reason.fixture("compaction-history-handback", gap));
   const grant = await fixture.issue({});
   const read = fixture.readObservation.bind(fixture);
   const served = (result: Awaited<ReturnType<typeof read>>) =>
@@ -613,11 +615,13 @@ async function compactionScenario(
   if (!(grant && served(await read(grant.accessToken)))) {
     return notRun(reason.fixture("successful-pre-snapshot-read", "No live read control before snapshot."));
   }
+  requireProductRepair();
   const snapshot = await fixture.captureMain();
   if (!(await reportCompletion(fixture, query, grant))) {
     return notRun(reason.fixture("authenticated-completed-erasure", "No authenticated completed erasure."));
   }
   await fixture.advanceTo(T0 + HOUR);
+  requireCaseHistoryRepair(fixture);
   await fixture.compactLifecycleHistory();
   await fixture.restoreMain(snapshot);
   const afterRestore = await read(grant.accessToken);
@@ -675,7 +679,7 @@ const compactionRestore = lifecycleCase(
   "After an erasure completes and history is compacted, a declared restore cannot reactivate ordinary reads or lose the erasure.",
   "adapter-observed",
   (fixture, query, deployment) => compactionScenario(fixture, query, deployment),
-  { restores: "backup" }
+  { restores: "backup", verifiedHandback: true }
 );
 
 /** The exact optional Core 1829 record in the token family, on the real declared deployment. */
@@ -726,11 +730,7 @@ export async function observeCompactionRecord(deployment: LifecycleDeployment | 
     if (answer.outcome === "pass") return { outcome: "pass", evidence, exchanges };
     return missing();
   } finally {
-    try {
-      await leaveHistoryCurrent(fixture);
-    } finally {
-      await fixture.close();
-    }
+    await fixture.close();
   }
 }
 

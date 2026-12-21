@@ -20,7 +20,7 @@ import { bodyDecided } from "../core-route-reads.ts";
 import { type PdppResponse, request, requestCore } from "../http.ts";
 import { baseValues, confidentialClientAuthorization, defaultOwnerSourceValues, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
-import { historyNotCurrent, reestablishHistory } from "../kit/history-recovery.ts";
+import { bootstrapHistoryRoute, historyNotCurrent, reestablishHistory, sendBootstrapHistory } from "../kit/history-recovery.ts";
 import { callRoute, expandAddress, type RouteTemplate } from "../kit/route-template.ts";
 import type { LifecycleDisposition } from "../lifecycle-deployment.ts";
 import type { ProductLifecycleMembers } from "../run-lifecycle-deployment.ts";
@@ -408,12 +408,13 @@ export function lifecycleMembersFromRoutes(parts: LifecycleRouteParts): ProductL
   };
 
   // Core 1814 to 1828: the owner's read of the history's currency, and the owner's declared recovery of a history found not current.
-  const { lifecycleHistory, lifecycleReestablish } = run.parameters.routes ?? {};
-  const exchangeOf = (sent: Awaited<ReturnType<typeof send>>) => ({ status: sent.reply.status, body: sent.reply.json });
-  const readRestoreHistory: NonNullable<ProductLifecycleMembers["readRestoreHistory"]> = async () => exchangeOf(await send(lifecycleHistory as RouteTemplate, {}));
-  const reestablishHistory: NonNullable<ProductLifecycleMembers["reestablishHistory"]> = async () => exchangeOf(await send(lifecycleReestablish as RouteTemplate, {}));
+  const lifecycleHistory = bootstrapHistoryRoute(run, "lifecycleHistory");
+  const lifecycleReestablish = bootstrapHistoryRoute(run, "lifecycleReestablish");
+  const exchangeOf = (sent: Awaited<ReturnType<typeof sendBootstrapHistory>>) => ({ status: sent.reply.status, body: sent.reply.json });
+  const readRestoreHistory: NonNullable<ProductLifecycleMembers["readRestoreHistory"]> = async () => exchangeOf(await sendBootstrapHistory(run, "lifecycleHistory"));
+  const reestablishHistory: NonNullable<ProductLifecycleMembers["reestablishHistory"]> = async () => exchangeOf(await sendBootstrapHistory(run, "lifecycleReestablish"));
   const restoreAuthoritativeHistory: NonNullable<ProductLifecycleMembers["restoreAuthoritativeHistory"]> = async () => {
-    const answered = exchangeOf(await send(lifecycleReestablish as RouteTemplate, {}));
+    const answered = await reestablishHistory();
     if (answered.status < 200 || answered.status >= 300) {
       throw stop.control("lifecycleDeployment.open.restoreAuthoritativeHistory", `The product refused the owner's re-establishment of the history (status ${answered.status})`);
     }
