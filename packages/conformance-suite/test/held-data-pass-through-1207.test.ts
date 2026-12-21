@@ -199,6 +199,8 @@ const REST_WIRE: readonly string[] = [
   "CL-21/C1-reacquisition-restarts-attempts-before-use",
   "CL-21/scheduled-retry-after-grant-revoked",
   "CL-23/C5a-overdue-disposal-precedes-use-on-resume",
+  // Processor terms and confirmation are acts the no-copy statement cannot establish.
+  "CL-24/C8-processor-terms-and-recorded-confirmation",
 ];
 const REST_STORAGE: readonly string[] = [
   "CL-21/C1-reconciles-while-only-processor-holds-data",
@@ -207,7 +209,6 @@ const REST_STORAGE: readonly string[] = [
   "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation",
   "CL-22/regeneration-removes-the-old-derivative",
   "CL-23/C5a-uncertain-deadline-is-treated-as-already-due",
-  "CL-24/C8-processor-terms-and-recorded-confirmation",
   "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
   "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
   "CL-22/C8-processor-mixed-derivative-regenerated-after-restart",

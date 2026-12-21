@@ -9,7 +9,7 @@ import type {
   HeldDataInput,
   HeldDataState,
 } from "../harness/held-data-deployment.ts";
-import type { CaseVerdict } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -474,7 +474,21 @@ export const HELD_DATA_RECORD_CASES = [
       }[mode.mode]
     )
   ),
-  withPassThroughStorageStatement(processorRecords),
+  // Processor terms and the recorded confirmation are acts, not custody: a no-copy statement cannot establish them
+  // (Core 1658, 1662). A pass-through service needs an instrumented processor binding to be measured here.
+  {
+    ...processorRecords,
+    async run(context: Parameters<ConformanceCase["run"]>[0]) {
+      return context.client?.heldDataPassThrough
+        ? notRun(
+            reason.control(
+              "processorEvidence",
+              "An instrumented processor binding: the purpose, retention and held-data terms the processor received, its relay of each erasure instruction and the client's recorded confirmation. A no-copy statement does not establish these."
+            )
+          )
+        : processorRecords.run(context);
+    },
+  },
   withPassThroughStorageStatement(processorMixedDerivative("before-receipt")),
   withPassThroughStorageStatement(processorMixedDerivative("after-receipt")),
   withPassThroughStorageStatement(processorMixedRegeneration),
