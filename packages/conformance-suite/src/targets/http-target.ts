@@ -47,7 +47,7 @@ import { clientByName } from "../harness/families/flip-auth-pushed-approval.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { type InProcessResponse, type PdppResponse, request } from "../harness/http.ts";
 import { clientRevocation } from "../harness/families/flip-life-members.ts";
-import { ProductAnswer } from "../harness/product-answer.ts";
+import { ProductAnswer, validProductMember } from "../harness/product-answer.ts";
 import { authorizationKitMembers, type DeclarationRevisionMembers } from "../harness/families/authorization-kit-members.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
@@ -830,13 +830,24 @@ export class HttpTargetAdapter implements TargetAdapter {
           ? await this.observeReceipts({ queryBase, seeded: { ...seeded, fixture: seeded.fixture }, grant: grantFor })
           : undefined;
       if (kit && seeded?.fixture && !seeded.error) {
-        // A product's refusal while probing is the product's answer to those probes, not a reason to end the run: the
-        // probe rows stay unset, so each absence case is not run with that answer, and every other case still runs.
+        // A product's answer or a typed stop while probing is the product's answer to those probes, not a reason to end
+        // the run: the probe rows stay unset, so each absence case is not run, and every other case still runs. Any other
+        // error (the suite's own, a file it could not read) still ends setup. The published line names only the typed
+        // member, status and registered code, never the product's prose.
         try {
           await this.probeAbsence({ queryBase, seeded: { fixture: seeded.fixture }, grant: grantFor });
         } catch (error) {
           if (isBootCredentialAdoptionError(error)) throw error;
-          process.stderr.write(`absence probes not built: ${error instanceof Error ? error.message : String(error)}\n`);
+          if (error instanceof ProductAnswer) {
+            const member = validProductMember(error.member) ? error.member : "unrecognized";
+            process.stderr.write(
+              `absence probes not built: product-answered:${member} HTTP ${error.status}${error.errorCode ? ` ${error.errorCode}` : ""}\n`
+            );
+          } else if (error instanceof CaseStop) {
+            process.stderr.write(`absence probes not built: ${error.outcome.outcome} ${error.outcome.reason.code}\n`);
+          } else {
+            throw error;
+          }
         }
       }
       const runChannel = caseChannelFromEnv();

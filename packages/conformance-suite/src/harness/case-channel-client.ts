@@ -82,6 +82,11 @@ export interface CaseChannelClient {
   readonly abilities: () => Promise<CaseChannelAbilities>;
   /** Fence one expired case and verify the recovered product before another case runs. */
   readonly recoverExpired?: (epoch: string, deadlineAt?: number) => Promise<void>;
+  /**
+   * Whether a boot-changing action of this case epoch ended without an answer (cancelled, or the reply was lost): the
+   * product may then run on a boot no case adopted, so the next case must recover it first.
+   */
+  readonly unresolvedFor?: (epoch: string) => boolean;
   /** The run kills the product by process id and confirms its health address no longer answers. */
   readonly crash: () => Promise<{ readonly killed: number }>;
   /** The run starts the same state folder and ports again and confirms the health address answers. */
@@ -230,7 +235,10 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
         { ...target, method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "content-length": Buffer.byteLength(text) } },
         (response) => {
           const chunks: Buffer[] = [];
-          response.on("error", (error) => fail(new CaseChannelError(action, 0, error.message)));
+          response.on("error", (error) => {
+            unanswered();
+            fail(new CaseChannelError(action, 0, error.message));
+          });
           response.on("data", (chunk: Buffer) => chunks.push(chunk));
           response.on("end", () => {
             let value: Record<string, unknown> = {};
@@ -247,9 +255,17 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
           });
         },
       );
-      sent.on("error", (error) => fail(new CaseChannelError(action, 0, error.message)));
-      const abort = () => {
+      // No answer to a boot-changing action: whether the parent finished it is unknown, so the epoch stays unresolved
+      // until a recovery adopts and verifies the boot. A known answer (any HTTP status) is not unresolved.
+      const unanswered = () => {
         if (active && lifecycleMutation(action)) abandonedCalls.add(active.id);
+      };
+      sent.on("error", (error) => {
+        unanswered();
+        fail(new CaseChannelError(action, 0, error.message));
+      });
+      const abort = () => {
+        unanswered();
         sent.destroy(new Error("case-channel action cancelled"));
       };
       if (signal?.aborted) abort();
@@ -258,6 +274,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       sent.end(text);
     });
   return {
+    unresolvedFor: (id) => abandonedCalls.has(id),
     recoverExpired: async (id, deadlineAt) => {
       // Preserve the original signal even if the request never reaches the parent or its reply is lost.
       if ([...bootTransitions.values()].includes(id)) abandonedCalls.add(id);

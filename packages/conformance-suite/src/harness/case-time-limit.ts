@@ -251,6 +251,11 @@ export function startCaseTimeLimit(
         throw error;
       } finally {
         signal.removeEventListener("abort", onTimeout);
+        // A boot-changing action of this case that got no answer, timed out or not, and whether or not the case went on:
+        // the next case recovers and verifies the boot before its body runs.
+        if (channel?.unresolvedFor?.(id) && !pendingRecovery.has(channel)) {
+          pendingRecovery.set(channel, { id, error: "transport: failed" });
+        }
       }
     },
     end() {

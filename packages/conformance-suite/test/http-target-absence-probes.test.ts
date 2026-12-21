@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { OWNER_TOKEN, parametersFor, runFor, standIn, type StandIn } from "./fixtures/kit-stand-in.ts";
 
@@ -31,7 +32,13 @@ const declaration = (source: string, item = "evidence-profiles") => ({
 });
 
 async function setupFor(product: StandIn, declared: unknown, readRepoFile = (path: string) => FILES[path]) {
-  const adapter = new HttpTargetAdapter({
+  const adapter = adapterFor(product, declared, readRepoFile);
+  await adapter.setup();
+  return adapter;
+}
+
+function adapterFor(product: StandIn, declared: unknown, readRepoFile = (path: string) => FILES[path]) {
+  return new HttpTargetAdapter({
     targetId: "stand-in",
     targetVersion: "0",
     baseUrl: product.origin,
@@ -43,8 +50,6 @@ async function setupFor(product: StandIn, declared: unknown, readRepoFile = (pat
     kit: runFor(product.origin, false),
     ...(declared !== undefined && { declaration: declared as Record<string, unknown>, readRepoFile }),
   });
-  await adapter.setup();
-  return adapter;
 }
 
 describe("setup() probes what the declaration says is absent", () => {
@@ -122,14 +127,47 @@ describe("setup() probes what the declaration says is absent", () => {
   it("a refusal while probing leaves the probes unbuilt and still finishes setup, so every other case runs", async () => {
     const product = await standIn();
     product.flags.clientReads = true;
+    const prose = "synthetic product prose, not for the published log";
+    const refused = () => {
+      throw new ProductAnswer("issueGrant", {
+        status: 400,
+        body: { error: "invalid_authorization_details", error_description: prose },
+      });
+    };
+    const written: string[] = [];
+    const write = process.stderr.write;
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
     try {
-      const refused = () => {
-        throw new Error("issueGrant answered HTTP 400 invalid_authorization_details");
-      };
       const adapter = await setupFor(product, declaration("repo:src/evidence.ts#L1"), refused);
+      process.stderr.write = write;
       try {
         assert.equal(adapter.absenceDecision, undefined);
         assert.deepEqual(adapter.declarations?.inapplicable ?? [], []);
+        const log = written.join("");
+        assert.match(log, /absence probes not built: product-answered:issueGrant HTTP 400 invalid_authorization_details/);
+        assert.ok(!log.includes(prose), "the product's prose never reaches the published log");
+      } finally {
+        await adapter.teardown();
+      }
+    } finally {
+      process.stderr.write = write;
+      await product.close();
+    }
+  });
+
+  it("an error that is not the product's answer still ends setup", async () => {
+    const product = await standIn();
+    product.flags.clientReads = true;
+    try {
+      const broken = () => {
+        throw new Error("suite could not read its own file");
+      };
+      const adapter = adapterFor(product, declaration("repo:src/evidence.ts#L1"), broken);
+      try {
+        await assert.rejects(adapter.setup(), /could not read its own file/);
       } finally {
         await adapter.teardown();
       }

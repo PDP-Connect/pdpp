@@ -253,3 +253,118 @@ for (const scenario of [
     }
   });
 }
+
+for (const scenario of ["reply-lost", "refused"] as const) {
+  test(`ordinary lifecycle action, no timeout: ${scenario}`, { timeout: 20000 }, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "pdpp-fence-"));
+    const bearer = randomUUID();
+    const oldAddress = process.env[CASE_CHANNEL_VARIABLE];
+    const oldBearer = process.env.PDPP_RUN_TOKEN;
+    const oldDeadline = process.env[RUN_DEADLINE_VARIABLE];
+    delete process.env[RUN_DEADLINE_VARIABLE];
+    let committed = "initial";
+    let used = "initial";
+    let recoveries = 0;
+    let probes = 0;
+    let up = true;
+    const server = createServer((req, res) => {
+      if (!up) { req.socket.destroy(); return; }
+      res.end("up");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const health = `http://127.0.0.1:${address.port}`;
+    const view = () => ({ contextFile: join(dir, "context.json"), health, n: 1, stateDir: dir, env: {}, values: {} });
+    const context: ChannelContext = {
+      token: bearer,
+      instance: view,
+      parameters: {} as ChannelContext["parameters"],
+      clock: async () => {
+        if (scenario === "refused") throw new Error("synthetic clock refusal");
+        // The parent finished the boot-changing action; only its reply is lost on the way back.
+        committed = "unadopted-boot";
+        return "moved";
+      },
+      crash: async () => { up = false; return 1; },
+      startAgain: async () => {
+        recoveries += 1;
+        up = true;
+        committed = "recovered-boot";
+        return view();
+      },
+      endSecond: async () => ({ clean: true }),
+      restoreState: () => undefined,
+      saveState: () => dir,
+      startSecond: async () => view(),
+      stopProduct: async () => ({ clean: true }),
+    };
+    const parent = await openCaseChannel(context, dir);
+    const parentAddress = parent.address.startsWith("unix:")
+      ? { socketPath: parent.address.slice(5) }
+      : { hostname: "127.0.0.1", port: new URL(parent.address).port };
+    const proxy = createServer((incoming, outgoing) => {
+      const upstream = request(
+        { ...parentAddress, path: incoming.url, method: incoming.method, headers: incoming.headers },
+        (reply) => {
+          const bytes: Buffer[] = [];
+          reply.on("data", (chunk: Buffer) => bytes.push(chunk));
+          reply.on("error", () => outgoing.destroy());
+          reply.on("end", () => {
+            if (incoming.url === "/clock" && scenario === "reply-lost") outgoing.destroy();
+            else {
+              outgoing.writeHead(reply.statusCode ?? 500, { "content-type": "application/json" });
+              outgoing.end(Buffer.concat(bytes));
+            }
+          });
+        }
+      );
+      upstream.on("error", () => outgoing.destroy());
+      incoming.pipe(upstream);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyAddress = proxy.address();
+    assert.ok(proxyAddress && typeof proxyAddress !== "string");
+    process.env[CASE_CHANNEL_VARIABLE] = `http://127.0.0.1:${proxyAddress.port}`;
+    process.env.PDPP_RUN_TOKEN = bearer;
+    const dropBoot = onProductBoot(async () => { used = committed; });
+    const dropProbe = onProductRecovery(async () => { probes += 1; });
+    t.after(async () => {
+      dropBoot();
+      dropProbe();
+      if (oldAddress === undefined) delete process.env[CASE_CHANNEL_VARIABLE];
+      else process.env[CASE_CHANNEL_VARIABLE] = oldAddress;
+      if (oldBearer === undefined) delete process.env.PDPP_RUN_TOKEN;
+      else process.env.PDPP_RUN_TOKEN = oldBearer;
+      if (oldDeadline === undefined) delete process.env[RUN_DEADLINE_VARIABLE];
+      else process.env[RUN_DEADLINE_VARIABLE] = oldDeadline;
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await parent.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    const channel = caseChannelFromEnv();
+    assert.ok(channel);
+    const first = startCaseTimeLimit("unanswered-test", 5000);
+    t.after(() => first.end());
+    // The case sees the lost reply as an error and may even catch it; it does not time out.
+    await first.within(async () => {
+      await assert.rejects(channel.moveClock({ advance: 1 }));
+    });
+    assert.equal(recoveries, 0);
+
+    const next = startCaseTimeLimit("next-test", 5000);
+    t.after(() => next.end());
+    const seen = await next.within(async () => ({ used, recoveries, probes }));
+    if (scenario === "reply-lost") {
+      // The next case's body runs only on a boot recovered, adopted and owner-verified before it.
+      assert.deepEqual(seen, { used: "recovered-boot", recoveries: 1, probes: 1 });
+    } else {
+      // A known refusal is an answer: the boot did not change, so nothing is recovered.
+      assert.deepEqual(seen, { used: "initial", recoveries: 0, probes: 0 });
+    }
+  });
+}
