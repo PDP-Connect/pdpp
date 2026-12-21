@@ -96,7 +96,7 @@ test("accept-all uses the explicit temp config, confirms once and writes a scree
   assert.match(done.stdout, /Their organisation \[Example Makers\]/u);
   assert.equal((done.stdout.match(/Sign them\?/gu) ?? []).length, 1);
   assert.doesNotMatch(done.stdout + done.stderr, /BEGIN PRIVATE KEY/u);
-  assert.equal(statSync(join(f.config, "signing-key.pem")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(f.config, "signing-key.pem")).mode % 0o1000, 0o600);
   const bundle = readStatements(read(join(f.out, "statements.json")));
   assert.deepEqual(bundle.map((entry) => readableStatement(entry)?.requirementIds), [[ready.id]]);
   const context = buildAttestationContext({

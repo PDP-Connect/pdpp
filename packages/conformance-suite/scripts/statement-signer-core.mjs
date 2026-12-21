@@ -21,6 +21,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
+
+/** True when the text holds a control character (U+0000-U+001F or U+007F), so it is not one printable line. */
+const hasControlCharacter = (text) => [...text].some((c) => { const code = c.codePointAt(0) ?? 0; return code < 0x20 || code === 0x7f; });
 const TIES_MODULE = "src/run/flip-decl-statements.ts";
 
 /**
@@ -386,7 +389,8 @@ function ensureKey(keyPath) {
     throw new UsageError(`The key path ${keyPath} is inside a git work tree. Keep the key outside any repository.`);
   }
   if (existsSync(keyPath)) {
-    if (statSync(keyPath).mode & 0o077) {
+    // Group or other permission bits (the low six bits of the mode) make the key readable by others.
+    if (statSync(keyPath).mode % 0o100 !== 0) {
       throw new UsageError(`The key ${keyPath} is readable by others. Run: chmod 600 ${keyPath}`);
     }
     return { privateKey: createPrivateKey(readFileSync(keyPath)), created: false };
@@ -432,7 +436,7 @@ async function resolveIdentity({ options, configDir, keyboard, out, dryRun, defa
     }
   }
   for (const key of ["partyId", "name", "title", "organisation"]) {
-    if (!identity[key] || /[\u0000-\u001f\u007f]/u.test(identity[key])) {
+    if (!identity[key] || hasControlCharacter(identity[key])) {
       throw new UsageError(`The signing identity needs a one-line ${key}.`);
     }
   }
@@ -621,7 +625,7 @@ export async function main(argv, profile = {}, io = {}) {
   if (options["verify-declarations"] !== undefined) return await verifyDeclarationsCommand({ options, env, out, err, profile });
 
   const partyDisplayName = options["party-name"] ?? profile.partyDisplayName;
-  if (options["party-name"] !== undefined && (!partyDisplayName.trim() || /[\u0000-\u001f\u007f]/u.test(partyDisplayName))) {
+  if (options["party-name"] !== undefined && (!partyDisplayName.trim() || hasControlCharacter(partyDisplayName))) {
     throw new UsageError("--party-name needs a nonempty one-line display name.");
   }
 
