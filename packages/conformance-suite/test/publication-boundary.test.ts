@@ -105,7 +105,7 @@ test("page, refusal and blob diagnostics withhold product markers from all four 
   }
   assert.match(value.owner, /page text/u);
   assert.match(value.refusal, /HTTP 400 invalid_request/u);
-  assert.match(value.unregistered, /HTTP 400 an unregistered code \(\d+ characters\)/u);
+  assert.match(value.unregistered, /HTTP 400 an unregistered code\)$/u);
   assert.match(value.range, /Content-Range/u);
   const privateExchanges = readFileSync(join(destination, "private", "exchanges.json"), "utf8");
   assert.ok(privateExchanges.includes(MARKERS[1]));
