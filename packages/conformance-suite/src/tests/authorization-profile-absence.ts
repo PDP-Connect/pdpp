@@ -139,11 +139,10 @@ export function processingProfileDuty(
  * played (a decision, a refusal, a redirect) is read here, so none can change the outcome.
  */
 export function processingAbsenceOutcomes(
-  metadata: Readonly<Record<string, unknown>> | undefined,
-  metadataUrl: string
+  metadata: Readonly<Record<string, unknown>> | undefined
 ): Readonly<Record<string, AssertionOutcome>> {
   const recorded =
-    metadata !== undefined && issuerBoundMetadata(metadata, metadataUrl)
+    metadata !== undefined && issuerBoundMetadata(metadata)
       ? recordedMetadataEvidence(metadata)
       : undefined;
   const absent = metadata !== undefined && recorded !== undefined && processingAdvertisementAbsent(metadata);

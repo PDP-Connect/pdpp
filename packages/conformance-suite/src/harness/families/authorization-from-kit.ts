@@ -547,6 +547,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
+    ...(parts.revisions && { declarationSnapshot: parts.revisions.declarationSnapshot }),
+    ...(parts.run?.bases.as !== undefined && { metadataIssuer: parts.run.bases.as }),
     ...(declarations !== undefined && { declarations }),
     // Whose state the acceptance of the fixture source's declaration is, as the product states it (parameters.declarationAcceptance).
     ...(parts.run?.parameters.declarationAcceptance && { declarationAcceptance: parts.run.parameters.declarationAcceptance }),

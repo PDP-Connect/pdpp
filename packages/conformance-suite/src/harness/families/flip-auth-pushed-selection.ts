@@ -55,7 +55,7 @@ export interface PushedSelectionParts {
 }
 
 /** Declaration revisions the render controls arrange through the kit's declaration route, and their restore. */
-export interface RenderRevisionHooks extends Pick<SelectionFixture, "publishNextDeclaration"> {
+export interface RenderRevisionHooks extends Pick<SelectionFixture, "publishNextDeclaration" | "declarationSnapshot"> {
   readonly restore?: (() => Promise<void>) | undefined;
   readonly setDeclarationLabel?: ((label: string) => Promise<void>) | undefined;
   readonly setLocalizedDeclarationName?: ((names: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>) | undefined;

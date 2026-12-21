@@ -20,6 +20,7 @@ import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { givenSelection } from "./client-observation.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
+import { rfc8414Document } from "../harness/evidence-routes.ts";
 import { deploymentCase, lifecycleControlGap, lifecycleDiscoveryBlock, lifecycleProvenance, object, recorded } from "./lifecycle-case.ts";
 
 const DPOP_ALGORITHMS = "dpop_signing_alg_values_supported";
@@ -414,11 +415,13 @@ const wireCase = (
 ) =>
   deploymentCase(requirementId, suffix, assertion, kind, async (fixture) => {
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
-    const absent = metadata.status === 200 ? unsupportedCapability(group, metadata, fixture.metadataUrl) : undefined;
+    const wire = rfc8414Document(fixture.metadataIssuer, fixture.metadataUrl, { status: metadata.status, headers: metadata.headers, body: metadata.json });
+    if (!wire) return inconclusive("RFC 8414 metadata did not bind the exact configured issuer.");
+    const absent = unsupportedCapability(group, metadata, fixture.metadataUrl);
     if (absent) {
       return absent;
     }
-    const blocked = lifecycleDiscoveryBlock(metadata, fixture.metadataUrl, "RFC 8414 metadata did not publish the issuer and lifecycle endpoint.");
+    const blocked = lifecycleDiscoveryBlock(metadata, fixture.metadataUrl, "RFC 8414 metadata did not publish the issuer and lifecycle endpoint.", fixture.metadataIssuer);
     if (blocked) throw blocked;
     if (!fixture.wireTrace) {
       const active = ACTIVE_PROBES[group];
@@ -432,7 +435,6 @@ const wireCase = (
         )
       );
     }
-    const wire = object(metadata.json);
     const { issuer, pdpp_grant_lifecycle_endpoint: published } = wire;
     if (metadata.status !== 200 || typeof issuer !== "string" || typeof published !== "string") {
       return inconclusive("RFC 8414 metadata did not publish the issuer and lifecycle endpoint.");

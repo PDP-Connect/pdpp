@@ -20,7 +20,7 @@ import type { DeploymentLifetimes, HistoryStorageDevices, LifecycleDeployment, L
 export const REAL_WAIT_CAP_MS = 120_000;
 
 /** What only the product can do. Anything left out ends the case `not-run` naming it. */
-export type ProductLifecycleMembers = Partial<Omit<LifecycleFixture, RunMember | "metadataUrl" | "lifetimes">>;
+export type ProductLifecycleMembers = Partial<Omit<LifecycleFixture, RunMember | "metadataUrl" | "metadataIssuer" | "lifetimes">>;
 
 type RunMember = "advanceTo" | "restartAfterCrash" | "restartFromDurableHistory" | "wholeStore" | "healthUrl";
 
@@ -42,6 +42,7 @@ export interface RunLifecycleOptions {
   /** The RFC 7009 endpoint the kit states independently of the discovery document. */
   readonly revocationUrl?: string;
   readonly metadataUrl: string;
+  readonly metadataIssuer?: string;
   /** The grant-document versions the product's reader supports (`persistedGrantVersions`); left out, the persisted-reader cases are not run. */
   readonly persistedGrantVersions?: readonly string[];
   /** The restore paths the kit declares its product's mechanism detects (Core 1814); left out, a restore case is not-run naming this input. */
@@ -199,6 +200,7 @@ export function runLifecycleDeployment(options: RunLifecycleOptions): LifecycleD
         ownerErase: missing("ownerErase", "The owner's erasure of a grant (the kit's ownerErase member)"),
         ...product,
         metadataUrl: options.metadataUrl,
+        ...(options.metadataIssuer !== undefined && { metadataIssuer: options.metadataIssuer }),
         ...(options.healthUrl !== undefined && { healthUrl: options.healthUrl }),
         ...(options.revocationUrl !== undefined && { revocationUrl: options.revocationUrl }),
         ...(lifetimes && { lifetimes }),

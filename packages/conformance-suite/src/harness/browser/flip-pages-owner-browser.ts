@@ -348,11 +348,7 @@ export class OwnerPages {
         await watch.settle();
         signerRecord = await signer?.stop();
         if (error instanceof PageTaskNotOffered) return { kind: "not-offered", reason: "The page did not offer the requested control." };
-        const asked = (signerRecord?.asked ?? []).map((entry) => `${entry.method} ${entry.outcome}`);
-        const wallet = signer === undefined ? " No wallet was shown to the page." : asked.length === 0 ? " The wallet was never asked to sign." : ` The wallet was asked: ${asked.join("; ")}.`;
-        const sent = watch.writes.slice(0, 4).map((write) => `HTTP ${write.status}: ${textClass("the write response body", write.body)}`);
-        const writesSaid = sent.length === 0 ? " The page sent no write." : ` The page sent: ${sent.join("; ")}.`;
-        return { kind: "stuck", reason: `${publishedFailure(error)}${wallet}${writesSaid}`, url: withoutQuery(await page.url().catch(() => "")), writes: watch.writes };
+        return { kind: "stuck", reason: ownerTaskFailureReason(error, signer !== undefined, signerRecord, watch.writes), url: withoutQuery(await page.url().catch(() => "")), writes: watch.writes };
       }
       await page.waitForLoad(2000);
       await watch.settle();
@@ -376,4 +372,18 @@ export class OwnerPages {
     this.#browser = undefined;
     await (await browser?.catch(() => undefined))?.close();
   }
+}
+
+/** Public diagnostics describe the outcome, not the page's raw request labels. */
+export function ownerTaskFailureReason(error: unknown, walletShown: boolean, record: SignerRecord | undefined, writes: readonly PageWrite[]): string {
+  const asked = (record?.asked ?? []).map(({ method, outcome }) => {
+    const label = method === "eth_requestAccounts" || method === "eth_accounts" || method === "eth_chainId" || method === "personal_sign"
+      ? method
+      : "unrecognized request";
+    return `${label} ${outcome}`;
+  });
+  const wallet = !walletShown ? " No wallet was shown to the page." : asked.length === 0 ? " The wallet was never asked to sign." : ` The wallet was asked: ${asked.join("; ")}.`;
+  const sent = writes.slice(0, 4).map((write) => `HTTP ${write.status}: ${textClass("the write response body", write.body)}`);
+  const writesSaid = sent.length === 0 ? " The page sent no write." : ` The page sent: ${sent.join("; ")}.`;
+  return `${publishedFailure(error)}${wallet}${writesSaid}`;
 }

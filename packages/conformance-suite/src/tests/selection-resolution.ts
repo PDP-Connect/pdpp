@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { observedDeclarationRevisions } from "../harness/declaration-snapshot-revisions.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
@@ -340,12 +341,20 @@ function singleStream(value: unknown) {
   return Array.isArray(value) && value.length === 1 ? object(value[0]) : undefined;
 }
 
-/** The grant names the fixture source and the revision that held the fixture's declaration when the case began. */
-function issuedFromFixtureDeclaration(grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture): boolean {
-  return (
-    object(grant?.source)?.id === FIXTURE.source &&
-    object(grant?.source_declaration)?.version === (fixture.declarationRevision ?? FIXTURE.revision)
-  );
+function issuedDeclarationRevision(grant: ReturnType<typeof grantFrom>): string | undefined {
+  const value = object(grant?.source_declaration)?.version;
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+/** Compare against an explicit or independently read revision, or learn the first grant's opaque revision. */
+function issuedFromFixtureDeclaration(grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture, retained?: string): boolean {
+  const issued = issuedDeclarationRevision(grant);
+  if (object(grant?.source)?.id !== FIXTURE.source || issued === undefined) return false;
+  const snapshot = fixture.declarationSnapshot?.() ?? fixture;
+  const expected = fixture.declarationRevision ?? observedDeclarationRevisions.get(snapshot) ?? retained;
+  if (expected !== undefined && issued !== expected) return false;
+  if (retained !== undefined && issued !== retained) return false;
+  observedDeclarationRevisions.set(snapshot, issued);
+  return true;
 }
 
 function exactTerms(terms: SelectionReviewTerms | undefined, clientId: string): boolean {
@@ -1479,7 +1488,11 @@ export const SELECTION_RESOLUTION_CASES = [
       if (object(issued.grant.source)?.id !== FIXTURE.source) {
         return inconclusive("The issued grant did not come from the fixture source.");
       }
-      const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, FIXTURE.revision));
+      const revision = issuedDeclarationRevision(issued.grant);
+      if (revision === undefined || (family.declarationRevision?.() ?? revision) !== revision) {
+        return inconclusive("The issued grant did not identify the fixture declaration revision.");
+      }
+      const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, revision));
       const declared = object(object(retained)?.source)?.kind;
       if (typeof declared !== "string" || declared === "") {
         return notRun(
@@ -2386,7 +2399,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const second = declaration?.streams.find(({ name }) => name === edition);
       if (
         declaration?.source !== FIXTURE.source ||
-        declaration.revision !== (fixture.declarationRevision ?? FIXTURE.revision) ||
+        (declaration.revision !== undefined && fixture.declarationRevision !== undefined && declaration.revision !== fixture.declarationRevision) ||
         declaration.streams.filter(({ name }) => name === FIXTURE.stream || name === edition).length !== 2 ||
         !main ||
         !second ||
@@ -2434,7 +2447,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (
         approval.decision.outcome.body !== undefined &&
         !(
-          issuedFromFixtureDeclaration(grant, fixture) &&
+          issuedFromFixtureDeclaration(grant, fixture, declaration.revision) &&
           typeof grant?.grant_id === "string" &&
           grant.grant_id.length > 0 &&
           object(grant.client)?.client_id === fixture.clientId &&
@@ -2538,7 +2551,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const revision = await arrange("publishNextDeclaration", fixture.publishNextDeclaration);
       if (
-        revision?.version !== FIXTURE.nextRevision ||
+        revision === null || (revision.version !== undefined && (revision.version.trim() === "" || revision.version === issuedDeclarationRevision(grantFrom(control.decision)))) ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
         return notRun(
@@ -2564,7 +2577,8 @@ export const SELECTION_RESOLUTION_CASES = [
               "The staged approval was refused after the revision change. No issued grant exists to verify which floor was frozen."
             );
       }
-      return plainGrant(grantFrom(decision), fixture)
+      const original = issuedDeclarationRevision(grantFrom(control.decision));
+      return original !== undefined && plainGrant(grantFrom(decision), { ...fixture, declarationRevision: original })
         ? pass(decisive(decision.outcome))
         : fail("The grant did not freeze the original declaration revision and floor.");
     }
@@ -2600,7 +2614,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const revision = await arrange("publishNextDeclaration", fixture.publishNextDeclaration);
       if (
-        revision?.version !== FIXTURE.nextRevision ||
+        revision === null || (revision.version !== undefined && (revision.version.trim() === "" || revision.version === issuedDeclarationRevision(issued))) ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
         return notRun(
@@ -2619,7 +2633,8 @@ export const SELECTION_RESOLUTION_CASES = [
         return inconclusive("The refresh did not return a verifiable result for the original grant.", decisive(outcome));
       }
       const stream = singleStream(refreshed.streams);
-      return stream?.name === FIXTURE.stream && exactStrings(stream.required_fields, [FIXTURE.floor])
+      return stream?.name === FIXTURE.stream && exactStrings(stream.required_fields, [FIXTURE.floor]) &&
+        issuedDeclarationRevision(refreshed) === issuedDeclarationRevision(issued)
         ? pass(decisive(outcome))
         : fail("The refreshed grant did not preserve its original required-fields set.", decisive(outcome));
     }

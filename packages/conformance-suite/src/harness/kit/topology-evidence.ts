@@ -10,6 +10,7 @@
 // Nothing here widens what the kit may claim. Evidence is offered only when the documents show the state the kit declared;
 // a disagreement offers none, so the duties keep the reason they have.
 
+import { rfc8414Document } from "../evidence-routes.ts";
 import { createHash } from "node:crypto";
 import type { TopologyDeclaration } from "../../requirements/applicability.ts";
 
@@ -75,11 +76,12 @@ export function topologyEvidenceFor(declared: unknown, read: TopologyRead): Extr
 }
 
 /** Read one discovery document; undefined unless it answers 200 with a JSON object. */
-async function readDocument(url: string): Promise<unknown> {
+async function readDocument(url: string, issuer?: string): Promise<unknown> {
   try {
     const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000) });
     if (response.status !== 200) return undefined;
     const body: unknown = await response.json();
+    if (issuer !== undefined) return rfc8414Document(issuer, url, { status: response.status, headers: response.headers, body });
     return Object.keys(obj(body)).length > 0 ? body : undefined;
   } catch {
     return undefined;
@@ -90,10 +92,11 @@ async function readDocument(url: string): Promise<unknown> {
 export async function readTopologyEvidence(input: {
   readonly declared: unknown;
   readonly authorizationServerUrl: string;
+  readonly authorizationServerIssuer?: string;
   readonly resourceServerUrl: string;
 }): Promise<ReturnType<typeof topologyEvidenceFor>> {
   if (input.declared !== "co-located" && input.declared !== "separated") return undefined;
-  const [authorizationServer, resourceServer] = await Promise.all([readDocument(input.authorizationServerUrl), readDocument(input.resourceServerUrl)]);
+  const [authorizationServer, resourceServer] = await Promise.all([readDocument(input.authorizationServerUrl, input.authorizationServerIssuer), readDocument(input.resourceServerUrl)]);
   if (authorizationServer === undefined || resourceServer === undefined) return undefined;
   return topologyEvidenceFor(input.declared, { authorizationServer, authorizationServerUrl: input.authorizationServerUrl, resourceServer, resourceServerUrl: input.resourceServerUrl });
 }

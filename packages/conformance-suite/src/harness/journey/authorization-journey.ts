@@ -21,6 +21,7 @@ import { ownerPageInputs, presentOwnerSession } from "../browser/flip-pages-owne
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
+import { rfc8414Document, rfc8414MetadataUrl } from "../evidence-routes.ts";
 import { request } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
@@ -187,36 +188,25 @@ export class AuthorizationJourney {
     const origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
     try {
       const origins = declaredOrigins(run);
-      // Adapter contract /3 section 1.6: discovery is read at the RFC 8414 well-known path under the issuer; a kit names
-      // no discovery address.
-      // RFC 8414 section 3.1 puts the well-known segment between the host and an issuer's path, and the issuer's metadata is
-      // attributable to it only at that address (section 3.3). It is asked for there first; a product that publishes only under
-      // the issuer's path is then read there, and the cases that bind the metadata to the issuer say what they found.
-      const issuerBase = authorizationServer.replace(/\/$/u, "");
-      const appended = declaredAddress(`${issuerBase}/.well-known/oauth-authorization-server`, origins, "authorization server discovery address");
-      const issuerPath = new URL(issuerBase).pathname.replace(/\/$/u, "");
-      const rfc8414 = issuerPath === "" ? appended : declaredAddress(`${new URL(issuerBase).origin}/.well-known/oauth-authorization-server${issuerPath}`, origins, "authorization server discovery address");
-      const first = rfc8414 === appended ? undefined : await request(rfc8414, "");
-      const discovery = first !== undefined && first.status === 200 && Object.keys(object(first.json)).length > 0 ? rfc8414 : appended;
-      // A product whose owner approves by its own routes names its endpoints in those routes, not in a metadata document.
+      // Discovery comes from the exact issuer's RFC 8414 address. Never fall back to its appended path.
+      const metadataUrl = rfc8414MetadataUrl(authorizationServer);
+      if (!metadataUrl) throw stop.control("authorization-server-metadata", "A configured authorization server issuer");
+      const discovery = declaredAddress(metadataUrl, origins, "authorization server discovery address");
+      const metadata = await request(discovery, "");
+      const document = rfc8414Document(authorizationServer, discovery, {
+        status: metadata.status, headers: metadata.headers, body: metadata.json,
+      });
+      // Route-driven entry may proceed from its configured routes, but it cannot use an unbound document.
       let authorizeUrl = "";
       let tokenUrl = "";
-      // The suite reads the well-known metadata in every flow. In the page flow it must be there. A product that approves
-      // by its own routes need not publish it: when it answers no document, no metadata was observed and nothing below
-      // pretends it was (rule K-d). A document it does publish is judged as in the page flow, the endpoints then optional.
-      const metadata = await request(discovery, "");
-      const observed = !byApi || (metadata.status === 200 && Object.keys(object(metadata.json)).length > 0);
-      if (observed) {
-        const document = object(metadata.json);
+      if (document) {
         authorizeUrl = text(document.authorization_endpoint) ?? "";
         tokenUrl = text(document.token_endpoint) ?? "";
-        if (metadata.status !== 200 || (!byApi && !(authorizeUrl && tokenUrl))) {
-          throw new ProductAnswer("authorizationServerMetadata", { status: metadata.status });
-        }
-        // The product's discovery document is the product's own, but the suite sends the owner and the client's code
-        // only to origins the kit declared for this product.
         if (authorizeUrl) declaredEndpoint(authorizeUrl, origins, "authorization endpoint named by the product's discovery document");
         if (tokenUrl) declaredEndpoint(tokenUrl, origins, "token endpoint named by the product's discovery document");
+      }
+      if (!byApi && !(authorizeUrl && tokenUrl)) {
+        throw new ProductAnswer("authorizationServerMetadata", { status: metadata.status });
       }
       const client = clients.find(({ name }) => name === "client");
       let clientId = client?.clientId;
@@ -243,7 +233,7 @@ export class AuthorizationJourney {
         await hosted?.close();
         throw stop.control("clients.client", "A registered client id for the suite's client app");
       }
-      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, hosted, discoveryUrl: observed ? discovery : "", listener, run, tokenUrl });
+      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, hosted, discoveryUrl: discovery, listener, run, tokenUrl });
     } catch (error) {
       listener.close();
       throw error;

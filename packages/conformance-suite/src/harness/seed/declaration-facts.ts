@@ -119,15 +119,14 @@ export async function declarationFacts(read: StreamMetadataRead, declared: Reado
   ]);
 
   // The two streams the field-floor case binds, as the product's owner metadata keeps them (primary key and schema.required),
-  // under the revision the suite sent: the metadata serves no revision, so the document the product accepted names it.
-  const revision = typeof declared.declaration_version === "string" ? declared.declaration_version : undefined;
+  // The metadata serves no revision. The document label we sent is not the product-assigned snapshot revision.
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
   const floorStreams = [];
   for (const name of [FIXTURE.stream, SEEDS.fieldFloor.stream]) {
     const metadata = await read(name);
     if (metadata !== undefined) floorStreams.push({ name, primaryKey: strings(metadata.primary_key), required: strings(object(metadata.schema)?.required) });
   }
-  const twoStreamFloors = revision !== undefined && floorStreams.length === 2 ? { source: FIXTURE.source, revision, streams: floorStreams } : undefined;
+  const twoStreamFloors = floorStreams.length === 2 ? { source: FIXTURE.source, streams: floorStreams } : undefined;
 
   return {
     ...(twoStreamFloors && { readTwoStreamFloorDeclaration: () => Promise.resolve(twoStreamFloors) }),

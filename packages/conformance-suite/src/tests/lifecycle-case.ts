@@ -8,7 +8,7 @@ import { performControl } from "../controls/perform.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
-import { rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
+import { rfc8414Document } from "../harness/evidence-routes.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type { CapturedExchange, CapturedRequest } from "../harness/http-evidence-shape.ts";
@@ -323,9 +323,9 @@ export function lifecycleEndpoint(advertised: unknown): URL | null {
 }
 
 /** Core 1692: only an issuer-bound successful discovery read can witness an absent endpoint. */
-export function lifecycleDiscoveryBlock(metadata: PdppResponse, metadataUrl: string, text: string) {
-  const wire = object(metadata.json);
-  if (metadata.status !== 200 || rfc8414MetadataUrl(wire.issuer) !== metadataUrl || lifecycleEndpoint(wire.pdpp_grant_lifecycle_endpoint)) return;
+export function lifecycleDiscoveryBlock(metadata: PdppResponse, metadataUrl: string, text: string, issuer?: string) {
+  const wire = rfc8414Document(issuer, metadataUrl, { status: metadata.status, headers: metadata.headers, body: metadata.json });
+  if (!wire || lifecycleEndpoint(wire.pdpp_grant_lifecycle_endpoint)) return;
   const detail = "The metadata does not advertise pdpp_grant_lifecycle_endpoint as a URL.";
   return stop.blockedBy(
     { recordId: "7-1692-0", detail, evidence: [{ source: "RFC 8414 metadata", observation: detail }] },
@@ -352,10 +352,11 @@ export function lifecycleCase(
       return undetected;
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
-    const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
-    if (metadata.status !== 200 || !endpoint) {
+    const wire = rfc8414Document(fixture.metadataIssuer, fixture.metadataUrl, { status: metadata.status, headers: metadata.headers, body: metadata.json });
+    const endpoint = lifecycleEndpoint(wire?.pdpp_grant_lifecycle_endpoint);
+    if (!endpoint) {
       const text = "Lifecycle discovery did not provide an endpoint for this query.";
-      const blocked = lifecycleDiscoveryBlock(metadata, fixture.metadataUrl, text);
+      const blocked = lifecycleDiscoveryBlock(metadata, fixture.metadataUrl, text, fixture.metadataIssuer);
       if (blocked) throw blocked;
       if (metadata.status >= 400 && metadata.status < 500 && !isNonDecision(metadata.status)) {
         return notRun(

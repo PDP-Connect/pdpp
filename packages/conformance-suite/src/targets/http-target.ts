@@ -33,7 +33,7 @@
 import { withBeginningSyncInventory } from "../harness/grant-inventory.ts";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
+import { rfc8414Document, rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
 import type {
   GrantRequest,
   IssuedGrant,
@@ -346,10 +346,13 @@ export class HttpTargetAdapter implements TargetAdapter {
     const kit = this.config.kit;
     const declaration = this.config.declaration;
     if (!(kit && declaration && this.roles.includes("authorization-server") && this.roles.includes("resource-server"))) return;
-    const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
+    const metadataIssuer = kit.bases.as ?? this.baseUrl;
+    const authorizationServerUrl = rfc8414MetadataUrl(metadataIssuer);
+    if (!authorizationServerUrl) return;
     const topology = await readTopologyEvidence({
       declared: declaration.topology,
-      authorizationServerUrl: `${as}/.well-known/oauth-authorization-server`,
+      authorizationServerUrl,
+      authorizationServerIssuer: metadataIssuer,
       resourceServerUrl: new URL(this.wellKnownPath ?? "/.well-known/oauth-protected-resource", this.baseUrl).href,
     });
     if (topology) this.applicability = { ...this.applicability, topology };
@@ -399,7 +402,7 @@ export class HttpTargetAdapter implements TargetAdapter {
         );
         // The endpoints a captured exchange is matched against are the AS's own (RFC 8414 discovery): issuance
         // at its `token_endpoint`, an unrequested ending at its `revocation_endpoint` (where clientRevocation posts).
-        const discovered = await discoveredEndpoints(metadataUrl);
+        const discovered = await discoveredEndpoints(metadataUrl, kit.bases.as ?? this.baseUrl);
         if (opened.ownerHistory?.captures) {
           const endpoints = opened.ownerHistory.captures.endpoints as Record<string, string>;
           if (discovered.issuance !== undefined) endpoints.issuance = discovered.issuance;
@@ -565,10 +568,12 @@ export class HttpTargetAdapter implements TargetAdapter {
         ...(this.outboundTrace && { outbound: this.outboundTrace }),
         ...(ending && { endGrant: ending }),
         revokeAccessToken: async (token, clientId) => {
-          const as = (kit.bases.as ?? this.baseUrl).replace(/\/$/u, "");
-          const metadataUrl = `${as}/.well-known/oauth-authorization-server`;
+          const metadataIssuer = kit.bases.as ?? this.baseUrl;
+          const metadataUrl = rfc8414MetadataUrl(metadataIssuer);
+          if (!metadataUrl) return "not-offered";
           const document = await request(metadataUrl, "");
-          if (typeof (document.json as { revocation_endpoint?: unknown } | null)?.revocation_endpoint !== "string") return "not-offered";
+          const metadata = rfc8414Document(metadataIssuer, metadataUrl, { status: document.status, headers: document.headers, body: document.json });
+          if (typeof metadata?.revocation_endpoint !== "string") return "not-offered";
           const reply = await clientRevocation(kit, metadataUrl, token, "access_token", clientId);
           if (reply.status !== 200) {
             throw stop.control("resources.introspection.answer.inactive", `The client's revocation of its access token answered HTTP ${reply.status}`);
@@ -636,7 +641,8 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (!runOffersLifecycle(abilities)) {
       return;
     }
-    const metadataUrl = rfc8414MetadataUrl(kit.bases.as ?? this.baseUrl);
+    const metadataIssuer = kit.bases.as ?? this.baseUrl;
+    const metadataUrl = rfc8414MetadataUrl(metadataIssuer);
     if (!metadataUrl) return;
     // The operator, not the kit or target, supplies independent readings. An absent or unusable
     // file leaves the normal missing-input verdict; the judge still binds each reading to its captured text.
@@ -651,6 +657,7 @@ export class HttpTargetAdapter implements TargetAdapter {
       abilities,
       adapterId: this.targetId,
       channel,
+      metadataIssuer,
       metadataUrl,
       ...(kit.parameters.revocationEndpoint && { revocationUrl: kit.parameters.revocationEndpoint.url.replace(/\{(\w+)\}/gu, (whole, name: string) => kit.bases[name] ?? whole).replace(/([^:])\/\/+/gu, "$1/") }),
       ...(kit.parameters.detectedRestorePaths && { detectedRestorePaths: kit.parameters.detectedRestorePaths }),
@@ -750,13 +757,15 @@ export class HttpTargetAdapter implements TargetAdapter {
     }
     this.roles = config.roles;
     if (this.roles.includes("authorization-server")) {
-      const metadataUrl = rfc8414MetadataUrl(kit?.bases.as ?? config.baseUrl);
+      const metadataIssuer = kit?.bases.as ?? config.baseUrl;
+      const metadataUrl = rfc8414MetadataUrl(metadataIssuer);
       if (metadataUrl) {
         this.families = {
           ...this.families,
           authorizationDiscovery: {
             kind: "authorizationDiscovery",
             limits: [],
+            metadataIssuer,
             metadataUrl,
             request: (outbound) => {
               if (outbound.url !== metadataUrl) throw new Error("The discovery case tried an address other than the configured metadata URL.");
@@ -1549,9 +1558,12 @@ export async function discoveredTokenEndpoint(metadataUrl: string): Promise<stri
  * `revocation_endpoint` (an unrequested ending). A member discovery does not name stays undefined, so a capture
  * bound to it stays unbound and its case keeps its reason.
  */
-export async function discoveredEndpoints(metadataUrl: string): Promise<{ readonly issuance?: string; readonly unrequestedEnd?: string }> {
-  const answer = await fetch(metadataUrl).catch(() => undefined);
-  const metadata = (await answer?.json().catch(() => undefined)) as { token_endpoint?: unknown; revocation_endpoint?: unknown } | undefined;
+export async function discoveredEndpoints(metadataUrl: string, metadataIssuer?: string): Promise<{ readonly issuance?: string; readonly unrequestedEnd?: string }> {
+  const answer = await fetch(metadataUrl, { redirect: "manual" }).catch(() => undefined);
+  const body: unknown = await answer?.json().catch(() => undefined);
+  const metadata = metadataIssuer === undefined
+    ? body as { token_endpoint?: unknown; revocation_endpoint?: unknown } | undefined
+    : answer && rfc8414Document(metadataIssuer, metadataUrl, { status: answer.status, headers: answer.headers, body });
   const endpoint = (value: unknown): string | undefined => {
     const url = typeof value === "string" ? URL.parse(value) : null;
     return url ? `${url.origin}${url.pathname}` : undefined;

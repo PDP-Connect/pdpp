@@ -11,6 +11,7 @@
 // case asked (a second client, a second owner, a confidential client) ends the case `not-run` naming that input, as the
 // self-test fixture would, never a grant of another kind.
 
+import { rfc8414Document } from "../evidence-routes.ts";
 import { CaseStop, stop } from "../case-stop.ts";
 import { mayReadAs } from "./declared-client.ts";
 import { PRIVATE_CLIENT_PREFIX } from "./flip-auth-pushed-approval.ts";
@@ -631,14 +632,17 @@ export async function clientRevocation(
   // before the request it is meant to interrupt. Without a declaration, discovery is read once per
   // metadata address and kept, for the same reason. The declared endpoint is still held against discovery
   // by the case that checks it; a wrong declaration answers as the product answers, never as a pass.
-  let endpoint = declaredRevocationEndpoint(run) ?? discoveredRevocationEndpoints.get(metadataUrl);
+  const discoveryKey = JSON.stringify([run.bases.as, metadataUrl]);
+  let endpoint = declaredRevocationEndpoint(run) ?? discoveredRevocationEndpoints.get(discoveryKey);
   if (endpoint === undefined) {
     const metadata = await request(metadataUrl, "");
-    endpoint = text(plainObject(metadata.json).revocation_endpoint);
+    const issuer = run.bases.as;
+    const document = rfc8414Document(issuer, metadataUrl, { status: metadata.status, headers: metadata.headers, body: metadata.json });
+    endpoint = text(document?.revocation_endpoint);
     if (endpoint === undefined) {
       throw stop.control("lifecycleDeployment.open.revokeToken", "A revocation_endpoint in the authorization server's discovery document");
     }
-    discoveredRevocationEndpoints.set(metadataUrl, endpoint);
+    discoveredRevocationEndpoints.set(discoveryKey, endpoint);
   }
   return await request(endpoint, "", {
     method: "POST",

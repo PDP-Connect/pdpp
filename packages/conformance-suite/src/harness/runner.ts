@@ -201,6 +201,7 @@ function familyFrom<Kind extends keyof FamilyAdapters>(
     kind: "authorizationDiscovery",
     limits: authorization.limits,
     metadataUrl: authorization.metadataUrl,
+    ...(authorization.metadataIssuer !== undefined && { metadataIssuer: authorization.metadataIssuer }),
     request: authorization.request.bind(authorization),
   };
   return discovery as FamilyAdapters[Kind];

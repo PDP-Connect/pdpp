@@ -1341,7 +1341,7 @@ async function withAnswerer<T>(
   const server = createServer((req, res) => {
     if (req.method === "GET") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin()}/lifecycle` }));
+      res.end(JSON.stringify({ issuer: origin(), pdpp_grant_lifecycle_endpoint: `${origin()}/lifecycle` }));
       return;
     }
     const chunks: Buffer[] = [];
@@ -1486,11 +1486,12 @@ const CAPABLE_METADATA = {
 async function withMetadataFor<T>(
   document: (origin: string) => Record<string, unknown>,
   run: (metadataUrl: string, origin: string) => Promise<T>,
-  status = 200
+  status = 200,
+  contentType = "application/json"
 ): Promise<T> {
   let origin = "";
   const server = createServer((_req, res) => {
-    res.writeHead(status, { "Content-Type": "application/json" });
+    res.writeHead(status, { "Content-Type": contentType });
     res.end(JSON.stringify(document(origin)));
   });
   await listenLoopback(server);
@@ -1584,14 +1585,49 @@ it("decides mandatory lifecycle discovery at the RFC 8414 path even when client 
   }
 });
 
+it("decides discovery only from the exact issuer and JSON media type", async () => {
+  const primary = registeredFamilyCaseList().find(({ caseId }) => caseId === "7-1692-0/authorization-family-lifecycle-discovery");
+  assert.ok(primary);
+  for (const [suffix, contentType, expected] of [
+    ["", "application/json; charset=utf-8", "fail"],
+    ["/", "application/json", "not-run"],
+    ["", "text/plain", "not-run"],
+  ] as const) {
+    await withMetadataFor((origin) => ({ issuer: origin + suffix }), async (metadataUrl, origin) => {
+      const family = {
+        kind: "authorizationDiscovery" as const,
+        limits: [],
+        metadataUrl,
+        metadataIssuer: origin,
+        request: (outbound: Request) => fetch(outbound, { redirect: "manual" }),
+      };
+      const verdicts = await runFamilyAssertions(primary, { families: { authorizationDiscovery: family } });
+      assert.equal(verdicts[0]?.outcome, expected, JSON.stringify(verdicts));
+      let attempts = 0;
+      const dependent = lifecycleCase(
+        "AS-32", "issuer-metadata-binding", "Lifecycle uses only bound metadata.", "protocol-visible",
+        async () => { attempts++; return { outcome: "pass" }; }
+      );
+      const result = await runCase(dependent, makeContext(readerlessTarget(metadataUrl), []));
+      if (expected === "fail") {
+        assert.equal(result.outcome, "not-run");
+        assert.equal(result.reason?.code, "blocked-by:7-1692-0");
+      } else {
+        assert.equal(result.outcome, "inconclusive");
+      }
+      assert.equal(attempts, 0);
+    }, 200, contentType);
+  }
+});
+
 const withMetadata = <T>(run: (metadataUrl: string, origin: string) => Promise<T>) =>
   withMetadataFor(
-    (origin) => ({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle`, ...CAPABLE_METADATA }),
+    (origin) => ({ issuer: origin, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle`, ...CAPABLE_METADATA }),
     run
   );
 
 const retarget = (trace: LifecycleWireTrace, origin: string): MutableTrace =>
-  JSON.parse(JSON.stringify(trace).replaceAll(ENDPOINT, `${origin}/lifecycle`)) as MutableTrace;
+  JSON.parse(JSON.stringify(trace).replaceAll(ENDPOINT, `${origin}/lifecycle`).replaceAll(ISSUER, origin)) as MutableTrace;
 /** Re-digest after the endpoint changed, as the operator's capture would have recorded it. */
 const redigest = (trace: LifecycleWireTrace): LifecycleWireTrace => {
   for (const row of [...trace.decisions, ...trace.egress]) {
@@ -1632,6 +1668,7 @@ const targetFor = (
         return {
           ...fixture,
           metadataUrl,
+          metadataIssuer: new URL(metadataUrl).origin,
           wireTrace: () => Promise.resolve(wire?.(origin) ?? null),
         };
       },
@@ -1856,14 +1893,14 @@ const caseNamed = (caseId: string) => {
 };
 const withDocument = <T>(extra: Record<string, unknown>, run: (metadataUrl: string, origin: string) => Promise<T>) =>
   withMetadataFor(
-    (origin) => ({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle`, ...extra }),
+    (origin) => ({ issuer: origin, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle`, ...extra }),
     run
   );
 
 it("reports the DPoP and assertion cases not applicable when discovery advertises neither, with the discovery exchange", async () => {
   await withMetadataFor(
     (origin) => ({
-      issuer: ISSUER,
+      issuer: origin,
       pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle`,
       token_endpoint_auth_methods_supported: ["none"],
     }),
@@ -2039,7 +2076,7 @@ async function withRateLimitedAnswerer<T>(
   const server = createServer((req, res) => {
     if (req.method === "GET") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin()}/lifecycle` }));
+      res.end(JSON.stringify({ issuer: origin(), pdpp_grant_lifecycle_endpoint: `${origin()}/lifecycle` }));
       return;
     }
     req.resume();

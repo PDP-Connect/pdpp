@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { observedDeclarationRevisions } from "../harness/declaration-snapshot-revisions.ts";
 import { compareFrozenIntrospectionFloor } from "./frozen-introspection-floor.ts";
 import { isDeepStrictEqual } from "node:util";
 import { attributeProductAnswer } from "../harness/answer-attribution.ts";
@@ -1009,10 +1010,22 @@ function stream(grant: Detail): Detail {
 /** The request names one field; the declaration's required floor is added by resolution. The request
  * narrows no record or time range, so a resolved stream carries neither. Instance IDs and the source
  * kind are opaque here (AS-22 reads the kind against the declaration independently). */
-/** The revision that holds the fixture source's boot content now: the boot revision unless the target names another. */
-const bootRevision = (family: AuthorizationFamily) => family.declarationRevision?.() ?? FIXTURE.revision;
+/** Re-publishing equivalent content can still create a new product snapshot. */
+const snapshotKey = (family: AuthorizationFamily): object => family.declarationSnapshot?.() ?? family;
+const bootRevision = (family: AuthorizationFamily) => family.declarationRevision?.() ?? observedDeclarationRevisions.get(snapshotKey(family));
+function revisionOf(grant: Detail): string | undefined {
+  const value = record(grant.source_declaration).version;
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+function observeBootRevision(family: AuthorizationFamily, grant: Detail, independentlyObserved: string | undefined): string | undefined {
+  const known = bootRevision(family);
+  if (known !== undefined) return known;
+  const seen = independentlyObserved ?? (record(grant.source).id === FIXTURE.source ? revisionOf(grant) : undefined);
+  if (seen !== undefined) observedDeclarationRevisions.set(snapshotKey(family), seen);
+  return seen;
+}
 
-function resolvesRequestedSelection(grant: Detail, revision: string): boolean {
+function resolvesRequestedSelection(grant: Detail, revision: string | undefined): boolean {
   const row = stream(grant);
   const fields = Array.isArray(row.fields) ? row.fields : [];
   const expected = new Set([FIXTURE.floor, FIXTURE.minimum]);
@@ -1022,7 +1035,7 @@ function resolvesRequestedSelection(grant: Detail, revision: string): boolean {
     isDeepStrictEqual(row.required_fields, [FIXTURE.floor]) &&
     row.resources === undefined &&
     row.time_constraint === undefined &&
-    record(grant.source_declaration).version === revision
+    revision !== undefined && revisionOf(grant) === revision
   );
 }
 
@@ -2244,7 +2257,7 @@ function conditionalGrantRows(
   grant: Detail,
   shapeRow: (matches: boolean, success: string, failure: string) => AssertionOutcome,
   evidence: Awaited<ReturnType<typeof exchangeEvidence>>,
-  revision: string
+  revision: string | undefined
 ): Record<string, AssertionOutcome> {
   const aiTraining = Array.isArray(grant.processing_permissions) && grant.processing_permissions.includes(AI_TRAINING);
   return {
@@ -2879,6 +2892,15 @@ export const AUTHORIZATION_GRANT_CASES = [
         throw stop.rerun("A decoded OAuth refusal for proof-less redemption");
       }
       const { grant } = control;
+      const observedRevision = reviewedDeclarationRevision(controlRows);
+      const expectedRevision = control.issued ? observeBootRevision(family, grant, observedRevision) : bootRevision(family);
+      // A second successful issuance from the unchanged fixture must carry the same opaque revision.
+      const repeated = control.issued && family.declarationRevision?.() === undefined
+        ? await decidingRun(() => attempt(family, detail, undefined, family.client, { client_display: JSON.stringify(shown) })).catch((error: unknown) => {
+            if (stopOutcomeOf(error) === undefined) throw error;
+            return undefined;
+          })
+        : undefined;
       const front = control.query;
       const streams = Array.isArray(grant.streams) ? grant.streams.map(record) : [];
       // The control requests one stream, so the issued grant must carry exactly that one StreamGrant.
@@ -2898,7 +2920,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         ),
         "the grant names the requesting client": record(grant.client).client_id === family.client.id,
         "the grant names the requested source": isDeepStrictEqual(record(grant.source).id, record(detail.source).id),
-        "the grant resolves the requested selection": resolvesRequestedSelection(grant, bootRevision(family)),
+        "the grant resolves the requested selection": resolvesRequestedSelection(grant, expectedRevision),
+        "the grant names the declaration revision independently captured at review":
+          observedRevision === undefined || revisionOf(grant) === observedRevision,
+        "both issued grants name the same declaration snapshot":
+          repeated?.issued !== true || (revisionOf(repeated.grant) !== undefined && revisionOf(repeated.grant) === expectedRevision),
         "the grant's purpose code equals the requested purpose code": grant.purpose_code === detail.purpose_code,
         [`the grant's access mode equals the requested mode (${shownValue(grant.access_mode)} against ${shownValue(detail.access_mode)})`]:
           grant.access_mode === detail.access_mode,
@@ -2960,7 +2986,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             "The owner approved no processing permission, so the set is absent; any listed permission is a unique absolute URI.",
             "The issued processing permissions are not a non-empty list of unique absolute URIs."
           ),
-          ...conditionalGrantRows(grant, shapeRow, issuedEvidence, bootRevision(family)),
+          ...conditionalGrantRows(grant, shapeRow, issuedEvidence, expectedRevision),
           "7.2-2": observed(
             issuedGrant,
             onlyRow((row) => Array.isArray(row.required_fields)),
@@ -5684,6 +5710,7 @@ async function retainedSnapshotOutcome(
     readonly requestRevision: string | undefined;
     readonly laterGrantId: string | undefined;
     readonly laterReview: string;
+    readonly laterRevision: string | undefined;
   }
 ): Promise<AssertionOutcome> {
   const read = family.declarationSnapshots;
@@ -5712,8 +5739,10 @@ async function retainedSnapshotOutcome(
     };
   }
   const unmet = failedChecks({
-    [`the old grant's consent evidence records the request-time revision (it records ${shownValue(old.grant.version)}, expected ${shownValue(seen.requestRevision)})`]:
-      old.grant.version === seen.requestRevision,
+    "the old grant's consent evidence records the request-time revision":
+      seen.requestRevision !== undefined && old.grant.version === seen.requestRevision,
+    "the later grant's consent evidence records a different, later revision":
+      seen.laterRevision !== undefined && later.grant.version === seen.laterRevision && seen.laterRevision !== seen.requestRevision,
     [`the old grant's consent evidence records the review the owner approved (it records ${shownValue(old.grant.reviewDigest)}, expected ${shownValue(seen.oldReview)})`]:
       old.grant.reviewDigest === seen.oldReview,
     "the old grant's consent evidence records a snapshot digest other than the later grant's":
@@ -5741,7 +5770,7 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
   const pending = await staged.open();
   const oldReview = await reviewFrom(family, pending);
   // Read before the publish: the target names the restored revision only until a later one is published.
-  const requestRevision = bootRevision(family);
+  const priorRevision = bootRevision(family);
   const next = await publish();
   // Core 2532: the request keeps its one snapshot through consent display, so the owner reading the same pending request
   // again after the later declaration still sees the terms of the first review.
@@ -5768,12 +5797,15 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
   requireDecision(exchanged(refreshResponse, refreshBody), "Successful refresh token exchange");
   const refreshed = grantFrom(refreshBody);
   const currentFields = stream(newGrant).fields;
-  const retainedRevision = record(oldGrant.source_declaration).version === requestRevision;
-  const issuedRevision = record(newGrant.source_declaration).version === next.version;
+  const oldRevision = revisionOf(oldGrant);
+  const requestRevision = priorRevision ?? oldRevision;
+  const retainedRevision = oldRevision !== undefined && oldRevision === requestRevision;
+  const newRevision = revisionOf(newGrant);
+  const issuedRevision = newRevision !== undefined && (next.version === undefined || newRevision === next.version) && newRevision !== requestRevision;
   const checks = {
-    [`the old grant names the request-time revision (it names ${shownValue(record(oldGrant.source_declaration).version)}, expected ${shownValue(requestRevision)})`]:
+    "the old grant names the request-time revision":
       retainedRevision,
-    [`the later grant names the later revision (it names ${shownValue(record(newGrant.source_declaration).version)}, expected ${shownValue(next.version)})`]:
+    "the later grant names a different, later revision":
       issuedRevision,
     "the old grant does not carry the field the later declaration added": !JSON.stringify(oldGrant).includes(
       next.addedField
@@ -5815,6 +5847,7 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
     requestRevision,
     laterGrantId: text(newGrant.grant_id),
     laterReview: issued.review.revision,
+    laterRevision: newRevision,
   });
   return {
     byRecord: {
@@ -5826,7 +5859,7 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
         "Source declaration revision in the old and the later grant",
         retainedRevision && issuedRevision,
         "The old grant names the request-time revision and the later grant names the later revision.",
-        `A grant named a declaration revision other than the snapshot it was consented and issued under (old grant ${shownValue(record(oldGrant.source_declaration).version)}, expected ${shownValue(requestRevision)}; later grant ${shownValue(record(newGrant.source_declaration).version)}, expected ${shownValue(next.version)}).`
+        "A grant named a declaration revision other than the snapshot it was consented and issued under."
       ),
     },
   };

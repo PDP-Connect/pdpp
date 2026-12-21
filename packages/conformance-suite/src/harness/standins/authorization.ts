@@ -1148,6 +1148,7 @@ export function createAuthorizationStandIn(
       return renderedText === incomplete ? false : null;
     },
     metadataUrl: ORIGIN + P.metadata,
+    metadataIssuer: ORIGIN,
     async publicRegistrationInventory() {
       return structuredClone({ clients: registrations, privateValues });
     },

@@ -624,6 +624,7 @@ export interface SelectionFixture {
    * the boot content under a fresh version before each case and names that version here. Omit it when the boot revision
    * is current. */
   readonly declarationRevision?: string;
+  readonly declarationSnapshot?: () => object;
   /** Sole eligible main-stream handle observed by the fixture owner for this client. */
   readonly instanceId: string;
   /** This client's handle for a live instance of another source the owner holds: it exists, is well formed, and is no
@@ -658,14 +659,14 @@ export interface SelectionFixture {
   } | null>;
   /** Publish `nextRevision` with note added to schema.required. Preserve the already staged transaction. */
   readonly publishNextDeclaration?: () => Promise<{
-    readonly version: string;
+    readonly version?: string;
     readonly required: readonly string[];
   } | null>;
   /** Add the fieldFloor stream under the main fixture source and connection, and independently read the retained
    * declaration. Omit the hook or return null when this fixture cannot be arranged. */
   readonly readTwoStreamFloorDeclaration?: () => Promise<{
     readonly source: string;
-    readonly revision: string;
+    readonly revision?: string;
     readonly streams: readonly {
       readonly name: string;
       readonly primaryKey: readonly string[];

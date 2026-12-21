@@ -132,7 +132,8 @@ const METADATA_URL = `${ISSUER}${FIXTURE_AS_PATHS.metadata}`;
 const metadataOf = async (status: number, body: unknown, url = METADATA_URL) =>
   discovery({
     metadataUrl: url,
-    request: async () => new Response(JSON.stringify(body), { status }),
+    metadataIssuer: ISSUER,
+    request: async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
   } as never);
 
 test("the processing records are 23 and are exactly the ids this test names", () => {
@@ -146,7 +147,7 @@ for (const [label, member] of [
 ] as const) {
   test(`a recorded metadata reply with the member ${label} makes all 23 Not applicable, citing that reply`, async () => {
     const metadata = await metadataOf(200, { issuer: ISSUER, ...member });
-    const outcomes = processingAbsenceOutcomes(metadata, METADATA_URL);
+    const outcomes = processingAbsenceOutcomes(metadata);
     for (const id of ALL_23) {
       const outcome = outcomes[id];
       assert.ok(outcome?.outcome === "not-applicable", id);
@@ -163,7 +164,7 @@ for (const [label, member] of [
 test("any listed processing permission, registered or not, leaves all 23 to be measured", async () => {
   for (const listed of [[UNREGISTERED_PROCESSING_PERMISSION], ["https://example.invalid/other"], "not-an-array"]) {
     const metadata = await metadataOf(200, { issuer: ISSUER, pdpp_processing_permissions_supported: listed });
-    const outcomes = processingAbsenceOutcomes(metadata, METADATA_URL);
+    const outcomes = processingAbsenceOutcomes(metadata);
     for (const id of ALL_23) {
       assert.equal(outcomes[id]?.outcome, "not-run", id);
     }
@@ -171,24 +172,23 @@ test("any listed processing permission, registered or not, leaves all 23 to be m
 });
 
 test("no recorded reply, or one that is not a real issuer-bound capture, is never read as absence", async () => {
-  assert.ok(Object.values(processingAbsenceOutcomes(undefined, METADATA_URL)).every((o) => o.outcome === "not-run"));
+  assert.ok(Object.values(processingAbsenceOutcomes(undefined)).every((o) => o.outcome === "not-run"));
   // A record handed over without going through discovery has no recorded exchange.
   assert.ok(
-    Object.values(processingAbsenceOutcomes({ issuer: ISSUER }, METADATA_URL)).every((o) => o.outcome === "not-run")
+    Object.values(processingAbsenceOutcomes({ issuer: ISSUER })).every((o) => o.outcome === "not-run")
   );
   await assert.rejects(metadataOf(404, { issuer: ISSUER }));
   for (const body of [[], "text", null, {}, { issuer: "https://other.example" }, { issuer: 7 }]) {
     const metadata = await metadataOf(200, body);
-    const outcomes = processingAbsenceOutcomes(metadata, METADATA_URL);
+    const outcomes = processingAbsenceOutcomes(metadata);
     assert.ok(
       Object.values(outcomes).every((o) => o.outcome === "not-run"),
       JSON.stringify(body)
     );
   }
-  const wrongUrl = await metadataOf(200, { issuer: ISSUER });
-  assert.ok(
-    Object.values(processingAbsenceOutcomes(wrongUrl, `${ISSUER}/elsewhere`)).every((o) => o.outcome === "not-run")
-  );
+  // A reply read from an address other than the issuer's metadata address is not bound to the issuer.
+  const wrongUrl = await metadataOf(200, { issuer: ISSUER }, `${ISSUER}/elsewhere`).catch(() => undefined);
+  assert.ok(Object.values(processingAbsenceOutcomes(wrongUrl)).every((o) => o.outcome === "not-run"));
 });
 
 test("the decision exchanges the kit played do not change the outcome", async () => {

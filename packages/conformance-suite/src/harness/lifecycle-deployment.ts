@@ -481,6 +481,7 @@ export interface LifecycleFixture {
   loseHistory?: () => Promise<void>;
   /** RFC 8414 metadata of the isolated, consenting fixture's authorization server. */
   readonly metadataUrl: string;
+  readonly metadataIssuer?: string;
   readonly narrowingFixture?: { readonly wider: readonly string[]; readonly narrower: readonly string[] };
   /**
    * Read the actual write interruption independently of arming it. The earlier

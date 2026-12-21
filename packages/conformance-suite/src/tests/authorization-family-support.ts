@@ -7,7 +7,7 @@ import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { CLIENT_REQUEST_STATE, DATA_ACCESS, object } from "../harness/client-selection.ts";
-import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
+import { rfc8414Document } from "../harness/evidence-routes.ts";
 import { capturedExchangeEvidence } from "../harness/http.ts";
 import type {
   AuthorizationFamily,
@@ -540,14 +540,18 @@ export const record = (value: unknown): Detail => object(value) ?? {};
 
 /** The exchange that returned each metadata record `discovery` handed out, so a verdict can cite what it read. */
 const metadataExchanges = new WeakMap<object, Parameters<typeof capturedExchangeEvidence>[0]>();
+const boundMetadata = new WeakSet<object>();
 
-export async function discovery(family: Pick<AuthorizationFamily, "metadataUrl" | "request">) {
+export async function discovery(family: Pick<AuthorizationFamily, "metadataUrl" | "metadataIssuer" | "request">) {
   const response = await family.request(new Request(family.metadataUrl));
   if (response.status !== 200) {
     throw new ProductAnswer("request", { status: response.status });
   }
   const body: unknown = await response.json();
   const metadata = record(body);
+  if (rfc8414Document(family.metadataIssuer, family.metadataUrl, { status: response.status, headers: response.headers, body })) {
+    boundMetadata.add(metadata);
+  }
   metadataExchanges.set(metadata, {
     request: { method: "GET", url: family.metadataUrl, headerNames: [] },
     status: response.status,
@@ -557,19 +561,9 @@ export async function discovery(family: Pick<AuthorizationFamily, "metadataUrl" 
   return metadata;
 }
 
-/**
- * Whether `metadata`, as `discovery` handed it out, is what the assessed issuer published: the reply decoded to a JSON
- * object (not an array, a scalar or nothing, which `record` would turn into an empty record) whose `issuer` derives the
- * metadata URL the run read (RFC 8414 §3.3). Only then does an absent member mean the issuer advertises nothing.
- */
-export function issuerBoundMetadata(metadata: Detail, metadataUrl: string): boolean {
-  const body = metadataExchanges.get(metadata)?.body;
-  if (body === null || typeof body !== "object" || Array.isArray(body) || typeof metadata.issuer !== "string") {
-    return false;
-  }
-  const issuer = URL.parse(metadata.issuer);
-  const issuerPath = issuer?.pathname.replace(/\/$/u, "");
-  return issuer !== null && new URL(FIXTURE_AS_PATHS.metadata + issuerPath, issuer).href === metadataUrl;
+/** True only for the RFC 8414 document attributable to the exact configured issuer. */
+export function issuerBoundMetadata(metadata: Detail): boolean {
+  return boundMetadata.has(metadata);
 }
 
 /** The metadata exchange `discovery` recorded for `metadata`, as a citation; undefined when none was recorded. */

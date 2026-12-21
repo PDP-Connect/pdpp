@@ -197,7 +197,7 @@ export interface AuthorizationControls extends FamilyControls {
    */
   readonly loadStateMissingBindingFact?: (grantId: string) => Promise<boolean | PersistedStateRefusal>;
   /** Changes synthetic eligibility without publishing public capabilities. */
-  readonly publishNextDeclaration: () => Promise<{ readonly version: string; readonly addedField: string }>;
+  readonly publishNextDeclaration: () => Promise<{ readonly version?: string; readonly addedField: string }>;
   /**
    * The handle this client holds for a live instance of ANOTHER source the owner holds: well formed and issued by the AS,
    * naming an instance that exists but is no instance of the fixture source's streams. Null when the owner holds none.
@@ -407,6 +407,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * revision is current.
    */
   readonly declarationRevision?: () => string | undefined;
+  /** The suite's identity for the currently published fixture snapshot, not its product revision. */
+  readonly declarationSnapshot?: () => object;
   readonly instanceRecords?: {
     readonly client: (token: string, stream: string) => Promise<Response>;
     readonly owner: (stream: string) => Promise<Response>;
@@ -414,6 +416,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   /** Authenticated RS observation or its co-located equivalent. */
   readonly introspect?: (token: string) => Promise<unknown>;
   readonly metadataUrl: string;
+  /** Exact configured issuer, including an intentional trailing slash. */
+  readonly metadataIssuer?: string;
   readonly narrowing?: (grantId: string) => Promise<{
     readonly keep: string;
     readonly delete: string;

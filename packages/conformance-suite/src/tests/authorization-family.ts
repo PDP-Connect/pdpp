@@ -7,7 +7,7 @@ import type { StopOutcome } from "../harness/case-stop.ts";
 import { stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
-import { FIXTURE_AS_PATHS, rfc8414MetadataUrl } from "../harness/evidence-routes.ts";
+import { rfc8414Document } from "../harness/evidence-routes.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -234,7 +234,6 @@ const processing = "https://pdpp.dev/processing/ai_training";
 // A release permission the AS does not support (Core O7): the request for it must be refused, not granted ordinarily.
 const unsupportedRelease = "https://pdpp.dev/processing/unsupported-release";
 const WHITESPACE_RUN = /\s+/gu;
-const TRAILING_SLASH = /\/$/u;
 const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
 const INSTANT_BOUND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?<fraction>\.\d+)?(?<zone>Z|[+-]\d{2}:\d{2})$/u;
 /** Core 7-1402-7: a bound has the type of its time_constraint, in the form that type names. */
@@ -479,11 +478,9 @@ const publicRegistration = defineAuthorizationCase(
     // The discovery reply decides whether the duty applies, so it is kept as a deciding exchange.
     const response = await decidingRun(() => family.request(new Request(family.metadataUrl)));
     requireDecision(response.status === 200, "The issuer's public RFC 8414 discovery reply");
-    const document = record(await response.json().catch(() => undefined));
-    const issuer = typeof document.issuer === "string" ? URL.parse(document.issuer) : null;
-    const issuerPath = issuer?.pathname.replace(TRAILING_SLASH, "");
-    requiredObservation(
-      issuer && new URL(FIXTURE_AS_PATHS.metadata + issuerPath, issuer).href === family.metadataUrl,
+    const body: unknown = await response.json().catch(() => undefined);
+    const document = requiredObservation(
+      rfc8414Document(family.metadataIssuer, family.metadataUrl, { status: response.status, headers: response.headers, body }),
       reason.fixture("issuer-metadata-binding", "RFC 8414 metadata attributable to the assessed issuer")
     );
     const modes = document.pdpp_registration_modes_supported;
@@ -585,13 +582,19 @@ export function preservesRequestedBounds(
     ["since", "until"].every((bound) => issued[bound] === requested[bound]);
 }
 
-async function runLifecycleDiscovery(family: Pick<AuthorizationFamily, "metadataUrl" | "request">) {
+async function runLifecycleDiscovery(family: Pick<AuthorizationFamily, "metadataUrl" | "metadataIssuer" | "request">) {
+  // Metadata that is not JSON, or names another issuer, is not the issuer's (RFC 8414 §3.3): a rerun reads the same reply.
+  const unbound = () =>
+    stop.input(
+      "issuer-bound-metadata",
+      "Authorization server metadata served as application/json at the issuer's RFC 8414 address, naming the configured issuer exactly."
+    );
   const metadata = await discovery(family).catch((error: unknown) => {
-    if (error instanceof SyntaxError) throw stop.rerun("Lifecycle discovery did not provide an endpoint for this query.");
+    if (error instanceof SyntaxError) throw unbound();
     throw error;
   });
-  if (rfc8414MetadataUrl(metadata.issuer) !== family.metadataUrl) {
-    throw stop.rerun("Lifecycle discovery did not provide an endpoint for this query.");
+  if (!issuerBoundMetadata(metadata)) {
+    throw unbound();
   }
   return citingMetadata(
     observed(
@@ -925,20 +928,20 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             // advertisement at all, so the advertise half is Not run, never a default pass.
             "6.8-3": withExchangeEvidence(
               combineOutcomes([
-                issuerBoundMetadata(metadata, family.metadataUrl)
+                issuerBoundMetadata(metadata)
                   ? citingMetadata(advertisement, metadata)
                   : {
                       outcome: "not-run" as const,
                       reason: reason.fixture(
                         "issuer-metadata-binding",
-                        "RFC 8414 metadata that decodes to a JSON object whose issuer derives the assessed metadata URL"
+                        "RFC 8414 JSON metadata naming the exact assessed issuer"
                       ),
                     },
                 noSubstitution,
               ]),
               evidence
             ),
-            ...processingAbsenceOutcomes(metadata, family.metadataUrl),
+            ...processingAbsenceOutcomes(metadata),
           },
         };
       }

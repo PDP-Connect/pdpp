@@ -117,6 +117,7 @@ export function eligibilityFromKit(parts: EligibilityParts): EligibilityMembers 
 export type DeclarationVariant = Extract<OwnerEligibility, "declaration-acceptance" | "temporal-capability" | "view-availability">;
 
 export interface DeclarationRevisionMembers {
+  readonly declarationSnapshot: () => object;
   readonly controls: Pick<AuthorizationControls, "publishNextDeclaration" | "setDeclarationLabel" | "setLocalizedDeclarationName"> & {
     /** The fixture stream's display label as a language map, with the declaration's default language (AS-34). */
     readonly setLocalizedStreamLabel: (values: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
@@ -128,7 +129,7 @@ export interface DeclarationRevisionMembers {
    * floor gains its removable field, published as the fixture's `nextRevision`. The same revision record serves the family's
    * controls, so `restore` puts the boot content back before the next case whichever of them changed it.
    */
-  readonly selectionHooks: Pick<SelectionFixture, "publishNextDeclaration" | "recipientAuthority">;
+  readonly selectionHooks: Pick<SelectionFixture, "publishNextDeclaration" | "recipientAuthority" | "declarationSnapshot">;
   /**
    * Publish the fixture source's declaration with one thing the private-selection request relies on left out: the requested
    * stream (`declaration-acceptance`), its consent-time field (`temporal-capability`), or its views and presets
@@ -208,11 +209,13 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
   };
 
   return {
+    declarationSnapshot: () => current,
     arrangeVariant: async (variant) => {
       changed = true;
       await publish("controls.setEligibility", variantDocument(variant));
     },
     selectionHooks: {
+      declarationSnapshot: () => current,
       // The terms the request itself carries: the product's id for them (the kit's `recipientTerms`) and the declaration revision
       // the suite last sent, which is the revision a request made now is reviewed against.
       ...(parts.run.parameters.recipientTerms && {
@@ -225,7 +228,7 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
         const required = [SELECTION_FIXTURE.floor, SELECTION_FIXTURE.removable];
         changed = true;
         await publish("selectionFixture.publishNextDeclaration", withRequired({ ...current, declaration_version: SELECTION_NEXT_VERSION }, required));
-        return { version: SELECTION_NEXT_VERSION, required };
+        return { required };
       },
     },
     controls: {
@@ -233,7 +236,7 @@ export function declarationRevisionsFromKit(parts: EligibilityParts): Declaratio
         const version = nextVersion("selection-next");
         changed = true;
         await publish("controls.publishNextDeclaration", { ...withNextField(current), declaration_version: version });
-        return { version, addedField: NEXT_FIELD };
+        return { addedField: NEXT_FIELD };
       },
       setDeclarationLabel: async (label) => {
         changed = true;

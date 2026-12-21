@@ -10,6 +10,7 @@ import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
@@ -364,6 +365,7 @@ for (const [label, swap] of Object.entries(swaps)) {
     assert.ok(other);
     const authorization = {
       ...stand,
+      ...(label === "source declaration version" && { declarationRevision: () => SELECTION_FIXTURE.revision }),
       request: async (request: Request) => {
         const response = await stand.request(request);
         const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
@@ -383,6 +385,32 @@ for (const [label, swap] of Object.entries(swaps)) {
     const own = results.find(({ caseId }) => caseId.endsWith("@AS-3b"));
     assert.ok(own, JSON.stringify(results));
     assert.notEqual(own.outcome, "pass", JSON.stringify(own));
+  });
+}
+
+for (const [mode, expected] of [["opaque", "pass"], ["drift", "fail"], ["stated-mismatch", "fail"]] as const) {
+  test("AS-3a binds the product's opaque declaration revision: " + mode, async () => {
+    const stand = createAuthorizationStandIn();
+    let grants = 0;
+    const authorization = {
+      ...stand,
+      ...(mode === "stated-mismatch" && { declarationRevision: () => "as-snapshot-stated" }),
+      request: async (request: Request) => {
+        const response = await stand.request(request);
+        if (request.method !== "POST" || new URL(request.url).pathname !== "/token" || response.status !== 200) return response;
+        const body = (await response.clone().json()) as TokenBody;
+        const grant = body.authorization_details?.[0]?.grant;
+        if (!grant) return response;
+        grants++;
+        grant.source_declaration = { version: mode === "drift" && grants > 1 ? "as-snapshot-b" : "as-snapshot-a" };
+        return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+      },
+    };
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-3a/"));
+    assert.ok(testCase);
+    const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-3a"))?.outcome, expected, JSON.stringify(results));
+    if (mode !== "stated-mismatch") assert.ok(grants >= 2);
   });
 }
 
