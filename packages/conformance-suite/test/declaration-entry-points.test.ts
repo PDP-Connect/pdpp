@@ -32,7 +32,7 @@ const FAULTS = ["leaks-error", "approves-in-review"] as const;
 const PUSHED_REQUEST = /pushed authorization request/u;
 const AUTHORIZATION_REQUEST = /authorization request/u;
 const MATCHED_CONTROL = /matched valid request/u;
-const FETCH_FAILED = /fetch failed/u;
+const FETCH_FAILED = /it answered no answer/u;
 const STATUS_503 = /503/u;
 const STATUS_429 = /429/u;
 

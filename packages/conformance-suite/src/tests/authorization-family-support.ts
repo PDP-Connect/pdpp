@@ -2206,6 +2206,12 @@ async function openSent(family: AuthorizationFamily, sent: Sent): Promise<Early>
   }
 }
 
+/** True when every entry point refused the request to the client before any owner interaction. */
+export async function refusedAtEntry(family: AuthorizationFamily, sent: readonly Sent[]): Promise<boolean> {
+  const answers = await Promise.all(sent.map((one) => earlyOf(family, one)));
+  return answers.length > 0 && answers.every(({ followedEntry, hop }) => hop === "refused" && !followedEntry);
+}
+
 /** What one entry point showed for one declaration-dependent request, judged against its own matched valid request. */
 interface PairResult {
   readonly entry: EntryPoint;

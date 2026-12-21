@@ -117,7 +117,8 @@ const keysIn = (details: string): string[] =>
 
 // The noncanonical spelling of a valid key is a value-grammar error, and a key with a component that is not a string breaks
 // Core 402 (every key component is a non-empty string): both are public invalidity (Core 1222), so the server refuses them to
-// the client whoever owns the declaration. Only the arity check, which needs the declared primary_key, waits for the owner's review.
+// the client whoever owns the declaration. A server that cannot tell a compound key from a plain string without the private
+// declaration may leave the spelling to the owner's review too. The arity check always needs the declared primary_key.
 const SPELLING = (details: string): boolean =>
   keysIn(details).some(
     (key) =>
@@ -132,8 +133,14 @@ test("AS-11a and AS-11c: an owner-scoped server that refuses the spelling in pub
   assert.match(reason(records["AS-11a"]), PRIVACY_EQUIVALENCE);
 });
 
-test("AS-11c: an owner-scoped server that leaves the noncanonical spelling for owner review fails", async () => {
+test("AS-11c: an owner-scoped server that refuses the noncanonical spelling in owner review is not failed for it", async () => {
   const records = await recordsOf(KEYS, family(OWNER));
+  assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "not-verified", reason(records["AS-11c"]));
+  assert.match(reason(records["AS-11c"]), PRIVACY_EQUIVALENCE);
+});
+
+test("AS-11c: an owner-scoped server that issues a code for a noncanonical spelling fails", async () => {
+  const records = await recordsOf(KEYS, acceptingProbes(family(OWNER), SPELLING));
   assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "fail", reason(records["AS-11c"]));
 });
 
@@ -331,6 +338,7 @@ test("AS-11c: a server that accepts a noncanonical key with leading whitespace f
         (JSON.stringify(JSON.parse(key)) !== key ||
           (JSON.parse(key) as unknown[]).some((component) => typeof component !== "string"))
     );
-  const records = await recordsOf(KEYS, refusing(family(OWNER), refusesOnlyBracketKeys));
+  const acceptsLeadingSpace = (details: string): boolean => keysIn(details).some((key) => /^\s/u.test(key));
+  const records = await recordsOf(KEYS, acceptingProbes(refusing(family(OWNER), refusesOnlyBracketKeys), acceptsLeadingSpace));
   assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "fail", reason(records["AS-11c"]));
 });

@@ -50,7 +50,7 @@ import { legacyOutcome, legacyUndecided } from "./legacy-view.ts";
 const PATTERN_2 = /retained consent evidence.*\(target\)/u;
 const PATTERN_3 = /rendered final owner review.*\(target\)/u;
 const PATTERN_4 = /time explanation of the final owner review.*\(target\)/u;
-const PATTERN_5 = /sampled ISO or unambiguous English wording.*\(target\)/u;
+const PATTERN_5 = /signed statement of a person's reading of the captured owner-temporal-date-bounds.*\(target\)/u;
 const PATTERN_6 = /omits a field the unprojected read carries/u;
 // Three typed-time-bounds controls on each of two entry points since 10ddb4020c took the leap-second control out; the
 // untimed control is the last.

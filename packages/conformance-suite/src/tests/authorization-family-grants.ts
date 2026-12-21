@@ -49,6 +49,7 @@ import {
   judgeRefusals,
   oauth,
   observeDeferral,
+  refusedAtEntry,
   observed,
   plain,
   record,
@@ -70,19 +71,26 @@ import { ENVELOPE_CARRIED, ENVELOPE_OMITTED } from "./review-duty-wording.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
-/** Every bracket-led resource sample is a string whose interpretation needs the retained primary key. */
+/**
+ * Every bracket-led resource sample is a string whose interpretation needs the retained primary key. A key left out of the
+ * map was refused in public as a matter of value grammar, which Core 1222 also allows, and is judged by that answer.
+ */
 export async function resourceKeyDeferrals(
   acceptance: AuthorizationFamily["declarationAcceptance"],
   count: number,
-  observe: (index: number) => Promise<DeferralObservation>
+  observe: (index: number) => Promise<DeferralObservation>,
+  refusedAsGrammar: (index: number) => Promise<boolean> = async () => false
 ): Promise<Map<number, DeferralObservation | undefined>> {
   const observations = new Map<number, DeferralObservation | undefined>();
   for (let index = 0; index < count; index += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: The owner browser carries one review at a time.
+    if (await refusedAsGrammar(index)) {
+      continue;
+    }
     observations.set(
       index,
       acceptance?.scope === "owner"
-        ? // biome-ignore lint/performance/noAwaitInLoops: The owner browser carries one review at a time.
-          await observe(index)
+        ? await observe(index)
         : undefined
     );
   }
@@ -3297,11 +3305,17 @@ export const AUTHORIZATION_GRANT_CASES = [
           : declared;
       // Core 402 defines canonical encoding once the primary key is compound. Core 1190 and 1222 make
       // interpreting a string against an owner-private primary key an authenticated review decision.
-      // All seven are strings; none makes the compound-versus-simple question owner-independent.
-      const dependent = await resourceKeyDeferrals(acceptance, sentBad.length, (index) =>
-        observeDeferral(family, sentBad[index] ?? [], sentControl, `Resource key ${index + 1}`, undefined, {
-          requireNeutralClientRefusal: true,
-        })
+      // All seven are strings; none makes the compound-versus-simple question owner-independent. A spelling the AS refuses
+      // on every entry point before any review is a value-grammar refusal, which Core 1222 keeps public. Key 2 is well
+      // spelled and only too short, so its public refusal could rest on nothing but the declaration.
+      const dependent = await resourceKeyDeferrals(
+        acceptance,
+        sentBad.length,
+        (index) =>
+          observeDeferral(family, sentBad[index] ?? [], sentControl, `Resource key ${index + 1}`, undefined, {
+            requireNeutralClientRefusal: true,
+          }),
+        async (index) => index !== 2 && (await refusedAtEntry(family, sentBad[index] ?? []))
       );
       const {
         decisions,

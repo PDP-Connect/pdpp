@@ -2273,7 +2273,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
       const display = record(value?.client).client_display;
       return typeof display === "object" && display !== null && !Array.isArray(display) ? record(display) : undefined;
     };
-    const links = retained?.clientDisplay ?? issuedDisplay(grant);
+    // Core 1031 puts the presented links in the issued grant, so the grant decides once it was read, also when it states none.
+    // The retained record stands in only when no grant came back.
+    const links = grant ? (issuedDisplay(grant) ?? {}) : retained?.clientDisplay;
     // Observe the independent record for the separate no-links approval too. A missing record or display is not an empty map.
     const absentState = requiredObservation(await decorate(bare, false), noIdentity);
     const { reply: absentReply, retained: absentRetained } = await observeRetainedApproval(
@@ -2281,7 +2283,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const absentGrant =
       absentReply?.status === 200 ? dataAccessGrant(record(await absentReply.json()).authorization_details) : undefined;
-    const absentLinks = absentRetained?.clientDisplay ?? issuedDisplay(absentGrant);
+    const absentLinks = absentGrant ? (issuedDisplay(absentGrant) ?? {}) : absentRetained?.clientDisplay;
     const absentShownDisplay = absentState.review.shown?.clientDisplay;
     const suppliedLinks = { policy_uri: policy, tos_uri: terms };
     const sampled = directionVerdict(
