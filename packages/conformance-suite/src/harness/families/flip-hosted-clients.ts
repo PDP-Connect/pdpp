@@ -17,6 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { stop } from "../case-stop.ts";
+import { ownerPageNotice } from "../owner-page-notice.ts";
 import type { TargetAdapter } from "../adapter.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, expandAddress } from "../kit/route-template.ts";
@@ -173,13 +174,14 @@ export async function openIdentityRequest(
   }
   // A refusal is something the product showed: its error page on the owner's browser, or its redirect to the client that
   // carries an error. A page the browser could not read, or a redirect with no error, is no answer to the identity.
-  const refusal = await owner.shownRefusal();
-  if (refusal !== undefined) {
-    const errorCode = typeof refusal.error === "string" ? refusal.error : undefined;
-    return { admitted: false, refusal, ...(errorCode && { errorCode }) };
-  }
   const returned = opened.outcome.kind === "returned" ? owner.lastArrival()?.get("error") : undefined;
   if (returned) return { admitted: false, refusal: { error: returned }, errorCode: returned };
+  const refusal = await owner.shownRefusal();
+  if (refusal !== undefined) {
+    const notice = ownerPageNotice(refusal);
+    const errorCode = notice.code;
+    return { admitted: false, refusal: { ...(errorCode && { error: errorCode }), ownerPage: notice }, ...(errorCode && { errorCode }) };
+  }
   return {
     undecided: `the owner's page ended as "${opened.outcome.kind}" with no review and no refusal shown${opened.outcome.kind === "stuck" && opened.outcome.reason ? ` (${opened.outcome.reason})` : ""}`,
   };

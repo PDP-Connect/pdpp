@@ -19,6 +19,7 @@ import { productSourceId } from "../journey/api-approval.ts";
 import { confidentialClientAuthorization, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { declaredEndpoint } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import { OwnerPageRefusal } from "../owner-page-notice.ts";
 import { reviewsByRoutes } from "./authorization-from-kit.ts";
 import { ownerErasureConfirmationFromKit, ownerReceiptViewFromKit } from "./flip-owner-evidence.ts";
 import { inspectStoredCredentials } from "./token-storage.ts";
@@ -85,7 +86,7 @@ export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily
     if (opened.outcome.kind === "stuck") {
       const refusal = await journey.shownRefusal();
       if (refusal !== undefined) {
-        throw new ProductAnswer("authorization.review", { status: 400, body: refusal, request: { method: "GET", url: authorizationUrl } });
+        throw new OwnerPageRefusal("authorization.review", refusal);
       }
       throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
     }

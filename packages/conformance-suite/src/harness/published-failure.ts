@@ -7,6 +7,7 @@
 
 import { CaseStop } from "./case-stop.ts";
 import { ProductAnswer, validProductMember } from "./product-answer.ts";
+import { OwnerPageRefusal, ownerPageNoticeText } from "./owner-page-notice.ts";
 
 /** A short printable protocol value, not a BLOB, body, or free-text field. */
 export function protocolValue(value: unknown): string {
@@ -68,6 +69,7 @@ const PUBLISHED_ERROR_CODES: ReadonlySet<string> = new Set([
  * and a registered code only. The typed error itself still reaches the cases that depend on the step, which report it.
  */
 export function publishedFailure(error: unknown): string {
+  if (error instanceof OwnerPageRefusal) return `product-answered:${error.member} ${ownerPageNoticeText(error.notice)}`;
   if (error instanceof ProductAnswer) {
     const member = validProductMember(error.member) ? error.member : "unrecognized";
     const status = Number.isSafeInteger(error.status) ? error.status : 0;

@@ -169,17 +169,22 @@ describe("the staged recovery a kit's routes give", () => {
     }
   });
 
-  it("returns the page's own refusal as the answer when the product opened no session for the request", async () => {
+  it("records the owner-page stop without a wire status when the product opened no recovery session", async () => {
     const p = await product();
     try {
-      const refusing = { ...owner(p.origin), pageAddresses: async () => [], shownRefusal: async () => ({}) } as unknown as PushedOwner;
+      const refusing = { ...owner(p.origin), pageAddresses: async () => [], shownRefusal: async () => ({
+        via: "owner-page", kind: "http", stage: "owner-token", status: 503, code: "temporarily_unavailable",
+      }) } as unknown as PushedOwner;
       const probe = recoveryProbeFromKit({ run: p.run, owner: async () => refusing, reviewWaitMs: 0 });
-      const staged = await probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: [] }]);
-      assert.equal(staged?.status, 400);
-      assert.equal(staged?.review, undefined);
+      await assert.rejects(Promise.resolve(probe?.stage("c1", "owner-1", [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: [] }])), (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /shown on the owner's page.*owner-token.*reported upstream status 503.*temporarily_unavailable/u);
+        assert.doesNotMatch(error.message, /HTTP 400/u);
+        return true;
+      });
       const silent = { ...owner(p.origin), pageAddresses: async () => [], pageWords: async () => "Try again" } as unknown as PushedOwner;
       const stuck = recoveryProbeFromKit({ run: p.run, owner: async () => silent, reviewWaitMs: 0 });
-      await assert.rejects(Promise.resolve(stuck?.stage("c1", "owner-1", [])), /the page says: "Try again"/u);
+      await assert.rejects(Promise.resolve(stuck?.stage("c1", "owner-1", [])), /session the product's page opened/u);
     } finally {
       await p.close();
     }

@@ -23,6 +23,7 @@ import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, declaredAddress, expandAddress, type RouteReply } from "../kit/route-template.ts";
 import { ownerChoiceValues } from "../journey/api-approval-review.ts";
 import { publishedBody, textClass } from "../published-failure.ts";
+import { ownerPageNotice, ownerPageNoticeText, type OwnerPageNotice } from "../owner-page-notice.ts";
 import { isUnplayable, type PageChoicePlan, planOwnerPageChoice } from "./owner-page-choice.ts";
 import { eligibilityFromKit } from "./authorization-kit-members.ts";
 import { publicEntryFromKit } from "../journey/public-entry.ts";
@@ -238,7 +239,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   const listing = () => ownerGrantsListing(run, undefined, productSourceId(run, SELECTION_FIXTURE.source));
 
   /** What the product's review route answered for the request whose review the page refused (for a stop's text). */
-  const refusedReviewNotes = new WeakMap<SelectionSubmission, string>();
+  const refusedReviewNotes = new WeakMap<SelectionSubmission, { readonly route: string; readonly notice: OwnerPageNotice }>();
   /** A request body a repeat key has sent: equal keys send the same state and challenge, so the product's digest of the body is equal too. */
   const repeated = new Map<string, { readonly verifier: string; readonly state: string }>();
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1] & { readonly uiLocales?: string }, redirectUriOverride?: string, redeemWithoutProof = false, onOpened?: (outcome: OwnerOutcome) => void): Promise<SelectionSubmission> => {
@@ -282,15 +283,16 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       return capturedCallback(owner.lastArrival());
     }
     const refusal = await owner.shownRefusal();
-    if (text(refusal?.error) !== undefined) {
+    if (refusal !== undefined) {
+      const notice = ownerPageNotice(refusal);
       const note = await refusedReviewNote(run, owner, opened.outcome.url);
       // The owner page has refused the review. Follow its real Return/deny
       // action; no synthetic status or decision-route JSON stands for a receipt.
-      const declined = typeof owner.decideOpenReview === "function"
+      const declined = notice.code !== undefined && typeof owner.decideOpenReview === "function"
         ? await owner.decideOpenReview("deny", opened).catch(() => undefined)
         : undefined;
       const observation = capturedCallback(declined?.arrival);
-      refusedReviewNotes.set(observation, note);
+      refusedReviewNotes.set(observation, { route: note, notice });
       return observation;
     }
     const outcome = opened.outcome;
@@ -452,8 +454,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         const isCallback = submission.ownerEntry === "callback";
         const answer = isCallback ? "registered callback (normalized)" : "push answered";
         const body = publishedBody(isCallback ? "the callback response" : "the pushed response body", submission.outcome.body);
-        const note = refusedReviewNotes.get(submission) ?? "nothing";
-        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (${answer} HTTP ${submission.outcome.status} ${body}; the review route says ${note}; page observation: ${words ? textClass("page text", words) : "no page text"})`);
+        const note = refusedReviewNotes.get(submission);
+        const route = note?.route ?? "nothing";
+        const page = note === undefined ? (words ? textClass("page text", words) : "no page text") : ownerPageNoticeText(note.notice);
+        throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (${answer} HTTP ${submission.outcome.status} ${body}; the review route says ${route}; page observation: ${page})`);
       }
       const approved = await chosen.review.approve();
       return approved === null ? undefined : { outcome: approved.outcome, callback: Object.fromEntries(owner.lastArrival() ?? []) as Record<string, string> };

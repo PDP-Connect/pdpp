@@ -232,10 +232,12 @@ export interface KitParameters {
   readonly clientView?: string;
   /** The product publishes owner views from a source-level list: the submitted selection document lists the stream views there too. */
   readonly sourceLevelViews?: boolean;
-  /** A selector for the notice the product's page shows when its server refused to open the request; a page with no review and this notice is the product's refusal (no error code). */
+  /** A selector for the owner's refusal notice. It is UI evidence, not a wire response. */
   readonly refusalNotice?: string;
-  /** The attribute of the notice element that carries the OAuth error code the product refused with; the refusal is then answered with that `error`. */
   readonly refusalCodeAttribute?: string;
+  readonly refusalStageAttribute?: string;
+  readonly refusalKindAttribute?: string;
+  readonly refusalStatusAttribute?: string;
   /** A pattern for the words of the product's 409 stale_review error description when it refuses the owner's proposed term (the product has no code of its own for it). */
   readonly ownerTermRefusal?: string;
   /**

@@ -91,7 +91,9 @@ it("a result-delivery request whose review did not open says what the page showe
 });
 
 it("a refused review names the protected 400 separately from the matched client callback", async () => {
-  assert.match(await trace(true), /registered callback.*HTTP 302 access_denied; the review route says HTTP 400 /u);
+  const detail = await trace(true);
+  assert.match(detail, /registered callback.*HTTP 302 access_denied; the review route says HTTP 400 /u);
+  assert.match(detail, /page observation: Refusal shown on the owner's page \(code access_denied\)/u);
 });
 
 it("a missing deny member keeps the real review diagnostic without inventing a refusal", async () => {

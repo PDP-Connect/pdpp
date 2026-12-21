@@ -26,6 +26,7 @@ import { baseValues, confidentialClientAuthorization, type KitRun, routeContext 
 import { jsonObjectOf, mappedText, plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, kitFault, type RouteReply } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
+import { OwnerPageRefusal, type OwnerPageNotice } from "../owner-page-notice.ts";
 import { type ApiApprovalMemberParts, type ApiApprovalMembers, approvalMembersOver } from "../journey/api-approval-members.ts";
 import { type ApiDecision, type DecideOptions, type ApiRequestTerms, type ApiStage, productSourceId, redeemCode, sourceAliasOf, requestDetails, reviewDifference, unredeemed } from "../journey/api-approval.ts";
 import { sessionOfLocation } from "../journey/api-approval-entry.ts";
@@ -49,7 +50,7 @@ export interface PushedOwner {
   openReview(location: string, instancePicks?: readonly InstancePick[]): Promise<{ readonly outcome: OwnerOutcome; readonly arrivedBefore: number }>;
   decideOpenReview(decision: OwnerDecision | PageDecision, opened: { readonly outcome: OwnerOutcome; readonly arrivedBefore: number }, choice?: OwnerPageChoice): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }>;
   lastArrival(): URLSearchParams | undefined;
-  shownRefusal(): Promise<Record<string, unknown> | undefined>;
+  shownRefusal(): Promise<OwnerPageNotice | Readonly<Record<string, unknown>> | undefined>;
   /**
    * The addresses the owner's page fetched since it last loaded, oldest first (the browser's resource timing). Optional:
    * a journey without it finds the session only by the page's own location.
@@ -147,7 +148,7 @@ async function notReviewed(owner: PushedOwner, outcome: OwnerOutcome): Promise<n
   }
   const refusal = await owner.shownRefusal();
   if (refusal !== undefined) {
-    throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
+    throw new OwnerPageRefusal("issueGrant", refusal);
   }
   const reason = outcome.kind === "stuck" ? outcome.reason : "the page asked for a decision before it showed a review";
   throw kitFault("pages", `page tasks did not open the owner's review of the pushed request on the product's own page: ${reason} (browser ended on ${outcome.finalOrigin}).`);
@@ -164,7 +165,7 @@ export async function stageByPush(asked: readonly ResourceStreamSelection[], opt
   } catch (error) {
     // A product restored from a backup refuses the owner's pages until the owner re-establishes its history: the owner's
     // declared recovery, then the same request once more. A product whose history is current has nothing to recover.
-    if (error instanceof CaseStop && (await historyNotCurrent(options.run)) && (await reestablishHistory(options.run))) {
+    if (error instanceof CaseStop && !(error instanceof OwnerPageRefusal) && (await historyNotCurrent(options.run)) && (await reestablishHistory(options.run))) {
       return await stageByPushOnce(asked, options);
     }
     throw error;

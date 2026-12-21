@@ -28,6 +28,7 @@ import { callRoute, declaredEndpoint } from "../kit/route-template.ts";
 import { declarationControls } from "../seed/declaration-facts.ts";
 import { admissionClass, declarationDocumentMember } from "../seed/declaration-submit.ts";
 import { ProductAnswer, type SentParameters } from "../product-answer.ts";
+import { OwnerPageRefusal } from "../owner-page-notice.ts";
 import type { SeededSelection } from "../seed/selection-seed.ts";
 import type { AuthorizationControls, AuthorizationFamily, AuthorizationNavigationIntent, AuthorizationOwnerChoice, AuthorizationReview } from "./authorization.ts";
 import { type DeclarationRevisionMembers, type EligibilityMembers, identityClientMember } from "./authorization-kit-members.ts";
@@ -284,11 +285,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     if (opened.outcome.kind === "stuck") {
       const refusal = await journey.shownRefusal();
       if (refusal !== undefined) {
-        throw new ProductAnswer("authorization.review", {
-          status: 400,
-          body: refusal,
-          request: { method: "GET", url: location },
-        });
+        throw new OwnerPageRefusal("authorization.review", refusal);
       }
       throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
     }
@@ -428,7 +425,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           // Several accounts picked, and the product's page then refuses the request: that refusal is the product's answer to the pick.
           if (picks !== undefined && picks.length > 1 && played.outcome.kind === "stuck") {
             const refusal = await journey.shownRefusal();
-            if (refusal !== undefined) throw new ProductAnswer("authorization.review", { status: 400, body: refusal, request: { method: "GET", url: location } });
+            if (refusal !== undefined) throw new OwnerPageRefusal("authorization.review", refusal);
           }
           if (taking !== undefined) {
             throw stop.control(`owner-review.${taking.decision === "narrow" ? "narrow" : taking.decision}`, `The product's own pages did not take this owner choice: ${reason}`);

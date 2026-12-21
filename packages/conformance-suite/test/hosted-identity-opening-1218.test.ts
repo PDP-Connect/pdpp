@@ -29,7 +29,7 @@ it("takes the refusal the owner's page shows as the product's refusal, with its 
   const stand = owner("stuck", { error: "unauthorized_client" });
   assert.deepEqual(await openIdentityRequest(stand, "http://p/authorize"), {
     admitted: false,
-    refusal: { error: "unauthorized_client" },
+    refusal: { error: "unauthorized_client", ownerPage: { via: "owner-page", code: "unauthorized_client" } },
     errorCode: "unauthorized_client",
   });
   assert.deepEqual(stand.decided, []);

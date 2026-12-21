@@ -12,6 +12,7 @@ import { publishedCode } from "../harness/published-failure.ts";
 import { wireTarget } from "../harness/wire-redaction.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
+import { OwnerPageRefusal, ownerPageNoticeText, type OwnerPageNotice } from "../harness/owner-page-notice.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
@@ -135,15 +136,22 @@ function decisive(...outcomes: readonly SelectionOutcome[]): readonly Evidence[]
  * answers with a 4xx and shows no review is the product's answer to that step, not an error of the suite: it comes
  * back labelled with the step that produced it, so the verdict can name the step (Core 53, 1220, 1226).
  */
+type StepRefusal = { readonly step: string } & (
+  | { readonly status: number; readonly code: string | undefined }
+  | { readonly notice: OwnerPageNotice }
+);
 export type Stepped<T> =
   | { readonly value: T }
-  | { readonly refused: { readonly step: string; readonly status: number; readonly code: string | undefined } };
+  | { readonly refused: StepRefusal };
 
 export function stepped<T>(step: string, run: () => Promise<T>): Promise<Stepped<T>> {
   return decidingRun(async (): Promise<Stepped<T>> => {
     try {
       return { value: await run() };
     } catch (error) {
+      if (error instanceof OwnerPageRefusal && error.member === "authorization.review") {
+        return { refused: { step, notice: error.notice } };
+      }
       if (
         error instanceof ProductAnswer &&
         error.member === "authorization.review" &&
@@ -157,8 +165,10 @@ export function stepped<T>(step: string, run: () => Promise<T>): Promise<Stepped
   });
 }
 
-const refusedText = ({ step, status, code }: { step: string; status: number; code: string | undefined }) =>
-  `The owner's review at the step "${step}" answered HTTP ${status}${code ? ` ${code}` : ""} and showed no review`;
+const refusedText = (refusal: StepRefusal) =>
+  "notice" in refusal
+    ? `${ownerPageNoticeText(refusal.notice)} at the step "${refusal.step}"`
+    : `The owner's review at the step "${refusal.step}" answered HTTP ${refusal.status}${refusal.code ? ` ${refusal.code}` : ""} and showed no review`;
 
 export async function select(
   fixture: SelectionFixture,

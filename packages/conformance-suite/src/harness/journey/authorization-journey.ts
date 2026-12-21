@@ -26,7 +26,8 @@ import { rfc8414Document, rfc8414MetadataUrl } from "../evidence-routes.ts";
 import { type PdppResponse, request } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext, secretOf, validateKit } from "../kit/kit-config.ts";
 import { callRoute, declaredAddress, declaredEndpoint, kitFault } from "../kit/route-template.ts";
-import { ProductAnswer, registeredCode } from "../product-answer.ts";
+import { ProductAnswer } from "../product-answer.ts";
+import { ownerPageNotice, OwnerPageRefusal, readOwnerPageNotice, type OwnerPageNotice } from "../owner-page-notice.ts";
 import { approveByApi, productSourceId } from "./api-approval.ts";
 import { reviewRefusalAfterPage, sessionOfRequestUrl } from "./review-refusal.ts";
 import { pushedStartUrl } from "./pushed-request.ts";
@@ -492,7 +493,7 @@ export class AuthorizationJourney {
   }
 
   /** The OAuth error the product's page is showing in the browser, when it shows one. */
-  async shownRefusal(): Promise<Record<string, unknown> | undefined> {
+  async shownRefusal(): Promise<OwnerPageNotice | undefined> {
     return this.refusalShown();
   }
 
@@ -746,10 +747,10 @@ export class AuthorizationJourney {
       const refusal = await this.refusalShown();
       if (
         refusal !== undefined &&
-        (registeredCode(refusal) !== "invalid_request" ||
+        (refusal.code !== "invalid_request" ||
           !selection.some(({ instanceIds }) => instanceIds.length > 1))
       ) {
-        throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
+        throw new OwnerPageRefusal("issueGrant", refusal);
       }
       // A request the product refused by name that its page could only show generically is read back through the kit's review route.
       const named = await reviewRefusalAfterPage({
@@ -757,7 +758,7 @@ export class AuthorizationJourney {
       });
       if (named !== undefined) throw named;
       if (refusal !== undefined) {
-        throw new ProductAnswer("issueGrant", { status: 400, body: refusal });
+        throw new OwnerPageRefusal("issueGrant", refusal);
       }
       // Otherwise the kit's page tasks did not take the decision on the product's own pages: an arrangement fault.
       const reason = outcome.kind === "stuck" ? outcome.reason : "The owner was never sent back to the client";
@@ -808,29 +809,20 @@ export class AuthorizationJourney {
     };
   }
 
-  /** The product's refusal as its own page shows it: the kit's refusal notice is on the page, (refusalNotice). Answered with the error code the notice carries in the kit's `refusalCodeAttribute`, else with no body members. The selector is a comma list of selectors; each is given the attribute. */
-  private async noticeShown(page: Awaited<ReturnType<AuthorizationJourney["page"]>>): Promise<Record<string, unknown> | undefined> {
-    const selector = this.run.parameters.refusalNotice;
-    if (selector === undefined) return undefined;
-    const present = await page.evaluate<boolean>(`document.querySelector(${JSON.stringify(selector)}) !== null`).catch(() => false);
-    if (!present) return undefined;
-    const attribute = this.run.parameters.refusalCodeAttribute;
-    if (attribute === undefined) return {};
-    const code = await page
-      .evaluate<string | null>(`(document.querySelector(${JSON.stringify(selector)}.split(",").map((part) => part.trim() + "[" + ${JSON.stringify(attribute)} + "]").join(",")) ?? document.createElement("i")).getAttribute(${JSON.stringify(attribute)})`)
-      .catch(() => null);
-    return typeof code === "string" && code.length > 0 ? { error: code } : {};
-  }
-
-  /** The OAuth error the product's authorization endpoint is showing in the browser, when it shows one. */
-  private async refusalShown(): Promise<Record<string, unknown> | undefined> {
+  /** Read the configured notice first. A legacy JSON page can supply a code, but not a wire response. */
+  private async refusalShown(): Promise<OwnerPageNotice | undefined> {
     const page = await this.page();
-    const text = await page.evaluate<string>("document.body ? document.body.innerText : ''").catch(() => "");
+    const selector = this.run.parameters.refusalNotice;
+    if (selector !== undefined) {
+      const notice = await readOwnerPageNotice((expression) => page.evaluate<unknown>(expression), selector, this.run.parameters);
+      if (notice !== undefined) return notice;
+    }
+    const raw = await page.evaluate<string>("document.body ? document.body.innerText.slice(0, 8192) : ''").catch(() => "");
     try {
-      const shown = object(JSON.parse(text));
-      return typeof shown.error === "string" ? shown : undefined;
+      const shown = object(JSON.parse(raw));
+      return typeof shown.error === "string" ? ownerPageNotice({ code: shown.error }) : undefined;
     } catch {
-      return await this.noticeShown(page);
+      return undefined;
     }
   }
 

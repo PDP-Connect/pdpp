@@ -1030,6 +1030,15 @@ on its command line, never from the kit and never from the runner's own environm
 
 ### 6.5 Page tasks
 
+For an owner page that shows a refusal instead of a review, set `refusalNotice` in
+`parameters.json` to a CSS selector. Optional `refusalCodeAttribute`, `refusalStageAttribute`,
+`refusalKindAttribute`, and `refusalStatusAttribute` name attributes on that same notice
+element (for example `data-pdpp-error-code`, `data-pdpp-stage`, `data-pdpp-failure-kind`,
+and `data-pdpp-http-status`). The suite reads only those values. Code, stage and kind are
+short tokens; a status must be a three-digit integer from 100 through 599. Omit fields the
+page does not know. The suite labels them “shown on the owner's page,” never as an HTTP
+exchange, a registered client callback, or proof of a wire-level refusal.
+
 Tasks: `sign-in`, `show`, `choose-accounts`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`,
 `approve-as-grantor`, `end`, `erase`, `recover`, `show-ending`, `history`, `pending-actions`, `app-show`,
 `app-disconnect`, at most one each. Each has `match` (R6; a trailing `*` matches any rest of the path and query) and

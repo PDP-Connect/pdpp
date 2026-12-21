@@ -1016,7 +1016,7 @@
       "minLength": 1
     },
     "refusalNotice": {
-      "description": "A CSS selector for the notice the product's own page shows when its server refused to open the owner's request (a page that does not carry the server's error code). A page that shows no review and shows this notice is read as the product's refusal of the request, with no error code.",
+      "description": "A CSS selector for the product's owner-page refusal notice. The suite reads only the declared attributes from a single matched element; this is UI evidence, not a wire response or registered callback.",
       "type": "string",
       "minLength": 1,
       "not": {
@@ -1042,7 +1042,31 @@
       }
     },
     "refusalCodeAttribute": {
-      "description": "The attribute of the refusal notice element that holds the OAuth error code the product refused with. A notice that carries it is read as the product's refusal with that error.",
+      "description": "Attribute on the selected notice that carries the code shown on the owner page, not a wire reply.",
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "\\$\\{"
+      }
+    },
+    "refusalStageAttribute": {
+      "description": "Optional attribute on that same refusal notice that carries the product's short operation or stage token.",
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "\\$\\{"
+      }
+    },
+    "refusalKindAttribute": {
+      "description": "Optional attribute on that same refusal notice that carries the product's short failure-kind token.",
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "\\$\\{"
+      }
+    },
+    "refusalStatusAttribute": {
+      "description": "Optional attribute on that same refusal notice that carries a three-digit upstream status reported by the UI. This is never an observed exchange status.",
       "type": "string",
       "minLength": 1,
       "not": {
