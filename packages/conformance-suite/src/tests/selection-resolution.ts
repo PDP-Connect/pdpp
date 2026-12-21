@@ -404,9 +404,8 @@ function checkCapturedTerms(
 ): CaseVerdict | undefined {
   const changed = captures.find(([, terms]) => terms !== undefined && !matches(terms));
   if (changed) {
-    const [surface, terms] = changed;
-    const read = JSON.stringify({ clientId: terms?.clientId, purposeCode: terms?.purposeCode, purposeDescription: terms?.purposeDescription, retention: terms?.retention, streams: terms?.streams });
-    return fail(`The ${surface} omitted or changed ${expectation} (read: ${read}).`);
+    const [surface] = changed;
+    return fail(`The ${surface} omitted or changed ${expectation}.`);
   }
   const unread = captures.find(([, terms]) => terms === undefined);
   return unread
@@ -1815,7 +1814,7 @@ export const SELECTION_RESOLUTION_CASES = [
         )
         ? pass(decisive(result.submitted))
         : fail(
-            `The claim, client attribution or separation from the other rendered terms was lost (read: ${JSON.stringify({ requester: shown.requesterLabel, presentation })}).`
+             "The claim, client attribution or separation from the other rendered terms was lost."
           );
     }
   ),
@@ -2013,7 +2012,7 @@ export const SELECTION_RESOLUTION_CASES = [
           return notRun(reason.fixture("rendered-requester-label", "Requester-label readback was unavailable."));
         }
         if (result.review.shown.requesterLabel !== expected) {
-          return fail(`The displayed requester was not the highest-priority identity or client-id fallback: the page showed ${JSON.stringify(result.review.shown.requesterLabel)} where ${JSON.stringify(expected)} was expected${v.fallback ? " (the client identifier)" : ""}.`);
+          return fail("The displayed requester was not the highest-priority identity or client-id fallback.");
         }
         reviews.push(result.submitted);
       }
@@ -2457,7 +2456,9 @@ export const SELECTION_RESOLUTION_CASES = [
       if (!grant && narrowingNotCarried(result.decision.outcome)) {
         return narrowingSubjectNotRun(decisive(result.decision.outcome));
       }
-      return singleStream(grant?.streams)?.name === FIXTURE.optional
+      const retained = singleStream(grant?.streams);
+      return retained?.name === FIXTURE.optional && exactStrings(retained.fields, optional.fields) &&
+        oneInstanceHandle(retained.instance_ids) && retained.resources === undefined && retained.time_constraint === undefined
         ? pass(decisive(result.decision.outcome))
         : fail("The issued grant retained a weakened optional stream or changed the remaining stream selection.");
     })

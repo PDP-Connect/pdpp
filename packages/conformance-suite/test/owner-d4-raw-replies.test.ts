@@ -112,7 +112,7 @@ test("7.23-17: the pair keeps the pairwise identifier disclosed before the kill;
   assert.equal(judgePairwiseAfterCrash("pw-1", "pw-1").outcome, "pass");
   const changed = judgePairwiseAfterCrash("pw-1", "pw-2");
   assert.equal(changed.outcome, "fail");
-  assert.match(changed.outcome === "fail" ? changed.detail : "", /received pairwise identifier pw-2 .* not the pw-1/u);
+  assert.match(changed.outcome === "fail" ? changed.detail : "", /pairwise identifier for the same owner and client changed/u);
   assert.equal(judgePairwiseAfterCrash(undefined, "pw-1").outcome, "not-run");
   assert.equal(judgePairwiseAfterCrash("pw-1", undefined).outcome, "not-run");
 });

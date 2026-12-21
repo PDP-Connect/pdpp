@@ -783,7 +783,8 @@ export async function oauth(
         : client.redirectUri;
     if (usePar) {
       const response = await push(details, changes, built);
-      const uri = response.status === 201 ? text(record(await response.clone().json()).request_uri) : undefined;
+      const uri = response.status === 201
+        ? text(record(await response.clone().json().catch(() => undefined)).request_uri) : undefined;
       return {
         response,
         open: () =>
@@ -1104,7 +1105,7 @@ export async function accepted(response: Response): Promise<boolean> {
   if (response.status !== 201) {
     return false;
   }
-  const receipt = record(await response.json());
+  const receipt = record(await response.json().catch(() => undefined));
   const { request_uri: handle, expires_in: lifetime } = receipt;
   // A receipt-like body that also carries an OAuth error does not admit the request.
   return (

@@ -276,20 +276,14 @@ export function timeDisclosureJudgement(kind: "outside" | "leaving", text: strin
 }
 
 /** AS-28a: sampled exact bounds and the declared meaning must all be present. */
-function reviewedBounds(wording: string, source: string): AssertionOutcome {
-  if (!wording.includes(SEEDS.period.meaning)) {
-    return observed(
-      source,
-      false,
-      "",
-      `The review's time explanation omits the declared meaning of the time field. Review time explanation: ${shownReviewText(wording)}`
-    );
-  }
+export function reviewedBounds(wording: string, source: string): AssertionOutcome {
+  // Core 875 lets the AS use any wording that conveys the declared meaning, so other wording goes to a reading.
+  const declaredMeaning = wording.includes(SEEDS.period.meaning);
   // The sampled bounds are fixed fixture values, not per-run timestamps.
   const wordingNotMatched = (): AssertionOutcome => readingPending({
     kind: "owner-temporal-date-bounds",
     text: maskedText(wording, undefined, true),
-    asks: `whether this explanation includes the start day ${DATE_RANGE.since} and excludes the end day ${DATE_RANGE.until}`,
+    asks: `whether this explanation states what the time field means (${SEEDS.period.meaning}), includes the start day ${DATE_RANGE.since} and excludes the end day ${DATE_RANGE.until}`,
   });
   switch (sampleReviewBounds(wording, DATE_RANGE, "date")) {
     case "wrong-bound":
@@ -307,6 +301,9 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
         `The review's time explanation gives a bound the opposite inclusive or exclusive meaning. Review time explanation: ${shownReviewText(wording)}`
       );
     case "match":
+      if (!declaredMeaning) {
+        return wordingNotMatched();
+      }
       return observed(
         source,
         true,
@@ -1078,16 +1075,6 @@ function isNarrower(earlier: Detail, later: Detail): boolean {
   );
 }
 
-/** The fields the fixture declares for each stream a wildcard expands to (selection-fixture.ts). */
-const DECLARED_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  [FIXTURE.stream]: [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable, FIXTURE.outside, FIXTURE.timeField],
-  [FIXTURE.dateTime]: [FIXTURE.floor, FIXTURE.instantField],
-  [SEEDS.dates.stream]: [FIXTURE.floor, SEEDS.dates.cursor, SEEDS.dates.consent],
-  [SEEDS.instants.stream]: [FIXTURE.floor, SEEDS.instants.cursor, SEEDS.instants.consent],
-  [SEEDS.compound.stream]: SEEDS.compound.key,
-  [SEEDS.period.stream]: [FIXTURE.floor, SEEDS.period.field],
-};
-
 function sameFields(actual: unknown, expected: readonly string[]): boolean {
   return (
     Array.isArray(actual) && actual.length === expected.length && isDeepStrictEqual(new Set(actual), new Set(expected))
@@ -1142,23 +1129,6 @@ function streamRowsDifference(
       );
   });
   return notes.join("; ") || "rows are equal";
-}
-
-/** A wildcard expands to the stream's declared fields and nothing else. The fixture documents only that the
- * optional stream requires the floor field, so it is held to the floor plus fields the fixture names. */
-function declaresExactly(name: string, fields: readonly unknown[]): boolean {
-  const declared = DECLARED_FIELDS[name];
-  if (declared) {
-    return sameFields(fields, declared);
-  }
-  const named: readonly unknown[] = [
-    FIXTURE.floor,
-    FIXTURE.minimum,
-    FIXTURE.removable,
-    FIXTURE.outside,
-    FIXTURE.timeField,
-  ];
-  return name === FIXTURE.optional && fields.includes(FIXTURE.floor) && fields.every((field) => named.includes(field));
 }
 
 function grantFrom(body: Detail): Detail {
@@ -2675,12 +2645,16 @@ export const AUTHORIZATION_GRANT_CASES = [
   // exact strings come from the final review and its artifact, and the issued grant and the resource server's own
   // observation of it are searched for them at any depth.
   defineAuthorizationCase(["7.2-16"], "claims-and-bound-display-text-stay-outside-the-grant", async (family) => {
+    const claim = "A distinctive client-authored commitment.";
+    const issued = await issue(family, selection({ client_claims: { commitments: [claim] } }));
+    const boundLabel = issued.review.artifact?.declarationLabel?.text;
+    if (issued.issued && [claim, boundLabel].some((value) => !!value && JSON.stringify(issued.grant).includes(value))) {
+      return observed("Issued grant and final approval", false, "", "The issued grant carried a string that the review bound outside the grant.");
+    }
     const introspect = requiredObservation(
       family.introspect,
       reason.control("introspect", "Authenticated RS grant observation")
     );
-    const claim = "A distinctive client-authored commitment.";
-    const issued = await issue(family, selection({ client_claims: { commitments: [claim] } }));
     const token = requiredObservation(
       text(issued.body.access_token),
       reason.fixture("issued-grant-observation", "Access token for the issued grant")
@@ -3567,10 +3541,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       return {
         byRecord: {
           "AS-13a":
-            declinedViews[0]
+            declinedViews[0] && seen.every(({ viewResolved }) => viewResolved === undefined)
               ? viewsDeclined([declinedViews[0], ...declinedViews.slice(1)])
               : judge(
-                  ({ viewResolved }) => viewResolved === true,
+                  ({ viewResolved }) => viewResolved !== false,
                   "A view resolved to its field list and floor in the issued StreamGrant, and the view name was not kept.",
                   "A view was not resolved to its fields and required_fields in the issued StreamGrant."
                 ),
@@ -4015,6 +3989,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     const declined = await stage(family, selection());
     const closed = await declined.review.finish("decline", declined.review.revision);
     const declinedCallback = callback(closed, family.client);
+    const declineObserved = declinedCallback?.getAll("error").length === 1 &&
+      declinedCallback.get("error") === "access_denied" && !declinedCallback.has("code");
     const declineIssued = !!declinedCallback?.get("code");
     const twoDetails = await twoDetailRefusalWithoutCompanion(family);
     const identity = observed(
@@ -4029,7 +4005,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         // approves or declines that detail on its own: an approval issues a grant, a decline issues no code.
         "AS-24a": declineIssued
           ? observed("One declined approval", false, "", "A declined approval still issued an authorization code.")
-          : first.issued
+          : first.issued && declineObserved
             ? withExchangeEvidence(
                 observed(
                   "One approved and one declined single-detail request",
@@ -4041,15 +4017,16 @@ export const AUTHORIZATION_GRANT_CASES = [
               )
             : {
                 outcome: "not-run" as const,
-                reason: reason.fixture("comparable-issued-grants", "An approved single-detail request that issued a grant."),
+                reason: reason.fixture("comparable-issued-grants", "A single-detail approval that issued a grant and the bound denial of the declined detail."),
               },
         // One approved, resolved detail yields one grant with its own grant_id covering one subject, one source and one purpose.
         "AS-24b":
-          first.issued && grantKey(first.grant).every((member) => member !== undefined)
+          first.issued && second.issued
             ? withExchangeEvidence(
                 observed(
                   "Grant issued for one approved detail",
-                  firstId !== undefined && firstId !== secondId,
+                  firstId !== undefined && secondId !== undefined && firstId !== secondId &&
+                    grantKey(first.grant).every((member) => member !== undefined),
                   "The approved detail issued one grant with its own grant_id, subject, source and purpose, distinct from a second approval's grant.",
                   "The grant has no grant_id of its own, or an independent approval issued the same grant_id."
                 ),
@@ -4103,6 +4080,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     });
     const { review } = await issue(family, requested);
     const wording = review.shown?.timeExplanation;
+    const rendered = review.renderedHtml?.trim() ? decodeEntities(renderedConsentText(review.renderedHtml)) : undefined;
     if (!wording?.trim()) {
       // A review the run could not read decides nothing about what the owner was shown.
       const missing: AssertionOutcome = {
@@ -4119,9 +4097,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const source = "Final owner review of a time-bounded continuous request";
     // AS-28c and AS-28d read what the owner is shown: the review's time explanation and the rendered consent page of the
     // same review. An AS may state either disclosure on the page and not in the review model's explanation.
-    const ownerShown = review.renderedHtml
-      ? `${wording}. ${decodeEntities(renderedConsentText(review.renderedHtml))}`
-      : wording;
+    const ownerShown = rendered ? `${wording}. ${rendered}` : wording;
     // Each option is judged sentence by sentence against Core's meaning (Core 2544). A sentence that states the disclosure
     // is positive evidence; one that says the opposite, or negates it, fails; the verdict names the sentences it rests on.
     // Core asks for the disclosure, not set words, so other wording that could carry it goes to a human reader; a review
@@ -4155,6 +4131,12 @@ export const AUTHORIZATION_GRANT_CASES = [
           text: maskedText(ownerShown, review.shown?.requesterLabel),
           asks: `whether the owner review explains that ${what}`,
         });
+      }
+      if (!rendered) {
+        return {
+          outcome: "not-run",
+          reason: reason.fixture("rendered-owner-review", "The complete owner page of the final review."),
+        };
       }
       return observed(source, false, "", `The review does not disclose in any wording that ${what}. ${read}`);
     };
@@ -4580,13 +4562,18 @@ export const AUTHORIZATION_GRANT_CASES = [
         // The owner narrows the time window to the required stream's explicit minimum, through the product's own page.
         // Core 1250 keeps a required stream whose minimum remains satisfied, and Core 1202 types a date field's bound as a
         // full-date, so a product that offers the narrowing owes the grant.
-        const timeControl = await decidingRun(() =>
-          attempt(family, detail, {
-            streams: { [FIXTURE.stream]: { ...chosen, timeRange: MINIMUM_RANGE }, [FIXTURE.optional]: null },
-          })
-        );
+        let timeControl: Awaited<ReturnType<typeof attempt>> | undefined;
+        try {
+          timeControl = await decidingRun(() =>
+            attempt(family, detail, {
+              streams: { [FIXTURE.stream]: { ...chosen, timeRange: MINIMUM_RANGE }, [FIXTURE.optional]: null },
+            })
+          );
+        } catch (error) {
+          if (stopOutcomeOf(error) === undefined) throw error;
+        }
         // A narrowing the page answers as stale (409) or malformed (400 invalid_request) decided nothing about the grant.
-        const timeControlNotCarried = await approvalNotCarried(timeControl);
+        const timeControlNotCarried = timeControl === undefined || await approvalNotCarried(timeControl);
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
             const finished = await decidingRun(async () => await (await stage(family, request, choice)).finish());
@@ -4670,7 +4657,8 @@ export const AUTHORIZATION_GRANT_CASES = [
                 ),
               }
             : check;
-        const timeControlRow = (Array.isArray(timeControl.grant.streams) ? timeControl.grant.streams : [])
+        const timeControlStreams = timeControl?.grant.streams;
+        const timeControlRow = (Array.isArray(timeControlStreams) ? timeControlStreams : [])
           .map(record)
           .find((row) => row.name === FIXTURE.stream);
         // Dates compare as text here: both bounds use the same ISO calendar-date form.
@@ -4913,7 +4901,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             ),
             // The narrowing is the subject: a real grant decides; a refusal or stall of the page's edit is not run.
             "6.15-10":
-              timeControl.issued || timeControl.query
+              timeControl && (timeControl.issued || timeControl.query)
                 ? observed(
                     "The owner's narrowing of the required stream's time window to its explicit minimum, made on the product's page",
                     timeControl.issued && holdsMinimum(timeControlRow),
@@ -4956,7 +4944,9 @@ export const AUTHORIZATION_GRANT_CASES = [
           byRecord: Object.fromEntries(
             Object.entries(decided.byRecord).map(([id, outcome]) => [
               id,
-              id === "6.15-10" || OWN_APPROVAL.has(id) ? outcome : undecided,
+              id === "6.15-10" || OWN_APPROVAL.has(id) ||
+                (outcome.outcome === "fail" && ["AS-30a", "AS-30c", "6.15-11", "6.11-2", "4.3-6b"].includes(id))
+                ? outcome : undecided,
             ])
           ),
         };
@@ -5451,7 +5441,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const first = await issued.review.retainedBinding?.();
     const retained = judgeRetainedFloor(first, approved);
     const afterRestart = retained === "pass" ? await issued.review.retainedBindingAfterRestart?.() : undefined;
-    const kept = retained !== "pass" ? "not-run" : judgeRetainedFloor(afterRestart, approved);
+    const kept = retained === "fail" ? "fail" : retained !== "pass" ? "not-run" : judgeRetainedFloor(afterRestart, approved);
     const sameBinding = isDeepStrictEqual(first?.floor, afterRestart?.floor) && first?.revision === afterRestart?.revision;
     return {
       byRecord: {
@@ -5616,6 +5606,10 @@ export const AUTHORIZATION_GRANT_CASES = [
     const refreshed = await decidingRun(() => issued.client.refresh(refresh));
     requireDecision(refreshed.status === 200, "Successful refresh token exchange");
     const afterRefresh = floorOf(grantFrom(record(await refreshed.json())));
+    if (!isDeepStrictEqual(afterRefresh, before)) {
+      return observed("One grant's required fields before and after a declaration revision, by introspection and refresh",
+        false, "", "A later declaration revision changed the required fields frozen into an existing grant.");
+    }
     const later = await decidingRun(() => issue(family, detail));
     const oldRevision = revisionOf(issued.grant);
     const newRevision = revisionOf(later.grant);

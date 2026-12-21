@@ -66,7 +66,7 @@ export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorizat
         condition: { coreLine: trigger.coreLine, condition: trigger.condition },
         evidence: [
           {
-            source: family.deployment.source,
+            source: "Deployment purpose declaration",
             observation: "The target claims this is a test deployment, not a production one.",
           },
         ],
@@ -88,7 +88,7 @@ export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorizat
         "RFC 8414 metadata",
         false,
         "",
-        `The metadata advertises ${JSON.stringify(metadata.pushed_authorization_request_endpoint)} as the pushed authorization endpoint, which is not an absolute https URL a client can use.`
+        "The metadata advertises a pushed authorization endpoint that is not an absolute HTTPS URL a client can use."
       );
     }
     const client = await oauth(family);

@@ -55,6 +55,7 @@ type Defect =
   | "expired-restart-serves-deleted"
   | "expired-restart-drops-survivor"
   | "expired-restart-unavailable"
+  | "expired-restart-missing-cursor"
   | "delete-ignored"
   | "sparse-extra-row"
   | "sparse-baseline-duplicate"
@@ -191,6 +192,7 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       if (
         defect === "expired-restart-serves-deleted" ||
         defect === "expired-restart-drops-survivor" ||
+        defect === "expired-restart-missing-cursor" ||
         defect === "expired-restart-unavailable"
       ) {
         return reply(410, { error: { type: "gone_error", code: "cursor_expired", message: "expired" } });
@@ -255,6 +257,9 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     }
     const more = state.offset + limit < state.items.length;
     const last = page.at(-1)?.row;
+    if (defect === "expired-restart-missing-cursor" && state.sync && state.offset === 0 && ghosts.size > 0) {
+      return reply(200, { object: "list", data, has_more: true });
+    }
     if (defect === "cursor-missing-later" && state.offset > 0 && more) {
       // A later page that says more follow, and carries no cursor to follow.
       return reply(200, { object: "list", data, has_more: true });
@@ -578,7 +583,7 @@ describe("record continuation cases", () => {
 
   it("fails when the fresh session after cursor_expired serves the deleted record or drops a surviving one", async () => {
     for (const semantics of ["append_only", "mutable_state"] as const) {
-      for (const defect of ["expired-restart-serves-deleted", "expired-restart-drops-survivor"] as const) {
+      for (const defect of ["expired-restart-serves-deleted", "expired-restart-drops-survivor", "expired-restart-missing-cursor"] as const) {
         // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
         const result = await runCaseWith(DELETION(semantics), defect, semantics);
         assert.equal(legacyOutcomeName(result.outcome), "fail", `${semantics} ${defect}: ${legacyDetail(result)}`);

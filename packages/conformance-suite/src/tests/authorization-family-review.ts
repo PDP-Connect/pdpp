@@ -1251,21 +1251,12 @@ export function unapprovedLogoVerdict(
     | undefined
 ): AssertionOutcome {
   const source = "Final owner review and its captured browser/asset trace";
-  const logoOrigin = (() => {
-    try {
-      return new URL(logoUri).origin;
-    } catch {
-      return logoUri;
-    }
-  })();
-  const requestedLogo = evidence?.requestedUrls.some((url) => {
-    try {
-      return url === logoUri || new URL(url).origin === logoOrigin;
-    } catch {
-      return url === logoUri;
-    }
-  });
-  const shownUnapproved = evidence?.visibleIconUrl === logoUri ||
+  const transportUrl = (value: string) => {
+    try { const url = new URL(value); url.hash = ""; return url.href; }
+    catch { return value; }
+  };
+  const requestedLogo = evidence?.requestedUrls.some((url) => transportUrl(url) === transportUrl(logoUri));
+  const shownUnapproved = (evidence?.visibleIconUrl != null && transportUrl(evidence.visibleIconUrl) === transportUrl(logoUri)) ||
     (evidence?.logoPolicy === "denied" && Boolean(evidence.visibleIconUrl));
   if (requestedLogo || shownUnapproved) {
     return observed(
@@ -2114,18 +2105,16 @@ export const AUTHORIZATION_REVIEW_CASES = [
         { accessMode: "single_use" as const, requested: ["eo"] },
       ];
       let unsupportedResponse: Response | undefined;
-      const reviews = await Promise.all(
-        vectors.map(async ({ accessMode, requested }) => {
-          const staged = await client.stage([selection({ access_mode: accessMode })], {
-            ui_locales: requested.join(" "),
-          });
-          const response = await staged.open();
-          if (requested.join(" ") === "eo") {
-            unsupportedResponse = response;
-          }
-          return reviewFrom(family, response);
-        })
-      );
+      const reviews: AuthorizationReview[] = [];
+      for (const { accessMode, requested } of vectors) {
+        // One owner browser and one callback are shared across vectors.
+        const staged = await client.stage([selection({ access_mode: accessMode })], {
+          ui_locales: requested.join(" "),
+        });
+        const response = await staged.open();
+        if (requested.join(" ") === "eo") unsupportedResponse = response;
+        reviews.push(await reviewFrom(family, response));
+      }
       // The first two vectors are the independently configured single-use and continuous reviews; neither request
       // carries client claims or purpose text, so the captured prose cannot be client-authored.
       const modeVerdict = accessModeVerdict(
@@ -2726,27 +2715,18 @@ export const AUTHORIZATION_REVIEW_CASES = [
             };
     };
     // The retained consent evidence is a third surface. A target that publishes none leaves its binding unobserved, never failed.
-    const retainedSeen = showing("retained").some(({ label }) => label !== undefined);
+    const retainedLabels = showing("retained");
     const language: AssertionOutcome = chosen();
     const binding: AssertionOutcome =
-      language.outcome === "pass" && !retainedSeen
-        ? {
-            outcome: "not-run" as const,
-            reason: reason.fixture(
-              "retained-consent-evidence",
-              "The retained consent evidence of each approval, to compare the bound display label with the shown one."
-            ),
-          }
-        : language.outcome === "pass" && showing("retained").every(({ matches }) => matches)
-          ? language
-          : language.outcome === "pass"
-            ? observed(
-                "Localized consent and immutable approval record",
-                false,
-                "",
-                `The retained consent evidence differed from the shown label (${describe("retained")}).`
-              )
-            : language;
+      language.outcome !== "pass" ? language :
+      retainedLabels.some(({ label, matches }) => label !== undefined && !matches)
+        ? observed("Localized consent and immutable approval record", false, "", "A captured retained label differed from the shown label.")
+        : retainedLabels.length === 0 || retainedLabels.some(({ label }) => label === undefined)
+          ? {
+              outcome: "not-run",
+              reason: reason.fixture("retained-consent-evidence", "The retained consent label for every captured approval."),
+            }
+          : language;
     // AS item 34 also binds each shown display value into the review revision or digest. The vectors approve the same
     // request under different chosen labels, so a revision that stays the same while the shown label changes does not
     // bind the label. Revisions that differ for equal labels are allowed (Core does not say what else a revision covers).
@@ -3040,7 +3020,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           )
         );
         const unlimitedRows = requiredObservation(
-          unlimited.shown?.disclosureStatements ?? limited.disclosureStatements,
+          unlimited.shown?.disclosureStatements ?? unlimited.disclosureStatements,
           reason.fixture(
             "consent-retention-variants",
             "Captured rendered owner disclosure for the grant without a retention limit"

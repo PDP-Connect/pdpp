@@ -1647,7 +1647,7 @@ test("S12-extensions-2 is a measured pass where no extension profile exists to p
   try {
     const result = await decide(coreOnly);
     assert.equal(result?.outcome, "pass", JSON.stringify(result));
-    assert.match(JSON.stringify(result), /declare no optional capability/u);
+    assert.match(JSON.stringify(result), /publish no optional profile/u);
   } finally {
     await peer.close();
   }

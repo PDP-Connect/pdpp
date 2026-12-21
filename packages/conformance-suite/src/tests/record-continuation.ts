@@ -797,6 +797,10 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
         evidence
       );
     }
+    if (restartBody.has_more === true &&
+      (typeof restartBody.next_cursor !== "string" || restartBody.next_cursor === "")) {
+      return fail("The fresh beginning session said more pages existed but returned no usable cursor.", evidence);
+    }
     if (restartBody.has_more === false && typeof restartBody.next_changes_since !== "string") {
       return fail("The terminal page of the fresh beginning session did not carry next_changes_since.", evidence);
     }
@@ -922,6 +926,9 @@ async function checkLocalRequiredFields(context: CaseContext) {
       query: { fields: requested },
     });
     evidence.push(list.evidence);
+    if (isNonDecision(list.status)) {
+      return inconclusive("The sparse read did not return a settled response.", evidence);
+    }
     const matching = sameRows(list, record.id, record.instanceId);
     if (list.status !== 200 || matching.length !== 1 || !isDeepStrictEqual(matching[0]?.data, expected)) {
       return fail(

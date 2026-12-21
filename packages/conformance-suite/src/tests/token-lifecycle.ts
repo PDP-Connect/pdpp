@@ -274,6 +274,9 @@ const discovery = deploymentCase(
       return notRun(reason.fixture("rfc7009-endpoint", "No independently configured RFC 7009 endpoint."));
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+    if (metadata.status === 404 || metadata.status === 410) {
+      return fail("RFC 8414 metadata did not expose the supported RFC 7009 endpoint.", [metadata.evidence]);
+    }
     if (metadata.status !== 200) {
       return inconclusive("RFC 8414 metadata was unavailable or undecodable.", [metadata.evidence]);
     }

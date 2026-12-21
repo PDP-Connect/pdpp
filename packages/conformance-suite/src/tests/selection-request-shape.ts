@@ -355,12 +355,10 @@ export function reviewOutcome(decision: SelectionDecision | null, variation: Sha
 
 /** What the owner's decision ended in, so a stop that is not a verdict says what the product answered. */
 export function endOfDecision(decision: SelectionDecision, answer: PublicRefusalAnswer): string {
-  const { status, body } = decision.outcome;
-  const said = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-  const code = typeof said.error === "string" ? said.error : undefined;
-  const words = typeof said.error_description === "string" ? said.error_description.slice(0, 160) : undefined;
-  const ended = answer.kind === "terminal-error" ? `a terminal ${answer.code}` : answer.kind === "pending" ? answer.detail : answer.kind;
-  return `The owner's decision ended in HTTP ${status}${code ? ` ${code}` : ""}${words ? ` (${words})` : ""}; read as ${ended}.`;
+  const { status } = decision.outcome;
+  const ended = answer.kind === "terminal-error" ? `a terminal ${answer.code}` :
+    answer.kind === "pending" ? "no classified terminal answer" : answer.kind;
+  return `The owner's decision ended in HTTP ${status}; read as ${ended}.`;
 }
 
 /** A refusal naming the declaration before review is a Fail only beside the variant's own matched valid request reaching review. */

@@ -890,7 +890,7 @@ async function singleUseWindowDecision(
         expiryClient ? realWait : undefined,
         reason.control("tokens.controls.advanceTo", "Controlled clock for the single-use read window")
       );
-  needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
+  if (!expiryClient) needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
   const as = await oauth(family, expiryClient ?? family.client);
   const granted = await issue(
@@ -2966,10 +2966,10 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
 });
 
 const endedByExpiryBase = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
-  needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   // A target that registers a client with a short real grant lifetime has the owner approve an ordinary request on it
   // and the case waits for the ending the product answers; no expiry is requested, so no owner control for one is needed.
   const expiryClient = family.expiryClient;
+  if (!expiryClient) needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   const as = await oauth(family, expiryClient ?? family.client);
   const granted = await issue(family, as, false, expiryClient ? undefined : { expiresAt: requestedGrantEnding() });
   const refresh = needed(
@@ -3376,8 +3376,7 @@ async function issueShortLived(family: CapturingTokenFamily) {
   try {
     const as = await oauth(family, client);
     const granted = await issue(family, as);
-    const endsAt = epoch(granted.grant.expires_at);
-    return Number.isFinite(endsAt) && endsAt > Date.now() ? { as, granted, endsAt } : undefined;
+    return { as, granted, endsAt: answeredGrantEnding(granted.grant.expires_at) };
   } catch (error) {
     if (!isStop(error)) {
       throw error;
@@ -3393,7 +3392,7 @@ async function queryExpired(
   if (!short) {
     return {};
   }
-  await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, short.endsAt + 2000 - Date.now())));
+  await waitPastEnding(short.endsAt);
   const { as, granted } = short;
   const response = await as.lifecycle(granted.id, granted.token).catch(() => undefined);
   if (!response) {
@@ -3754,7 +3753,7 @@ const disabledNeverPresented = defineCase(
     await disable(disabledGrant.token);
     const refused = await as.lifecycle(disabledGrant.id, disabledGrant.token);
     const accepted = lifecycleObservation(await as.lifecycle(control.id, control.token), control.id);
-    if (!(accepted.decoded && accepted.bound)) {
+    if (!(accepted.decoded && accepted.bound && accepted.answer?.error === undefined && accepted.answer?.read_state === "active")) {
       const record = unresolved(
         "Lifecycle query with a token disabled before first use",
         "A decoded lifecycle answer for a second, undisabled token of another grant"
@@ -4399,7 +4398,7 @@ async function bindingsToClient(
   granted: Awaited<ReturnType<typeof issue>>
 ): Promise<AssertionOutcome> {
   const source = "Token response and the client's own introspection call";
-  const inTokenResponse = "pdpp_instance_bindings" in granted.body;
+  const inTokenResponse = JSON.stringify(granted.body).includes("pdpp_instance_bindings");
   if (inTokenResponse) {
     return observed(source, false, "", "The token response carried pdpp_instance_bindings to the client.");
   }
@@ -4414,11 +4413,16 @@ async function bindingsToClient(
   // and a boolean active). An unavailable, unauthorised or undecodable answer lacks the member only because nothing was read.
   const answered = object(answer.body);
   if (answer.status === 200 && typeof answered.active === "boolean") {
+    if ("pdpp_instance_bindings" in answered) return observed(
+      source, false, "", "The client's own introspection answer carried pdpp_instance_bindings.");
+    const read = await family.read(granted.token).catch(() => undefined);
+    if (!read || read.status !== 200) return unresolved(source, "A decoded records response to the client's own token");
+    const readText = await read.text().catch(() => undefined);
+    if (readText === undefined) return unresolved(source, "A decoded records response to the client's own token");
     return observed(
-      source,
-      !("pdpp_instance_bindings" in answered),
-      `The token response carried no pdpp_instance_bindings, and the introspection endpoint answered the client's own credential with HTTP ${answer.status} and no pdpp_instance_bindings.`,
-      `The introspection endpoint answered the client's own credential with HTTP ${answer.status} and pdpp_instance_bindings.`
+      source, ![JSON.stringify(answered), readText, [...read.headers].join("\n")].some((value) => value.includes("pdpp_instance_bindings")),
+      "The token, client introspection and client records responses carried no pdpp_instance_bindings.",
+      "A client-facing response carried pdpp_instance_bindings."
     );
   }
   // A deployment may refuse the client's own introspection call (HTTP 401 or 403 with an error object): the AS then
@@ -4463,7 +4467,7 @@ const CLIENT_BINDING_KEYS = ["instance_id", "rs_instance", "source_id", "stream"
  * `{ source_id, stream, instance_id, rs_instance }` entry for each stream and handle in the grant. The handles come
  * from the grant the AS issued to the client, and the answer is the resource server's own channel, never the client's.
  */
-function clientBindingEntries(
+export function clientBindingEntries(
   source: string,
   decoded: boolean,
   body: Record<string, unknown>,
@@ -4472,6 +4476,8 @@ function clientBindingEntries(
   if (!decoded) {
     return unresolved(source, "A decoded introspection response for the issued token");
   }
+  const sourceId = text(object(grant.source).id);
+  if (!sourceId) return unresolved(source, "The source identity frozen in the issued grant.");
   const granted = rows(grant.streams).map(object);
   const expected = granted.flatMap((stream) => {
     const handles: unknown[] = Array.isArray(stream.instance_ids) ? stream.instance_ids : [];
@@ -4499,8 +4505,9 @@ function clientBindingEntries(
     entries.length === expected.length &&
     expected.every(
       ({ stream, handle }) =>
-        entries.filter((entry) => entry.stream === stream && entry.instance_id === handle).length === 1
-    );
+        entries.filter((entry) => entry.stream === stream && entry.instance_id === handle && entry.source_id === sourceId).length === 1
+    ) && entries.every((entry) => entries.every((other) =>
+      other.source_id !== entry.source_id || other.instance_id !== entry.instance_id || other.rs_instance === entry.rs_instance));
   return observed(
     source,
     shaped && exact,
@@ -5364,7 +5371,7 @@ const receiptTimeView = defineCase(
     const none = omitted.view;
     const noReceipt = none?.receiptAt === undefined && none?.stage !== "receipt-reported";
     const noDate = none?.deletionDate === undefined;
-    const noDateRecord =
+    const noDateObserved =
       omittedStop ??
       observed(
         omittedSource,
@@ -5372,6 +5379,9 @@ const receiptTimeView = defineCase(
         `HTTP 200 on the revocation and the lifecycle answer; the owner view records no receipt (stage ${none?.stage}) and shows no deletion date.`,
         `The owner view of the grant whose revocation reported no choice time shows stage ${none?.stage}, receipt ${none?.receiptAt}, deletion date ${none?.deletionDate}; the AS derived a receipt or a deletion date from the request's arrival.`
       );
+    const noDateRecord = noDateObserved.outcome === "pass" && receiptRecord.outcome !== "pass"
+      ? unresolved(omittedSource, "A matched owner view that can display the reported receipt and deletion date")
+      : noDateObserved;
     // "No receipt shown" decides nothing from a view that never shows one: the reported arm, read through the same
     // view, is the positive control, and without it the omitted arm rests on an absence the view cannot display.
     const arrivalObserved =
@@ -5620,6 +5630,12 @@ const changedRetry = defineCase(
     const immediately = await read("immediately after");
     if (immediately.outcome === "fail") {
       return immediately;
+    }
+    if (!restartStepFits(cacheLapse.seconds * 1000)) {
+      return unresolved(
+        "Lifecycle answer after the wait for a change to show",
+        "Time remaining for the wait before the case limit"
+      );
     }
     await sleep(cacheLapse.seconds * 1000);
     const lapsed = await read("after the wait for a change to show, following");

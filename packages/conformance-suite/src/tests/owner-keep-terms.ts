@@ -57,6 +57,8 @@ const NO_NEW_USE =
   /(?:only|within|limited to)[^.]*approved purpose|approved purpose only|no new use|(?:may not|must not|do not|never)[^.]*\bnew use\b/iu;
 const NO_INDEPENDENT_RECIPIENT =
   /(?:may not|must not|do not|never|no)[^.]*independent recipient|independent recipient[^.]*(?:may not|must not|never|not)/iu;
+const CONTRARY_LIMIT =
+  /\b(?:not|no longer|never)\s+(?:limited to|restricted to|confined to)\s+(?:the\s+)?approved purpose\b|\bno\s+(?:restrictions?|limits?)\s+on\s+independent recipient\s+(?:disclosure|sharing)\b/iu;
 
 /**
  * Core 1576: "For `keep`, the AS MUST show the surviving-use terms and the retention limit."
@@ -69,6 +71,7 @@ const NO_INDEPENDENT_RECIPIENT =
 export function keepTermsShown(keep: Record<string, unknown>, issuedPurpose: unknown): boolean {
   const text = typeof keep.ordinarySurvivingUse === "string" ? keep.ordinarySurvivingUse : "";
   return (
+    !CONTRARY_LIMIT.test(text) &&
     typeof issuedPurpose === "string" &&
     keep.purpose === issuedPurpose &&
     keep.allowsNewUse !== true &&

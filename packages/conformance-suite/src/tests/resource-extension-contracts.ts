@@ -145,11 +145,11 @@ async function corePublishedOnly(family: ResourcesFamily, seen: Observation) {
   const document = object(metadata.json);
   const issuer = rows(document.authorization_servers).find((entry): entry is string => typeof entry === "string");
   const asMetadata =
-    metadata.status === 200 && issuer !== undefined
+    metadata.status === 200 && document.resource === family.resource && issuer !== undefined
       ? await seen.raw(family, authorizationServerMetadataUrl(issuer))
       : undefined;
   const asDocument = asMetadata?.status === 200 ? object(asMetadata.json) : undefined;
-  if (metadata.status !== 200 || !asMetadata || !asDocument || Object.keys(asDocument).length === 0) {
+  if (!asMetadata || !asDocument || asDocument.issuer !== issuer) {
     seen.lacks(
       reason.fixture(
         "installed-profile-not-derivable",
@@ -371,12 +371,8 @@ const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L20
 });
 
 /**
- * Core 2896: "Optional capabilities MUST be discoverable via declared metadata rather than assumed to be present." A
- * deployment that cannot be provisioned with the registered evidence profile has no registered capability to compare
- * against its metadata. Its duty is then observed the other way: the published documents name no extension profile
- * (the derivation 8.L2056a uses), so no optional capability is advertised, and the ordinary read serves none
- * (no evidence item rides on a live record). It stays a pass-or-fail record; it is never excused. The limit is
- * stated in the evidence: capabilities this suite has no way to exercise are not ruled out.
+ * Core 2896 requires discoverable optional capabilities. This fallback can assess only bound publication metadata.
+ * It has no independently opened profile and does not issue an ordinary record read: it cannot assess runtime effects.
  */
 async function nothingAssumedPresent(target: ResourcesFamily): Promise<AssertionOutcome> {
   const { family, close } = await deployment(target, "core-only");
@@ -388,7 +384,7 @@ async function nothingAssumedPresent(target: ResourcesFamily): Promise<Assertion
     }
     seen.expect(
       !Object.hasOwn(object(shown[0].json), "capabilities"),
-      "The resource and authorization-server metadata declare no optional capability, and none is assumed present: the resource metadata omits capabilities (Core 2056).",
+      "The resource and its authorization server publish no optional profile; the resource metadata omits capabilities (Core 2056).",
       "The metadata names no extension profile yet the resource metadata includes a capabilities member.",
       [...shown]
     );

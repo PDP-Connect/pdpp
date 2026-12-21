@@ -77,6 +77,15 @@ test("8.L2060c is not run when the deployment publishes an extension profile it 
   );
   assert.equal(result?.outcome, "not-run", JSON.stringify(result));
 });
+test("Core-only publication needs metadata bound to the assessed resource", async () => {
+  const result = await outcome("8.L2060c/", (body, url) =>
+    url.pathname.includes("oauth-protected-resource")
+      ? JSON.stringify({ ...(JSON.parse(body) as object), resource: "https://unrelated.invalid/resource" })
+      : body
+  );
+  assert.equal(result?.outcome, "not-run", JSON.stringify(result));
+});
+
 
 test("8.L2060d passes on a deployment that publishes no extension profile and holds Core's projection limits", async () => {
   const result = await outcome("8.L2060d/");

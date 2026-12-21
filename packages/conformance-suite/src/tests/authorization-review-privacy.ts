@@ -284,7 +284,9 @@ function promptNotRead(
   if (probes.some((probe) => !probe.entryPoint.trim()) || new Set(probes.map((probe) => probe.entryPoint)).size !== probes.length) {
     return notRun(reason.fixture("prompt-probes", "One uniquely named capture set for each entry point."));
   }
-  if (all.some((capture) => clientOutcome(capture).credential !== undefined)) {
+  if (probes.some((probe) => [probe.promptNone, probe.promptNoneWithHint].some(
+    (capture) => clientOutcome(capture).credential !== undefined
+  ))) {
     return fail("A noninteractive request without an owner session returned an authorization credential.");
   }
   if (all.some((capture) => capture.status < 200 || capture.status >= 500)) {
@@ -858,7 +860,8 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         );
       }
       const errors = [eligible, ineligible, withHint].every(missingOwnerInteraction);
-      if (!(errors && isDeepStrictEqual(comparable(eligible), comparable(ineligible)))) {
+      if (!(errors && isDeepStrictEqual(comparable(eligible), comparable(ineligible)) &&
+        isDeepStrictEqual(comparable(eligible), comparable(withHint)))) {
         return fail(
           "A noninteractive result omitted the owner-interaction error, treated an identity hint as authentication, or depended on private eligibility."
         );

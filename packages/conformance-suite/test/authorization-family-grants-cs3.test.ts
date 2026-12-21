@@ -10,6 +10,7 @@ import type {
 } from "../src/harness/families/authorization.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { reviewedBounds } from "../src/tests/authorization-family-grants.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 type Rewrite = (request: Request, response: Response) => Promise<Response> | Response;
@@ -52,6 +53,14 @@ async function outcome(id: string, family: AuthorizationFamily, recordId = id) {
   assert.ok(own, id);
   return own.outcome;
 }
+
+test("a different wording of the meaning waits for a reader, unlike a demonstrably wrong bound", () => {
+  const exact = reviewedBounds("Includes dates on or after 2026-01-01 and before 2026-02-01.", "Synthetic owner review");
+  assert.equal(exact.outcome, "not-run");
+  assert.equal("readings" in exact && exact.readings?.length, 1);
+  const wrong = reviewedBounds("Includes dates on or after 2026-01-03 and before 2026-02-01.", "Synthetic owner review");
+  assert.equal(wrong.outcome, "fail");
+});
 
 // P1-1: a token endpoint error that carries grant-shaped JSON issued nothing.
 for (const [status, dropToken, id] of [
@@ -205,6 +214,26 @@ test("AS-24: a declined approval whose callback still carries a code fails", asy
     },
   }));
   assert.equal(await outcome("AS-24a", family), "fail");
+});
+
+test("AS-24a: a temporary callback answer is not a decided decline", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) => {
+      const response = await review.finish(decision, revision);
+      return decision === "decline" ? withCallbackMembers(response, { error: "temporarily_unavailable" }) : response;
+    },
+  }));
+  assert.equal(await outcome("AS-24a", family), "not-verified");
+});
+
+test("AS-24b: an independently refused token exchange does not establish two grant identifiers", async () => {
+  let issued = 0;
+  const family = rewriting((request, response) => {
+    if (isToken(request) && ++issued === 2) return Response.json({ error: "invalid_grant" }, { status: 400 });
+    return response;
+  });
+  assert.equal(await outcome("AS-24a", family, "AS-24b"), "not-verified");
 });
 
 // P1-6 (AS-30a-c): an error that is no decision (server_error, temporarily_unavailable) is not a refusal.

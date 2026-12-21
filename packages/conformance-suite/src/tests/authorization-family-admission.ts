@@ -340,8 +340,21 @@ type PermissionResult =
 
 const TERMINAL_OAUTH_ERROR = /^[\x20-\x21\x23-\x5B\x5D-\x7E]+$/u;
 
+/** Error codes that report an outage, a missing sign-in or a wait: none of them denies the request. */
+const NOT_TERMINAL = new Set([
+  "temporarily_unavailable",
+  "server_error",
+  "login_required",
+  "interaction_required",
+  "consent_required",
+  "account_selection_required",
+  "authorization_pending",
+  "slow_down",
+]);
+const isWaitStatus = (status: number) => [408, 425, 429].includes(status);
+
 /** A structured terminal OAuth denial: an `error` code (RFC 6749 section 4.1.2.1 / 5.2) and no credential or code. */
-const denial = (error: unknown) => typeof error === "string" && TERMINAL_OAUTH_ERROR.test(error);
+const denial = (error: unknown) => typeof error === "string" && TERMINAL_OAUTH_ERROR.test(error) && !NOT_TERMINAL.has(error);
 
 /**
  * What an AS issues for a detail that carries a processing permission it supports: exactly the requested set, or
@@ -354,7 +367,9 @@ async function issuedPermissions(family: AuthorizationFamily, permission: string
   const response = await client.direct([detail]);
   if (!response.headers.get("location")) {
     const refusal =
-      response.status >= 400 && response.status < 500 ? record(await response.json().catch(() => ({}))) : {};
+      response.status >= 400 && response.status < 500 && !isWaitStatus(response.status)
+        ? record(await response.json().catch(() => ({})))
+        : {};
     return denial(refusal.error) && !("code" in refusal) && !("access_token" in refusal)
       ? { kind: "refused" }
       : {
@@ -370,7 +385,17 @@ async function issuedPermissions(family: AuthorizationFamily, permission: string
       ? { kind: "refused" }
       : { kind: "undecided", why: "The callback carried neither an authorization code nor an OAuth error." };
   }
-  const body = record(await (await client.redeem(code)).json());
+  const redeemed = await client.redeem(code);
+  const body = record(await redeemed.json().catch(() => undefined));
+  // A grant that names surplus permissions is evidence even when the reply left out its token.
+  if (redeemed.status !== 200 || !(text(body.access_token) || Array.isArray(body.authorization_details))) {
+    const refused =
+      redeemed.status >= 400 && redeemed.status < 500 && !isWaitStatus(redeemed.status) &&
+      denial(body.error) && !("access_token" in body);
+    return refused
+      ? { kind: "refused" }
+      : { kind: "undecided", why: "The token endpoint gave neither a token nor a terminal OAuth refusal." };
+  }
   const details = body.authorization_details;
   const grant = Array.isArray(details) ? record(record(details[0]).grant) : {};
   const token = text(body.access_token);
@@ -391,14 +416,16 @@ const sameStrings = (value: unknown, expected: readonly string[]) =>
  * 2552), so it holds only when the ordinary control holds and the permission-bearing detail was issued with its exact
  * set or refused.
  */
-function withPermissionVerdict(control: AssertionOutcome, permission: AssertionOutcome) {
+export function withPermissionVerdict(control: AssertionOutcome, permission: AssertionOutcome) {
   if (control.outcome === "fail") {
     return { "6.8-24b": control, "AS-36d": control, "6.8-24a": control };
   }
   const both: AssertionOutcome =
     control.outcome === "pass" && permission.outcome === "pass"
       ? { outcome: "pass", evidence: [...control.evidence, ...permission.evidence] }
-      : permission;
+      : permission.outcome !== "fail" && control.outcome !== "pass"
+        ? control
+        : permission;
   return { "6.8-24b": control, "AS-36d": both, "6.8-24a": both };
 }
 
@@ -1486,7 +1513,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         ),
       };
       // Core 1023 and item 50 name no error code for the identity refusal: it is any refusal that is not the policy denial.
-      if (invalidReason !== undefined && !policyDenial(invalidReason) && policyDenial(policyReason)) {
+      if (denial(invalidReason) && !policyDenial(invalidReason) && policyDenial(policyReason)) {
         distinguished = observed(
           evidenceSource,
           true,

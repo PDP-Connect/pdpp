@@ -77,8 +77,8 @@ export function judgePairwiseAfterCrash(before: string | undefined, after: strin
     return notRun("pairwise-identifier", "The issued grants did not show their pairwise identifier.");
   }
   return before === after
-    ? pass(`The pairwise identifier ${before} disclosed before the process was killed was given to the same owner and client again after it started.`)
-    : fail(`The same owner and client received pairwise identifier ${after} after the process was killed and started again, not the ${before} disclosed before.`);
+    ? pass("The same owner and client received the same pairwise identifier after restart.")
+    : fail("The pairwise identifier for the same owner and client changed after restart.");
 }
 
 /** The pairwise identifier the issuance disclosed for the owner and client pair. */
