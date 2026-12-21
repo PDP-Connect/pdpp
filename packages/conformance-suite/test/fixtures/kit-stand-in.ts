@@ -485,7 +485,8 @@ export function parametersFor(): KitParameters {
       declarationSubmit: { method: "POST", url: "{as}/connectors", as: "owner", body: "{declaration}" },
       blobUpload: {
         method: "POST",
-        url: "{rs}/blobs?connector_id={sourceAlias}&stream={stream}&record_key={id}&json_path={blob.path}",
+        // `{record.key}` as a kit would write it (adapter contract): every upload, the extra blobs too, names the record.
+        url: "{rs}/blobs?connector_id={sourceAlias}&stream={stream}&record_key={record.key}&json_path={blob.path}",
         as: "owner",
         headers: { "content-type": "{blob.contentType}" },
         body: "{blob.text}",

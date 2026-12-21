@@ -334,7 +334,7 @@ export async function seedResourceCast(options: {
     const record = records.find((candidate) => candidate.stream === spec.stream && candidate.id === spec.id && candidate.instance_id === owner);
     if (!record) continue;
     const bytes = Buffer.from(spec.text, "utf8");
-    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, blob: { text: spec.text, bytes, contentType: spec.contentType, path: `/${spec.field}` } }, await writerFor(owner));
+    const sent = await callRoute(upload as NonNullable<typeof upload>, { ...caseValues, stream: spec.stream, id: spec.id, instance: owner, instanceId: owner, record: { key: spec.id }, blob: { text: spec.text, bytes, contentType: spec.contentType, path: `/${spec.field}` } }, await writerFor(owner));
     const blobId = object(sent.reply.json).blob_id;
     if (!accepted(sent.reply.status) || typeof blobId !== "string") {
       process.stderr.write(`[seed] extra blob ${spec.stream}/${spec.id}.${spec.field} not uploaded: HTTP ${sent.reply.status}\n`);
