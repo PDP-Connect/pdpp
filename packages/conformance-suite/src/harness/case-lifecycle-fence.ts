@@ -9,6 +9,23 @@ export const caseEpoch = new AsyncLocalStorage<{
   readonly deadlineAt: number;
 }>();
 
+/** Public reasons use only closed recovery stages and classes, never the underlying error's message. */
+export class CaseRecoveryError extends Error {
+  readonly stage: "budget" | "transport" | "restart" | "adopt" | "owner verification";
+  readonly classification: "unavailable" | "failed" | "invalid receipt" | "timed out";
+  constructor(stage: CaseRecoveryError["stage"], classification: CaseRecoveryError["classification"], options?: ErrorOptions) {
+    super(`${stage}: ${classification}`, options);
+    this.stage = stage;
+    this.classification = classification;
+  }
+}
+
+export interface RecoveryReceipt {
+  readonly expiredEpoch: string;
+  /** null means no boot needed adoption; a number identifies a parent-verified generation. */
+  readonly generation: number | null;
+}
+
 // Separate from the case's evidence budget. Expiry never grants permission to reuse the instance.
 export const recoveryBudgetMs = 120_000;
 
@@ -23,12 +40,12 @@ export async function withRecoveryBudget<T>(
   run: (signal: AbortSignal) => Promise<T>,
   budgetMs = recoveryBudgetMs
 ): Promise<T> {
-  if (budgetMs <= 0) throw new Error("no run time left for shared product recovery");
+  if (budgetMs <= 0) throw new CaseRecoveryError("budget", "unavailable");
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      const error = new Error("shared product recovery exceeded its separate time budget");
+      const error = new CaseRecoveryError("budget", "timed out");
       controller.abort(error);
       reject(error);
     }, budgetMs);
@@ -50,6 +67,8 @@ export function caseLifecycleFence() {
   let quarantined = false;
   let closed = false;
   const pending = new Map<string, number>();
+  const verified = new Map<string, number>();
+  let generation = 0;
 
   function append<T>(action: () => Promise<T>): Promise<T> {
     const next = queued.then(action);
@@ -67,6 +86,7 @@ export function caseLifecycleFence() {
       if (closed || recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
         throw new Error("queued case-channel action belongs to a fenced epoch");
       }
+      if (mutates) generation += 1;
       return await action();
     }).finally(() => {
       if (tracked) {
@@ -77,12 +97,21 @@ export function caseLifecycleFence() {
     });
   }
 
-  async function recover(epoch: string, signal: AbortSignal, verify: (signal: AbortSignal) => Promise<void>, unadopted = false): Promise<boolean> {
+  async function recover(
+    epoch: string,
+    signal: AbortSignal,
+    verify: (signal: AbortSignal) => Promise<void>,
+    unadopted = false
+  ): Promise<RecoveryReceipt> {
     expired.add(epoch);
-    if (closed || recovering) throw new Error("shared product is not available for recovery");
-    // A quarantined (unverified) product is recovered again even when the expired epoch left nothing pending:
-    // returning false here would report a recovery nobody verified.
-    if (!quarantined && !unadopted && !pending.has(epoch)) return false;
+    signal.throwIfAborted();
+    if (closed || recovering) throw new CaseRecoveryError("restart", "unavailable");
+    const prior = verified.get(epoch);
+    // A lost reply must replay the verified restart, not turn it into an apparent no-op.
+    if (!quarantined && prior !== undefined && prior === generation && !pending.has(epoch)) return { expiredEpoch: epoch, generation: prior };
+    if (!quarantined && prior === undefined && !unadopted && !pending.has(epoch)) {
+      return { expiredEpoch: epoch, generation: null };
+    }
     recovering = true;
     const quarantine = () => { quarantined = true; };
     signal.addEventListener("abort", quarantine, { once: true });
@@ -94,7 +123,9 @@ export function caseLifecycleFence() {
         signal.throwIfAborted();
       });
       quarantined = false;
-      return true;
+      generation += 1;
+      verified.set(epoch, generation);
+      return { expiredEpoch: epoch, generation };
     } catch (error) {
       quarantine();
       throw error;

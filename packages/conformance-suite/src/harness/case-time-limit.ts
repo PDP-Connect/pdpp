@@ -13,7 +13,7 @@
 import { isBootCredentialAdoptionError } from "./boot-adoption-error.ts";
 import { resetProductClock, restoreProductClock } from "./browser/product-clock.ts";
 import { type CaseChannelClient, caseChannelFromEnv } from "./case-channel-client.ts";
-import { caseEpoch } from "./case-lifecycle-fence.ts";
+import { CaseRecoveryError, caseEpoch } from "./case-lifecycle-fence.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { stop } from "./stop.ts";
@@ -24,17 +24,15 @@ import { stop } from "./stop.ts";
  */
 export const CASE_TIME_LIMIT_MS = 400_000;
 
-/**
- * A channel whose timeout recovery has not verified yet: the expired case's id and the exact recovery error. This
- * is pending work, not a permanent quarantine. The next case retries recovery before it runs, and only a case whose
- * own retry still cannot verify the product is a suite-error, naming that error; one unverified recovery must
- * never error every later case in the slice without trying to restore the product again.
- */
+/** An expired epoch that must be recovered before a subsequent body can run. */
 const pendingRecovery = new WeakMap<
   CaseChannelClient,
   { readonly id: string; readonly error: string; attemptedFor?: string }
 >();
-const recoveryErrorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const recoveryReason = (error: unknown): string =>
+  error instanceof CaseRecoveryError ? `${error.stage}: ${error.classification}` : "adopt: failed";
+const recoveryStop = (reason: string) =>
+  stop.suiteError(`Infrastructure: case timeout recovery could not verify a current instance (${reason}); recovery is retried before the next case.`);
 let timedOutCount = 0;
 
 /**
@@ -135,73 +133,77 @@ export function startCaseTimeLimit(
   const startedAt = Date.now();
   const ownLimitMs = declaredMs ?? caseTimeLimitMs();
   const deadline = runDeadlineMs();
-  // The case never runs past the run's deadline: a case that would is stopped there, and a case that starts after it
-  // is stopped before it runs. Each is an Error of its own; the cases the run can still reach keep their verdicts.
-  const runLeftMs = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - startedAt);
-  const runOut = runLeftMs < ownLimitMs;
-  const limitMs = runOut ? runLeftMs : ownLimitMs;
+  // The evidence clock pauses while repairing another case's instance. The run clock never pauses.
+  const runEndsAt = deadline ?? Number.POSITIVE_INFINITY;
+  let caseEndsAt = startedAt + ownLimitMs;
+  let effectiveEndsAt = Math.min(runEndsAt, caseEndsAt);
   const controller = new AbortController();
-  const seconds = Math.round(limitMs / 100) / 10;
-  const expire = () => {
+  const { signal } = controller;
+  const id = randomUUID();
+  let expiredByRun = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expire = (runBudget: boolean) => {
+    if (signal.aborted) return;
+    expiredByRun = runBudget;
     timedOutCount += 1;
+    const seconds = Math.round((Math.max(0, runEndsAt - startedAt)) / 100) / 10;
     controller.abort(
       stop.suiteError(
-        runOut
-          ? `Case ${caseId} was not decided: the run's time budget ended (${RUN_DEADLINE_VARIABLE}) ${limitMs === 0 ? "before it started" : `${seconds} s after it started`}; the runner recorded it as an Error and did the same for the cases after it.`
-          : `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
+        runBudget
+          ? `Case ${caseId} was not decided: the run's time budget ended (${RUN_DEADLINE_VARIABLE}) ${runEndsAt <= startedAt ? "before it started" : `${seconds} s after it started`}; the runner recorded it as an Error and did the same for the cases after it.`
+          : `Case ${caseId} timed out after ${Math.round(ownLimitMs / 100) / 10} s; the runner stopped it and went on to the next case.`
       )
     );
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const arm = (ms: number) => {
-    timer = setTimeout(expire, ms);
+  const arm = (paused = false) => {
+    clearTimeout(timer);
+    const caseDeadline = paused ? Number.POSITIVE_INFINITY : caseEndsAt;
+    effectiveEndsAt = Math.min(runEndsAt, caseDeadline);
+    if (!Number.isFinite(effectiveEndsAt)) return;
+    const left = effectiveEndsAt - Date.now();
+    const runBudget = runEndsAt <= caseDeadline;
+    if (left <= 0) expire(runBudget);
+    else timer = setTimeout(() => expire(runBudget || Date.now() >= runEndsAt), left);
   };
-  if (limitMs === 0) {
-    expire();
-  } else {
-    arm(limitMs);
-  }
-  const { signal } = controller;
-  const id = randomUUID();
+  const checkDeadline = () => {
+    if (Date.now() >= runEndsAt) expire(true);
+    signal.throwIfAborted();
+  };
+  arm();
   return {
     async within<T>(run: () => Promise<T>): Promise<T> {
       const channel = caseChannelFromEnv();
-      if (signal.aborted) throw signal.reason;
+      checkDeadline();
       const pending = channel ? pendingRecovery.get(channel) : undefined;
       if (channel && pending) {
-        // Steps of one case share its limit, so a case whose recovery retry already failed is not retried step by
-        // step; the next case retries. A run-wide deadline is for recording verdicts, not for starting another boot.
-        if (runOut || !channel.recoverExpired || pending.attemptedFor === `${kind}:${caseId}`) {
-          throw stop.suiteError(
-            `Infrastructure: case timeout recovery could not verify a current instance (${pending.error}); recovery is retried before the next case.`
-          );
-        }
-        pending.attemptedFor = `${kind}:${caseId}`;
-        // Restoring the product is the suite's work, not this case's evidence: its clock does not run meanwhile.
-        const remainingMs = Math.max(0, startedAt + limitMs - Date.now());
-        clearTimeout(timer);
+        if (!channel.recoverExpired || pending.attemptedFor === id) throw recoveryStop(pending.error);
+        pending.attemptedFor = id;
+        const remainingMs = Math.max(0, caseEndsAt - Date.now());
+        arm(true);
         try {
+          checkDeadline();
           await channel.recoverExpired(pending.id, deadline);
+          checkDeadline();
         } catch (error) {
           if (isBootCredentialAdoptionError(error)) throw error;
-          const text = recoveryErrorText(error);
-          pendingRecovery.set(channel, { id: pending.id, error: text, attemptedFor: pending.attemptedFor });
-          arm(remainingMs);
-          throw stop.suiteError(
-            `Infrastructure: case timeout recovery could not verify a current instance (${text}); recovery is retried before the next case.`
-          );
+          if (signal.aborted) throw signal.reason;
+          const reason = recoveryReason(error);
+          pendingRecovery.set(channel, { id: pending.id, error: reason, attemptedFor: id });
+          throw recoveryStop(reason);
+        } finally {
+          caseEndsAt = Date.now() + remainingMs;
+          arm();
         }
         pendingRecovery.delete(channel);
-        resetProductClock();
-        if (remainingMs === 0) expire();
-        else arm(remainingMs);
-        if (signal.aborted) throw signal.reason;
+        checkDeadline();
       }
+      let onTimeout: () => void = () => undefined;
       const timedOut = new Promise<never>((_, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        onTimeout = () => reject(signal.reason);
+        signal.addEventListener("abort", onTimeout, { once: true });
       });
       resetProductClock();
-      const work = caseEpoch.run({ id, signal, deadlineAt: startedAt + limitMs }, async () => {
+      const work = caseEpoch.run({ id, signal, deadlineAt: effectiveEndsAt }, async () => {
         let value: T;
         try {
           value = await run();
@@ -214,6 +216,7 @@ export function startCaseTimeLimit(
         }
         signal.throwIfAborted();
         await restoreProductClock(channel);
+        checkDeadline();
         return value;
       });
       try {
@@ -224,7 +227,7 @@ export function startCaseTimeLimit(
           let recovered = false;
           let failure: string | undefined;
           // A run-wide deadline is for recording the remaining verdicts, not for starting another boot.
-          if (!runOut && (deadline === undefined || Date.now() < deadline) && channel.recoverExpired) {
+          if (!expiredByRun && Date.now() < runEndsAt && channel.recoverExpired) {
             try {
               await channel.recoverExpired(id, deadline);
               resetProductClock();
@@ -233,19 +236,21 @@ export function startCaseTimeLimit(
               // The product booted with credentials no case adopted: end the run (exit 70). Until it ends, the next
               // case retries the recovery rather than run on that boot.
               if (isBootCredentialAdoptionError(recoveryError)) {
-                pendingRecovery.set(channel, { id, error: recoveryErrorText(recoveryError) });
+                pendingRecovery.set(channel, { id, error: recoveryReason(recoveryError) });
                 throw recoveryError;
               }
               // Kept as evidence for the next case, which retries recovery; never swallowed, never permanent.
-              failure = recoveryErrorText(recoveryError);
+              failure = recoveryReason(recoveryError);
             }
           }
           if (recovered) pendingRecovery.delete(channel);
-          else if (!runOut) {
-            pendingRecovery.set(channel, { id, error: failure ?? "the channel offers no timeout recovery" });
+          else if (!expiredByRun) {
+            pendingRecovery.set(channel, { id, error: failure ?? "restart: unavailable" });
           }
         }
         throw error;
+      } finally {
+        signal.removeEventListener("abort", onTimeout);
       }
     },
     end() {

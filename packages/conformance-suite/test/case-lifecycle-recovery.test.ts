@@ -4,12 +4,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { CASE_CHANNEL_VARIABLE, caseChannelFromEnv, onProductBoot, onProductRecovery } from "../src/harness/case-channel-client.ts";
-import { caseAbortSignal, startCaseTimeLimit } from "../src/harness/case-time-limit.ts";
+import { RUN_DEADLINE_VARIABLE, caseAbortSignal, caseTimeLeftMs, startCaseTimeLimit } from "../src/harness/case-time-limit.ts";
+import { stopOutcomeOf } from "../src/harness/case-stop.ts";
+import { buildAssessmentReport } from "../src/report/result.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
 
 function gate() {
@@ -24,6 +28,12 @@ for (const scenario of [
   "owner-refuses",
   "owner-refuses-once",
   "recovery-fails-once",
+  "request-lost",
+  "reply-lost",
+  "no-op",
+  "run-slack-consumed",
+  "owner-refuses-twice",
+  "private-diagnostic",
 ] as const) {
   test(`timeout transport: ${scenario}`, { timeout: 20000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "pdpp-fence-"));
@@ -33,6 +43,10 @@ for (const scenario of [
     const clockStarted = gate();
     const caseExpired = gate();
     const finishClock = gate();
+    const clockDrained = gate();
+    const oldDeadline = process.env[RUN_DEADLINE_VARIABLE];
+    delete process.env[RUN_DEADLINE_VARIABLE];
+    const privateDetail = "synthetic launch detail, not for assessment";
     let up = true;
     let actual = "initial";
     let committed = "initial";
@@ -70,6 +84,10 @@ for (const scenario of [
         committed = "recovered-boot";
         actual = committed;
         // The first recovery boot never answers health; the retry before the next case must restore it.
+        if ((scenario === "run-slack-consumed" && recoveries === 1) || scenario === "private-diagnostic") {
+          throw new Error(privateDetail);
+        }
+        if (scenario === "run-slack-consumed") await delay(450);
         up = !(scenario === "recovery-fails-once" && recoveries === 1);
         return view();
       },
@@ -83,9 +101,48 @@ for (const scenario of [
     process.env[CASE_CHANNEL_VARIABLE] = parent.address;
     process.env.PDPP_RUN_TOKEN = bearer;
     const dropBoot = onProductBoot(async () => { used = committed; });
+    let firstRecovery = true;
+    const proxy = createServer((incoming, outgoing) => {
+      const recovery = incoming.url === "/recover-expired";
+      const first = recovery && firstRecovery;
+      if (recovery) firstRecovery = false;
+      if (first && scenario === "request-lost") {
+        incoming.resume();
+        outgoing.destroy();
+        return;
+      }
+      const parentAddress = parent.address.startsWith("unix:")
+        ? { socketPath: parent.address.slice(5) }
+        : { hostname: "127.0.0.1", port: new URL(parent.address).port };
+      const upstream = request(
+        { ...parentAddress, path: incoming.url, method: incoming.method, headers: incoming.headers },
+        (reply) => {
+          const drop = first && scenario === "reply-lost";
+          const bytes: Buffer[] = [];
+          reply.on("data", (chunk: Buffer) => bytes.push(chunk));
+          reply.on("error", () => outgoing.destroy());
+          reply.on("end", () => {
+            if (incoming.url === "/clock") clockDrained.open();
+            if (drop) outgoing.destroy();
+            else if (!outgoing.destroyed) {
+              outgoing.writeHead(reply.statusCode ?? 500, { "content-type": "application/json" });
+              outgoing.end(Buffer.concat(bytes));
+            }
+          });
+        }
+      );
+      upstream.on("error", () => outgoing.destroy());
+      incoming.pipe(upstream);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyAddress = proxy.address();
+    assert.ok(proxyAddress && typeof proxyAddress !== "string");
+    process.env[CASE_CHANNEL_VARIABLE] = `http://127.0.0.1:${proxyAddress.port}`;
     const dropProbe = onProductRecovery(async () => {
       assert.equal(used, actual, "owner probe must use credentials read from the recovered boot");
-      if (scenario === "owner-refuses" || (scenario === "owner-refuses-once" && ++probes === 1)) {
+      probes += 1;
+      if (scenario === "owner-refuses" || (scenario === "owner-refuses-once" && probes === 1) ||
+        (scenario === "owner-refuses-twice" && probes <= 2)) {
         throw new Error("synthetic owner control did not verify");
       }
     });
@@ -97,6 +154,10 @@ for (const scenario of [
       else process.env[CASE_CHANNEL_VARIABLE] = oldAddress;
       if (oldBearer === undefined) delete process.env.PDPP_RUN_TOKEN;
       else process.env.PDPP_RUN_TOKEN = oldBearer;
+      if (oldDeadline === undefined) delete process.env[RUN_DEADLINE_VARIABLE];
+      else process.env[RUN_DEADLINE_VARIABLE] = oldDeadline;
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
       await parent.close();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -109,29 +170,79 @@ for (const scenario of [
     t.after(() => limit.end());
     const timedOut = assert.rejects(limit.within(async () => {
       caseAbortSignal()?.addEventListener("abort", () => caseExpired.open(), { once: true });
-      await channel.moveClock({ advance: 1 });
+      if (scenario === "no-op") {
+        clockStarted.open();
+        await finishClock.promise;
+      } else {
+        await channel.moveClock({ advance: 1 });
+      }
     }), /timed out/);
     await clockStarted.promise;
     await caseExpired.promise;
     assert.equal(recoveries, 0);
     finishClock.open();
     await timedOut;
-    assert.equal(recoveries, 1);
+    if (scenario !== "no-op") await clockDrained.promise;
+    assert.equal(recoveries, scenario === "no-op" || scenario === "request-lost" ? 0 : 1);
+
+    if (scenario === "run-slack-consumed") {
+      process.env[RUN_DEADLINE_VARIABLE] = String(Date.now() + 1200);
+      const next = startCaseTimeLimit("after-recovery", 1000);
+      t.after(() => next.end());
+      let bodyStarted = false;
+      await assert.rejects(next.within(async () => {
+        bodyStarted = true;
+        const remaining = caseTimeLeftMs();
+        assert.ok(remaining !== undefined && remaining > 0 && remaining < 900);
+        await new Promise<never>(() => undefined);
+      }), /run's time budget ended/);
+      assert.equal(bodyStarted, true);
+      return;
+    }
 
     const next = startCaseTimeLimit("next-test", 750);
     t.after(() => next.end());
-    if (scenario === "owner-refuses") {
+    if (scenario === "private-diagnostic") {
+      const error: unknown = await next.within(async () => assert.fail("case used an unverified product"))
+        .catch((failure: unknown) => failure);
+      const outcome = stopOutcomeOf(error);
+      assert.ok(outcome);
+      assert.match(outcome.reason.text, /restart: failed/);
+      const caseId = "RS-1/timeout-recovery";
+      const requirement = CORE_RECORDS.find((record) => record.id === "5.R879-1");
+      assert.ok(requirement);
+      const assessment = buildAssessmentReport({
+        subject: { id: "recovery test", version: "1", limits: [] },
+        plan: [{ caseId, requirement }],
+        results: [{ caseId, ...outcome }],
+      });
+      const text = JSON.stringify(assessment);
+      assert.match(text, /restart: failed/);
+      assert.ok(!text.includes(privateDetail));
+    } else if (scenario === "no-op") {
+      assert.equal(await next.within(async () => used), "initial");
+      assert.equal(probes, 0, "a confirmed no-op does not re-adopt or verify a different boot");
+    } else if (scenario === "owner-refuses-twice") {
+      await assert.rejects(next.within(async () => assert.fail("unverified body")), /owner verification: failed/);
+      await assert.rejects(next.within(async () => assert.fail("unverified step")), /owner verification: failed/);
+      assert.equal(probes, 2, "steps in one limit share a single retry");
+      const repeated = startCaseTimeLimit("next-test", 750);
+      t.after(() => repeated.end());
+      assert.equal(await repeated.within(async () => used), "recovered-boot");
+      assert.equal(probes, 3, "a new epoch of the same case name retries");
+      assert.equal(recoveries, 1);
+    } else if (scenario === "owner-refuses") {
       // Only the case whose own recovery retry still cannot verify is a suite-error, naming the exact error;
       // the case after it retries recovery again instead of inheriting a permanent quarantine.
       await assert.rejects(
         next.within(async () => assert.fail("next case used an unverified product")),
-        /could not verify a current instance \(synthetic owner control did not verify\); recovery is retried/
+        /could not verify a current instance \(owner verification: failed\); recovery is retried/
       );
       const after = startCaseTimeLimit("after-test", 750);
       t.after(() => after.end());
       await assert.rejects(
         after.within(async () => assert.fail("later case used an unverified product")),
-        /could not verify a current instance \(synthetic owner control did not verify\); recovery is retried/
+        /could not verify a current instance \(owner verification: failed\); recovery is retried/
       );
       assert.equal(recoveries, 1, "re-verifying a restarted boot does not restart it again");
     } else {

@@ -52,7 +52,7 @@ test("interrupted recovery quarantines the instance even if cleanup eventually r
     entered.open();
     await finishCleanup.promise;
   }, true), 20);
-  const rejected = assert.rejects(recovered, /separate time budget/);
+  const rejected = assert.rejects(recovered, /budget: timed out/);
   await entered.promise;
   await rejected;
   await assert.rejects(fence.enqueue("next", async () => undefined), /fenced/);

@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { request } from "node:http";
 
 import { recordClockMove } from "./browser/product-clock.ts";
-import { caseEpoch, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "./case-lifecycle-fence.ts";
+import { CaseRecoveryError, caseEpoch, lifecycleMutation, recoveryTimeLeft, withRecoveryBudget } from "./case-lifecycle-fence.ts";
 
 export const CASE_CHANNEL_VARIABLE = "PDPP_RUN_CHANNEL";
 
@@ -217,8 +217,8 @@ export function caseChannelFromEnv(env: NodeJS.ProcessEnv = process.env): CaseCh
 
 export function caseChannelClient(address: string, token: string): CaseChannelClient {
   const abandonedCalls = new Set<string>();
-  // Expired epochs whose product restarted but whose new boot was not yet adopted and verified here.
-  const unverifiedRecoveries = new Set<string>();
+  // Receipt received, but its generation has not yet passed local adoption and owner proof.
+  const unverifiedRecoveries = new Map<string, number>();
   const call = (action: string, body: Record<string, unknown> = {}, recoverySignal?: AbortSignal) =>
     new Promise<Record<string, unknown>>((done, fail) => {
       const active = caseEpoch.getStore();
@@ -230,6 +230,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
         { ...target, method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "content-length": Buffer.byteLength(text) } },
         (response) => {
           const chunks: Buffer[] = [];
+          response.on("error", (error) => fail(new CaseChannelError(action, 0, error.message)));
           response.on("data", (chunk: Buffer) => chunks.push(chunk));
           response.on("end", () => {
             let value: Record<string, unknown> = {};
@@ -258,23 +259,48 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
     });
   return {
     recoverExpired: async (id, deadlineAt) => {
-      const unadopted = abandonedCalls.delete(id) || [...bootTransitions.values()].includes(id);
+      // Preserve the original signal even if the request never reaches the parent or its reply is lost.
+      if ([...bootTransitions.values()].includes(id)) abandonedCalls.add(id);
+      const unadopted = abandonedCalls.has(id);
       const budget = recoveryTimeLeft(deadlineAt);
       const expiresAt = Date.now() + budget;
       await withRecoveryBudget(async (signal) => {
-        const result = await call("recover-expired", { expiredEpoch: id, deadlineAt, unadopted }, signal);
-        if (result.restarted !== true && !unverifiedRecoveries.has(id)) return;
-        // Adoption or verification of a restarted boot can fail after the parent already restarted it. That boot
-        // stays unverified: a retry re-adopts and re-verifies it even when the parent need not restart it again,
-        // instead of reporting a recovery nobody checked and leaving later cases on the previous boot's values.
-        unverifiedRecoveries.add(id);
+        const result = await call("recover-expired", { expiredEpoch: id, deadlineAt, unadopted }, signal).catch((error: unknown) => {
+          throw new CaseRecoveryError(
+            error instanceof CaseChannelError && error.status >= 400 ? "restart" : "transport",
+            "failed",
+            { cause: error }
+          );
+        });
+        signal.throwIfAborted();
+        const seen = unverifiedRecoveries.get(id);
+        const generation = result.generation;
+        if (result.expiredEpoch !== id) throw new CaseRecoveryError("transport", "invalid receipt");
+        if (generation === null && seen === undefined && !abandonedCalls.has(id)) return;
+        if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation <= 0 ||
+          (seen !== undefined && generation < seen)) {
+          throw new CaseRecoveryError("transport", "invalid receipt");
+        }
+        unverifiedRecoveries.set(id, generation);
         await Promise.allSettled([...bootTransitions.keys()]);
         signal.throwIfAborted();
         await caseEpoch.run({ id: `recovery-${id}`, signal, deadlineAt: expiresAt }, async () => {
           await booted();
-          for (const verify of recoveryListeners) await verify();
+          signal.throwIfAborted();
+          for (const verify of recoveryListeners) {
+            try {
+              await verify();
+            } catch (error) {
+              if (error instanceof BootCredentialAdoptionError) throw error;
+              // biome-ignore lint/style/useErrorCause: the cause is passed in the third (options) argument.
+              throw new CaseRecoveryError("owner verification", "failed", { cause: error });
+            }
+            signal.throwIfAborted();
+          }
         });
+        signal.throwIfAborted();
         unverifiedRecoveries.delete(id);
+        abandonedCalls.delete(id);
       }, budget);
     },
     abilities: async () => {

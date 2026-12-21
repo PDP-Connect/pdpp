@@ -344,11 +344,11 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
         }
         // Revoke before joining: a queued action cannot begin while recovery waits.
         const deadlineAt = typeof body.deadlineAt === "number" && Number.isFinite(body.deadlineAt) ? body.deadlineAt : undefined;
-        const restarted = await withRecoveryBudget(
+        const receipt = await withRecoveryBudget(
           (signal) => fence.recover(body.expiredEpoch as string, signal, recover, body.unadopted === true),
           recoveryTimeLeft(deadlineAt),
         );
-        reply(200, { ok: true, restarted });
+        reply(200, { ok: true, ...receipt });
       } else {
         const value = await fence.enqueue(typeof body.caseEpoch === "string" ? body.caseEpoch : undefined,
           () => action!(body), lifecycleMutation(name));
