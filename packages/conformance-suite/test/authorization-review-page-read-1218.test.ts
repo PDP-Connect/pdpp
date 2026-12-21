@@ -16,7 +16,7 @@ import { type CapturedRegion, isStreamRegion, REGION_READER, runCommands } from 
 import type { BrowserPage } from "../src/harness/browser/cdp-browser.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
-import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
+import type { AuthorizationJourney, OpenedReview, OwnerCallbackExpectation } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import type { PageCommand } from "../src/harness/browser/owner-pages.ts";
 
@@ -140,8 +140,9 @@ function journeyOn(origin: string, regions: Readonly<Record<string, string>>, ex
       const text = regions[selector];
       return Promise.resolve(text === undefined ? { found: false } : { found: true, text });
     },
-    openReview: () =>
+    openReview: (_location: string, _picks: unknown, callback?: OwnerCallbackExpectation) =>
       Promise.resolve({
+        ...(callback && { callback }),
         outcome: {
           kind: "awaiting-decision",
           url,
@@ -154,10 +155,19 @@ function journeyOn(origin: string, regions: Readonly<Record<string, string>>, ex
         },
         arrivedBefore: 0,
       }),
-    decideOpenReview: (decision: string) => {
+    decideOpenReview: (decision: string, opened: OpenedReview) => {
       played.push(decision);
       if (behaviour.stays) return Promise.resolve({ outcome: { kind: "stuck", captures: [], url, reason: "Every task for this page ran and the page did not move on." } });
-      return Promise.resolve({ outcome: { kind: "returned", captures: [] }, arrival: new URLSearchParams({ code: "page", state: "s" }) });
+      const expected = opened.callback;
+      assert.ok(expected, "the fixture must know which request the listener is returning");
+      const receipt = new URL(expected.redirectUri);
+      receipt.searchParams.set("code", "page");
+      receipt.searchParams.set("state", expected.state);
+      return Promise.resolve({
+        outcome: { kind: "returned", captures: [] },
+        arrival: receipt.searchParams,
+        arrivalUrl: receipt.href,
+      });
     },
   } as unknown as AuthorizationJourney;
   return { journey, read, played };
@@ -292,7 +302,8 @@ describe("the owner's review read for a product that plays the decision on its p
     try {
       const { journey, played } = journeyOn(live.origin, PAGE);
       const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
-      const review = await family.review?.(`${live.origin}/review/s-1`);
+      const callback = { state: "revision-review", redirectUri: family.client.redirectUri };
+      const review = await family.review?.(`${live.origin}/review/s-1`, undefined, callback);
       const stale = await review?.finish("approve", "stale-d-1");
       assert.equal(stale?.status, 409);
       assert.deepEqual(await stale?.json(), { error: "stale_review" });
@@ -300,6 +311,7 @@ describe("the owner's review read for a product that plays the decision on its p
       assert.equal(live.decided[0]?.digest, "stale-d-1");
       const ordinary = await review?.finish("approve", "d-1");
       assert.equal(ordinary?.status, 302);
+      assert.equal(ordinary?.headers.get("location"), `${callback.redirectUri}?code=page&state=revision-review`);
       assert.deepEqual(played, ["approve"]);
     } finally {
       await live.close();
@@ -521,8 +533,10 @@ describe("a display task's regions", () => {
     try {
       const { journey } = journeyOn(live.origin, PAGE);
       const family = authorizationFamilyFromKit({ journey, metadataUrl: `${live.origin}/m`, run: kitRun(live.origin) });
-      const review = await family.review?.(`${live.origin}/review/s-1`);
-      await review?.finish("approve", review.revision);
+      const callback = { state: "retained-display-review", redirectUri: family.client.redirectUri };
+      const review = await family.review?.(`${live.origin}/review/s-1`, undefined, callback);
+      const approved = await review?.finish("approve", review.revision);
+      assert.equal(approved?.headers.get("location"), `${callback.redirectUri}?code=page&state=retained-display-review`);
       assert.deepEqual(await review?.retainedDisplay?.(), [{ member: "display.name", language: "en", text: "Notes" }]);
     } finally {
       await live.close();

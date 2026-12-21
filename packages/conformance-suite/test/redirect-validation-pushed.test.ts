@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { pushedSelectionMembers } from "../src/harness/families/flip-auth-pushed-selection.ts";
+import type { OpenedReview, OwnerCallbackExpectation } from "../src/harness/journey/authorization-journey.ts";
 import type { PushedOwner } from "../src/harness/families/flip-auth-pushed-approval.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
 import { runFor } from "./fixtures/kit-stand-in.ts";
@@ -57,17 +58,21 @@ async function product(acceptsAnyCallback = false) {
 
 function owner(origin: string, state: { value: string }): PushedOwner {
   const outcome = { kind: "awaiting-decision" as const, url: `${origin}/consent?x`, captures: [], finalOrigin: origin, ran: [{ task: "show" }] };
-  let arrival: URLSearchParams | undefined;
+  const returned: OpenedReview["outcome"] = { kind: "returned", captures: [], finalOrigin: new URL(REGISTERED).origin, ran: [] };
   return {
     client: () => ({ id: "c1", redirectUri: REGISTERED }),
     authorizationEndpoint: () => `${origin}/authorize`,
     ownerSession: async () => ({ cookie: "k=v", origin }),
-    openReview: async () => ({ outcome, arrivedBefore: 0 }),
-    decideOpenReview: async () => {
-      arrival = new URLSearchParams({ code: "code-1", state: state.value });
-      return { outcome, arrival };
+    openReview: async (_location: string, _picks: unknown, callback?: OwnerCallbackExpectation) =>
+      ({ outcome, arrivedBefore: 0, ...(callback && { callback }) }),
+    decideOpenReview: async (_decision: string, opened: OpenedReview) => {
+      assert.deepEqual(opened.callback, { state: state.value, redirectUri: REGISTERED });
+      const receipt = new URL(REGISTERED);
+      receipt.searchParams.set("code", "code-1");
+      receipt.searchParams.set("state", state.value);
+      return { outcome: returned, arrival: receipt.searchParams, arrivalUrl: receipt.href };
     },
-    lastArrival: () => arrival,
+    lastArrival: () => undefined,
     shownRefusal: async () => undefined,
   } as unknown as PushedOwner;
 }
@@ -84,7 +89,12 @@ describe("the redirect validation of a pushed-request product", () => {
       assert.equal(traces?.length, 1);
       const [trace] = traces ?? [];
       assert.equal(trace?.registered.redirectUri, REGISTERED);
-      assert.ok(trace?.registered.responses.some(({ location }) => location?.startsWith(`${REGISTERED}?code=code-1`)));
+      const callback = trace?.registered.responses.find(({ location }) => location !== undefined)?.location;
+      assert.ok(callback);
+      const receipt = new URL(callback);
+      assert.equal(`${receipt.origin}${receipt.pathname}`, REGISTERED);
+      assert.equal(receipt.searchParams.get("code"), "code-1");
+      assert.equal(receipt.searchParams.getAll("state").length, 1);
       assert.notEqual(trace?.unregistered.redirectUri, REGISTERED);
       assert.deepEqual(trace?.unregistered.responses, [{ status: 400, decodedDecision: true }]);
     } finally {

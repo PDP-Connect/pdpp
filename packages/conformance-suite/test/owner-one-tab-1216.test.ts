@@ -26,8 +26,9 @@ describe("decisions the owner takes on reviews opened together", () => {
           state,
           authorization_details: JSON.stringify([{ type: "https://pdpp.dev/data-access", source: { id: SOURCE }, streams: [{ name: "notes", fields: ["id"] }] }]),
         })}`;
-      const first = await journey.openReview(location("first"));
-      const second = await journey.openReview(location("second"));
+      const open = (state: string) => journey.openReview(location(state), undefined, { state, redirectUri });
+      const first = await open("first");
+      const second = await open("second");
       assert.equal(first.outcome.kind, "awaiting-decision");
       assert.equal(second.outcome.kind, "awaiting-decision");
       const decidedFirst = await journey.decideOpenReview("approve", first);
@@ -36,6 +37,12 @@ describe("decisions the owner takes on reviews opened together", () => {
       assert.equal(decidedFirst.arrival?.get("code"), "code-1");
       assert.equal(decidedSecond.arrival?.get("state"), "second");
       assert.equal(decidedSecond.arrival?.get("error"), "access_denied");
+      for (const [receipt, state] of [[decidedFirst, "first"], [decidedSecond, "second"]] as const) {
+        assert.ok(receipt.arrivalUrl);
+        const actual = new URL(receipt.arrivalUrl);
+        assert.equal(`${actual.origin}${actual.pathname}`, redirectUri);
+        assert.deepEqual(actual.searchParams.getAll("state"), [state]);
+      }
     } finally {
       await journey.close();
       await product.close();
