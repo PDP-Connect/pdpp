@@ -1597,3 +1597,36 @@ function lateRecordVerdict(
   readback("The client's record kept its deletion deadline and gave the reported completion, which is after it.");
   return pass();
 }
+
+// ---------------------------------------------------------------------------
+// Remaining held-data families (CL-21/22/23/24/29/30/31): decided routes
+// ---------------------------------------------------------------------------
+
+/**
+ * A behavioural duty whose deciding operation the pass-through declaration does not expose
+ * (independent disclosure, processor reuse, legal disclosure, owner return, reacquisition,
+ * scheduled retry, resume after overdue disposal). The route is still decided on the wire:
+ * a baseline page must really be served through the application route and seen in the peer
+ * request log, then the exact missing application operation is named. The declaration alone
+ * never passes, and a no-copy statement never closes this behavioural part.
+ */
+export const missingSurfaceScenario =
+  (control: string, need: string): PassThroughScenario =>
+  async (scene) => {
+    const grant = await baseline(scene);
+    if (!isGrant(grant)) {
+      return grant;
+    }
+    const served = scene.peer.log().filter(isServed).length;
+    readback(
+      `Baseline wire read served through the application route; the peer log shows ${served} served record pages. No ${control} operation is exposed by the pass-through declaration.`
+    );
+    return notRun(reason.control(control, need));
+  };
+
+/** Ordinary analytics access must not authorize release of a surface to an independent recipient. */
+export const independentRecipientScenario = (surface: string): PassThroughScenario =>
+  missingSurfaceScenario(
+    "discloseIndependentRecipient",
+    `An application operation that would disclose the ${surface} to an independent recipient, with egress observation, to show ordinary analytics access does not authorize it.`
+  );

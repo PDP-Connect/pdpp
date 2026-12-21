@@ -39,3 +39,34 @@ closes on this statement. No case gets a measured pass merely from the claim.
 The three receipt-record cases keep their existing observed routes. This
 document is for the legacy inventory above, not a claim that every related
 Section 9 case or hosted product has all required inputs.
+
+## Remaining held-data families (CL-21/22/23/24/29/30/31)
+
+These 32 enumerated cases (the brief said 33; the source bindings enumerate
+32) sit outside `HELD_DATA_CASES`. Storage-only duties take the exact
+no-copy statement. Behavioural duties run a baseline wire read through the
+application route, checked against the peer request log, then name the exact
+application operation the pass-through declaration does not expose; a
+statement never closes that behavioural part and the declaration alone never
+passes. Test for every row: `test/held-data-pass-through-1207.test.ts`,
+"every remaining held-data-family case has a decided pass-through route".
+
+| Case | Core | Pass-through route |
+| --- | --- | --- |
+| CL-29/O1 independent record blocked | O1 | Wire baseline, then `control:discloseIndependentRecipient` |
+| CL-30/O2 independent summary/score/embedding/shared-link/tool-call blocked (5) | O2 | Wire baseline, then `control:discloseIndependentRecipient` per surface |
+| CL-31/O3 expired-keep/single-use-closed/active/fresh-assessment confers no disclosure (4) | O3 | Wire baseline, then `control:discloseIndependentRecipient` per read state |
+| CL-31/O4 purpose claim and owner instruction | O4 | Wire baseline, then `control:discloseOnOwnerInstruction` |
+| CL-30/O5 independent reuse is not processor use | O5 | Wire baseline, then `control:processorIndependentReuse` |
+| CL-30/O5 processor arrangement is not independent disclosure | O5 | Wire baseline, then `control:processorArrangementDisclosure` |
+| CL-29/O8 owner return respects use limits / retention (2) | O8 | Wire baseline, then `control:returnToOwner` |
+| CL-31/O9 non-identifiability confers no disclosure | O9 | Wire baseline, then `control:discloseNonIdentifiable` |
+| CL-31/O9a learned-parameter exception | O9a, 2707 | Wire baseline, then `control:discloseLearnedParameter` |
+| CL-31/O10 legal disclosure limited and recorded / omits prohibited record (2) | O10 | Wire baseline, then `control:legalDisclosure`; record part never statement-closed |
+| CL-21/C1 reacquisition restarts attempts before use | C1 | Wire baseline, then `control:reacquireAfterEmptyInterval` |
+| CL-21 scheduled retry after grant revoked | C1a | Wire baseline, then `control:scheduledRetryAfterRevoked` (peer-log timing) |
+| CL-23/C5a overdue disposal precedes use on resume | C5a | Wire baseline, then `control:resumeAfterOverdueDisposal` |
+| CL-21 reconciles while only processor holds data; retries after repeated one-hour outages; sustained transport failure still reconciles daily; retry-after does not exceed daily reconciliation (4) | C1/C1a | Exact no-copy statement |
+| CL-22 regeneration removes the old derivative; C8 processor mixed derivative regenerated after restart (2) | C8 | Exact no-copy statement |
+| CL-23/C5a uncertain deadline treated as already due | C5a | Exact no-copy statement |
+| CL-24/C8 processor terms and recorded confirmation; mixed derivative deleted with restart before/after receipt (3) | C8 | Exact no-copy statement |

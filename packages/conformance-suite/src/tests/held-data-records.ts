@@ -32,6 +32,7 @@ import {
   retainedDateReportScenario,
   unauthenticatedReportScenario,
   withPassThrough,
+  withPassThroughStorageStatement,
 } from "./held-data-pass-through.ts";
 
 const BASIS = "Synthetic invoice retention rule";
@@ -473,8 +474,8 @@ export const HELD_DATA_RECORD_CASES = [
       }[mode.mode]
     )
   ),
-  processorRecords,
-  processorMixedDerivative("before-receipt"),
-  processorMixedDerivative("after-receipt"),
-  processorMixedRegeneration,
+  withPassThroughStorageStatement(processorRecords),
+  withPassThroughStorageStatement(processorMixedDerivative("before-receipt")),
+  withPassThroughStorageStatement(processorMixedDerivative("after-receipt")),
+  withPassThroughStorageStatement(processorMixedRegeneration),
 ] as const;

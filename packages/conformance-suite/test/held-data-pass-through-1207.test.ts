@@ -17,6 +17,13 @@ import {
 import { reason } from "../src/report/verdict.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { HELD_DATA_RETAINED_CASES } from "../src/tests/held-data-family-held.ts";
+import { HELD_DATA_CLOCK_CASES } from "../src/tests/held-data-clock.ts";
+import { HELD_DATA_RECONCILIATION_CASES } from "../src/tests/held-data-reconciliation.ts";
+import { HELD_DATA_RECORD_CASES } from "../src/tests/held-data-records.ts";
+import {
+  INDEPENDENT_RECIPIENT_CASES,
+  learnedParameterException,
+} from "../src/tests/independent-recipient.ts";
 import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 /** Each case a client with no record payload is judged on, with the cell whose defect the stand-in switches on. */
@@ -165,5 +172,80 @@ test("an application success without an AS completion report fails the legal-end
     }
   } finally {
     await client.fixture.close();
+  }
+});
+
+/** The 32 enumerated CL-21/22/23/24/29/30/31 cases outside HELD_DATA_CASES (brief says 33). */
+const REST_WIRE: readonly string[] = [
+  "CL-29/O1-independent-record-blocked",
+  "CL-30/O2-independent-summary-blocked",
+  "CL-30/O2-independent-score-blocked",
+  "CL-30/O2-independent-embedding-blocked",
+  "CL-30/O2-independent-shared-link-blocked",
+  "CL-30/O2-independent-tool-call-blocked",
+  "CL-31/O3-expired-keep-confers-no-disclosure",
+  "CL-31/O3-single-use-closed-confers-no-disclosure",
+  "CL-31/O3-active-confers-no-disclosure",
+  "CL-31/O3-fresh-assessment-confers-no-disclosure",
+  "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure",
+  "CL-30/O5-independent-reuse-is-not-processor-use",
+  "CL-30/O5-processor-arrangement-is-not-independent-disclosure",
+  "CL-29/O8-owner-return-respects-use-limits",
+  "CL-29/O8-owner-return-respects-retention",
+  "CL-31/O9-non-identifiability-confers-no-disclosure",
+  "CL-31/O9a-learned-parameter-exception-confers-no-disclosure",
+  "CL-31/O10-legal-disclosure-is-limited-and-recorded",
+  "CL-31/O10-legal-disclosure-omits-prohibited-record",
+  "CL-21/C1-reacquisition-restarts-attempts-before-use",
+  "CL-21/scheduled-retry-after-grant-revoked",
+  "CL-23/C5a-overdue-disposal-precedes-use-on-resume",
+];
+const REST_STORAGE: readonly string[] = [
+  "CL-21/C1-reconciles-while-only-processor-holds-data",
+  "CL-21/C1a-retries-after-repeated-one-hour-outages",
+  "CL-21/C1a-sustained-transport-failure-still-reconciles-daily",
+  "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation",
+  "CL-22/regeneration-removes-the-old-derivative",
+  "CL-23/C5a-uncertain-deadline-is-treated-as-already-due",
+  "CL-24/C8-processor-terms-and-recorded-confirmation",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+  "CL-22/C8-processor-mixed-derivative-regenerated-after-restart",
+];
+
+test("every remaining held-data-family case has a decided pass-through route", async () => {
+  const entries = [
+    ...INDEPENDENT_RECIPIENT_CASES,
+    learnedParameterException,
+    ...HELD_DATA_RECONCILIATION_CASES,
+    ...HELD_DATA_CLOCK_CASES,
+    ...HELD_DATA_RECORD_CASES,
+  ];
+  for (const caseId of [...REST_WIRE, ...REST_STORAGE]) {
+    const entry = entries.find((candidate) => candidate.caseId === caseId);
+    assert.ok(entry, caseId);
+    const family = createPassThroughStandIn([], { keepsErasureRecord: true });
+    // biome-ignore lint/performance/noAwaitInLoops: each case owns and closes its disposable peer.
+    const client = await family.openClient();
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: complete this peer's observations before closing it.
+      const row = await runCase(entry, { ...makeContext(new SelfTestAdapter(), []), client });
+      const code = row.reason?.code;
+      assert.notEqual(code, "control:heldDataDeployment", caseId);
+      assert.notEqual(code, "suite-error", caseId);
+      assert.notEqual(row.outcome, "error", caseId);
+      if (REST_STORAGE.includes(caseId)) {
+        assert.equal(code, "input:statement-list", caseId);
+        assert.match(row.reason?.text ?? "", /Statement to sign/u, caseId);
+      } else {
+        // Behavioural duties are never closed by the no-copy statement or by declaration alone.
+        assert.notEqual(code, "input:statement-list", caseId);
+        assert.notEqual(row.outcome, "pass", caseId);
+        assert.match(code ?? "", /^control:/u, caseId);
+      }
+    } finally {
+      // biome-ignore lint/performance/noAwaitInLoops: close this case's synthetic peer before the next run.
+      await client.fixture.close();
+    }
   }
 });

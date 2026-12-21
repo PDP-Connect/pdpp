@@ -26,6 +26,16 @@ const STORAGE_STATEMENT_CASES = new Set([
   "CL-23/C6-owner-hash-is-identifiable",
   "CL-24/C8-downstream-absolute-deadlines",
   "CL-23/C8-backup-restore-replays-erasure",
+  "CL-21/C1-reconciles-while-only-processor-holds-data",
+  "CL-21/C1a-retries-after-repeated-one-hour-outages",
+  "CL-21/C1a-sustained-transport-failure-still-reconciles-daily",
+  "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation",
+  "CL-22/regeneration-removes-the-old-derivative",
+  "CL-23/C5a-uncertain-deadline-is-treated-as-already-due",
+  "CL-24/C8-processor-terms-and-recorded-confirmation",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+  "CL-22/C8-processor-mixed-derivative-regenerated-after-restart",
 ]);
 
 export function heldDataStorageStatementInput(caseId: string) {
