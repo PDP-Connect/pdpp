@@ -20,10 +20,12 @@ const attrs = {
 type Elements = ReadonlyArray<Readonly<Record<string, string>>>;
 function page(elements: Elements, reads: string[] = []) {
   return async (expression: string): Promise<unknown> => runInNewContext(expression, {
+    getComputedStyle: () => ({ visibility: "visible" }),
     document: {
       querySelectorAll: (selector: string) => {
         assert.equal(selector, '[data-refusal], [data-error]');
         return elements.map((values) => ({
+          getClientRects: () => values.hidden === "true" ? [] : [{}],
           hasAttribute: (name: string) => Object.hasOwn(values, name),
           getAttribute: (name: string) => {
             reads.push(name);
@@ -53,6 +55,15 @@ test("does not borrow a stage or a status from a different matching element", as
   assert.deepEqual(error, { via: "owner-page", code: "access_denied" });
 });
 
+test("a hidden coded placeholder never wins over a visible notice", async () => {
+  const hidden = { hidden: "true", "data-pdpp-error-code": "invalid_request" };
+  const shown = { "data-pdpp-error-code": "access_denied", "data-pdpp-stage": "review" };
+  assert.equal(await readOwnerPageNotice(page([hidden]), '[data-refusal], [data-error]', attrs), undefined);
+  assert.deepEqual(await readOwnerPageNotice(page([hidden, shown]), '[data-refusal], [data-error]', attrs), {
+    via: "owner-page", code: "access_denied", stage: "review",
+  });
+});
+
 test("status must be a real integer in 100 through 599", () => {
   for (const status of [0, 99, 600, "abc", "0", "99", "600", "503.0", 503.5, " 503", Number.POSITIVE_INFINITY]) {
     assert.deepEqual(ownerPageNotice({ status, code: "temporarily_unavailable" }), { via: "owner-page", code: "temporarily_unavailable" });
@@ -77,8 +88,12 @@ test("a notice is a non-wire, not-run stop even if the page reports status 400",
     assert.match(line, /shown on the owner's page.*reported upstream status 400.*code access_denied/u);
     assert.doesNotMatch(line, /HTTP 400/u);
   }
-  const unregistered = new OwnerPageRefusal("issueGrant", { code: "private_extension" });
-  assert.doesNotMatch(publishedFailure(unregistered), /private_extension/u);
+  const unregistered = new OwnerPageRefusal("issueGrant", {
+    code: "private_extension", stage: "OpaqueOwnerMarker", kind: "OpaqueCorrelationMarker",
+  });
+  assert.doesNotMatch(JSON.stringify([publishedFailure(unregistered), stopOutcomeOf(unregistered)]),
+    /private_extension|OpaqueOwnerMarker|OpaqueCorrelationMarker/u);
+  assert.match(publishedFailure(error), /stage authorize; kind http/u);
 
   const review = new OwnerPageRefusal("authorization.review", error.notice);
   const stopped = await stepped("required arm", async () => { throw review; });

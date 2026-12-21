@@ -13,7 +13,7 @@ import { openRecovering } from "../kit/history-recovery.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
 import { caseChannelFromEnv } from "../case-channel-client.ts";
-import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import type { AuthorizationJourney, OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { productSourceId, sourceAliasOf, stageByApi } from "../journey/api-approval.ts";
 import { mintedOwner } from "../seed/minted-owner.ts";
@@ -43,9 +43,9 @@ import { retainedTermsOf } from "./retained-terms.ts";
 import { bindRetainedOwnerFloor } from "./retained-owner-floor.ts";
 
 /** The address a decision route answered, as the client receives it: the route may leave the client's state off, so the request's own is put on (arrivalFromRoute). */
-function withClientState(address: string): string {
+function withClientState(address: string, state: string): string {
   const url = new URL(address);
-  const arrival = arrivalFromRoute(url.searchParams, CLIENT_REQUEST_STATE);
+  const arrival = arrivalFromRoute(url.searchParams, state);
   if (arrival !== undefined) url.search = arrival.toString();
   return url.href;
 }
@@ -250,9 +250,9 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
   const kit0: KitRun | undefined = parts.run;
   const refusedReviews = new Map<string, { readonly sessionId: string | undefined; readonly sourceAlias: string | undefined }>();
   const reviewChain: { current: Promise<unknown> } = { current: Promise.resolve() };
-  const review = (entered: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> =>
-    serialized(reviewChain, () => reviewOnce(entered, choice));
-  const reviewOnce = async (entered: string, choice?: AuthorizationOwnerChoice): Promise<AuthorizationReview | null> => {
+  const review = (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> =>
+    serialized(reviewChain, () => reviewOnce(entered, choice, expected));
+  const reviewOnce = async (entered: string, choice?: AuthorizationOwnerChoice, expected?: OwnerCallbackExpectation): Promise<AuthorizationReview | null> => {
     const location = pageToReturnTo(entered);
     const kit: KitRun | undefined = parts.run;
     if (reviewsByRoutes(parts.run)) {
@@ -272,13 +272,15 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     // Accounts the owner picks are picked on the page's own account step, which comes before the review is shown.
     const picked = plan !== undefined && !isUnplayable(plan) ? (plan.choice.lists["decision.pickInstances"] ?? []).map(({ stream, instance }) => ({ stream: stream ?? "", instance: instance ?? "" })) : [];
     const picks = picked.length > 0 ? picked : undefined;
-    const opened = kit === undefined ? await journey.openReview(location, picks) : await openRecovering(kit, () => journey.openReview(location, picks));
+    const open = () => journey.openReview(location, picks, expected);
+    const opened = kit === undefined ? await open() : await openRecovering(kit, open);
     if (opened.outcome.kind === "returned") {
-      // The product sent the owner straight back to the client: that redirect is the product's answer to the request.
-      const arrival = journey.lastArrival();
+      const arrival = opened.arrival;
+      if (arrival === undefined) throw stop.control("owner-review", "A listener receipt for the current registered callback.");
+      // The product sent this request back to its registered client before any owner decision.
       throw new ProductAnswer("authorization.review", {
         status: 302,
-        ...(arrival && { body: Object.fromEntries(arrival) }),
+        body: Object.fromEntries(arrival),
         request: { method: "GET", url: location },
       });
     }
@@ -384,7 +386,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
         if (decided !== undefined) {
           const redirect = text(decided.returned.redirectUri);
           return redirect !== undefined && decided.reply.status >= 200 && decided.reply.status < 300
-            ? new Response(null, { status: 302, headers: { location: withClientState(redirect) } })
+            ? new Response(null, { status: 302, headers: { location: withClientState(redirect, expected?.state ?? CLIENT_REQUEST_STATE) } })
             : new Response(decided.reply.text === "" ? null : decided.reply.text, { status: decided.reply.status, headers: decided.reply.headers });
         }
         // A narrowing the decision route declares it carries is the owner's call on that route, with the digest the review showed
@@ -401,7 +403,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           const routedCode = redirect === undefined ? null : URL.parse(redirect)?.searchParams.get("code") ?? null;
           if (routedCode && !URL.parse(redirect as string)?.searchParams.has("error") && routed.reply.status >= 200 && routed.reply.status < 300) approvedCode = routedCode;
           return redirect !== undefined && routed.reply.status >= 200 && routed.reply.status < 300
-            ? new Response(null, { status: 302, headers: { location: withClientState(redirect) } })
+            ? new Response(null, { status: 302, headers: { location: withClientState(redirect, expected?.state ?? CLIENT_REQUEST_STATE) } })
             : new Response(routed.reply.text === "" ? null : routed.reply.text, { status: routed.reply.status, headers: routed.reply.headers });
         }
         // The owner's choice goes with an approval only: a decline needs no narrowing.
@@ -416,7 +418,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
             const routedCode = routed.arrival?.get("code");
             if (decision === "approve" && routedCode && !routed.arrival?.has("error") && digest !== undefined && digest !== "" && revision === digest) approvedCode = routedCode;
             return routed.arrival
-              ? new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${arrivalFromRoute(routed.arrival, CLIENT_REQUEST_STATE)}`).href } })
+              ? new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrivalFromRoute(routed.arrival, expected?.state ?? CLIENT_REQUEST_STATE)}`).href } })
               : new Response(routed.reply.reply.text === "" ? null : routed.reply.reply.text, { status: routed.reply.reply.status, headers: routed.reply.reply.headers });
           }
         }
@@ -432,13 +434,13 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           }
           throw stop.control("owner-review", `The product's own pages did not take the owner's decision: ${reason}`);
         }
-        const callback = new URL(target.redirectUri);
-        callback.search = played.arrival.toString();
+        const callback = played.arrivalUrl;
+        if (callback === undefined) throw stop.control("owner-review", "A listener receipt for the current registered callback.");
         // Only the ordinary owner interaction with a callback actually received by the client binds this approval.
         const code = played.arrival.get("code");
         if (decision === "approve" && digest !== undefined && digest !== "" && revision === digest &&
             !played.arrival.has("error") && code !== null && code !== "") approvedCode = code;
-        return new Response(null, { status: 302, headers: { location: callback.href } });
+        return new Response(null, { status: 302, headers: { location: callback } });
       },
     };
   };
@@ -541,7 +543,7 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     },
     // A product that says its clients start at the authorization endpoint is asked there; PAR is then judged by the cases about it.
     ...(parts.entryFlow === "authorization-code" && { authorizationEntry: "direct" as const }),
-    ...(reviewsByRoutes(parts.run) && { ownerFollowsPushedRequest: true as const }),
+    ...(reviewsByRoutes(parts.run) ? { ownerFollowsPushedRequest: true as const } : { bindsBrowserCallback: true as const }),
     ...(parts.ownerLanguageUnsupported && { ownerLanguagePreference: "unsupported" as const }),
     metadataUrl: parts.metadataUrl,
     ...(typeof journey.metadataObservation === "function" && { metadataObservation: () => journey.metadataObservation() }),
@@ -558,16 +560,16 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
     review,
     // The owner's follow-up to a review the product refused: declining it, on the same session, so the client's callback is seen.
     ...(kit0?.parameters.routes?.reviewDecision !== undefined && {
-      observeReviewEntry: async (entered: string) => {
+      observeReviewEntry: async (entered: string, expected?: OwnerCallbackExpectation) => {
         const location = pageToReturnTo(entered);
         const refused = refusedReviews.get(location);
-        if (refused === undefined || kit0 === undefined) return review(location);
+        if (refused === undefined || kit0 === undefined) return review(location, undefined, expected);
         refusedReviews.delete(location);
         const routed = await decideOnRoute(kit0, journey, { sessionId: refused.sessionId, revision: undefined, sourceAlias: refused.sourceAlias }, "deny");
         // The route's address may leave the client's state off; it is the one the client's request carried (arrivalFromRoute).
-        const arrival = arrivalFromRoute(routed?.arrival, CLIENT_REQUEST_STATE);
+        const arrival = arrivalFromRoute(routed?.arrival, expected?.state ?? CLIENT_REQUEST_STATE);
         if (arrival === undefined) return null;
-        return new Response(null, { status: 302, headers: { location: new URL(`${target.redirectUri}?${arrival}`).href } });
+        return new Response(null, { status: 302, headers: { location: new URL(`${expected?.redirectUri ?? target.redirectUri}?${arrival}`).href } });
       },
     }),
     // A client's token and the owner's source-wide credential each read the fixture stream's records on the product's resource

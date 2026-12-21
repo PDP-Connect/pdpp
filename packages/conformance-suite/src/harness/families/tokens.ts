@@ -5,6 +5,7 @@ import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts
 import { reason } from "../../report/verdict.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { CapturedOwnerDeleteNotice, DeploymentLifetimes, LifecycleFixture } from "../lifecycle-deployment.ts";
+import type { OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
 
@@ -361,7 +362,7 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * without an interactive owner omits it; a case that needs an owner choice then reads Not
    * verified, naming this input.
    */
-  readonly approve?: (authorizationUrl: string, choice?: TokenOwnerChoice) => Promise<string | null>;
+  readonly approve?: (authorizationUrl: string, choice?: TokenOwnerChoice, callback?: OwnerCallbackExpectation) => Promise<string | null>;
   /** How to start the setup exchange for token probes. Defaults to using PAR when advertised. */
   readonly authorizationEntry?: "direct";
   /**

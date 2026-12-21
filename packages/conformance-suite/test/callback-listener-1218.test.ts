@@ -11,7 +11,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { EventEmitter } from "node:events";
 import { createServer as http, type Server } from "node:http";
 import { describe, it } from "node:test";
-import { listenOnCallbackPort } from "../src/harness/journey/authorization-journey.ts";
+import { listenOnCallbackPort, matchingOwnerCallback } from "../src/harness/journey/authorization-journey.ts";
 import { declaredOrigins } from "../src/harness/kit/kit-config.ts";
 import { CaseStop } from "../src/harness/case-stop.ts";
 
@@ -55,6 +55,19 @@ describe("listenOnCallbackPort", () => {
   it("never opens a listener for a configured callback without an explicit port", async () => {
     await assert.rejects(listenOnCallbackPort(http(), "http://127.0.0.1"), CaseStop);
   });
+});
+
+it("only the matching callback can stop the current decision, not an older or other alias event", () => {
+  const redirectUri = "http://localhost:31210/callback?fixture=registered";
+  const expected = { state: "current-review", redirectUri };
+  const old = new URL(`${redirectUri}&state=old-review`);
+  const right = new URL(`${redirectUri}&state=current-review&code=fixture-outcome`);
+  const missing = new URL(redirectUri);
+  const duplicate = new URL(`${redirectUri}&state=current-review&state=current-review`);
+  const mismatch = new URL(right.href.replace("localhost", "127.0.0.1"));
+  const mismatchQuery = new URL(right.href.replace("fixture=registered", "fixture=other"));
+  assert.equal(matchingOwnerCallback([right, old, missing, duplicate, mismatch, mismatchQuery], 1, expected), undefined);
+  assert.equal(matchingOwnerCallback([right, old, right, old], 1, expected), right);
 });
 
 describe("declaredOrigins", () => {

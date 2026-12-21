@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { BrowserPage } from "../src/harness/browser/cdp-browser.ts";
 import { playOwner, type PageDecision } from "../src/harness/browser/owner-pages.ts";
-import { finalConsentProblem } from "../src/harness/journey/authorization-journey.ts";
+import { finalConsentProblem, matchingOwnerCallback } from "../src/harness/journey/authorization-journey.ts";
 import { SuiteStepError } from "../src/harness/published-failure.ts";
 
 const origin = "https://owner.example";
@@ -15,11 +15,13 @@ const html = '<main data-source-id="src">Share <b>notes</b> from src</main>';
 async function decide(
   decision: PageDecision | "none",
   visibleAfterChoice: string,
-  options: { early?: "prepare" | "read"; finalUrl?: string; unrelatedShow?: boolean } = {},
+  options: { early?: "prepare" | "read"; finalUrl?: string; unrelatedShow?: boolean; delayedPrevious?: boolean } = {},
 ) {
   const events: string[] = [];
   let prepared = false;
   let returned = false;
+  const redirectUri = "http://localhost:31210/callback";
+  const callbacks: URL[] = [];
   const page = {
     url: async () => prepared ? options.finalUrl ?? url : url,
     html: async () => html,
@@ -30,12 +32,14 @@ async function decide(
       if (script.includes('getElementById("prepare").click()')) {
         prepared = true;
         events.push("prepare");
+        if (options.delayedPrevious) callbacks.push(new URL(`${redirectUri}?state=previous-review&code=ordinary-fixture`));
         if (options.early === "prepare") returned = true;
         return;
       }
       if (script.includes('getElementById("commit").click()')) {
         returned = true;
         events.push("commit");
+        if (options.delayedPrevious) callbacks.push(new URL(`${redirectUri}?state=current-review&code=current-fixture`));
         return true;
       }
       if (script.includes("const bindings =")) {
@@ -54,7 +58,9 @@ async function decide(
   const outcome = await playOwner({
     decision,
     page,
-    returned: () => returned,
+    returned: () => options.delayedPrevious
+      ? matchingOwnerCallback(callbacks, 0, { redirectUri, state: "current-review" }) !== undefined
+      : returned,
     origins: new Set([origin]),
     secrets: {},
     values: {},
@@ -109,6 +115,12 @@ for (const early of ["prepare", "read"] as const) {
     assert.deepEqual(events, early === "prepare" ? ["prepare"] : ["prepare", "read"]);
   });
 }
+
+it("ignores the earlier review's delayed ordinary callback and takes the current decision", async () => {
+  const { outcome, events } = await decide("approve", "Share notes from src", { delayedPrevious: true });
+  assert.equal(outcome.kind, "returned");
+  assert.deepEqual(events, ["prepare", "read", "commit"]);
+});
 
 it("runs denial without requiring evidence for an approval", async () => {
   const { outcome, events } = await decide("deny", "Nothing shown");

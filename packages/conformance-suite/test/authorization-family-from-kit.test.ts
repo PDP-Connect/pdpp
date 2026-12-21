@@ -67,7 +67,7 @@ async function listener(withOauth = false) {
 
 /** A journey that records what the family asked of it; no browser. */
 function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "decide", unknown>> = {}) {
-  const asked: { decision?: string; picks?: unknown } = {};
+  const asked: { decision?: string; picks?: unknown; callback?: { readonly state: string; readonly redirectUri: string } } = {};
   const journey = {
     authorizationEndpoint: () => `${origin}/authorize`,
     discoveredTokenAddress: () => `${origin}/token`,
@@ -75,15 +75,22 @@ function journeyAt(origin: string, behaviour: Partial<Record<"openReview" | "dec
     signedInOwner: () => Promise.resolve({ cookie: "session=owner", origin }),
     lastArrival: () => undefined,
     shownRefusal: () => Promise.resolve({ error: "invalid_request" }),
-    openReview: (_location?: string, picks?: unknown) => {
+    openReview: (_location?: string, picks?: unknown, callback?: { readonly state: string; readonly redirectUri: string }) => {
       asked.picks = picks;
+      if (callback !== undefined) asked.callback = callback;
       return Promise.resolve(
         behaviour.openReview ?? { outcome: { kind: "awaiting-decision", captures: [{ html: "<p>review</p>", task: "show", url: "u" }], url: "u" }, arrivedBefore: 0 }
       );
     },
     decideOpenReview: (decision: string) => {
       asked.decision = decision;
-      return Promise.resolve(behaviour.decide ?? { outcome: { kind: "returned", captures: [] }, arrival: new URLSearchParams({ error: "access_denied", state: "s" }) });
+      const callback = asked.callback;
+      const outcome = { kind: "returned", captures: [] };
+      if (behaviour.decide !== undefined || callback === undefined) return Promise.resolve(behaviour.decide ?? { outcome });
+      const url = new URL(callback.redirectUri);
+      url.searchParams.set("error", "access_denied");
+      url.searchParams.set("state", callback.state);
+      return Promise.resolve({ outcome, arrival: url.searchParams, arrivalUrl: url.href });
     },
   } as unknown as AuthorizationJourney;
   return { journey, asked };
@@ -209,8 +216,11 @@ describe("the authorization family built from a product's parameters", () => {
   it("plays a decline as a decline and returns the redirect the product sent, error included", async () => {
     const { journey, asked } = journeyAt("http://127.0.0.1:1");
     const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
-    const review = await family.review?.("http://127.0.0.1:1/consent");
+    const expected = { state: "fixture-decline", redirectUri: family.client.redirectUri };
+    const review = await family.review?.("http://127.0.0.1:1/consent", undefined, expected);
     const reply = await review?.finish("decline", "");
+    assert.deepEqual(asked.callback, expected);
+    assert.equal(reply?.headers.get("location"), `${expected.redirectUri}?error=access_denied&state=fixture-decline`);
     assert.equal(asked.decision, "deny");
     assert.equal(reply?.status, 302);
     const callback = new URL(reply?.headers.get("location") ?? "");

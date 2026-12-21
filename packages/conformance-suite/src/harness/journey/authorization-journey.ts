@@ -69,10 +69,33 @@ export function instancePickLists(picks: readonly InstancePick[] | undefined): P
   };
 }
 
-/** A review `openReview` left open for the owner's decision, and how many redirects had come back before it. */
+export interface OwnerCallbackExpectation {
+  readonly state: string;
+  readonly redirectUri: string;
+}
+
+export function matchingOwnerCallback(arrivals: readonly URL[], since: number, expected: OwnerCallbackExpectation): URL | undefined {
+  const registered = URL.parse(expected.redirectUri);
+  if (!registered) return undefined;
+  const matches = arrivals.slice(since).filter((url) =>
+    url.origin === registered.origin && url.pathname === registered.pathname &&
+    url.searchParams.getAll("state").length === 1 && url.searchParams.get("state") === expected.state &&
+    [...new Set(registered.searchParams.keys())].every((key) => {
+      const offered = registered.searchParams.getAll(key);
+      const actual = url.searchParams.getAll(key);
+      return actual.length === offered.length && offered.every((value, index) => actual[index] === value);
+    })
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** The displayed review and its independently captured callback, when a request supplied its exact tuple. */
 export interface OpenedReview {
   readonly outcome: OwnerOutcome;
   readonly arrivedBefore: number;
+  readonly callback?: OwnerCallbackExpectation;
+  readonly arrival?: URLSearchParams;
+  readonly arrivalUrl?: string;
 }
 
 /** The page tasks that carry the owner's decision on the review: the plain ones and the ones that take a choice first. */
@@ -137,9 +160,7 @@ export async function listenOnCallbackPort(listener: Server, callback: string | 
 export class AuthorizationJourney {
   private browser: HeadlessBrowser | undefined;
   private queue: Promise<unknown> = Promise.resolve();
-  private readonly arrivals: Map<string, URLSearchParams>;
-  /** Every arrival at the suite's callback, in order: a case that cannot know the request's state reads the newest. */
-  private readonly arrivalLog: URLSearchParams[];
+  private readonly arrivalLog: URL[];
   private signedIn: Promise<{ readonly cookie: string; readonly origin: string } | undefined> | undefined;
   private readonly listener: Server;
   private readonly run: KitRun;
@@ -153,8 +174,7 @@ export class AuthorizationJourney {
   private readonly hosted: HostedClients | undefined;
 
   private constructor(init: {
-    arrivalLog: URLSearchParams[];
-    arrivals: Map<string, URLSearchParams>;
+    arrivalLog: URL[];
     authorizeUrl: string;
     discoveryUrl: string;
     discoveryReply: PdppResponse;
@@ -166,7 +186,6 @@ export class AuthorizationJourney {
     hosted?: HostedClients | undefined;
   }) {
     this.run = init.run;
-    this.arrivals = init.arrivals;
     this.arrivalLog = init.arrivalLog;
     this.discoveryUrl = init.discoveryUrl;
     this.discoveryReply = init.discoveryReply;
@@ -181,8 +200,7 @@ export class AuthorizationJourney {
   /** Open the suite's loopback listener, read the authorization server's metadata and register the suite's client. */
   static async open(run: KitRun): Promise<AuthorizationJourney> {
     validateKit(run);
-    const arrivals = new Map<string, URLSearchParams>();
-    const arrivalLog: URLSearchParams[] = [];
+    const arrivalLog: URL[] = [];
     const authorizationServer = run.bases.as;
     const { routes = {}, clients = [], authorizationEntry } = run.parameters;
     const byApi = authorizationEntry?.flow === "api-approval";
@@ -193,14 +211,13 @@ export class AuthorizationJourney {
       throw stop.control("owner-review", `An authorization entry the suite can start (${authorizationEntry.flow} is not built yet)`);
     }
     const listener = createServer((incoming, outgoing) => {
-      const url = new URL(incoming.url ?? "/", "http://127.0.0.1");
-      if (url.pathname === "/callback") {
-        const states = url.searchParams.getAll("state");
-        const [state] = states;
-        if (states.length === 1 && state !== undefined) {
-          arrivals.set(state, url.searchParams);
-        }
-        arrivalLog.push(url.searchParams);
+      const port = (listener.address() as AddressInfo | null)?.port;
+      const host = incoming.headers.host;
+      const path = incoming.url;
+      if (port !== undefined && (host === `localhost:${port}` || host === `127.0.0.1:${port}`) &&
+        path?.startsWith("/") && !path.startsWith("//")) {
+        const url = URL.parse(path, `http://${host}`);
+        if (url?.host === host && url.pathname === "/callback") arrivalLog.push(url);
       }
       outgoing.writeHead(200, { "content-type": "text/plain" }).end("Conformance suite client: authorization received.");
     });
@@ -254,7 +271,7 @@ export class AuthorizationJourney {
         throw stop.control("clients.client", "A registered client id for the suite's client app");
       }
       return new AuthorizationJourney({
-        arrivalLog, arrivals, authorizeUrl, clientId, hosted, discoveryUrl: discovery,
+        arrivalLog, authorizeUrl, clientId, hosted, discoveryUrl: discovery,
         discoveryReply: metadata, boundIssuerDocument: document, listener, run, tokenUrl,
       });
     } catch (error) {
@@ -387,15 +404,17 @@ export class AuthorizationJourney {
    * Take the owner to a request the suite already sent (the product's own reply named where the owner goes next):
    * sign in and open the product's review page, then stop before any decision. One owner at a time.
    */
-  openReview(location: string, instancePicks?: readonly InstancePick[]): Promise<OpenedReview> {
+  openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation): Promise<OpenedReview> {
     const next = this.queue.then(async () => {
       const arrivedBefore = this.arrivalLog.length;
       // A product holding several instances may ask the owner to pick accounts before it shows the review, even
       // when the request names an instance; without picks the choose-accounts task expands empty and is skipped,
       // leaving the owner stuck on the picker. The kit task is if-offered, so picks are safe when no picker shows.
       const choice = instancePicks && instancePicks.length > 0 ? { lists: instancePickLists(instancePicks), values: {} } : undefined;
-      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", arrivedBefore, choice);
-      return { outcome, arrivedBefore };
+      const arrival = () => this.callbackSince(arrivedBefore, callback);
+      const outcome = await this.playOwnerOn(declaredAddress(location, declaredOrigins(this.run), "owner review address"), "none", () => arrival() !== undefined, choice);
+      const arrivalUrl = arrival();
+      return { outcome, arrivedBefore, ...(callback && { callback }), ...(arrivalUrl && { arrival: arrivalUrl.searchParams, arrivalUrl: arrivalUrl.href }) };
     });
     this.queue = next.catch(() => undefined);
     return next;
@@ -410,8 +429,12 @@ export class AuthorizationJourney {
     decision: PageDecision,
     opened: OpenedReview,
     choice?: OwnerPageChoice
-  ): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
+  ): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams; readonly arrivalUrl?: string }> {
     const next = this.queue.then(async () => {
+      const expected = opened.callback;
+      if (expected && this.arrivalLog.slice(opened.arrivedBefore).some((url) => matchingOwnerCallback([url], 0, expected) !== undefined)) {
+        throw stop.control("owner-review", "The current request returned before the owner took the requested decision.");
+      }
       const reviewUrl = opened.outcome.kind === "awaiting-decision" ? opened.outcome.url : undefined;
       const page = await this.ownerPage();
       let here = "";
@@ -425,27 +448,28 @@ export class AuthorizationJourney {
       if (decision === "deny" && opened.outcome.kind === "stuck" && here !== opened.outcome.url) {
         return { outcome: opened.outcome };
       }
-      // Redirects that came back since the review was opened answered other requests, not this one.
       const arrivedBefore = this.arrivalLog.length;
-      const outcome = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, arrivedBefore, choice);
-      const landed = this.arrivalLog.length > arrivedBefore ? (this.arrivalLog.at(-1) as URLSearchParams) : undefined;
-      if (landed !== undefined) {
-        // What the owner's browser landed on is a request the suite's own listener received, kept like any other exchange.
-        recordProductExchange({ method: "GET", url: `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}/callback?${landed.toString()}`, status: 200 });
-      }
-      return { outcome, ...(landed !== undefined && { arrival: landed }) };
+      const arrival = () => this.callbackSince(arrivedBefore, opened.callback);
+      const outcome = await this.playOwnerOn(reviewUrl !== undefined && here !== reviewUrl ? reviewUrl : undefined, decision, () => arrival() !== undefined, choice);
+      const arrivalUrl = arrival();
+      if (arrivalUrl !== undefined) recordProductExchange({ method: "GET", url: arrivalUrl.href, status: 200 });
+      return { outcome, ...(arrivalUrl !== undefined && { arrival: arrivalUrl.searchParams, arrivalUrl: arrivalUrl.href }) };
     });
     this.queue = next.catch(() => undefined);
     return next;
   }
 
-  private async playOwnerOn(startUrl: string | undefined, decision: PageDecision | "none", arrivedBefore: number, choice?: OwnerPageChoice): Promise<OwnerOutcome> {
+  private callbackSince(since: number, callback: OwnerCallbackExpectation | undefined): URL | undefined {
+    return callback === undefined ? undefined : matchingOwnerCallback(this.arrivalLog, since, callback);
+  }
+
+  private async playOwnerOn(startUrl: string | undefined, decision: PageDecision | "none", returned: () => boolean, choice?: OwnerPageChoice): Promise<OwnerOutcome> {
     const owner = this.run.parameters.identities?.owner;
     return await this.asOwner((page) => playOwner({
       decision,
       origins: declaredOrigins(this.run),
       page,
-      returned: () => this.arrivalLog.length > arrivedBefore,
+      returned,
       script: this.run.parameters.pages ?? [],
       secrets: this.run.secrets,
       ...(startUrl !== undefined && { startUrl }),
@@ -462,7 +486,7 @@ export class AuthorizationJourney {
 
   /** What the product last sent the owner back to the client with, as the suite's listener received it. */
   lastArrival(): URLSearchParams | undefined {
-    return this.arrivalLog.at(-1);
+    return this.arrivalLog.at(-1)?.searchParams;
   }
 
   /**
@@ -689,6 +713,8 @@ export class AuthorizationJourney {
     // The review the product's own page asks for is the one a refusal can be read back from: note each session it names.
     const observedSessions: string[] = [];
     let observedFinalDecision = false;
+    const arrivedBefore = this.arrivalLog.length;
+    const arrivalForRequest = () => matchingOwnerCallback(this.arrivalLog, arrivedBefore, { state, redirectUri });
     const outcome = await this.asOwner(async (page) => {
       await page.send("Network.enable").catch(() => undefined);
       const stopListening = page.onEvent((method, params) => {
@@ -701,7 +727,7 @@ export class AuthorizationJourney {
       decision,
       origins: declaredOrigins(run),
       page,
-      returned: () => this.arrivals.has(state),
+      returned: () => arrivalForRequest() !== undefined,
       ...(decision !== "deny" && {
         decisionEvidence: {
           streams: selection.map(({ name }) => name),
@@ -730,13 +756,9 @@ export class AuthorizationJourney {
         stopListening();
       }
     });
-    const arrival = this.arrivals.get(state);
-    this.arrivals.delete(state);
-    // The suite's own listener is what the owner's browser landed on: that request is an exchange the suite observed itself, kept
-    // so a case that judges the callback's parameters has the recorded exchange (the browser, not the product, made it).
-    if (arrival !== undefined) {
-      recordProductExchange({ method: "GET", url: `${origin}/callback?${arrival.toString()}`, status: 200 });
-    }
+    const arrivalUrl = arrivalForRequest();
+    const arrival = arrivalUrl?.searchParams;
+    if (arrivalUrl !== undefined) recordProductExchange({ method: "GET", url: arrivalUrl.href, status: 200 });
     if (outcome.kind !== "returned" || arrival === undefined) {
       if (!declaredOrigins(run).has(outcome.finalOrigin)) {
         // An origin refusal is final. Do not start another page action or a review read from that page.

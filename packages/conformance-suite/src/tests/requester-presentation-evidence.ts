@@ -19,7 +19,7 @@ const DISPLAY_CLAIMED = /^(?:the )?app provided display metadata[.!]?$/iu;
 const TRUST_UNVERIFIED = /^unverified (?:app|application)[.!]?$/iu;
 const TRUST_VERIFIED = /^verified (?:app|application)[.!]?$/iu;
 
-type Capture = Pick<AuthorizationReview, "renderedHtml" | "shown">;
+type Capture = Pick<AuthorizationReview, "renderedHtml" | "shown" | "requesterLinks">;
 // A page built from elements has no line breaks of its own, so each block element ends a line: "Unverified app" is a
 // line of its own however the page is formatted. The tag itself stays, so a hidden element still hides its text: a
 // status the owner cannot see is not a status the owner was shown.
@@ -60,10 +60,13 @@ export function requesterLinks(
   resolved: Readonly<Record<(typeof LINKS)[number], string>>
 ): AssertionOutcome {
   const html = capture.renderedHtml;
-  if (html === undefined) {
+  const links = capture.requesterLinks;
+  if (links === undefined ? html === undefined : LINKS.some((member) => links[member] === undefined)) {
     return missing("requester-link-render", "The rendered owner review page for a request that carries policy and terms links.");
   }
-  const omitted = LINKS.filter((member) => !pagePresents(html, resolved[member]));
+  const omitted = LINKS.filter((member) => links === undefined
+    ? html === undefined || !pagePresents(html, resolved[member])
+    : links[member] !== resolved[member]);
   return observed(
     SOURCE,
     omitted.length === 0,
@@ -84,12 +87,22 @@ export function requesterGrantLinks(
   requested: Readonly<Partial<Record<(typeof LINKS)[number], string>>>
 ): AssertionOutcome {
   const html = capture.renderedHtml;
-  if (html === undefined || grantDisplay === undefined) {
+  const links = capture.requesterLinks;
+  if ((html === undefined && links === undefined) || grantDisplay === undefined) {
     return missing(
       "issued-grant-client-display",
       "The rendered owner review page and the client_display of the grant issued after that review was approved."
     );
   }
+  if (links !== undefined) {
+    const conflict = LINKS.some((member) => links[member] !== undefined && (links[member] ?? undefined) !== grantDisplay[member]);
+    if (conflict) return observed(SOURCE, false, "", "The grant carries different link targets from the observed owner review.");
+    if (LINKS.some((member) => links[member] === undefined) || LINKS.every((member) => links[member] === null)) {
+      return missing("owner-page-presented-uri", "A complete owner review link observation including at least one presented target.");
+    }
+    return observed(SOURCE, true, "The grant carries exactly the link targets observed on the owner review.", "");
+  }
+  if (html === undefined) return missing("requester-link-render", "The rendered owner review.");
   // With no URI on the page and none on the grant, "exactly the URIs presented" holds for any grant: the clause is undecided.
   const presentedAny = LINKS.some((member) => {
     const link = requested[member];

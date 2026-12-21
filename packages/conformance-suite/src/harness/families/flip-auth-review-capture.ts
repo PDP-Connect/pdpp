@@ -13,6 +13,23 @@ import { callRoute, type RouteReply } from "../kit/route-template.ts";
 import type { SelectionReviewTerms } from "../selection-fixture.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
 
+export function requesterLinkRegion(region: CapturedRegion | undefined, finalVisibleReview: boolean): string | null | undefined {
+  if (region?.visible === true && region.href) return region.href;
+  if (finalVisibleReview && (region?.found === false || region?.visible === false)) return null;
+  return undefined;
+}
+
+export function requesterLinkObservations(regions: Readonly<Record<string, CapturedRegion>> | undefined): AuthorizationReview["requesterLinks"] {
+  if (regions === undefined) return undefined;
+  const finalVisibleReview = regions.accessMode?.visible === true || regions.purposeCode?.visible === true;
+  const policyLink = requesterLinkRegion(regions.requesterPolicyLink, finalVisibleReview);
+  const termsLink = requesterLinkRegion(regions.requesterTermsLink, finalVisibleReview);
+  return {
+    ...(policyLink !== undefined && { policy_uri: policyLink }),
+    ...(termsLink !== undefined && { tos_uri: termsLink }),
+  };
+}
+
 function accessModeOf(words: string | undefined): "continuous" | "single_use" | undefined {
   const access = words?.trim().toLowerCase();
   if (access === "continuous" || /^ongoing access\b/u.test(access ?? "")) return "continuous";
@@ -203,22 +220,7 @@ export async function readOpenReview(
   const logo = shownRegion("requesterLogo");
   // The links the page drew for the app (its privacy policy, terms and website), as written on the page.
   const linkOf = (key: string) => shownRegion(key)?.href;
-  const finalVisibleReview =
-    regions?.accessMode?.visible === true || regions?.purposeCode?.visible === true;
-  const observedLink = (key: string) => {
-    const region = regions?.[key];
-    if (region?.visible === true && region.href) return region.href;
-    if (region?.found === false && finalVisibleReview) return null;
-    return undefined;
-  };
-  const policyLink = observedLink("requesterPolicyLink");
-  const termsLink = observedLink("requesterTermsLink");
-  const requesterLinks = policyLink !== undefined || termsLink !== undefined
-    ? {
-        ...(policyLink !== undefined && { policy_uri: policyLink }),
-        ...(termsLink !== undefined && { tos_uri: termsLink }),
-      }
-    : undefined;
+  const requesterLinks = requesterLinkObservations(regions);
   // The client identifier the page falls back to when the client has no display name is not a display name the page rendered.
   const clientDisplay = requesterLabel && requesterLabel !== artifact?.clientId
     ? {

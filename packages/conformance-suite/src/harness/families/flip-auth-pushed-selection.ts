@@ -17,6 +17,7 @@ import type { OwnerOutcome } from "../browser/owner-pages.ts";
 import { type PageRender, renderedFieldsOf } from "../consent-render.ts";
 import { startLogoHostRecorder } from "../logo-host-recorder.ts";
 import { stop } from "../case-stop.ts";
+import { matchingOwnerCallback } from "../journey/authorization-journey.ts";
 import { requestUrlOnWire } from "../http.ts";
 import { baseValues, declaredOrigins, type KitRun, routeContext } from "../kit/kit-config.ts";
 import { plainObject, text } from "../kit/reply-reading.ts";
@@ -241,6 +242,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
   /** What the product's review route answered for the request whose review the page refused (for a stop's text). */
   const refusedReviewNotes = new WeakMap<SelectionSubmission, { readonly route: string; readonly notice: OwnerPageNotice }>();
   /** A request body a repeat key has sent: equal keys send the same state and challenge, so the product's digest of the body is equal too. */
+  const browserReceipts = new WeakMap<SelectionOutcome, string>();
   const repeated = new Map<string, { readonly verifier: string; readonly state: string }>();
   const send = async (details: readonly unknown[], options?: Parameters<SelectionFixture["submit"]>[1] & { readonly uiLocales?: string }, redirectUriOverride?: string, redeemWithoutProof = false, onOpened?: (outcome: OwnerOutcome) => void): Promise<SelectionSubmission> => {
     const owner = await parts.owner();
@@ -271,18 +273,22 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const submission = { outcome: pushed, ...(pushed.request && { sent: pushed.request }) };
     if (requestUri === undefined || entry === undefined) return submission;
     const start = declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address");
-    const opened = await owner.openReview(start);
+    const opened = await owner.openReview(start, undefined, { state, redirectUri: values.redirectUri });
     onOpened?.(opened.outcome);
-    const capturedCallback = (arrival: URLSearchParams | undefined): SelectionSubmission => {
-      const outcome = pushedOwnerCallback(arrival, values.redirectUri, client.redirectUri, state);
+    const capturedCallback = (arrivalUrl: string | undefined): SelectionSubmission => {
+      const receipt = arrivalUrl === undefined ? null : URL.parse(arrivalUrl);
+      const matched = receipt && matchingOwnerCallback([receipt], 0, { state, redirectUri: values.redirectUri });
+      const outcome = matched ? pushedOwnerCallback(matched.searchParams, values.redirectUri, matched.href, state) : undefined;
       return outcome
         ? { ...submission, ownerEntry: "callback", outcome }
         : { ...submission, ownerEntry: "pending" };
     };
     if (opened.outcome.kind === "returned") {
-      return capturedCallback(owner.lastArrival());
+      return capturedCallback(opened.arrivalUrl);
     }
-    const refusal = await owner.shownRefusal();
+    // Refusal markers are diagnostic for a stalled owner page only. An open decision
+    // is already a stronger observation, even when the kit has not captured its show task.
+    const refusal = opened.outcome.kind === "stuck" ? await owner.shownRefusal() : undefined;
     if (refusal !== undefined) {
       const notice = ownerPageNotice(refusal);
       const note = await refusedReviewNote(run, owner, opened.outcome.url);
@@ -291,7 +297,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
       const declined = notice.code !== undefined && typeof owner.decideOpenReview === "function"
         ? await owner.decideOpenReview("deny", opened).catch(() => undefined)
         : undefined;
-      const observation = capturedCallback(declined?.arrival);
+      const observation = capturedCallback(declined?.arrivalUrl);
       refusedReviewNotes.set(observation, { route: note, notice });
       return observation;
     }
@@ -414,6 +420,7 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               // AS-32: the same kind of code redeemed with the client's proof left out.
               const exchanged = await callRoute(tokenExchange, { ...values, code, codeVerifier: redeemWithoutProof ? "" : verifier }, routeContext(run));
               const outcome = outcomeOf(exchanged);
+              if (!routeOnly && "arrivalUrl" in decided && typeof decided.arrivalUrl === "string") browserReceipts.set(outcome, decided.arrivalUrl);
               const grant = grantOfToken(outcome.status, outcome.body);
               const refreshToken = text(plainObject(outcome.body).refresh_token);
               const retainedTerms = await retainedRecipientTerms(text(plainObject(outcome.body).grant_id), review.sourceAlias);
@@ -460,7 +467,10 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
         throw stop.control("selectionFixture.resultDelivery", `The owner's review did not open for the ${without ? "second" : "first"} request of the result-delivery trace (${answer} HTTP ${submission.outcome.status} ${body}; the review route says ${route}; page observation: ${page})`);
       }
       const approved = await chosen.review.approve();
-      return approved === null ? undefined : { outcome: approved.outcome, callback: Object.fromEntries(owner.lastArrival() ?? []) as Record<string, string> };
+      if (approved === null) return undefined;
+      const receipt = browserReceipts.get(approved.outcome);
+      if (receipt === undefined) return undefined;
+      return { outcome: approved.outcome, callback: Object.fromEntries(new URL(receipt).searchParams) };
     };
     const withProof = await decided(false);
     const withoutProof = await decided(true);
@@ -490,9 +500,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const answer = (outcome: SelectionOutcome) => ({ status: outcome.status, ...(outcome.errorCode !== undefined && { decodedDecision: true as const }) });
     const registered = await send([detail]);
     const chosen = await registered.choose?.();
-    if (chosen && "review" in chosen) await chosen.review.approve();
-    const arrival = owner.lastArrival();
-    const callback = arrival === undefined ? undefined : `${owner.client().redirectUri}?${arrival.toString()}`;
+    const approved = chosen && "review" in chosen ? await chosen.review.approve() : undefined;
+    const callback = approved ? browserReceipts.get(approved.outcome) : undefined;
     if (callback === undefined) return null;
     const unregistered = await send([detail], undefined, UNREGISTERED_CALLBACK);
     return [
