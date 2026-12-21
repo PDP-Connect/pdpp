@@ -47,3 +47,13 @@ test("the stand-in's count and membership pass in both token scopes and fail wit
     await peer.close();
   }
 });
+
+test("8.L2071a: the owner listing may also name a stream a fixture wrote on demand, and nothing else extra", async () => {
+  const { listsExpectedStreams } = await import("../src/tests/resource-family-access.ts");
+  const expected = ["notes", "tags"];
+  assert.equal(listsExpectedStreams(["notes", "tags"], expected, ["legacy_instants"]), true);
+  assert.equal(listsExpectedStreams(["legacy_instants", "notes", "tags"], expected, ["legacy_instants"]), true);
+  assert.equal(listsExpectedStreams(["legacy_instants", "notes", "tags"], expected), false);
+  assert.equal(listsExpectedStreams(["notes", "other", "tags"], expected, ["legacy_instants"]), false);
+  assert.equal(listsExpectedStreams(["notes"], expected, ["legacy_instants"]), false);
+});

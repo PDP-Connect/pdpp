@@ -737,6 +737,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly ownerAuthorizedInstances?: Readonly<Record<string, readonly string[]>>;
     /** Complete set of stream names in the owner bearer’s fixture store, when arranged independently. */
     readonly ownerStreams?: readonly string[];
+    /** Streams declared but empty at seed time that a later fixture may write to, so the owner listing may also name them. */
+    readonly ownerStreamsWrittenLater?: readonly string[];
     /**
      * The instances this store really holds, when it holds fewer than the cast names (a server with one
      * instance per source holds only `cast.instances.first`). Absent means every instance in the cast.

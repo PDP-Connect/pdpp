@@ -24,7 +24,7 @@ import { baseValues, connectionOf, internalSubjectOf, type KitRun, ownerReadScop
 import { withSourceViews } from "../kit/source-views.ts";
 import { callRoute, kitFault, type RouteContext } from "../kit/route-template.ts";
 import { ProductAnswer } from "../product-answer.ts";
-import { DISPOSABLE_STREAMS, DISPOSABLE_VIEW, LEGACY_STREAMS } from "./legacy-extras.ts";
+import { DISPOSABLE_STREAMS, DISPOSABLE_VIEW, LEGACY_STREAMS, ON_DEMAND_STREAMS } from "./legacy-extras.ts";
 import { holds, routeRefusal } from "./record-writes.ts";
 import { mintedOwner } from "./minted-owner.ts";
 import { confirmedConnectionExpansionId } from "./connection-expansion-witness.ts";
@@ -526,6 +526,10 @@ export async function seedResourceCast(options: {
     },
     // The streams the owner's store holds are the ones the suite declared for its source and wrote a record to.
     ownerStreams: caseValues.declaration.streams.map(({ name }) => name).filter((name) => storedStreams.has(name)),
+    // A stream a fixture writes only when a case asks (the instants) is empty now and may hold records by the time a case lists.
+    ownerStreamsWrittenLater: caseValues.declaration.streams
+      .map(({ name }) => name)
+      .filter((name) => !storedStreams.has(name) && ON_DEMAND_STREAMS.has(name)),
     blobs: storedBlob
       ? [
           {

@@ -41,6 +41,8 @@ export const LEGACY_STREAMS = {
 export const COMPOUND_KEY_RECORD = { owner_id: "owner-1", item_id: "item-1" } as const;
 export const COMPOUND_KEY_ID = JSON.stringify([COMPOUND_KEY_RECORD.owner_id, COMPOUND_KEY_RECORD.item_id]);
 
+/** Streams empty at seed time that a fixture may write to later in the run: an owner listing may name them once it has. */
+export const ON_DEMAND_STREAMS: ReadonlySet<string> = new Set([LEGACY_STREAMS.instants]);
 /** The streams whose every record the suite declares disposable (`SeededStream.disposableOwnerRecords`). */
 export const DISPOSABLE_STREAMS: ReadonlySet<string> = new Set([LEGACY_STREAMS.disposable, LEGACY_STREAMS.disposableOther]);
 /** The disposable stream's records: enough to delete one and still list, with distinct instants. */

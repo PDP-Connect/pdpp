@@ -2467,12 +2467,21 @@ const metadataTruth = defineCase(
     return { byRecord: { "8.L2045a": kinds.outcome(), "8.L2046a": selfExport.outcome() } };
   }
 );
+/**
+ * A listing names exactly the expected streams, and may also name a stream a fixture writes only on demand (empty when
+ * the store was seeded, so not expected, but listed once a case in the same run wrote to it).
+ */
+export function listsExpectedStreams(names: readonly string[], expected: readonly string[], mayAlsoList: readonly string[] = []): boolean {
+  return sameSet(names.filter((name) => expected.includes(name) || !mayAlsoList.includes(name)), expected);
+}
+
 async function compareStreamCounts(
   family: ResourcesFamily,
   seen: Observation,
   bearer: string,
   expected: readonly string[],
-  label: string
+  label: string,
+  mayAlsoList: readonly string[] = []
 ) {
   const listing = await seen.get(family, "/streams", {
     token: bearer,
@@ -2488,7 +2497,7 @@ async function compareStreamCounts(
         listDecoded &&
         names.length === streamItems.length &&
         new Set(names).size === names.length &&
-        sameSet(names, expected) &&
+        listsExpectedStreams(names, expected, mayAlsoList) &&
         object(listing.json).object === "list",
       `a positive ${label} stream-list control before comparing record counts`,
       listDecoded
@@ -2534,7 +2543,7 @@ const streamCountScopes = defineCase("stream-list-counts-match-token-scope", ["8
   await compareStreamCounts(family, seen, granted.token, [streams.primary], "client");
   const {
     ownerToken,
-    fixture: { ownerStreams },
+    fixture: { ownerStreams, ownerStreamsWrittenLater },
   } = family;
   if (!(ownerToken && ownerStreams)) {
     return seen.unobservable(
@@ -2544,7 +2553,7 @@ const streamCountScopes = defineCase("stream-list-counts-match-token-scope", ["8
       )
     );
   }
-  await compareStreamCounts(family, seen, ownerToken, ownerStreams, "owner");
+  await compareStreamCounts(family, seen, ownerToken, ownerStreams, "owner", ownerStreamsWrittenLater);
   return seen.outcome();
 });
 
