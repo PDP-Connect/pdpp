@@ -60,6 +60,8 @@ export interface StandIn {
     detailNeedsInstance?: boolean | "always";
     /** The next detail reads that name an instance answer this status, one per entry (a transient failure). */
     namedReadStatuses?: number[];
+    /** Detail reads answer a record without naming its instance. */
+    detailOmitsInstance?: boolean;
     /** The media type the product serves the blob under (the one it was sent under by default). */
     blobType?: string;
     /** What the product serves for the blob it was sent. */
@@ -384,7 +386,7 @@ export async function standIn(options: { readonly port?: number } = {}): Promise
         if (state.flags.detailStatus) return json(response, state.flags.detailStatus, { error: "broken" });
         const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && (!state.flags.multi || state.flags.detailIgnoresInstance || candidate.handle === handle));
         return row
-          ? json(response, 200, { id, data: row.data, object: "record", instance_id: row.handle })
+          ? json(response, 200, { id, data: row.data, object: "record", ...(!state.flags.detailOmitsInstance && { instance_id: row.handle }) })
           : json(response, 404, {});
       }
       if (path.startsWith("/v1/streams/") && path.endsWith("/records")) {

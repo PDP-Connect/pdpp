@@ -120,8 +120,9 @@ export function kitResourceControls(options: {
   // read naming no instance and then answered it named), a row must name this instance, and one naming none cannot prove
   // which instance it came from.
   let severalInstances = run.multiInstance || new Set([...originals.keys()].map((key) => key.slice(0, key.indexOf("\u0000")))).size > 1;
-  const isRecord = (row: Record<string, unknown>, id: string, instanceId: string) =>
-    row.id === id && (severalInstances ? row.instance_id === instanceId : row.instance_id === undefined || row.instance_id === instanceId);
+  // `named`: this read was asked again naming the instance after a refusal naming none, so its answer must show the instance.
+  const isRecord = (row: Record<string, unknown>, id: string, instanceId: string, named = false) =>
+    row.id === id && (severalInstances || named ? row.instance_id === instanceId : row.instance_id === undefined || row.instance_id === instanceId);
   const ownerRequest = async (url: string, query: Readonly<Record<string, string>>): Promise<PdppResponse> => {
     if (readMintedOwner) return request(queryBase, url, { token: await readMintedOwner(), query });
     if (context.credentials.owner === undefined) await context.renew?.("owner");
@@ -130,25 +131,26 @@ export function kitResourceControls(options: {
     return reply.status === 401 && context.renew && (await context.renew("owner")) ? ask() : reply;
   };
   // Core detail reads accept the instance selector. Source selectors are for lists.
-  const readDetail = async (stream: string, id: string, instanceId: string) => {
+  const readDetail = async (stream: string, id: string, instanceId: string): Promise<{ reply: PdppResponse; named: boolean }> => {
     const url = `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`;
-    if (severalInstances) return ownerRequest(url, { instance_id: instanceId });
+    if (severalInstances) return { reply: await ownerRequest(url, { instance_id: instanceId }), named: true };
     // Core: instance_id is required once the owner's scope covers more than one instance of the stream, and a missing one
     // is refused with 400 invalid_request. The seed itself writes a second connection, so a product that declares one
     // instance per source can still hold two here; it is asked again with the instance named.
     const plain = await ownerRequest(url, {});
-    if (!(plain.status === 400 && registeredCode(plain.json) === "invalid_request")) return plain;
+    if (!(plain.status === 400 && registeredCode(plain.json) === "invalid_request")) return { reply: plain, named: false };
     const named = await ownerRequest(url, { instance_id: instanceId });
-    // Only a named read that answers this instance's record (or that it holds none) shows the refusal was about the
-    // instance; a 400 again stays the first refusal, and any other answer is the product's, with no conclusion drawn.
-    if (named.status === 400) return plain;
-    if (named.status === 404 || (named.status === 200 && object(named.json).instance_id === instanceId)) severalInstances = true;
-    return named;
+    // A 400 again stays the first refusal. Any other answer is the product's, and a record in it must name this instance
+    // (isRecord with `named`). Only a row that names this instance shows the refusal was about the instance, so only that
+    // makes every later read name it; a 404 shows only that this instance holds no such record.
+    if (named.status === 400) return { reply: plain, named: false };
+    if (named.status === 200 && object(named.json).instance_id === instanceId) severalInstances = true;
+    return { reply: named, named: true };
   };
   // A product that cannot answer a detail read for one test record (a server error, or another record's data) has not
   // said the record is absent or present. The suite then reads the stream's list, which names every record by its key, to learn what the
   // product holds. The product's failed detail read stays the product's answer for any case that reads that record.
-  const listed = async (stream: string, id: string, instanceId: string): Promise<PdppResponse> => {
+  const listed = async (stream: string, id: string, instanceId: string, named: boolean): Promise<PdppResponse> => {
     let cursor: string | undefined;
     for (let page = 0; page < 20; page += 1) {
       const reply = await ownerRequest(`${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
@@ -161,7 +163,7 @@ export function kitResourceControls(options: {
       if (reply.status !== 200 || !Array.isArray(body.data)) {
         throw routeRefusal("ownerRead", `owner read of stream ${stream}`, reply);
       }
-      const row = body.data.map(object).find((candidate) => isRecord(candidate, id, instanceId));
+      const row = body.data.map(object).find((candidate) => isRecord(candidate, id, instanceId, named));
       if (row) return { ...reply, json: row };
       cursor = typeof body.next_cursor === "string" && body.has_more !== false ? body.next_cursor : undefined;
       if (!cursor) return { ...reply, status: 404, json: undefined };
@@ -169,11 +171,11 @@ export function kitResourceControls(options: {
     throw stop.fixture("write-not-applied", "The record is not on the first twenty pages of its stream's list");
   };
   const ownerRead = async (stream: string, id: string, instanceId: string): Promise<PdppResponse> => {
-    const detail = await readDetail(stream, id, instanceId);
+    const { reply: detail, named } = await readDetail(stream, id, instanceId);
     // A detail read that answers with a different record than the one asked for has not shown this record either.
-    const answeredOther = detail.status === 200 && !isRecord(object(detail.json), id, instanceId);
+    const answeredOther = detail.status === 200 && !isRecord(object(detail.json), id, instanceId, named);
     if (detail.status < 500 && !answeredOther) return detail;
-    return listed(stream, id, instanceId);
+    return listed(stream, id, instanceId, named);
   };
 
   const touched = new Map<string, { stream: string; id: string; instanceId: string }>();
@@ -202,7 +204,7 @@ export function kitResourceControls(options: {
       }
       const after = check(await ownerRead(change.stream, change.id, change.instanceId));
       if (after.status !== 404) {
-        throw stop.fixture("write-not-applied", `The product still holds a test record it was asked to remove (${change.stream}, the removal route answered ${sent.reply.status}: ${sent.reply.text.slice(0, 300)}; the owner read answered ${after.status})`);
+        throw stop.fixture("write-not-applied", `The product still holds a test record it was asked to remove (${change.stream}, the removal route answered ${sent.reply.status}; the owner read answered ${after.status})`);
       }
       return;
     }

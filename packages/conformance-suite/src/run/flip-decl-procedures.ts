@@ -25,7 +25,7 @@ const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 /** The one processing permission Core registers (Core 1137). */
 export const REGISTERED_PROCESSING_PERMISSION = "https://pdpp.dev/processing/ai_training";
 /** A source name no run ever writes: a read that names it asks for a source the product holds nothing of. */
-const UNHELD_SOURCE = "https://fixture.invalid/source-never-written";
+export const UNHELD_SOURCE = "https://fixture.invalid/source-never-written";
 
 export interface DeclProcedureInput {
   readonly addresses: { readonly as?: string; readonly rs?: string };

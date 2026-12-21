@@ -580,6 +580,7 @@ describe("what a write and a refusal prove", () => {
     ["does not count another instance's copy as the write it asked for", { needs: true, ignores: true }, "write-not-applied"],
     ["does not count another instance's copy answered to a read naming none", { ignores: true }, "write-not-applied"],
     ["keeps a refusal that is not about the instance as the product's answer", { needs: "always" }, "refused"],
+    ["does not count a row naming no instance, answered to the read naming it", { needs: true, ignores: true, omits: true }, "write-not-applied"],
   ] as const) {
     it(`single-declared product holding two instances: ${name}`, async () => {
       const product = await standIn();
@@ -594,7 +595,11 @@ describe("what a write and a refusal prove", () => {
           product.dropped.add("n1");
           product.flags.detailIgnoresInstance = true;
         }
-        const write = store.controls.write!({ kind: "upsert", stream: "notes", instanceId: "cin_b", id: "n1", data: { id: "n1", title: "Alpha" } });
+        if ("omits" in flags) product.flags.detailOmitsInstance = true;
+        // The other instance's copy holds what is written, so only its instance can tell it apart.
+        const held = [...seeded.originals].find(([key]) => key.startsWith("cin_a\u0000") && key.endsWith("\u0000n1"))?.[1];
+        const data = "omits" in flags && held ? { ...held, id: "n1" } : { id: "n1", title: "Alpha" };
+        const write = store.controls.write!({ kind: "upsert", stream: "notes", instanceId: "cin_b", id: "n1", data });
         if (expected === "applied") return await write;
         await assert.rejects(write, (error: unknown) =>
           expected === "write-not-applied"

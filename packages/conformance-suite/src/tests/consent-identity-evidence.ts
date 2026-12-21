@@ -295,7 +295,7 @@ function fetchAddressCase(): ConformanceCase {
 
 // ------------------------------------------------------------------- 6.12-11
 
-const UNACCEPTED_SOURCE = "https://pdpp-conformance.invalid/source/named-by-request-only";
+export const UNACCEPTED_SOURCE = "https://pdpp-conformance.invalid/source/named-by-request-only";
 
 /** How long a listener that stands for the AS's retrieval audit is given to hear a retrieval that follows the response. */
 const LISTENER_SETTLE_MS = 1500;

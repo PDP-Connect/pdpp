@@ -16,6 +16,8 @@ import { FOREIGN_SOURCE } from "../harness/seed/flip-res-foreign-source.ts";
 import { OPERATOR_SOURCE } from "../harness/seed/operator-fixture.ts";
 import { SELECTION_FIXTURE } from "../harness/selection-fixture.ts";
 import { notRunReason } from "./absence-3.ts";
+import { UNHELD_SOURCE } from "./flip-decl-procedures.ts";
+import { UNACCEPTED_SOURCE } from "../tests/consent-identity-evidence.ts";
 
 type Json = Record<string, unknown>;
 
@@ -334,7 +336,9 @@ function contextRefusals(parameters: Json): string[] {
   if (targets.length !== new Set(targets).size) bad.push("two suite sources share one product source (section 6.3)");
   // A source the kit does not alias keeps the suite's own id, so an alias that names another suite source's id would also
   // give two suite sources one identity, and a review naming it could stand for either.
-  const suiteSources = new Set([DEFAULT_SOURCE, FOREIGN_SOURCE, SELECTION_FIXTURE.source, SHARED_SOURCE_ID, OPERATOR_SOURCE.id, ...aliases.map(([from]) => from)]);
+  // The sources a case names to show the product holds or accepts nothing of them are reserved too: an alias onto one would
+  // make that absence a source the run holds.
+  const suiteSources = new Set([DEFAULT_SOURCE, FOREIGN_SOURCE, SELECTION_FIXTURE.source, SHARED_SOURCE_ID, OPERATOR_SOURCE.id, UNHELD_SOURCE, UNACCEPTED_SOURCE, ...aliases.map(([from]) => from)]);
   for (const [from, to] of aliases) {
     if (to !== from && suiteSources.has(to)) bad.push(`source alias ${from}->${to} names another suite source, so two suite sources would share one identity (section 6.3)`);
   }
