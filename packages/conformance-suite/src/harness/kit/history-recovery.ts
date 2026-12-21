@@ -13,7 +13,10 @@ import { callRoute, expandAddress, kitFault, type RouteTemplate } from "./route-
 
 type HistoryRoute = "lifecycleHistory" | "lifecycleReestablish";
 
-/** These protected controls use the owner's independently provisioned bootstrap credential, even while the AS fails closed. */
+/**
+ * These protected controls start from the owner's independently provisioned bootstrap credential, even while the AS fails
+ * closed. A route that names `{ownerToken}` cannot start there, so it is refused.
+ */
 export function bootstrapHistoryRoute(run: KitRun, name: HistoryRoute): RouteTemplate | undefined {
   const route = run.parameters.routes?.[name];
   if (route?.as !== "owner" || route.method.toUpperCase() !== (name === "lifecycleHistory" ? "GET" : "POST")) return undefined;
@@ -31,9 +34,15 @@ export async function sendBootstrapHistory(run: KitRun, name: HistoryRoute) {
   const bearer = Boolean(context.credentials.owner);
   recordRestoreCredential(bearer ? "bootstrap-bearer" : bootstrap() ? "owner-cookie" : "none", bearer ? adoptedBootGeneration(run) : undefined);
   if (!bootstrap()) throw kitFault(name, "owner history control has no bootstrap credential");
-  // Keep the actor/session and allowed origins, but no first or fallback source mint. A 401 stands if
-  // ordinary owner-session renewal did not suffice.
-  const { mintOwnerToken: _mint, scopedOwnerFirst: _scoped, ...independent } = context;
+  // The bootstrap credential is asked first. A product that takes it only to mint answers 401 here; the running product is
+  // then asked for one new owner token. `routeContext` made this minter for this call, so no token from before a restore
+  // can be sent. A product that issues none while its history is unavailable leaves the 401 standing.
+  const { mintOwnerToken: mint, scopedOwnerFirst: _scoped, ...rest } = context;
+  const independent = { ...rest, ...(mint && { mintOwnerToken: async (asked: Parameters<typeof mint>[0]) => {
+    const token = await mint(asked);
+    recordRestoreCredential("minted-owner-token", bearer ? adoptedBootGeneration(run) : undefined);
+    return token;
+  } }) };
   return await restoreStage(name === "lifecycleHistory" ? "protected-read" : "history-repair",
     () => callRoute(route, values, independent), (value) => value.reply.status);
 }

@@ -494,7 +494,10 @@ admission cases that judge a product's answer to a document member use it. A kit
 
 Destructive history cases on a shared instance require both the protected owner GET `lifecycleHistory` and
 the owner POST `lifecycleReestablish` under the independently provisioned owner session. These controls must
-work while history is unavailable; they cannot reference `{ownerToken}` or rely on a source-scoped token mint.
+work while history is unavailable, and they cannot reference `{ownerToken}`. The suite sends the bootstrap credential
+first. If the control answers 401 and the kit declares `ownerTokenMint`, the suite asks the running product for one new
+owner token and sends the control once more. It never sends a token minted before the restore. If the product mints none
+in that state, the 401 stands.
 The suite checks `current: true` before changing history; unavailable controls are Not run, not permission to mutate.
 On hand-back the suite adopts the restarted instance, uses that recovery only after a protected `current: false`
 read, and verifies `current: true` afterward. A marked reboot requires actual fresh owner proof: the declared

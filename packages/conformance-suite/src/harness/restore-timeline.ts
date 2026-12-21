@@ -8,7 +8,7 @@ const MAX_STAGES = 128;
 export type RestoreStage = "snapshot" | "restore" | "start" | "boot-adoption" | "handoff" |
   "owner-proof" | "owner-credential" | "preflight-read" | "protected-read" | "history-repair" |
   "clock-step" | "grant-setup" | "product-read" | "owner-read" | "evidence-finalize";
-export type RestoreCredentialSource = "bootstrap-bearer" | "owner-cookie" | "none";
+export type RestoreCredentialSource = "bootstrap-bearer" | "owner-cookie" | "minted-owner-token" | "none";
 export interface RestoreStageRow {
   readonly stage: RestoreStage;
   readonly offsetMs: number;

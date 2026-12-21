@@ -27,7 +27,7 @@ const fixtureKit = (scoped: boolean, missing: boolean): KitRun => ({
   },
 } as unknown as KitRun);
 
-test("degraded-history routes neither require a scoped mint nor retry 401 through one", async (t) => {
+test("a degraded-history route asks the bootstrap credential first, and its 401 stands when the product mints no token", async (t) => {
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -41,7 +41,36 @@ test("degraded-history routes neither require a scoped mint nor retry 401 throug
   const supplied = from(false, false);
   assert.ok(supplied.readRestoreHistory);
   assert.equal((await supplied.readRestoreHistory()).status, 401);
-  assert.deepEqual(paths, ["/history"]);
+  assert.equal(paths[0], "/history");
+  assert.equal(paths.filter((path) => path === "/history").length, 1);
+  assert.equal(paths.filter((path) => path.startsWith("/mint/")).length, 1);
+});
+
+test("a degraded-history read that refuses the bootstrap credential is asked once more under a token minted for that read", async (t) => {
+  let minted = 0;
+  const reads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const sent = new Request(input, init);
+    const bearer = sent.headers.get("authorization") ?? "";
+    if (new URL(sent.url).pathname.startsWith("/mint/")) {
+      assert.equal(bearer, "Bearer synthetic-owner-session");
+      minted += 1;
+      return Response.json({ token: `synthetic-minted-${minted}` });
+    }
+    reads.push(bearer);
+    // Only the newest token is alive, as after a restart that ended the earlier ones.
+    return bearer === `Bearer synthetic-minted-${minted}` && minted > 0
+      ? Response.json({ current: false })
+      : Response.json({}, { status: 401 });
+  });
+  const { readRestoreHistory } = lifecycleMembersFromRoutes({ run: fixtureKit(false, false), issueGrant: async () => null });
+  assert.ok(readRestoreHistory);
+  assert.equal((await readRestoreHistory()).status, 200);
+  assert.equal((await readRestoreHistory()).status, 200);
+  assert.deepEqual(reads, [
+    "Bearer synthetic-owner-session", "Bearer synthetic-minted-1",
+    "Bearer synthetic-owner-session", "Bearer synthetic-minted-2",
+  ]);
 });
 
 for (const missing of ["read", "recovery", "not-current"] as const) {
