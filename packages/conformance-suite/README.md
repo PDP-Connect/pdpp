@@ -11,6 +11,8 @@ This release uses the October 27 Core v0.1.0 text at commit `2553c73117642b8038f
 
 The report records a SHA-256 digest for the suite code, workspace validator sources, deterministic fixture code, locked spec and dependency lockfile. Keep the target adapter revision and deployment evidence with the run.
 
+Testing your own product? [Start with your implementation](docs/test-your-implementation.md).
+
 ## Quickstart: run one example kit
 
 This runs the suite against a small example product, the suite's reference client, through its kit (the
