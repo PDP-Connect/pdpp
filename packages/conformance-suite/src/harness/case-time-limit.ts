@@ -189,7 +189,11 @@ export function startCaseTimeLimit(
               resetProductClock();
               recovered = true;
             } catch (recoveryError) {
-              if (isBootCredentialAdoptionError(recoveryError)) throw recoveryError;
+              // The product booted with credentials no case adopted: quarantine it, then end the run (exit 70).
+              if (isBootCredentialAdoptionError(recoveryError)) {
+                quarantinedCaseChannels.add(channel);
+                throw recoveryError;
+              }
               // An unverified recovery quarantines the channel below.
             }
           }
