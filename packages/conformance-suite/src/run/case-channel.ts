@@ -268,6 +268,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       } else if (!ANY_STATE_FAULTS.has(name)) {
         throw new ChannelError(400, `fault ${name} is not in the closed list of section 4.12`);
       }
+      const bootRevision = context.instance().bootRevision;
       const made = await context.fault?.([name, ...(argument === undefined ? [] : ["--arg", argument])]);
       if (made === undefined || made.outcome === "not-offered") {
         throw new ChannelError(409, `the launcher offers no fault ${name}`);
@@ -275,7 +276,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string, clos
       if (made.outcome === "failed") {
         throw new ChannelError(409, made.message ?? `the launcher's fault ${name} failed`);
       }
-      return { stdout: made.stdout };
+      return { stdout: made.stdout, credentialsChanged: context.instance().bootRevision !== bootRevision };
     },
     "second-instance": async (body) => {
       const restoreFrom = body.restoreFrom === undefined ? undefined : typeof body.restoreFrom === "string" ? saved.get(body.restoreFrom) : undefined;

@@ -181,8 +181,8 @@ export const onProductBoot = (listener: () => Promise<void>): (() => void) => {
 };
 /** How many times this process saw the product boot again. */
 export const productBoots = (): number => boots;
-/** Strict (recovery): every listener still runs, then the first failure is thrown, so stale secrets fail recovery. */
-async function booted(strict = false): Promise<void> {
+/** Every listener runs, but an unadopted boot must not be reported as a successful transition. */
+async function booted(): Promise<void> {
   caseEpoch.getStore()?.signal.throwIfAborted();
   boots += 1;
   const failures: unknown[] = [];
@@ -195,7 +195,7 @@ async function booted(strict = false): Promise<void> {
   } finally {
     bootTransitions.delete(transition);
   }
-  if (strict && failures.length) throw new Error("a boot listener failed during recovery", { cause: failures[0] });
+  if (failures.length) throw new Error("the case did not adopt the product's new boot credentials", { cause: failures[0] });
 }
 
 export function caseChannelFromEnv(env: NodeJS.ProcessEnv = process.env): CaseChannelClient | undefined {
@@ -262,7 +262,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
         await Promise.allSettled([...bootTransitions.keys()]);
         signal.throwIfAborted();
         await caseEpoch.run({ id: `recovery-${id}`, signal, deadlineAt: expiresAt }, async () => {
-          await booted(true);
+          await booted();
           for (const verify of recoveryListeners) await verify();
         });
       }, budget);
@@ -309,7 +309,11 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       recordClockMove(move);
       await booted();
     },
-    fault: async (name, argument) => String((await call("fault", { name, ...(argument !== undefined && { argument }) })).stdout ?? ""),
+    fault: async (name, argument) => {
+      const said = await call("fault", { name, ...(argument !== undefined && { argument }) });
+      if (said.credentialsChanged === true) await booted();
+      return String(said.stdout ?? "");
+    },
     secondInstance: async (options = {}) => {
       const made = await call("second-instance", { ...options });
       const id = String(made.id);

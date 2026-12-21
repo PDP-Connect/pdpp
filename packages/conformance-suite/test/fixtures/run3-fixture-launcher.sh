@@ -4,6 +4,7 @@
 #   --exit-early   `up` prints a reason and exits 1 before it writes the env file
 #   --no-env-file  `up` starts the product but never writes the env file
 #   --short-secret `up` writes FIXTURE_SECRET as a 2-character string
+#   --rotate-owner-credential  mint a different private fixture credential on every up
 #   --ignore-term  the product ignores SIGTERM, so only SIGKILL ends it
 #   --clock-wrong  `clock` moves the product's clock 10 s further than asked
 #   --fail-on-stop `up` stops the product on SIGTERM and then exits 1 (a launcher that reports a clean stop as a failure)
@@ -12,7 +13,7 @@
 #   --built SHA    `prepare` reports SHA as the product commit it built (section 6.4); without it, it reports nothing
 # `clock --advance N` / `--set-back N` moves the clock the product reports in its Date header (section 4.8).
 set -u
-verb="" built="" fail_on_stop=0 exit_early=0 no_env_file=0 short_secret=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
+verb="" built="" fail_on_stop=0 exit_early=0 no_env_file=0 short_secret=0 rotate_owner=0 ignore_term=0 clock_wrong=0 no_restart=0 config="" move="" seconds=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     prepare|up|down|release|clock|fault) verb="$1" ;;
@@ -26,6 +27,7 @@ while [ "$#" -gt 0 ]; do
     --fail-on-stop) fail_on_stop=1 ;;
     --no-env-file) no_env_file=1 ;;
     --short-secret) short_secret=1 ;;
+    --rotate-owner-credential) rotate_owner=1 ;;
     --ignore-term) ignore_term=1 ;;
   esac
   shift
@@ -67,7 +69,12 @@ case "$verb" in
     printf '%s' "$PDPP_INSTANCE" > "$PDPP_STATE_DIR/instance-role"
     env | sed 's/=.*//' | sort > "$PDPP_STATE_DIR/launcher-env-names.txt"
     if [ "$ignore_term" = 1 ]; then trap '' TERM; fi
-    PORT="$PDPP_LISTEN_APP" IGNORE_TERM="$ignore_term" "$(command -v node)" "$here/run3-fixture-server.mjs" >server.log 2>&1 < /dev/null &
+    owner_credential=""
+    if [ "$rotate_owner" = 1 ]; then
+      owner_credential="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')" || exit 1
+    fi
+    PORT="$PDPP_LISTEN_APP" IGNORE_TERM="$ignore_term" FIXTURE_OWNER_CREDENTIAL="$owner_credential" \
+      "$(command -v node)" "$here/run3-fixture-server.mjs" >server.log 2>&1 < /dev/null &
     product=$!
     if [ "$fail_on_stop" = 1 ]; then trap 'kill "$product" 2>/dev/null; wait "$product"; exit 1' TERM; fi
     if [ "$no_env_file" = 0 ]; then
@@ -77,7 +84,11 @@ case "$verb" in
       done
       secret="s3cret-value-not-for-logs"
       if [ "$short_secret" = 1 ]; then secret="ab"; fi
-      printf '{"FIXTURE_SECRET":"%s"}' "$secret" > "$PDPP_ENV_FILE"
+      if [ "$rotate_owner" = 1 ]; then
+        printf '{"FIXTURE_SECRET":"%s","OWNER_TOKEN":"%s"}' "$secret" "$owner_credential" > "$PDPP_ENV_FILE"
+      else
+        printf '{"FIXTURE_SECRET":"%s"}' "$secret" > "$PDPP_ENV_FILE"
+      fi
     fi
     wait "$product"
     ;;

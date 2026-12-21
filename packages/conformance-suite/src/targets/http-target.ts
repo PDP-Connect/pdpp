@@ -519,12 +519,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     // Generic operator-diagnostic control through the case channel, independent of the introspection route.
     const operatorDiagnostic = channel && abilities?.fault ? operatorDiagnosticControl(channel) : undefined;
     if (!introspect) return { ...(operatorDiagnostic && { operatorDiagnostic }) };
-    const rawFault = abilities?.fault === true ? channel?.storedFault : undefined;
-    const storedFault: typeof rawFault = rawFault && (async (change, grantId, selector) => {
-      const done = await rawFault(change, grantId, selector);
-      await this.takeTheNewBoot();
-      return done;
-    });
+    const storedFault = abilities?.fault === true ? channel?.storedFault : undefined;
     this.storedKindFault = storedFault;
     const ending = kitEndGrant(kit, mintValues);
     const mint = kit.parameters.routes?.ownerTokenMint;
@@ -550,7 +545,6 @@ export class HttpTargetAdapter implements TargetAdapter {
             // The running instance is stopped first: a launcher asked to start again while it runs reuses the running server.
             await (abilities.stopProduct ? channel.stopProduct() : channel.crash());
             await channel.startAgain({ durable: true, lifetimes: { accessToken: SHORT_ACCESS_TOKEN_SECONDS } });
-            await this.takeTheNewBoot();
           }
         : undefined;
     return {
@@ -591,20 +585,11 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   /** The run's own process actions as a lifecycle deployment (run-lifecycle-deployment.ts). Outside a run: nothing. */
   private async buildRunLifecycle(): Promise<void> {
-    const plain = caseChannelFromEnv();
+    const channel = caseChannelFromEnv();
     const kit = this.config.kit;
-    if (!(plain && kit)) {
+    if (!(channel && kit)) {
       return;
     }
-    // A product that starts again prints new private values and drops its earlier sessions (the per-boot owner token,
-    // the owner session): the run's values are read again and the owner signs in anew before the next request.
-    const channel: typeof plain = {
-      ...plain,
-      startAgain: async (configuration) => {
-        await plain.startAgain(configuration);
-        await this.takeTheNewBoot();
-      },
-    };
     const abilities = await channel.abilities();
     this.wholeStore = channelWholeStore(channel, abilities);
     // A product the run can kill and start again: a revocation can be interrupted after it was acknowledged, and the clock moved.
@@ -686,9 +671,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     refreshRunSecrets(kit, path);
     const secrets = kit.secrets as Record<string, string>;
     const { signer } = ownerSignerEntry(kit.parameters, secrets);
-    if (signer) {
-      Object.assign(kit, { signer });
-    }
+    Object.assign(kit, { signer });
     await (await this.journey?.catch(() => undefined))?.renewOwnerSession();
   }
 
@@ -715,15 +698,7 @@ export class HttpTargetAdapter implements TargetAdapter {
           storedFault: async () => {
             const channel = caseChannelFromEnv();
             const offered = (await channel?.abilities().catch(() => undefined))?.fault === true;
-            const verb = offered ? channel?.storedFault : undefined;
-            return (
-              verb &&
-              (async (change, grantId, selector) => {
-                const done = await verb(change, grantId, selector);
-                await this.takeTheNewBoot();
-                return done;
-              })
-            );
+            return offered ? channel?.storedFault : undefined;
           },
           // The grant-integrity trial asks the product about each token it issued, as its own introspection answers.
           introspect: () =>
@@ -1435,7 +1410,8 @@ export class HttpTargetAdapter implements TargetAdapter {
     const fresh = seeded && !seeded.error && "freshOwnerReader" in seeded ? seeded.freshOwnerReader : undefined;
     const kit = this.config.kit;
     // The run's current values first: a product that booted again made a new owner credential.
-    return fresh ? await fresh() : ((kit && secretOf(kit.parameters.identities?.owner?.credential, kit.secrets)) ?? this.config.ownerToken);
+    const reference = kit?.parameters.identities?.owner?.credential;
+    return fresh ? await fresh() : kit && reference !== undefined ? secretOf(reference, kit.secrets) : this.config.ownerToken;
   }
 
   get advertisedIssuer(): string | undefined {

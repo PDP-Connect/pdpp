@@ -14,6 +14,12 @@ const offset = () => {
   }
 };
 const server = createServer((request, response) => {
+  if (request.method === "POST" && request.url === "/owner/token" && process.env.FIXTURE_OWNER_CREDENTIAL) {
+    const current = request.headers.authorization === `Bearer ${process.env.FIXTURE_OWNER_CREDENTIAL}`;
+    response.writeHead(current ? 200 : 401, { "content-type": "application/json" });
+    response.end(JSON.stringify({ ok: current }));
+    return;
+  }
   response.sendDate = false;
   response.writeHead(request.url === "/health" ? 200 : 404, { "content-type": "application/json", date: new Date(Date.now() + offset() * 1000).toUTCString() });
   response.end(JSON.stringify({ ok: true }));

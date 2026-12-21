@@ -9,30 +9,37 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { KitRun } from "./kit-config.ts";
 
-/** Replace the run's private values with the context file's `env`. Returns the names whose value changed. */
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+
+function read(file: string | undefined): Record<string, unknown> | undefined {
+  if (!file) return undefined;
+  try { return object(JSON.parse(readFileSync(file, "utf8"))); } catch { return undefined; }
+}
+
+/** Adopt the runner's filtered, atomic credential snapshot. Never overlay a launcher-owned file on it. */
 export function refreshRunSecrets(run: KitRun, contextFile: string | undefined, envFile: string | undefined = process.env.PDPP_ENV_FILE): readonly string[] {
+  const env = contextFile === undefined ? read(envFile) : object(read(contextFile)?.env);
+  if (!env) {
+    if (contextFile !== undefined) throw new Error("the suite's private product context could not be read");
+    return [];
+  }
   const secrets = run.secrets as Record<string, string>;
   const changed: string[] = [];
-  const take = (env: unknown) => {
-    if (env === null || typeof env !== "object" || Array.isArray(env)) return;
-    for (const [name, value] of Object.entries(env)) {
-      if (typeof value === "string" && secrets[name] !== value) {
-        secrets[name] = value;
-        if (!changed.includes(name)) changed.push(name);
+  if (contextFile !== undefined) {
+    for (const name of Object.keys(secrets)) {
+      if (!Object.hasOwn(env, name) || typeof env[name] !== "string") {
+        delete secrets[name];
+        changed.push(name);
       }
     }
-  };
-  const read = (file: string | undefined): unknown => {
-    if (!file) return undefined;
-    try {
-      return JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      return undefined;
+  }
+  for (const [name, value] of Object.entries(env)) {
+    if (typeof value === "string" && secrets[name] !== value) {
+      secrets[name] = value;
+      changed.push(name);
     }
-  };
-  take((read(contextFile) as { env?: unknown } | null | undefined)?.env);
-  // The launcher's own env file (the names it printed on its last start): a verb that starts the product again rewrites it.
-  take(read(envFile));
+  }
   return changed;
 }
 
@@ -44,15 +51,6 @@ const fingerprint = (value: unknown): string => (typeof value === "string" && va
  * run sent is the one the launcher last wrote (a stale value) or the product refused the current one.
  */
 export function describeCredentialState(run: KitRun, contextFile: string | undefined, envFile: string | undefined = process.env.PDPP_ENV_FILE): string {
-  const read = (file: string | undefined): Record<string, unknown> | undefined => {
-    if (!file) return undefined;
-    try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
-      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
-    } catch {
-      return undefined;
-    }
-  };
   const context = (read(contextFile)?.env ?? undefined) as Record<string, unknown> | undefined;
   const env = read(envFile);
   const names = Object.keys(run.secrets).filter((name) => /TOKEN/u.test(name));

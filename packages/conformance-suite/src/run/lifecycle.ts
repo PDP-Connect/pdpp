@@ -522,6 +522,23 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
     throw new Refusal(`The launcher's \`up\` did not write $PDPP_ENV_FILE within ${timings.startSeconds} s`);
   };
 
+  // Executors and the case channel can hold references to a view across restarts.
+  // Publish the authoritative child snapshot before advancing those existing maps.
+  const bootRevisions = new Map<number, number>();
+  const publishInstanceCredentials = (
+    view: InstanceView, env: Record<string, string>, values: Values, context: Record<string, unknown>,
+  ): void => {
+    const revision = (bootRevisions.get(view.n) ?? 0) + 1;
+    writePrivate(view.contextFile, JSON.stringify({ ...context, values, env, bootRevision: revision }));
+    const heldEnv = view.env as Record<string, string>;
+    const heldValues = view.values as Record<string, Values[string]>;
+    for (const name of Object.keys(heldEnv)) if (!Object.hasOwn(env, name)) delete heldEnv[name];
+    for (const name of Object.keys(heldValues)) if (!Object.hasOwn(values, name)) delete heldValues[name];
+    Object.assign(heldEnv, env);
+    Object.assign(heldValues, values);
+    bootRevisions.set(view.n, revision);
+  };
+
   /** Start an instance. With `again`, the same state folder and ports: a restart, not a new instance. */
   const bringUp = async (
     again?: LedgerInstance,
@@ -695,8 +712,12 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
     const values: Values = { ...output, ...suiteValues };
     await ready(health, Object.values(urls), began + startMs);
     // Read by the executor's child only. It is in the private folder, not in the state folder the product can write.
-    const contextFile = join(fenceDir, `context-${n}.json`);
-    writePrivate(contextFile, JSON.stringify({ runId, values, urls, env: output, peers: peerEnv }));
+    const view: InstanceView = views.get(n) ?? {
+      n, stateDir, values: {}, env: {}, contextFile: join(fenceDir, `context-${n}.json`), health,
+      get bootRevision() { return bootRevisions.get(n) ?? 0; },
+      ...(entry.operatorEvents && { operatorEvents: entry.operatorEvents }),
+    };
+    publishInstanceCredentials(view, output, values, { runId, urls, peers: peerEnv });
     (manifest.instances as unknown[]).push({
       n,
       ports,
@@ -705,7 +726,6 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
       ...(dropped.length > 0 ? { envNamesIgnored: dropped.sort() } : {}),
       ...(again ? { restart: true } : {}),
     });
-    const view: InstanceView = { n, stateDir, values, env: output, contextFile, health, ...(entry.operatorEvents && { operatorEvents: entry.operatorEvents }) };
     if (!seconds.has(n)) {
       current = view;
     }
@@ -727,16 +747,19 @@ async function runWith(options: RunOptions, redact: Redactor, hasProc: boolean):
       return;
     }
     if (again === null || typeof again !== "object" || Array.isArray(again)) return;
-    const env = view.env as Record<string, string>;
-    const values = view.values as Record<string, string>;
+    const env = { ...view.env };
+    const values = { ...view.values };
+    let changed = false;
     for (const [name, value] of Object.entries(again)) {
       if (typeof value !== "string" || value.length < MIN_SECRET || !allowedEnv.has(name) || RESERVED.has(name) || env[name] === value) continue;
       learn(value);
       env[name] = value;
       values[name] = value;
+      changed = true;
     }
+    if (!changed) return;
     const held = JSON.parse(readFileSync(view.contextFile, "utf8")) as Record<string, unknown>;
-    writePrivate(view.contextFile, JSON.stringify({ ...held, values, env }));
+    publishInstanceCredentials(view, env, values, held);
   };
 
   /** Version 3: SIGTERM to the instance's group, then SIGKILL; whether it ended on SIGTERM alone is kept per instance. */

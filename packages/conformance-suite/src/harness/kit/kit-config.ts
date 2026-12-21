@@ -352,13 +352,13 @@ export function routeContext(run: KitRun, session?: RouteContext["session"]): Ro
   for (const [actor, identity] of Object.entries(identities)) {
     if (secretOf(identity?.credential, run.secrets) !== undefined) {
       // Read from the run's private values each time, until a renewal sets it: a product that started again printed new ones.
-      let renewed: string | undefined;
+      let renewed: { value: string; boot: number } | undefined;
       Object.defineProperty(credentials, actor, {
         configurable: true,
         enumerable: true,
-        get: () => renewed ?? secretOf(identity?.credential, run.secrets),
+        get: () => renewed?.boot === productBoots() ? renewed.value : secretOf(identity?.credential, run.secrets),
         set: (value: string) => {
-          renewed = value;
+          renewed = { value, boot: productBoots() };
         },
       });
     }

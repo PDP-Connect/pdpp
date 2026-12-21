@@ -12,6 +12,8 @@ import type { Values } from "./fill.ts";
 export interface InstanceView {
   /** A private file (0600) holding the launcher's `env` output and the addresses, for a child process. Removed with the state folder. */
   readonly contextFile: string;
+  /** Private credential publication revision for this instance; no credential values are sent over the case channel. */
+  readonly bootRevision?: number;
   /** The address the suite checked for readiness. */
   readonly health: string;
   /** The launcher's `env` output. These are credentials: never written to the result folder. */
