@@ -262,7 +262,7 @@ describe("narrowing played on a consent page", { skip: !browserInstalled }, () =
     assert.match(missing.outcome.kind === "stuck" ? missing.outcome.reason : "", /offers nothing matching/u);
     const outside = await narrow(NARROW, { ...lists, "decision.timeBounds": [{ stream: "fixture_stream", bound: "since", value: "2027-06-01" }] });
     assert.equal(outside.outcome.kind, "stuck");
-    assert.match(outside.outcome.kind === "stuck" ? outside.outcome.reason : "", /does not take 2027-06-01/u);
+    assert.match(outside.outcome.kind === "stuck" ? outside.outcome.reason : "", /control bounds do not take the requested date or time\./u);
     assert.deepEqual([...missing.received, ...outside.received], []);
   });
 

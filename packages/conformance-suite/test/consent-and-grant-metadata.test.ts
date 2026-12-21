@@ -26,7 +26,9 @@ for (const [id, sibling] of [
       const scenario = AUTHORIZATION_CASES.find(({ requirements }) =>
         requirements.some((requirement) => requirement.id === record)
       );
-      assert.ok(scenario && FAMILY_CASES.authorization?.includes(scenario));
+      // The lifecycle discovery case is registered on its own family, which needs no owner review.
+      const registered = [...(FAMILY_CASES.authorization ?? []), ...(FAMILY_CASES.authorizationDiscovery ?? [])];
+      assert.ok(scenario && registered.some(({ caseId }) => caseId === scenario.caseId));
       return scenario;
     };
     const peer = createAuthorizationStandIn();

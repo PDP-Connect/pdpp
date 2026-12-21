@@ -282,7 +282,7 @@ describe("the owner's pages cannot be steered once a task has begun", () => {
     });
     const journey = await AuthorizationJourney.open(kit);
     try {
-      await assert.rejects(journey.ownerSession(), (error: unknown) => kitFault(error, "pages", /not one of the origins the product declared/u));
+      await assert.rejects(journey.ownerSession(), (error: unknown) => kitFault(error, "pages", /not on an origin the product declared\. The text command did not run and no secret was typed there\./u));
       assert.deepEqual(other.posted, [], "no secret reached the other origin");
     } finally {
       await journey.close();
@@ -326,7 +326,7 @@ describe("the owner's pages cannot be steered once a task has begun", () => {
     product.flags.loginRedirectsTo = `${other.origin}/welcome`;
     const journey = await AuthorizationJourney.open(runFor(product.origin));
     try {
-      await assert.rejects(journey.ownerSession(), (error: unknown) => kitFault(error, "pages", /sign-in ended on .* not one of the origins/u));
+      await assert.rejects(journey.ownerSession(), (error: unknown) => kitFault(error, "pages", /sign-in ended outside the origins the product declared/u));
     } finally {
       await journey.close();
       await product.close();

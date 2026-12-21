@@ -42,7 +42,8 @@ for (const caseId of [
     const verdict = await run(caseId);
     assert.equal(verdict.outcome, "fail", JSON.stringify(verdict));
     assert.match(verdict.detail ?? "", /fail, under review: product page disables Approve for a Core-valid request/u);
-    assert.ok(verdict.detail?.includes(REFUSAL.reason) && verdict.detail.includes(REFUSAL.url));
+    // The page's own text and address are the product's, so the public detail carries neither.
+    assert.ok(!verdict.detail?.includes(REFUSAL.reason) && !verdict.detail?.includes(REFUSAL.url));
   });
 }
 

@@ -489,7 +489,10 @@ async function runCommand(
     if (control.type === "date" || control.type === "datetime-local") {
       const at = boundAt(value);
       if ((control.min && at < boundAt(control.min)) || (control.max && at > boundAt(control.max))) {
-        throw new SuiteStepError("The page's control bounds do not take the requested date or time.");
+        throw new SuiteStepError(
+          "The page's control bounds do not take the requested date or time.",
+          ` Control bounds: ${control.min || "any"} to ${control.max || "any"}; requested: ${value}.`
+        );
       }
     }
     // The element's own setter, so a control the page keeps in its own state (a React input) sees the owner's value.
