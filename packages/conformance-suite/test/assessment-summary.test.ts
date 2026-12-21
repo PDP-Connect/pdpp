@@ -28,7 +28,7 @@ test("ranks the primary reasons by distinct selected record and shows the failed
   } as unknown as AssessmentReport;
   const text = assessmentSummary(report, "at least one selected record failed").join("\n");
   assert.match(text, /Verdict: at least one selected record failed\./u);
-  assert.match(text, /\| authorization-server \| 0 \| 0 \| 620 \(620 not run, 0 inconclusive, 0 error\) \|/u);
+  assert.match(text, /\| authorization-server \| 0 \| 0 \| 0 \(0 reviewed, 0 not reviewed\) \| 620 \(620 not run, 0 inconclusive, 0 error\) \|/u);
   assert.match(text, /\| 8\.2 \| 2056 \| The required \\\| rule\. \| Observed &lt;a&gt; instead\./u);
   assert.doesNotMatch(text, /Not the deciding line|Secondary reason/u);
   assert.deepEqual(text.split("\n").filter((line) => /^\| \d+ \| Your/u.test(line)).map((line) => line.split("|")[1]?.trim()), ["239", "197", "184"]);
