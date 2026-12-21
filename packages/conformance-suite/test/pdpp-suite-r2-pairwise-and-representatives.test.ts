@@ -323,6 +323,13 @@ test("AS-29d: with no owner choice, a pairwise subject.id passes and one shared 
     )
   );
   assert.equal(await outcome("AS-29a", global, "AS-29d"), "fail");
+  // A grant without subject.id is not a shared identifier: AS-29d waits for both values instead of failing.
+  const { globalSubjectOnlyByChoice } = await import("../src/tests/authorization-family-grants.ts");
+  const noElection = {} as Parameters<typeof globalSubjectOnlyByChoice>[0];
+  assert.equal(globalSubjectOnlyByChoice(noElection, "pw-1", undefined).outcome, "not-run");
+  assert.equal(globalSubjectOnlyByChoice(noElection, undefined, undefined).outcome, "not-run");
+  assert.equal(globalSubjectOnlyByChoice(noElection, "pw-1", "pw-1").outcome, "fail");
+  assert.equal(globalSubjectOnlyByChoice(noElection, "pw-1", "pw-2").outcome, "pass");
 });
 
 test("AS-29e: pdpp_instance_bindings nested in a grant element, or an internal identifier in the second client's body, fails", async () => {

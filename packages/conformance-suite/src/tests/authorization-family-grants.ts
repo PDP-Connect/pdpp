@@ -1447,7 +1447,7 @@ function idTokenSubject(
  * arranged, two clients in distinct sectors that receive the same `subject.id` were given a global identifier unchosen.
  * A target that offers the choice is judged on it by 7.4-4 and 7.4-5; this record then needs that choice.
  */
-function globalSubjectOnlyByChoice(family: AuthorizationFamily, subjectId: unknown, otherSubjectId: unknown): AssertionOutcome {
+export function globalSubjectOnlyByChoice(family: AuthorizationFamily, subjectId: unknown, otherSubjectId: unknown): AssertionOutcome {
   if (family.controls?.setIdentifierElection) {
     return {
       outcome: "not-run",
@@ -1457,9 +1457,16 @@ function globalSubjectOnlyByChoice(family: AuthorizationFamily, subjectId: unkno
       ),
     };
   }
+  // A missing subject.id is not a shared one: without both values there is nothing to compare (7.4-1 asks for them).
+  if (!text(subjectId) || !text(otherSubjectId)) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture("two-client-grants", "A subject.id and instance handles in both clients' grants, to compare across clients"),
+    };
+  }
   return observed(
     "Two client-facing grant series, with no owner identifier choice",
-    !!text(subjectId) && !!text(otherSubjectId) && subjectId !== otherSubjectId,
+    subjectId !== otherSubjectId,
     "No owner choice was made, and the two clients received different subject.id values, so neither was given one globally resolvable identifier.",
     "With no owner choice to disclose it, two clients received the same subject.id."
   );
