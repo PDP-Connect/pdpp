@@ -10,6 +10,7 @@
 // makes fails at once. Work a case starts outside `fetch` (a child process, a browser, a bare timer) is not reached
 // here; it keeps running until it ends on its own.
 
+import { isBootCredentialAdoptionError } from "./boot-adoption-error.ts";
 import { resetProductClock, restoreProductClock } from "./browser/product-clock.ts";
 import { type CaseChannelClient, caseChannelFromEnv } from "./case-channel-client.ts";
 import { caseEpoch } from "./case-lifecycle-fence.ts";
@@ -165,7 +166,10 @@ export function startCaseTimeLimit(
         try {
           value = await run();
         } catch (error) {
-          if (!signal.aborted) await restoreProductClock(channel).catch(() => undefined);
+          if (isBootCredentialAdoptionError(error)) throw error;
+          if (!signal.aborted) await restoreProductClock(channel).catch((cleanup: unknown) => {
+            if (isBootCredentialAdoptionError(cleanup)) throw cleanup;
+          });
           throw error;
         }
         signal.throwIfAborted();
@@ -175,6 +179,7 @@ export function startCaseTimeLimit(
       try {
         return await Promise.race([work, timedOut]);
       } catch (error) {
+        if (isBootCredentialAdoptionError(error)) throw error;
         if (signal.aborted && channel) {
           let recovered = false;
           // A run-wide deadline is for recording the remaining verdicts, not for starting another boot.
@@ -183,7 +188,8 @@ export function startCaseTimeLimit(
               await channel.recoverExpired(id, deadline);
               resetProductClock();
               recovered = true;
-            } catch {
+            } catch (recoveryError) {
+              if (isBootCredentialAdoptionError(recoveryError)) throw recoveryError;
               // An unverified recovery quarantines the channel below.
             }
           }

@@ -3,6 +3,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AssertionOutcome } from "../report/result.ts";
+import { isBootCredentialAdoptionError } from "./boot-adoption-error.ts";
 
 type Failure = Extract<AssertionOutcome, { readonly outcome: "fail" }>;
 
@@ -96,6 +97,7 @@ export function withSingleAssertionRecorder<T>(
       const result = await run();
       return recorded.first ?? result;
     } catch (error) {
+      if (isBootCredentialAdoptionError(error)) throw error;
       if (recorded.first) {
         return recorded.first;
       }

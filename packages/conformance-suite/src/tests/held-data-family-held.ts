@@ -9,6 +9,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { HELD_DATA_CASES, HELD_DATA_RECEIPT_RECORD_CASES } from "./held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "./held-data-clock.ts";
 import { legacyFamilyCase } from "./held-data-family-legacy.ts";
+import { C9_COMPLETION_REPORT, C9_RETAINED_REPORT } from "./held-data-pass-through.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
 import { heldDataRecords } from "./held-data-family-records.ts";
 import { HELD_DATA_INSTRUCTION_RECORD_CASES } from "./held-data-instruction-records.ts";
@@ -112,9 +113,11 @@ export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] = BINDI
   if (!legacy) {
     throw new Error(`No held-data case ${caseId}`);
   }
+  const c9 = /\/C9-(?:event|unknown)-legal-retention$/u.test(caseId);
   return legacyFamilyCase({
     legacy,
-    requirements: heldDataRecords(id),
+    requirements: heldDataRecords(c9 ? `${id}+${C9_RETAINED_REPORT}+${C9_COMPLETION_REPORT}` : id),
+    ...(c9 && { separatelyObserved: [C9_RETAINED_REPORT, C9_COMPLETION_REPORT] }),
     ...(caseId === "CL-23/invalid-retention-duration-is-already-due" && { matrixScope: true }),
   });
 });

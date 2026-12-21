@@ -466,8 +466,49 @@ const loadSuite = (suiteDir) => (rel) => import(pathToFileURL(join(suiteDir, rel
 
 // ---------------------------------------------------------------- slots
 
+const CONNECTOR_ROLES = new Set(["source-declaration", "declaration-publisher"]);
+const CONNECTOR_DIGEST = /^sha256:[0-9a-f]{64}$/u;
+const LEGACY_SOURCE = /^[0-9a-f]{7,64} · ([^@\s]+)@([^\s]+) · (sha256:[0-9a-f]{64})$/u;
+
+function validConnectorBinding(source) {
+  return typeof source?.connectorKey === "string" && source.connectorKey.length > 0 &&
+    typeof source.version === "string" && source.version.length > 0 &&
+    typeof source.declarationDigest === "string" && CONNECTOR_DIGEST.test(source.declarationDigest);
+}
+
+function sameConnectorBinding(a, b) {
+  return a.connectorKey === b.connectorKey && a.version === b.version && a.declarationDigest === b.declarationDigest;
+}
+
+function declarationRunBinding(runDirs) {
+  const runs = runDirs.map((dir) => {
+    const manifest = join(dir, "run.json");
+    const executor = existsSync(manifest) ? readJson(manifest).executor : undefined;
+    const layout = executor === "declaration" ? [] : executor === "collection-and-declarations" ? ["declarations"] : undefined;
+    if (!layout) return undefined;
+    const receipt = join(dir, "executor", ...layout, "declaration-subject.json");
+    const binding = existsSync(receipt) ? readJson(receipt) : undefined;
+    if (!validConnectorBinding(binding)) {
+      throw new UsageError(`${dir} lacks a verified fetched-declaration source receipt. Rerun the connector suite before signing.`);
+    }
+    return { executor, binding };
+  });
+  const first = runs.find(Boolean);
+  if (!first) return undefined;
+  if (runs.some((run) => !run || !sameConnectorBinding(run.binding, first.binding))) {
+    throw new UsageError("The runs do not all bind the same fetched connector declaration. Sign for one subject at a time.");
+  }
+  return { binding: first.binding, declarationOnly: runs.every((run) => run?.executor === "declaration") };
+}
+
+function readDraftBinding(slot) {
+  if (slot._slot.source !== undefined) return slot._slot.source;
+  const match = typeof slot._slot.sourceDraft === "string" ? LEGACY_SOURCE.exec(slot._slot.sourceDraft) : null;
+  return match && { connectorKey: match[1], version: match[2], declarationDigest: match[3] };
+}
+
 /** The `ready` slots with a statement, merged when they share one text and one statementGroup. */
-function readySlots(slotsDir) {
+function readySlots(slotsDir, connector, connectorStatementIds) {
   const merged = new Map();
   const notReady = {};
   for (const file of readdirSync(slotsDir).filter((name) => name.endsWith(".json")).sort()) {
@@ -476,6 +517,15 @@ function readySlots(slotsDir) {
     if (status !== "ready" || typeof slot.statement !== "string" || slot.statement.trim() === "") {
       notReady[status] = (notReady[status] ?? 0) + 1;
       continue;
+    }
+    const connectorIds = slot.requirementIds?.some((id) => connectorStatementIds.has(id)) === true;
+    const source = readDraftBinding(slot);
+    const requiresBinding = (connector && (connector.declarationOnly || connectorIds)) ||
+      slot._slot.source !== undefined || (connectorIds && source !== null);
+    if (requiresBinding) {
+      if (!connector || !validConnectorBinding(source) || !sameConnectorBinding(source, connector.binding)) {
+        throw new UsageError(`${file}: the ready statement source does not match the run's fetched connector key, version and declaration digest. Nothing was signed.`);
+      }
     }
     const group = slot._slot.statementGroup;
     const key = group ? `${JSON.stringify([...group].sort())}\u0000${slot.statement}` : file;
@@ -645,7 +695,19 @@ export async function main(argv, profile = {}, io = {}) {
   const slotsDir = resolve(slotPath);
   if (!existsSync(slotsDir)) throw new UsageError(`No statement slots at ${slotsDir}. Pass --slots DIR.`);
 
-  const { slots: staticSlots, notReady } = readySlots(slotsDir);
+  const connector = declarationRunBinding(runDirs);
+  const measuredPartyId = runSubject.subjectId ?? connector?.binding.connectorKey;
+  if (connector &&
+      (measuredPartyId !== connector.binding.connectorKey ||
+        (typeof options["party-id"] === "string" && options["party-id"] !== measuredPartyId))) {
+    throw new UsageError("The requested party or selected report does not match the fetched connector subject.");
+  }
+  const connectorStatementIds = new Set(
+    (await load("src/requirements/records/index.ts")).CORE_RECORDS
+      .filter((record) => record.evidenceMethod === "signed-statement" && CONNECTOR_ROLES.has(record.role))
+      .map((record) => record.id)
+  );
+  const { slots: staticSlots, notReady } = readySlots(slotsDir, connector, connectorStatementIds);
   // Statements about the exact words the product served in this run: one per text and question, from the run's joined report.
   const words = { slots: [], refused: [] };
   for (const reader of profile.slotReaders ?? []) {
@@ -718,11 +780,14 @@ export async function main(argv, profile = {}, io = {}) {
   const keyboard = dryRun ? undefined : new Keyboard(io.stdin ?? process.stdin, out);
   try {
     // 3. Who signs.
-    const identity = await resolveIdentity({ options, configDir, keyboard, out, dryRun, defaultPartyId: options["party-id"] ?? profile.partyId ?? runSubject.subjectId, partyDisplayName });
+    const identity = await resolveIdentity({ options, configDir, keyboard, out, dryRun, defaultPartyId: options["party-id"] ?? profile.partyId ?? measuredPartyId, partyDisplayName });
 
     // 4. Review. Items signed before for other pins whose shown text and evidence are byte-identical are offered for one
     // confirmation; everything else (changed or new) is shown one at a time.
-    const subjectPartyId = runSubject.subjectId ?? identity.partyId;
+    const subjectPartyId = measuredPartyId ?? identity.partyId;
+    if (connector && identity.partyId !== subjectPartyId) {
+      throw new UsageError("The signer must act for the fetched connector subject.");
+    }
     const carry = voided?.partyId === subjectPartyId;
     const unchanged = carry ? slots.filter((slot) => sameShown(earlier.statements.get(statementKey(slot)), shownStatement(slot))) : [];
     const unchangedDeclarations = carry ? declarations.filter((item) => sameShown(earlier.declarations.get(item.feature), shownDeclaration(item))) : [];

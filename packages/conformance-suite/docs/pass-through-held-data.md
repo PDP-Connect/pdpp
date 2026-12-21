@@ -21,9 +21,9 @@ closes on this statement. No case gets a measured pass merely from the claim.
 | C6 derivative after raw disposal | 1619–1623, 1635–1644 | Exact no-storage statement |
 | C1 running reconciliation while holding | 1599 | Exact no-storage statement; no periodic duty while neither client nor its agent holds data |
 | C1a unanswered-query retry | 1608 | Exact no-storage statement for the holding-conditioned scheduled retry |
-| C2 first authenticated receipt now | 1633 | Baseline, receipt readback and a new app read. Missing or failed wire evidence remains undecided or fail. If the new read stops, the stored part still needs the statement. |
+| C2 first authenticated receipt now | 1633 | Baseline, actual read held at the peer across receipt, and a new application read. The residual in-flight and queued uses remain independently open; a no-storage statement cannot close them. |
 | C2 late authenticated receipt | 1633 | Needs a peer clock with valid grant history and prior effective stop-use bound; not observed by this fixture |
-| C2 late receipt after outage | 1633 | Same clock input with an independently observed prior outage; not observed by this fixture |
+| C2 late receipt after outage | 1633 | Separate `fixture:pass-through-late-receipt-outage` input: independently observed prior AS failure as well as a valid late history. |
 | C4 redelivery | 1631, 1648 | Existing repeated receipt and deadline readback |
 | C4 earlier retention than erasure | 1635–1638 | Exact no-storage statement |
 | C6 later retention must not extend erasure | 1635–1638 | Exact no-storage statement |
@@ -33,7 +33,7 @@ closes on this statement. No case gets a measured pass merely from the claim.
 | C6 retention / anonymization (two cases) | 7.24, 1635–1640 | Exact no-storage statement |
 | C8 downstream processor | 1658–1662 | Exact no-storage statement includes parties acting for the service |
 | C8 backup restore | 1642 | Exact no-storage statement includes backups |
-| C9 end at event / unknown (two cases) | 1646–1648 | Require relay of the reported retention and then the actual completion on the same instruction. Stored/app deletion is not inferred. |
+| C9 end at event / unknown (two cases) | 1646–1648 | Observe the authenticated receipt before reporting; independently judge the retained report (7.18-17) and completion/receipt relay (7-1648-0). Keep the receiving application’s storage, use and deletion separate. |
 | C9 relay retained event | 1646, 1704 | Existing app-to-AS relay and form fields |
 
 The three receipt-record cases keep their existing observed routes. This

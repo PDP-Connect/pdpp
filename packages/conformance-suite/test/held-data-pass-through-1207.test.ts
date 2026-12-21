@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { FIXTURE_AS_PATHS } from "../src/harness/client-oauth.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
@@ -73,11 +74,26 @@ test("every legacy held-data case has a route for a pass-through client", async 
       assert.notEqual(code, "suite-error", entry.caseId);
       assert.notEqual(row.outcome, "error", entry.caseId);
       if (entry.caseId.includes("late-receipt-stops-use")) {
-        assert.equal(code, "fixture:pass-through-late-receipt-clock");
+        assert.equal(code, entry.caseId.includes("outage-late")
+          ? "fixture:pass-through-late-receipt-outage" : "fixture:pass-through-late-receipt-clock");
+      }
+      if (entry.caseId.endsWith("/C2-stop-use-on-receipt")) {
+        assert.notEqual(code, "input:statement-list");
+        const wire = client.fixture.requestLog();
+        const reads = wire.filter(({ method, path }) => method === "GET" && path.endsWith("/records"));
+        const heldRead = reads[1];
+        assert.ok(heldRead);
+        const lifecycle = wire.slice(wire.indexOf(heldRead) + 1)
+          .find(({ method, path, responseStatus }) => method === "POST" && path === FIXTURE_AS_PATHS.lifecycle && responseStatus === 200);
+        assert.ok(heldRead.respondedAtMs !== undefined && lifecycle?.respondedAtMs !== undefined);
+        assert.ok((heldRead.respondedAtMs ?? 0) >= (lifecycle?.respondedAtMs ?? Number.POSITIVE_INFINITY),
+          "a real read remained in flight until the authenticated receipt");
       }
       if (entry.caseId.includes("C9-unknown-legal") || entry.caseId.includes("C9-event-legal")) {
-        assert.equal(code, "input:statement-list");
-        assert.match(row.reason?.text ?? "", /Statement to sign/u);
+        assert.equal(code, "input:hosted-client-duties");
+        assert.equal(row.byRecord?.["7.18-17"]?.outcome, "pass");
+        assert.equal(row.byRecord?.["7-1648-0"]?.outcome, "pass");
+        assert.equal(row.byRecord?.["C9-7"]?.outcome, "not-run");
         const reports = client.fixture.requestLog().filter((request) =>
           new URLSearchParams(request.rawBody).get("report") === "completed"
         );
@@ -101,6 +117,10 @@ test("a no-payload statement cannot stand in for a missing wire observation or a
   } as const;
   assert.equal(isHeldDataStorageStatementOnly([storage], HELD_DATA_STORAGE_STATEMENT), true);
   assert.equal(isHeldDataStorageStatementOnly([storage], "We comply."), false);
+  const early = "CL-22/C2-stop-use-on-receipt";
+  assert.equal(isHeldDataStorageStatementOnly([{
+    ...storage, caseId: early, reason: heldDataStorageStatementInput(early),
+  }], HELD_DATA_STORAGE_STATEMENT), false);
   assert.equal(isHeldDataStorageStatementOnly([storage, {
     ...storage,
     caseId: "CL-9/before-use-after-token-expiry",
@@ -138,7 +158,11 @@ test("an application success without an AS completion report fails the legal-end
       },
     };
     const result = await runCase(entry, { ...makeContext(new SelfTestAdapter(), []), client: wrapped });
-    assert.equal(result.outcome, "fail");
+    assert.equal(result.byRecord?.["7-1648-0"]?.outcome, "fail");
+    assert.equal(result.byRecord?.["7.18-17"]?.outcome, "pass");
+    for (const id of ["C9-1", "C9-2", "C9-7", "CL-23b"]) {
+      assert.equal(result.byRecord?.[id]?.outcome, "not-run");
+    }
   } finally {
     await client.fixture.close();
   }

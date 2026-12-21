@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runFamilyAssertions } from "../harness/runner.ts";
 import { foldFailForLevel } from "../report/verdict.ts";
@@ -52,7 +53,9 @@ function publishedArtifact(subject: FetchedSubject | undefined) {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(read.bytes);
     const declaration: unknown = JSON.parse(text);
-    return isObject(declaration) ? { declaration, text } : undefined;
+    return isObject(declaration) ? {
+      declaration, text, digest: `sha256:${createHash("sha256").update(read.bytes).digest("hex")}`,
+    } : undefined;
   } catch {
     return undefined;
   }
@@ -135,6 +138,11 @@ export function declarationExecutor(options: { readonly statementsDir?: string }
       const sole = artifacts.length === 1 ? artifacts[0] : undefined;
       const exactSubject = sole?.artifact && isObject(product) && sole.subject.name === product.name &&
         sole.subject.version === product.version && sole.subject.name === context.parameters.subject.id;
+      if (context.preparedBuildVerified && exactSubject && sole?.artifact && sole.subject.digest === sole.artifact.digest) {
+        context.put("declaration-subject.json", JSON.stringify({
+          connectorKey: sole.subject.name, version: sole.subject.version, declarationDigest: sole.subject.digest,
+        }) + "\n");
+      }
       const screening = !options.statementsDir ? { slots: [], refused: [], notes: [] } : exactSubject ?
         screenDeclarationStatements(options.statementsDir, context, declarationStatementCandidates(rows, CORE_RECORDS)) :
         { slots: [], refused: [], notes: ["Declaration statements need one verified published declaration matching the named subject and version."] };

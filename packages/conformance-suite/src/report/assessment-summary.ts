@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AttestationLabel, SlotAttestation } from "./attestation.ts";
 import { assessmentText } from "./assessment-view.ts";
 import { type AssessmentReport, statementMismatchText } from "./result.ts";
 
@@ -54,10 +55,46 @@ function contractLink(code: string, revision: string | null | undefined): string
   return `[Adapter contract](https://github.com/PDP-Connect/pdpp/blob/${pin}/packages/conformance-suite/docs/adapter-contract.md#${anchor})`;
 }
 
+type Selected = Extract<AssessmentReport["records"][number], { state: "selected" }>;
+
+function countedAttestation(
+  row: Selected,
+  slots: readonly SlotAttestation[],
+  assertions: ReadonlyMap<string, AssessmentReport["required"][number]>,
+): AttestationLabel | undefined {
+  if (row.verdict !== "not-run" || row.violations?.length) return undefined;
+  const whole = slots.find((slot) => slot.caseId === `statement-slot:${row.record.id}`);
+  if (whole && !(row.caseIds?.length)) return whole.label;
+  if (!(row.caseIds?.length) ||
+      !row.reasons.every(({ code }) => code === "input:statement-list" || code === "input:statement-trust-root")) {
+    return undefined;
+  }
+  const labels: AttestationLabel[] = [];
+  for (const id of row.caseIds) {
+    const assertion = assertions.get(id);
+    if (!assertion || assertion.requirement.id !== row.record.id || assertion.requirement.role !== row.record.role) {
+      return undefined;
+    }
+    if (assertion.outcome === "pass" || assertion.outcome === "not-applicable") continue;
+    if (assertion.outcome !== "not-run" || "violation" in assertion) return undefined;
+    const closed = slots.find((slot) => slot.caseId === id);
+    if (!closed) return undefined;
+    labels.push(closed.label);
+  }
+  return labels.length
+    ? labels.every((label) => label === "Attested — reviewed") ? "Attested — reviewed" : "Attested, not reviewed"
+    : undefined;
+}
+
 export function assessmentSummary(report: AssessmentReport, verdict: string): string[] {
-  const attestedSlots = new Map((report.slots ?? [])
-    .filter((slot) => slot.caseId.startsWith("statement-slot:"))
-    .map((slot) => [slot.requirementId, slot.label] as const));
+  const attestedSlots = new Map<string, SlotAttestation[]>();
+  for (const slot of report.slots ?? []) {
+    const records = attestedSlots.get(slot.requirementId) ?? [];
+    records.push(slot);
+    attestedSlots.set(slot.requirementId, records);
+  }
+  const assertions = new Map([...(report.required ?? []), ...(report.should ?? []), ...(report.may ?? [])]
+    .map((entry) => [entry.caseId, entry] as const));
   const roles = new Map<string, { pass: number; fail: number; attested: number; reviewed: number; "not-run": number; inconclusive: number; error: number }>();
   const causes = new Map<string, { count: number; texts: Map<string, number> }>();
   const failures: string[][] = [];
@@ -65,7 +102,7 @@ export function assessmentSummary(report: AssessmentReport, verdict: string): st
     if (row.state !== "selected") continue;
     const { role, id, coreLine, text } = row.record;
     const counts = roles.get(role) ?? { pass: 0, fail: 0, attested: 0, reviewed: 0, "not-run": 0, inconclusive: 0, error: 0 };
-    const attestedLabel = row.verdict === "not-run" ? attestedSlots.get(id) : undefined;
+    const attestedLabel = countedAttestation(row, attestedSlots.get(id) ?? [], assertions);
     if (attestedLabel) {
       counts.attested += 1;
       if (attestedLabel === "Attested \u2014 reviewed") counts.reviewed += 1;

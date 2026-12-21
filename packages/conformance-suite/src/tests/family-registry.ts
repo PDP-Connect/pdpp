@@ -158,9 +158,17 @@ export const CONFIRMATION_ONLY_CASES: ReadonlySet<string> = new Set([
 /** The plan's assertions: one per record each registered case cites. `asked` names the confirmation-only cases to plan. */
 export function registeredFamilyCases(asked: ReadonlySet<string> = new Set()): readonly AssertionPlanItem[] {
   const scoped = new Set(HOSTED_CLIENT_PROTOCOL_CASES.map(({ caseId }) => caseId));
+  // The C9 reporting assertions are evidence about the hosted relay. The stored-client
+  // inventory keeps its original C9 assertions and independent reporting cases.
+  const hostedC9 = new Set(["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"]);
+  const relayRecords = new Set(["7.18-17", "7-1648-0"]);
   return registeredFamilyCaseList()
     .filter(({ caseId }) => !CONFIRMATION_ONLY_CASES.has(caseId) || asked.has(caseId))
     .flatMap((testCase) =>
-      familyPlanItems(testCase).map((item) => (scoped.has(testCase.caseId) ? { ...item, hostedClientOnly: true } : item))
+      familyPlanItems(testCase).map((item) =>
+        scoped.has(testCase.caseId) || (hostedC9.has(testCase.caseId) && relayRecords.has(item.requirement.id))
+          ? { ...item, hostedClientOnly: true }
+          : item
+      )
     );
 }

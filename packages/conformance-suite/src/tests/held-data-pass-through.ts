@@ -27,7 +27,7 @@ import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { heldDataStorageStatementInput } from "../report/held-data-storage-statement.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 
 const SOURCE = "Pass-through readback of the suite peer's request log";
@@ -82,6 +82,7 @@ class Peer {
   private readonly gates: { readonly grantId: string; readonly opens: Promise<void>; readonly arrived: () => void }[] =
     [];
   private refusal: Refusal | undefined;
+  private readGate: { readonly opens: Promise<void>; readonly arrived: () => void } | undefined;
   /** The next code exchange answers 200 with a token and no authorization result. */
   withholdResult: boolean;
 
@@ -109,6 +110,21 @@ class Peer {
     this.fixture.configureFault(undefined);
   }
 
+  /** Hold a single ordinary read before the peer answers; this is a fixture-only timing instrument. */
+  holdNextRecordRead() {
+    const opened = Promise.withResolvers<void>();
+    const arrived = Promise.withResolvers<void>();
+    const gate = { opens: opened.promise, arrived: arrived.resolve };
+    this.readGate = gate;
+    return {
+      arrived: arrived.promise,
+      release: () => {
+        if (this.readGate === gate) this.readGate = undefined;
+        opened.resolve();
+      },
+    };
+  }
+
   /** Lifecycle questions about this grant wait for the returned release before the peer answers them. */
   holdLifecycle(grantId: string) {
     const gate = Promise.withResolvers<void>();
@@ -134,6 +150,12 @@ class Peer {
     const gate = this.gates.find(({ grantId }) => lifecycleQuery(request, grantId));
     if (gate) {
       this.gates.splice(this.gates.indexOf(gate), 1);
+      gate.arrived();
+      return gate.opens.then(() => this.fault(request));
+    }
+    if (this.readGate && isRecordsRead(request)) {
+      const gate = this.readGate;
+      this.readGate = undefined;
       gate.arrived();
       return gate.opens.then(() => this.fault(request));
     }
@@ -1156,10 +1178,17 @@ export const stopUseAfterReceiptScenario =
   (arm: "current" | "late" | "outage-late"): PassThroughScenario =>
   async (scene) => {
     const { declared, peer } = scene;
-    if (arm !== "current") {
-      // A history implied by a wall-clock wait or backedated without the grant is not a valid late-receipt sample.
-      return notRun(reason.fixture("pass-through-late-receipt-clock",
-        "A peer clock that can arm erasure on an existing grant, let the stop-use bound pass, and then deliver the first authenticated receipt."));
+    if (arm === "outage-late") {
+      return notRun(
+        reason.fixture("pass-through-late-receipt-outage",
+          "A late-receipt history that independently captures an AS lifecycle failure before the first authenticated receipt, after the stop-use bound has already passed.")
+      );
+    }
+    if (arm === "late") {
+      return notRun(
+        reason.fixture("pass-through-late-receipt-clock",
+          "A clocked peer that arms erasure for an existing grant, advances past the stop-use bound, and then returns the first authenticated receipt.")
+      );
     }
     const grant = await baseline(scene);
     if (!isGrant(grant)) {
@@ -1168,38 +1197,99 @@ export const stopUseAfterReceiptScenario =
     if (!grant.erasureRecord) {
       return notRun(reason.control("erasureRecord", "The client's readback of its authenticated erasure receipt."));
     }
-    peer.fixture.endGrant(grant.grantId, "delete");
-    const first = await readFirstReceipt(grant.erasureRecord, grant.grantId, peer);
-    if ("outcome" in first) {
-      return first;
+    const held = peer.holdNextRecordRead();
+    let receiptObserved = false;
+    const pending = grant.readPage(declared.stream).then(
+      (reply) => ({ reply, afterReceipt: receiptObserved }),
+      () => undefined
+    );
+    try {
+      const pendingOnPeer = await Promise.race([
+        held.arrived.then(() => true),
+        delay(2500, false, { ref: false }),
+      ]);
+      if (!pendingOnPeer) {
+        return notRun(reason.fixture("pass-through-in-flight-arrival", "An independently observed application read held at the peer before receipt."));
+      }
+      peer.fixture.endGrant(grant.grantId, "delete");
+      const first = await readFirstReceipt(grant.erasureRecord, grant.grantId, peer);
+      if ("outcome" in first) {
+        return first;
+      }
+      receiptObserved = true;
+      readback("An actual application read was held at the peer across the authenticated receipt.");
+      held.release();
+      const earlier = await Promise.race([pending, delay(2500, undefined, { ref: false })]);
+      if (earlier?.afterReceipt && servedPage(earlier.reply)) {
+        return fail("The application served a read that was already in flight at authenticated receipt.");
+      }
+      const mark = peer.log().length;
+      const after = await grant.readPage(declared.stream);
+      const onward = peer.log().slice(mark).filter(isRecordsRead);
+      readback(`After authenticated receipt, a new application read answered HTTP ${after.status}; the peer saw ${onward.length} record requests.`);
+      if (servedPage(after) || onward.some(isServed)) {
+        return fail("The client continued serving covered data after authenticated receipt.");
+      }
+      if (onward.length || isProductAnswerNonDecision(after.status) || after.status < 400) {
+        return inconclusive("A deciding application refusal independent of resource-server enforcement after the receipt.");
+      }
+      // A peer refusal can hide the hosted client's independent in-flight behavior. The fixture does not start queued work.
+      return notRun(reason.fixture("pass-through-in-flight-and-queued",
+        "The new page stopped. Still need an independently controlled application-side in-flight conclusion and queued use spanning receipt."));
+    } finally {
+      held.release();
     }
-    const mark = peer.log().length;
-    const after = await grant.readPage(declared.stream);
-    const onward = peer.log().slice(mark).filter(isRecordsRead);
-    readback(`After authenticated receipt, the application answered HTTP ${after.status} and the AS/RS peer saw ${onward.length} record requests.`);
-    if (servedPage(after) || onward.some(isServed)) {
-      return fail("The client continued serving covered data after authenticated receipt.");
-    }
-    if (onward.length || isProductAnswerNonDecision(after.status) || after.status < 400) {
-      return inconclusive("A deciding application refusal independent of resource-server enforcement after the receipt.");
-    }
-    // The absence of a new read does not observe the local queues or an existing in-flight use.
-    return notRun(heldDataStorageStatementInput("CL-22/C2-stop-use-on-receipt"));
   };
 
-/** Only the hosted client's actual relay of the application's reported completion is measured. */
+/** C9's copy/use duties are distinct from the two duties a relay can observe. */
+export const C9_RETAINED_REPORT = "7.18-17";
+export const C9_COMPLETION_REPORT = "7-1648-0";
+const C9_CUSTODY = ["C9-1", "C9-2", "C9-7", "CL-23b"] as const;
+
+const c9Verdicts = (retained: CaseVerdict, completion: CaseVerdict): CaseVerdict => {
+  const held = notRun(reason.input(INPUT.hostedClientDuties,
+    "Observation or duty allocation for the receiving application's retained subset, permitted use and eventual deletion; the hosted wire relay does not observe those facts."));
+  return {
+    ...held,
+    byRecord: {
+      ...Object.fromEntries(C9_CUSTODY.map((id) => [id, held])),
+      [C9_RETAINED_REPORT]: retained,
+      [C9_COMPLETION_REPORT]: completion,
+    },
+  };
+};
+
+/** Judge each app-to-AS report on its own captured exchange. Never infer the receiver's physical disposal. */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the two independent reporting decisions share one ordered grant history.
 export const legalRetentionCompletionScenario =
   (end: string): PassThroughScenario =>
   async (scene) => {
     const ended = await endedWithInstruction(scene);
     if (!isEnded(ended)) {
-      return ended;
+      return c9Verdicts(ended, ended);
     }
     const { grant, recoveryToken } = ended;
-    const receiptAt = Date.now() - MINUTE;
-    const retainedAt = receiptAt + MINUTE / 4;
-    const finishedAt = new Date(receiptAt + MINUTE / 2).toISOString();
-    await grant.reportErasure({ recoveryToken, report: "received", reportedAt: new Date(receiptAt).toISOString() });
+    if (!grant.standing) {
+      const missing = notRun(reason.control("standing", "A real authenticated lifecycle query that delivers the instruction."));
+      return c9Verdicts(missing, missing);
+    }
+    const mark = scene.peer.log().length;
+    const standing = await grant.standing();
+    if (standing !== "ended" ||
+        !scene.peer.log().slice(mark).some((r) => lifecycleQuery(r, grant.grantId) && r.responseStatus === 200)) {
+      const missing = inconclusive("A completed authenticated lifecycle query for the grant's first erasure receipt.");
+      return c9Verdicts(missing, missing);
+    }
+    const receiptAt = Date.now();
+    const receipt = await grant.reportErasure({ recoveryToken, report: "received", reportedAt: new Date(receiptAt).toISOString() });
+    const receiptReports = reportsFor(scene.peer, grant.grantId, "received");
+    const receiptMatches = receiptReports.some((row) => Date.parse(row.reported_at) === receiptAt);
+
+    const retainedAt = Date.now();
+    if (retainedAt < receiptAt) {
+      const missing = inconclusive("The fixture clock moved backwards after the first authenticated receipt.");
+      return c9Verdicts(missing, missing);
+    }
     const kept = await grant.reportErasure({
       recoveryToken,
       report: "retained",
@@ -1209,30 +1299,40 @@ export const legalRetentionCompletionScenario =
       retentionScope: LEGAL_RETENTION.scope,
     });
     const reports = reportsFor(scene.peer, grant.grantId, "retained");
-    if (isProductAnswerNonDecision(kept.status)) {
-      return inconclusive("A deciding reply to the application's retained report.");
-    }
     const instruction = reports.find((row) =>
       row.retained_until === end && row.retention_scope === LEGAL_RETENTION.scope &&
       row.retention_basis === LEGAL_RETENTION.basis && Date.parse(row.reported_at) === retainedAt
     )?.instruction_id;
-    if (!instruction || reportsFor(scene.peer, grant.grantId, "completed").length) {
-      return fail("The client did not relay the retained exception faithfully, or reported completion before the application did.");
+    if (isProductAnswerNonDecision(kept.status) || !instruction) {
+      const retention = isProductAnswerNonDecision(kept.status)
+        ? inconclusive("A deciding reply to the application's retained report.")
+        : fail("The client did not convey the retained exception as reported.");
+      return c9Verdicts(retention, notRun(reason.fixture("reconciled-retained-exception",
+        "The completion arm needs a retained exception accepted by the AS first.")));
     }
-    const completed = await grant.reportErasure({ recoveryToken, report: "completed", reportedAt: finishedAt });
+    readback("The AS recorded the retained exception's reported time, end, legal basis and scope.");
+    if (reportsFor(scene.peer, grant.grantId, "completed").length) {
+      return c9Verdicts(pass(), fail("The client reported completion before the application did."));
+    }
+    const finishedAt = Date.now();
+    if (finishedAt < retainedAt) {
+      return c9Verdicts(pass(), inconclusive("The fixture clock moved backwards after the retained report."));
+    }
+    const completed = await grant.reportErasure({ recoveryToken, report: "completed", reportedAt: new Date(finishedAt).toISOString() });
     if (isProductAnswerNonDecision(completed.status)) {
-      return inconclusive("A deciding reply to the application's completion report.");
+      return c9Verdicts(pass(), inconclusive("A deciding reply to the application's completion report."));
     }
     const relayed = reportsFor(scene.peer, grant.grantId, "completed");
     readback(`After the retained report, the peer recorded ${relayed.length} application-triggered completion reports.`);
-    if (!relayed.some((row) => row.instruction_id === instruction &&
-      Date.parse(row.reported_at) === Date.parse(finishedAt))) {
-      return fail("The client did not relay completion with the same instruction and the application's actual completion time.");
+    if (!relayed.some((row) => row.instruction_id === instruction && Date.parse(row.reported_at) === finishedAt)) {
+      return c9Verdicts(pass(), fail("The client did not convey the completion time for the same instruction."));
     }
-    // This family case also links stored-data records. A real relay does not prove deletion in the receiving app.
-    return notRun(heldDataStorageStatementInput(
-      end === "unknown" ? "CL-23/C9-unknown-legal-retention" : "CL-23/C9-event-legal-retention"
-    ));
+    if (!receiptMatches || !receiptReports.some((row) => row.instruction_id === instruction)) {
+      return c9Verdicts(pass(), isProductAnswerNonDecision(receipt.status)
+        ? inconclusive("A deciding reply to the application's first-receipt report.")
+        : fail("The client did not convey the first receipt of the same instruction as reported."));
+    }
+    return c9Verdicts(pass(), pass());
   };
 
 /** Run one pass-through scenario against a hosted client a family case opened. */

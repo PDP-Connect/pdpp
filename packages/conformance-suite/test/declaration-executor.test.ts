@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -223,4 +223,25 @@ test("declarationExecutor screens a fixture statements directory end to end", as
   const none = await runWith();
   assert.deepEqual(none.row?.reasons, ["input:signed-statement"]);
   assert.equal(none.outputs.has("declaration-attestations.json"), false);
+});
+
+test("a declaration receipt binds the exact fetched artifact, not the kit declaration digest", async () => {
+  const text = JSON.stringify(gmailLike);
+  const digest = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  async function make(expected: string, preparedBuildVerified = true) {
+    const writes = new Map<string, string>();
+    const ctx = context(text) as unknown as Record<string, unknown>;
+    ctx.declaration = { roles: declRoles, product: { name: "gmail-like", version: "1" } };
+    ctx.parameters = { subject: { id: "gmail-like" },
+      subjects: [{ kind: "source-declaration", name: "gmail-like", version: "1", origin: "published", digest: expected }] };
+    ctx.preparedBuildVerified = preparedBuildVerified;
+    ctx.put = (name: string, value: string) => { writes.set(name, value); return name; };
+    await declarationExecutor().run(ctx as unknown as ExecContext);
+    return writes.get("declaration-subject.json");
+  }
+  const bound = await make(digest);
+  assert.ok(bound);
+  assert.deepEqual(JSON.parse(bound), { connectorKey: "gmail-like", version: "1", declarationDigest: digest });
+  assert.equal(await make(`sha256:${"a".repeat(64)}`), undefined);
+  assert.equal(await make(digest, false), undefined);
 });

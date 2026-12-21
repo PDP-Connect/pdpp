@@ -79,3 +79,34 @@ test("the assessed revision and a mismatched maker statement appear before the t
   assert.ok(summary.slice(0, table).includes("Subject revision: current-revision"));
   assert.ok(summary.slice(0, table).includes("Implementation statement reviewed for prior-revision, not for current-revision"));
 });
+
+test("case-linked statements count only when every open case is closed", () => {
+  const a = { id: "client-storage", role: "client" };
+  const b = { id: "client-mixed", role: "client" };
+  const why = { code: "input:statement-list", text: "An eligible verified statement." };
+  const report = {
+    subject: { id: "example", version: "measurement" },
+    records: [
+      { record: a, state: "selected", verdict: "not-run", reasons: [why], caseIds: ["a:wire", "a:storage", "a:backup"] },
+      { record: b, state: "selected", verdict: "not-run", reasons: [why], caseIds: ["b:closed", "b:open"] },
+    ],
+    required: [
+      { requirement: a, caseId: "a:wire", outcome: "pass" },
+      { requirement: a, caseId: "a:storage", outcome: "not-run", reason: why },
+      { requirement: a, caseId: "a:backup", outcome: "not-run", reason: why },
+      { requirement: b, caseId: "b:closed", outcome: "not-run", reason: why },
+      { requirement: b, caseId: "b:open", outcome: "not-run", reason: why },
+    ],
+    slots: [
+      { requirementId: a.id, caseId: "a:storage", label: "Attested — reviewed" },
+      { requirementId: a.id, caseId: "a:backup", label: "Attested, not reviewed" },
+      { requirementId: b.id, caseId: "b:closed", label: "Attested — reviewed" },
+    ],
+  } as unknown as AssessmentReport;
+  assert.ok(assessmentSummary(report, "incomplete").includes(
+    "| client | 0 | 0 | 1 (0 reviewed, 1 not reviewed) | 1 (1 not run, 0 inconclusive, 0 error) |"
+  ));
+  assert.ok(assessmentSummary({ ...report, slots: report.slots?.slice(0, 1) ?? [] }, "incomplete").includes(
+    "| client | 0 | 0 | 0 (0 reviewed, 0 not reviewed) | 2 (2 not run, 0 inconclusive, 0 error) |"
+  ));
+});

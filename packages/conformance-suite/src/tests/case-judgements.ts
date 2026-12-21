@@ -392,6 +392,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
  * its outcomes and stays Not verified, so no unjudged reason is needed for it.
  */
 const PER_RECORD_CASES: ReadonlySet<string> = new Set([
+  "CL-23/C9-event-legal-retention",
+  "CL-23/C9-unknown-legal-retention",
   // What the reads exclude (RS-22c, RS-22b) and that a valid record is still served (RS-22a) are separate observations.
   "RS-22c/absent-or-invalid-time-excluded-everywhere",
   // Accepting the valid identity (AS-50a, 6.R1023-1) and keeping identity refusal apart from policy denial (AS-50b) are separate observations.

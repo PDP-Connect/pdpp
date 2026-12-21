@@ -18,6 +18,7 @@ import type {
   AssertionEvidence,
   AssertionOutcome,
   CaseApplicability,
+  CaseVerdictForRecord,
   Evidence,
   TypedCaseVerdict,
 } from "../report/result.ts";
@@ -38,6 +39,8 @@ export interface LegacyBinding {
   /** Apply the limits on the linked matrix rows to the assessment verdict. */
   readonly matrixScope?: true;
   readonly requirements: CaseRecords;
+  /** Additional duties judged only when the case gives a specifically attributed result. */
+  readonly separatelyObserved?: readonly string[];
   /**
    * A pass whose evidence carries this readback source observed only a hosted service's part of the duty. It stands
    * only for a record whose split between the service and its application the target declares for this case.
@@ -153,11 +156,27 @@ export function outcomeOf(
   }
 }
 
+function observeCaseRecord(
+  record: CaseRecords[number],
+  assertion: string,
+  input: CaseVerdictForRecord,
+  observed: readonly AssertionEvidence[],
+): AssertionOutcome {
+  if (input.reason && ["not-run", "inconclusive", "error", "warning"].includes(input.outcome)) {
+    // runCase's private per-record serializer retained this suite-owned typed reason.
+    return outcomeOf([record], assertion, input as TypedCaseVerdict, observed);
+  }
+  // Omit an absent reason member: outcomeOf discriminates on the presence of the key.
+  const { reason: _reason, ...decided } = input;
+  return outcomeOf([record], assertion, decided, observed);
+}
+
 export function legacyFamilyCase({
   client: options,
   legacy,
   matrixScope,
   requirements,
+  separatelyObserved,
   servicePartSource,
 }: LegacyBinding): FamilyCase<"heldData"> {
   return {
@@ -166,7 +185,7 @@ export function legacyFamilyCase({
     requirements,
     // One scripted scenario states its whole oracle together, so the one verdict it returns
     // judges every record the binding cites. `CASE_JUDGEMENTS` records the same claim per case.
-    verdict: "every-record" as const,
+    verdict: separatelyObserved ? "per-record" as const : "every-record" as const,
     ...(servicePartSource && { scopePass: servicePartOnly(servicePartSource) }),
     ...(matrixScope && {
       scopePass(record, verdict, sharedPart) {
@@ -224,6 +243,24 @@ export function legacyFamilyCase({
             source: "Captured peer exchange",
             observation: `The peer fixture recorded HTTP ${response.status}.`,
           }));
+          if (separatelyObserved) {
+            const { byRecord } = captured.result;
+            return {
+              byRecord: Object.fromEntries(requirements.map((record) => {
+                const row = byRecord?.[record.id];
+                const unobserved = (): AssertionOutcome => ({
+                  outcome: "not-run",
+                  reason: reason.fixture("separate-reporting-observation", "A separate attributed instruction-report exchange for this duty."),
+                });
+                const outcome = row
+                  ? observeCaseRecord(record, legacy.assertion, row, [...readbacks, ...wire])
+                  : separatelyObserved.includes(record.id)
+                    ? unobserved()
+                    : outcomeOf([record], legacy.assertion, captured.result, [...readbacks, ...wire]);
+                return [record.id, { ...outcome, ...observationProvenance(captured.result.observation) }];
+              })),
+            };
+          }
           const verdict = {
             ...outcomeOf(
               requirements,

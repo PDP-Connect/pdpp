@@ -13,7 +13,6 @@ const STORAGE_STATEMENT_CASES = new Set([
   "CL-22/C6-derivative-erasure-after-raw-disposal",
   "CL-21/C1-reconciliation-while-holding",
   "CL-21/C1a-retry-unanswered-query",
-  "CL-22/C2-stop-use-on-receipt",
   "CL-22/C4-retention-earlier-than-erasure",
   "CL-22/C6-later-retention-ceiling-does-not-extend-erasure",
   "CL-22/P2-erases-only-withdrawn-child-lineage",
@@ -27,8 +26,6 @@ const STORAGE_STATEMENT_CASES = new Set([
   "CL-23/C6-owner-hash-is-identifiable",
   "CL-24/C8-downstream-absolute-deadlines",
   "CL-23/C8-backup-restore-replays-erasure",
-  "CL-23/C9-event-legal-retention",
-  "CL-23/C9-unknown-legal-retention",
 ]);
 
 export function heldDataStorageStatementInput(caseId: string) {
