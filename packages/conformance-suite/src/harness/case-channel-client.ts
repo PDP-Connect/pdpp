@@ -6,6 +6,7 @@
 // instance. The run performs each action and checks the result itself; an action it could not confirm is an error here,
 // never a quiet success. Absent outside a run (no PDPP_RUN_CHANNEL): every member built on it stays missing.
 
+import { BootCredentialAdoptionError } from "./boot-adoption-error.ts";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 
@@ -151,20 +152,7 @@ export function operatorDiagnosticControl(channel: CaseChannelClient) {
 }
 export type OperatorDiagnosticControl = ReturnType<typeof operatorDiagnosticControl>;
 
-/**
- * The transition (start-again, clock move, fault) already happened server-side, but adopting the new boot's
- * credentials failed. Distinct from a transition failure: a runner failure (the exit-70 path), and no caller may
- * retry the transition, which would move the clock twice or re-apply the fault.
- */
-export class BootCredentialAdoptionError extends Error {
-  readonly runnerFailure = true;
-  readonly exitCode = 70;
-  readonly transitionApplied = true;
-  constructor(cause: unknown) {
-    super("the product booted again but the case did not adopt its new boot credentials; the transition already happened and must not be retried", { cause });
-    this.name = "BootCredentialAdoptionError";
-  }
-}
+export { BootCredentialAdoptionError } from "./boot-adoption-error.ts";
 
 export class CaseChannelError extends Error {
   readonly action: string;

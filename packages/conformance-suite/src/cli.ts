@@ -27,6 +27,7 @@ import { readGroupIds, selectGroup } from "./cli/group-selection.ts";
 import { GuidedStartError, runGuidedStart } from "./cli/guided-start.ts";
 import { readRunWorksheets, verifyWorksheetTarget, WorksheetError } from "./cli/worksheets.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
+import { isBootCredentialAdoptionError } from "./harness/boot-adoption-error.ts";
 import { endAfterAbandonedCases } from "./harness/case-time-limit.ts";
 import { rolePlan } from "./plan.ts";
 import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
@@ -409,6 +410,7 @@ function recordRunError(privatePath: string, error: unknown): void {
 }
 
 function executionFailure(error: unknown, privatePath?: string): never {
+  if (isBootCredentialAdoptionError(error)) throw error;
   if (error instanceof CliError || error instanceof ReviewEvidenceError) {
     throw error;
   }
@@ -1159,6 +1161,11 @@ main()
       process.exitCode = code;
     },
     (error: unknown) => {
+      if (isBootCredentialAdoptionError(error)) {
+        process.stderr.write(`${error.message}\n`);
+        process.exitCode = error.exitCode;
+        return;
+      }
       const reason =
         error instanceof CliError ||
         error instanceof GuidedStartError ||

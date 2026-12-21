@@ -5,6 +5,8 @@
 // request in the owner's name stamps it with the browser's time; the product reads that stamp against its own moved
 // clock and refuses it as expired or not yet valid, so the owner's page could not start once a case moved the clock.
 
+import { isBootCredentialAdoptionError } from "../boot-adoption-error.ts";
+
 let movedMs = 0;
 
 /** The milliseconds the product's clock is ahead of (positive) or behind (negative) the machine's. */
@@ -30,7 +32,8 @@ export async function restoreProductClock(channel: {
   const back = movedMs > 0 ? { setBack: seconds } : { advance: seconds };
   try {
     await channel.moveClock(back);
-  } catch {
+  } catch (error) {
+    if (isBootCredentialAdoptionError(error)) throw error;
     await channel.startAgain();
     await channel.moveClock(back);
   }

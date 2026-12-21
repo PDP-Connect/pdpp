@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { FIXTURE_AS_PATHS } from "../src/harness/client-oauth.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
@@ -16,6 +17,13 @@ import {
 import { reason } from "../src/report/verdict.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { HELD_DATA_RETAINED_CASES } from "../src/tests/held-data-family-held.ts";
+import { HELD_DATA_CLOCK_CASES } from "../src/tests/held-data-clock.ts";
+import { HELD_DATA_RECONCILIATION_CASES } from "../src/tests/held-data-reconciliation.ts";
+import { HELD_DATA_RECORD_CASES } from "../src/tests/held-data-records.ts";
+import {
+  INDEPENDENT_RECIPIENT_CASES,
+  learnedParameterException,
+} from "../src/tests/independent-recipient.ts";
 import { runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 /** Each case a client with no record payload is judged on, with the cell whose defect the stand-in switches on. */
@@ -73,11 +81,26 @@ test("every legacy held-data case has a route for a pass-through client", async 
       assert.notEqual(code, "suite-error", entry.caseId);
       assert.notEqual(row.outcome, "error", entry.caseId);
       if (entry.caseId.includes("late-receipt-stops-use")) {
-        assert.equal(code, "fixture:pass-through-late-receipt-clock");
+        assert.equal(code, entry.caseId.includes("outage-late")
+          ? "fixture:pass-through-late-receipt-outage" : "fixture:pass-through-late-receipt-clock");
+      }
+      if (entry.caseId.endsWith("/C2-stop-use-on-receipt")) {
+        assert.notEqual(code, "input:statement-list");
+        const wire = client.fixture.requestLog();
+        const reads = wire.filter(({ method, path }) => method === "GET" && path.endsWith("/records"));
+        const heldRead = reads[1];
+        assert.ok(heldRead);
+        const lifecycle = wire.slice(wire.indexOf(heldRead) + 1)
+          .find(({ method, path, responseStatus }) => method === "POST" && path === FIXTURE_AS_PATHS.lifecycle && responseStatus === 200);
+        assert.ok(heldRead.respondedAtMs !== undefined && lifecycle?.respondedAtMs !== undefined);
+        assert.ok((heldRead.respondedAtMs ?? 0) >= (lifecycle?.respondedAtMs ?? Number.POSITIVE_INFINITY),
+          "a real read remained in flight until the authenticated receipt");
       }
       if (entry.caseId.includes("C9-unknown-legal") || entry.caseId.includes("C9-event-legal")) {
-        assert.equal(code, "input:statement-list");
-        assert.match(row.reason?.text ?? "", /Statement to sign/u);
+        assert.equal(code, "input:hosted-client-duties");
+        assert.equal(row.byRecord?.["7.18-17"]?.outcome, "pass");
+        assert.equal(row.byRecord?.["7-1648-0"]?.outcome, "pass");
+        assert.equal(row.byRecord?.["C9-7"]?.outcome, "not-run");
         const reports = client.fixture.requestLog().filter((request) =>
           new URLSearchParams(request.rawBody).get("report") === "completed"
         );
@@ -101,6 +124,10 @@ test("a no-payload statement cannot stand in for a missing wire observation or a
   } as const;
   assert.equal(isHeldDataStorageStatementOnly([storage], HELD_DATA_STORAGE_STATEMENT), true);
   assert.equal(isHeldDataStorageStatementOnly([storage], "We comply."), false);
+  const early = "CL-22/C2-stop-use-on-receipt";
+  assert.equal(isHeldDataStorageStatementOnly([{
+    ...storage, caseId: early, reason: heldDataStorageStatementInput(early),
+  }], HELD_DATA_STORAGE_STATEMENT), false);
   assert.equal(isHeldDataStorageStatementOnly([storage, {
     ...storage,
     caseId: "CL-9/before-use-after-token-expiry",
@@ -138,8 +165,87 @@ test("an application success without an AS completion report fails the legal-end
       },
     };
     const result = await runCase(entry, { ...makeContext(new SelfTestAdapter(), []), client: wrapped });
-    assert.equal(result.outcome, "fail");
+    assert.equal(result.byRecord?.["7-1648-0"]?.outcome, "fail");
+    assert.equal(result.byRecord?.["7.18-17"]?.outcome, "pass");
+    for (const id of ["C9-1", "C9-2", "C9-7", "CL-23b"]) {
+      assert.equal(result.byRecord?.[id]?.outcome, "not-run");
+    }
   } finally {
     await client.fixture.close();
+  }
+});
+
+/** The 32 enumerated CL-21/22/23/24/29/30/31 cases outside HELD_DATA_CASES (brief says 33). */
+const REST_WIRE: readonly string[] = [
+  "CL-29/O1-independent-record-blocked",
+  "CL-30/O2-independent-summary-blocked",
+  "CL-30/O2-independent-score-blocked",
+  "CL-30/O2-independent-embedding-blocked",
+  "CL-30/O2-independent-shared-link-blocked",
+  "CL-30/O2-independent-tool-call-blocked",
+  "CL-31/O3-expired-keep-confers-no-disclosure",
+  "CL-31/O3-single-use-closed-confers-no-disclosure",
+  "CL-31/O3-active-confers-no-disclosure",
+  "CL-31/O3-fresh-assessment-confers-no-disclosure",
+  "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure",
+  "CL-30/O5-independent-reuse-is-not-processor-use",
+  "CL-30/O5-processor-arrangement-is-not-independent-disclosure",
+  "CL-29/O8-owner-return-respects-use-limits",
+  "CL-29/O8-owner-return-respects-retention",
+  "CL-31/O9-non-identifiability-confers-no-disclosure",
+  "CL-31/O9a-learned-parameter-exception-confers-no-disclosure",
+  "CL-31/O10-legal-disclosure-is-limited-and-recorded",
+  "CL-31/O10-legal-disclosure-omits-prohibited-record",
+  "CL-21/C1-reacquisition-restarts-attempts-before-use",
+  "CL-21/scheduled-retry-after-grant-revoked",
+  "CL-23/C5a-overdue-disposal-precedes-use-on-resume",
+];
+const REST_STORAGE: readonly string[] = [
+  "CL-21/C1-reconciles-while-only-processor-holds-data",
+  "CL-21/C1a-retries-after-repeated-one-hour-outages",
+  "CL-21/C1a-sustained-transport-failure-still-reconciles-daily",
+  "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation",
+  "CL-22/regeneration-removes-the-old-derivative",
+  "CL-23/C5a-uncertain-deadline-is-treated-as-already-due",
+  "CL-24/C8-processor-terms-and-recorded-confirmation",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+  "CL-22/C8-processor-mixed-derivative-regenerated-after-restart",
+];
+
+test("every remaining held-data-family case has a decided pass-through route", async () => {
+  const entries = [
+    ...INDEPENDENT_RECIPIENT_CASES,
+    learnedParameterException,
+    ...HELD_DATA_RECONCILIATION_CASES,
+    ...HELD_DATA_CLOCK_CASES,
+    ...HELD_DATA_RECORD_CASES,
+  ];
+  for (const caseId of [...REST_WIRE, ...REST_STORAGE]) {
+    const entry = entries.find((candidate) => candidate.caseId === caseId);
+    assert.ok(entry, caseId);
+    const family = createPassThroughStandIn([], { keepsErasureRecord: true });
+    // biome-ignore lint/performance/noAwaitInLoops: each case owns and closes its disposable peer.
+    const client = await family.openClient();
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: complete this peer's observations before closing it.
+      const row = await runCase(entry, { ...makeContext(new SelfTestAdapter(), []), client });
+      const code = row.reason?.code;
+      assert.notEqual(code, "control:heldDataDeployment", caseId);
+      assert.notEqual(code, "suite-error", caseId);
+      assert.notEqual(row.outcome, "error", caseId);
+      if (REST_STORAGE.includes(caseId)) {
+        assert.equal(code, "input:statement-list", caseId);
+        assert.match(row.reason?.text ?? "", /Statement to sign/u, caseId);
+      } else {
+        // Behavioural duties are never closed by the no-copy statement or by declaration alone.
+        assert.notEqual(code, "input:statement-list", caseId);
+        assert.notEqual(row.outcome, "pass", caseId);
+        assert.match(code ?? "", /^control:/u, caseId);
+      }
+    } finally {
+      // biome-ignore lint/performance/noAwaitInLoops: close this case's synthetic peer before the next run.
+      await client.fixture.close();
+    }
   }
 });

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { HeldDataPassThrough } from "../src/harness/held-data-pass-through.ts";
 import { familyPlanItems, makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
@@ -19,6 +20,7 @@ import type { TargetDeclarations } from "../src/requirements/declared-outcomes.t
 import { sharedDuty } from "../src/requirements/other-party.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { HOSTED_C9_CASES } from "../src/tests/held-data-family-held.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protocol.ts";
 import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
@@ -37,7 +39,7 @@ const SERVICE = {
 };
 
 function familyCase(caseId: string) {
-  const found = [...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES].find((item) => item.caseId === caseId);
+  const found = [...HOSTED_C9_CASES, ...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES].find((item) => item.caseId === caseId);
   assert.ok(found, caseId);
   return found;
 }
@@ -291,18 +293,33 @@ test("7.18-18 on a pass-through service names the record members the suite lacks
   assert.ok(result.missingInput.includes("stopped use"), result.missingInput);
 });
 
-test("C9's legal-retention cases on an unsigned pass-through service name the statement to sign, not a held-data deployment", async () => {
+test("C9 measures the hosted reporting duties and leaves receiver custody to separate evidence", async () => {
   for (const caseId of ["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each case opens its own stand-in client.
     const results = await runLegacyFamilyAssertions(familyCase(caseId), {
       families: { heldData: createPassThroughStandIn() },
     });
-    assert.ok(results.length);
-    for (const result of results) {
-      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    for (const id of ["7.18-17", "7-1648-0"]) {
+      const result = results.find((row) => row.caseId.endsWith(`@${id}`));
+      assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    }
+    for (const id of ["C9-1", "C9-2", "C9-7", "CL-23b"]) {
+      const result = results.find((row) => row.caseId.endsWith(`@${id}`));
+      assert.ok(result?.outcome === "not-verified", JSON.stringify(result));
       assert.equal(result.cause, "target", JSON.stringify(result));
-      assert.match(result.missingInput, /^Statement to sign for the hosted service's storage-only part/u);
-      assert.ok(!result.missingInput.includes("held-data operation, storage"), result.missingInput);
+      assert.match(result.missingInput, /receiving application/u);
+      assert.doesNotMatch(result.missingInput, /Statement to sign|held-data operation, storage/u);
     }
   }
+});
+
+test("C9 wire relay assertions are only allocated to the hosted service", () => {
+  const plan = registeredFamilyCases().filter((item) =>
+    /\/C9-(?:event|unknown)-legal-retention@/u.test(item.caseId)
+  );
+  assert.equal(plan.filter((item) => item.hostedClientOnly).length, 4);
+  assert.ok(plan.filter((item) => item.hostedClientOnly).every((item) =>
+    item.requirement.id === "7.18-17" || item.requirement.id === "7-1648-0"
+  ));
+  assert.ok(plan.some((item) => !item.hostedClientOnly && item.requirement.id === "C9-7"));
 });

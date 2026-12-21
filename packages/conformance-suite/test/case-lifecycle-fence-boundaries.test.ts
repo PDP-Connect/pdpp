@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CASE_CHANNEL_VARIABLE, caseChannelFromEnv, onProductBoot, onProductRecovery } from "../src/harness/case-channel-client.ts";
+import { BootCredentialAdoptionError, CASE_CHANNEL_VARIABLE, caseChannelFromEnv, onProductBoot, onProductRecovery } from "../src/harness/case-channel-client.ts";
 import { RUN_DEADLINE_VARIABLE, caseAbortSignal, startCaseTimeLimit } from "../src/harness/case-time-limit.ts";
 import { type ChannelContext, openCaseChannel } from "../src/run/case-channel.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
@@ -144,7 +144,7 @@ for (const scenario of scenarios) {
       } else {
         await channel.startAgain({ durable: true });
       }
-    }), scenario === "run-deadline" ? /run's time budget ended/ : /timed out/);
+    }), scenario === "run-deadline" ? /run's time budget ended/ : scenario === "boot-listener-fails" ? BootCredentialAdoptionError : /timed out/);
     await oldStarted.promise;
     await caseExpired.promise;
     assert.equal(recoveries, 0);

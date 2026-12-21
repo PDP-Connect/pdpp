@@ -9,6 +9,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { HELD_DATA_CASES, HELD_DATA_RECEIPT_RECORD_CASES } from "./held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "./held-data-clock.ts";
 import { legacyFamilyCase } from "./held-data-family-legacy.ts";
+import { C9_COMPLETION_REPORT, C9_RETAINED_REPORT } from "./held-data-pass-through.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
 import { heldDataRecords } from "./held-data-family-records.ts";
 import { HELD_DATA_INSTRUCTION_RECORD_CASES } from "./held-data-instruction-records.ts";
@@ -107,14 +108,23 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C4-3", "CL-22/C4-received-report-gives-first-receipt"],
 ];
 
-export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] = BINDINGS.map(([id, caseId]) => {
+function retainedCase(id: HeldDataLabel, caseId: string, hostedReports = false): FamilyCase<"heldData"> {
   const legacy = LEGACY.find((candidate) => candidate.caseId === caseId);
   if (!legacy) {
     throw new Error(`No held-data case ${caseId}`);
   }
   return legacyFamilyCase({
     legacy,
-    requirements: heldDataRecords(id),
+    requirements: heldDataRecords(hostedReports ? `${id}+${C9_RETAINED_REPORT}+${C9_COMPLETION_REPORT}` : id),
+    ...(hostedReports && { separatelyObserved: [C9_RETAINED_REPORT, C9_COMPLETION_REPORT] }),
     ...(caseId === "CL-23/invalid-retention-duration-is-already-due" && { matrixScope: true }),
   });
-});
+}
+
+export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] =
+  BINDINGS.map(([id, caseId]) => retainedCase(id, caseId));
+
+/** The same fixture used in a hosted assessment, with independent reports added to the plan. */
+export const HOSTED_C9_CASES: readonly FamilyCase<"heldData">[] = BINDINGS
+  .filter(([, caseId]) => /\/C9-(?:event|unknown)-legal-retention$/u.test(caseId))
+  .map(([id, caseId]) => retainedCase(id, caseId, true));

@@ -15,6 +15,11 @@ import {
   record,
   T0,
 } from "./held-data.ts";
+import {
+  missingSurfaceScenario,
+  withPassThrough,
+  withPassThroughStorageStatement,
+} from "./held-data-pass-through.ts";
 
 const retention = { days: 2, onExpiry: "delete" } as const;
 
@@ -149,4 +154,13 @@ const overdueBeforeUse = heldDataCase(
   }
 );
 
-export const HELD_DATA_CLOCK_CASES = [uncertainty, overdueBeforeUse] as const;
+export const HELD_DATA_CLOCK_CASES = [
+  withPassThroughStorageStatement(uncertainty),
+  withPassThrough(
+    overdueBeforeUse,
+    missingSurfaceScenario(
+      "resumeAfterOverdueDisposal",
+      "An application resume after an interruption past a disposal deadline, with the peer request log and app route showing overdue disposal precedes any further use; the disposal record part is never closed by a no-copy statement alone."
+    )
+  ),
+] as const;

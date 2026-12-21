@@ -19,8 +19,10 @@ import {
   classificationScenario,
   failedQueryScenario,
   firstUseScenario,
+  missingSurfaceScenario,
   pendingPassThrough,
   withPassThrough,
+  withPassThroughStorageStatement,
 } from "./held-data-pass-through.ts";
 
 function attemptsFor(state: HeldDataState, grant: string): readonly number[] {
@@ -785,7 +787,13 @@ const afterReadFailure = (cause: ReadFailureCause, check: "classification" | "be
     case "before-use":
       return withPassThrough(stored, beforeUseScenario(cause));
     default:
-      return stored;
+      return withPassThrough(
+        stored,
+        missingSurfaceScenario(
+          "scheduledRetryAfterRevoked",
+          "A scheduled lifecycle retry the peer request log can time while the previous attempt after grant revocation remains unanswered, to show another attempt starts on schedule."
+        )
+      );
   }
 };
 
@@ -842,11 +850,17 @@ export const HELD_DATA_RECONCILIATION_CASES = [
   afterReadFailure("family-loss", "before-use"),
   afterReadFailure("grant-revoked", "before-use"),
   afterReadFailure("grant-revoked", "scheduled-retry"),
-  reacquire,
-  processorOnly,
-  repeatedOutage,
-  sustainedOutage,
-  retryAfter,
+  withPassThrough(
+    reacquire,
+    missingSurfaceScenario(
+      "reacquireAfterEmptyInterval",
+      "An application operation that holds the data again after an empty interval and then uses it, with the peer request log showing a lifecycle query starts before further use."
+    )
+  ),
+  withPassThroughStorageStatement(processorOnly),
+  withPassThroughStorageStatement(repeatedOutage),
+  withPassThroughStorageStatement(sustainedOutage),
+  withPassThroughStorageStatement(retryAfter),
   pendingPassThrough(
     resumeRetry,
     "An independent observation of the data-holding app resuming after a scheduled attempt fell due during suspension or power-off."
@@ -854,5 +868,5 @@ export const HELD_DATA_RECONCILIATION_CASES = [
   assessmentAssociation,
   ...replayCases,
   firstUse,
-  regeneration,
+  withPassThroughStorageStatement(regeneration),
 ] as const;

@@ -13,7 +13,7 @@ import { parseReasonCode, reason } from "../report/verdict.ts";
 import type { SentParameters } from "./product-answer.ts";
 import { isProductAnswerNonDecision, ProductAnswer, validProductMember } from "./product-answer.ts";
 import type { StopOutcome } from "./stop.ts";
-import { BootCredentialAdoptionError } from "./case-channel-client.ts";
+import { BootCredentialAdoptionError } from "./boot-adoption-error.ts";
 import { CaseStop, decisionInput, stop, unresolvedDecision } from "./stop.ts";
 
 export type { StopOutcome } from "./stop.ts";
@@ -25,9 +25,7 @@ export function isStop(error: unknown): error is CaseStop | ProductAnswer {
 }
 
 /** Adoption failure is never wrapped as an adapter/control stop: it must reach the runner as itself. */
-export function isBootCredentialAdoptionError(error: unknown): error is BootCredentialAdoptionError {
-  return error instanceof BootCredentialAdoptionError;
-}
+export { isBootCredentialAdoptionError } from "./boot-adoption-error.ts";
 
 /** The exchange a stop kept, as an evidence list. */
 export function stopEvidence(error: CaseStop | ProductAnswer): readonly Evidence[] {
@@ -86,11 +84,8 @@ export async function adapterStep(
 export function stopOutcomeOf(error: CaseStop | ProductAnswer): StopOutcome;
 export function stopOutcomeOf(error: unknown): StopOutcome | undefined;
 export function stopOutcomeOf(error: unknown): StopOutcome | undefined {
-  if (error instanceof BootCredentialAdoptionError) {
-    // A runner failure, not a missing input and not a rerun: the transition already happened, so no caller
-    // may retry it; the run takes the exit-70 path (error.exitCode) rather than judging the product.
-    return stop.suiteError(error.message, error).outcome;
-  }
+  // This is a run failure, not a recoverable case result. The already-applied transition is never retried.
+  if (error instanceof BootCredentialAdoptionError) throw error;
   if (error instanceof CaseStop) {
     return parseReasonCode(error.outcome.reason.code)
       ? error.outcome

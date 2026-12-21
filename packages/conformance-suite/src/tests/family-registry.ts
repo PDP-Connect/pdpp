@@ -7,6 +7,7 @@ import { familyPlanItems } from "../harness/runner.ts";
 import type { AssertionPlanItem } from "../report/result.ts";
 import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+import { HOSTED_C9_CASES } from "./held-data-family-held.ts";
 import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
 import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
@@ -65,7 +66,7 @@ import { OWNER_QUOTA_MOVABLE_CLOCK_CASES } from "./owner-quota-movable-clock.ts"
 export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
   authorization: [...AUTHORIZATION_CASES, ...NOTEST_N2_01_CASES, ...NOTEST_VAC_04_CASES],
   heldData: [
-    ...HELD_DATA_FAMILY_CASES,
+    ...HELD_DATA_FAMILY_CASES.map((stored) => HOSTED_C9_CASES.find(({ caseId }) => caseId === stored.caseId) ?? stored),
     ...HOSTED_CLIENT_PROTOCOL_CASES,
     ...OBSERVED_CLIENT_CONSENT_CASES,
     ...OBSERVED_CLIENT_PROOF_CASES,
@@ -158,9 +159,17 @@ export const CONFIRMATION_ONLY_CASES: ReadonlySet<string> = new Set([
 /** The plan's assertions: one per record each registered case cites. `asked` names the confirmation-only cases to plan. */
 export function registeredFamilyCases(asked: ReadonlySet<string> = new Set()): readonly AssertionPlanItem[] {
   const scoped = new Set(HOSTED_CLIENT_PROTOCOL_CASES.map(({ caseId }) => caseId));
+  // The C9 reporting assertions are evidence about the hosted relay. The stored-client
+  // inventory keeps its original C9 assertions and independent reporting cases.
+  const hostedC9 = new Set(HOSTED_C9_CASES.map(({ caseId }) => caseId));
+  const relayRecords = new Set(["7.18-17", "7-1648-0"]);
   return registeredFamilyCaseList()
     .filter(({ caseId }) => !CONFIRMATION_ONLY_CASES.has(caseId) || asked.has(caseId))
     .flatMap((testCase) =>
-      familyPlanItems(testCase).map((item) => (scoped.has(testCase.caseId) ? { ...item, hostedClientOnly: true } : item))
+      familyPlanItems(testCase).map((item) =>
+        scoped.has(testCase.caseId) || (hostedC9.has(testCase.caseId) && relayRecords.has(item.requirement.id))
+          ? { ...item, hostedClientOnly: true }
+          : item
+      )
     );
 }

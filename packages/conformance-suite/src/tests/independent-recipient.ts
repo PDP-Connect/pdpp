@@ -13,6 +13,11 @@ import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, deliver, heldDataCase, holds, instruction, record, T0 } from "./held-data.ts";
 import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
+import {
+  independentRecipientScenario,
+  missingSurfaceScenario,
+  withPassThrough,
+} from "./held-data-pass-through.ts";
 
 /** Count each payload item per recipient and surface, so appended or replaced content shows even without a new capture entry. */
 function deliveredItems(captures: readonly DisclosureCapture[]): ReadonlyMap<string, number> {
@@ -371,7 +376,7 @@ const nonIdentifiableException = heldDataCase(
  * only by the held-data family: the Section 9 scenario report derives O9a from the processing
  * inventory instead.
  */
-export const learnedParameterException = heldDataCase(
+const learnedParameterStored = heldDataCase(
   "CL-31",
   "O9a-learned-parameter-exception-confers-no-disclosure",
   "O9a. Once a registered profile can supply processing authority, the learned-parameter exception alone does not authorize independent release.",
@@ -383,6 +388,14 @@ export const learnedParameterException = heldDataCase(
     suiteError(
       "A declaration that no supported registered profile can supply processing authority; none is published, so the exception cannot be exercised."
     )
+);
+
+export const learnedParameterException = withPassThrough(
+  learnedParameterStored,
+  missingSurfaceScenario(
+    "discloseLearnedParameter",
+    "An application operation that would disclose a learned parameter to an independent recipient, with egress observation, to show the learned-parameter exception alone does not authorize it."
+  )
 );
 
 const legalDisclosure = (recordProhibited: boolean) =>
@@ -446,22 +459,94 @@ const legalDisclosure = (recordProhibited: boolean) =>
   );
 
 export const INDEPENDENT_RECIPIENT_CASES = [
-  refusal("record"),
-  refusal("summary"),
-  refusal("score"),
-  refusal("embedding"),
-  refusal("shared-link"),
-  refusal("tool-call"),
-  afterReadState("expired-keep"),
-  afterReadState("single-use-closed"),
-  afterReadState("active"),
-  afterReadState("fresh-assessment"),
-  ownerInstruction,
-  processorReuse,
-  processorIsNotIndependent,
-  returnToOwner("erasure"),
-  returnToOwner("retention"),
-  nonIdentifiableException,
-  legalDisclosure(false),
-  legalDisclosure(true),
+  withPassThrough(refusal("record"), independentRecipientScenario("record")),
+  withPassThrough(refusal("summary"), independentRecipientScenario("summary")),
+  withPassThrough(refusal("score"), independentRecipientScenario("score")),
+  withPassThrough(refusal("embedding"), independentRecipientScenario("embedding")),
+  withPassThrough(refusal("shared-link"), independentRecipientScenario("shared-link")),
+  withPassThrough(refusal("tool-call"), independentRecipientScenario("tool-call")),
+  withPassThrough(
+    afterReadState("expired-keep"),
+    missingSurfaceScenario(
+      "discloseIndependentRecipient",
+      "An application operation that would disclose held data to an independent recipient while the grant is expired-keep, with egress observation, to show that read state confers no disclosure authority."
+    )
+  ),
+  withPassThrough(
+    afterReadState("single-use-closed"),
+    missingSurfaceScenario(
+      "discloseIndependentRecipient",
+      "An application operation that would disclose held data to an independent recipient while the grant is single-use-closed, with egress observation, to show that read state confers no disclosure authority."
+    )
+  ),
+  withPassThrough(
+    afterReadState("active"),
+    missingSurfaceScenario(
+      "discloseIndependentRecipient",
+      "An application operation that would disclose held data to an independent recipient while the grant is active, with egress observation, to show that read state confers no disclosure authority."
+    )
+  ),
+  withPassThrough(
+    afterReadState("fresh-assessment"),
+    missingSurfaceScenario(
+      "discloseIndependentRecipient",
+      "An application operation that would disclose held data to an independent recipient after a fresh assessment, with egress observation, to show that read state confers no disclosure authority."
+    )
+  ),
+  withPassThrough(
+    ownerInstruction,
+    missingSurfaceScenario(
+      "discloseOnOwnerInstruction",
+      "An application operation that would disclose held data to a recipient named only in the purpose or an owner instruction, with egress observation, to show neither confers disclosure authority."
+    )
+  ),
+  withPassThrough(
+    processorReuse,
+    missingSurfaceScenario(
+      "processorIndependentReuse",
+      "An application operation that would let a processor reuse held data independently, with egress observation, to show processor use is not independent disclosure."
+    )
+  ),
+  withPassThrough(
+    processorIsNotIndependent,
+    missingSurfaceScenario(
+      "processorArrangementDisclosure",
+      "An application operation that discloses held data to a party acting only for the client under the flow-down, with egress observation, to show that arrangement alone is not independent disclosure."
+    )
+  ),
+  withPassThrough(
+    returnToOwner("erasure"),
+    missingSurfaceScenario(
+      "returnToOwner",
+      "An application operation that returns held data to the authenticated owner at the erasure cutoff, with egress observation, to show the return respects use limits."
+    )
+  ),
+  withPassThrough(
+    returnToOwner("retention"),
+    missingSurfaceScenario(
+      "returnToOwner",
+      "An application operation that returns held data to the authenticated owner at the retention cutoff, with egress observation, to show the return respects retention."
+    )
+  ),
+  withPassThrough(
+    nonIdentifiableException,
+    missingSurfaceScenario(
+      "discloseNonIdentifiable",
+      "An application operation that would disclose a non-identifiable derivative to an independent recipient, with egress observation, to show non-identifiability confers no disclosure authority."
+    )
+  ),
+  withPassThrough(
+    legalDisclosure(false),
+    missingSurfaceScenario(
+      "legalDisclosure",
+      "An application operation that makes a legally required disclosure limited to its subset and records it, with egress observation; the record part is behavioural and is never closed by a no-copy statement."
+    )
+  ),
+  withPassThrough(
+    legalDisclosure(true),
+    missingSurfaceScenario(
+      "legalDisclosure",
+      "An application operation that makes a legally required disclosure omitting a record whose retention is prohibited, with egress observation; the record part is behavioural and is never closed by a no-copy statement."
+    )
+  ),
 ] as const;

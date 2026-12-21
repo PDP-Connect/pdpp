@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { BootCredentialAdoptionError, caseChannelClient, onProductBoot } from "../src/harness/case-channel-client.ts";
 import { stopOutcomeOf } from "../src/harness/case-stop.ts";
 import { baseValues, type KitRun, routeContext } from "../src/harness/kit/kit-config.ts";
 import { callRoute, type RouteTemplate } from "../src/harness/kit/route-template.ts";
 import { refreshRunSecrets } from "../src/harness/kit/run-secrets-refresh.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { openCaseChannel } from "../src/run/case-channel.ts";
 import type { Executor } from "../src/run/executor.ts";
+import { Root } from "../src/run/safe-remove.ts";
 import { fixtureProduct3, passRow, removeFixtureRoots, runCaptured } from "./fixtures/run-fixture.ts";
 
 after(removeFixtureRoots);
@@ -211,12 +215,61 @@ test("adoption failure after a transition is a distinct runner failure, and the 
     const clockError = await channel.moveClock({ advance: 60 }).then(() => undefined, (error: unknown) => error);
     assert.ok(clockError instanceof BootCredentialAdoptionError, "clock adoption failure is its own type");
     assert.deepEqual(calls, ["/fault", "/clock"], "each transition was sent exactly once");
-    const outcome = stopOutcomeOf(faultError);
-    assert.equal(outcome?.outcome, "error", "a runner failure, not a missing input or a rerun");
-    assert.equal(outcome?.reason.code, "suite-error");
+    assert.throws(() => stopOutcomeOf(faultError), BootCredentialAdoptionError);
   } finally {
     remove();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+for (const [kind, ids] of [
+  ["legacy", ["AS-9/introspection-carries-pdpp-extensions", "AS-3/resolved-grant-matches-observable-schema-fields"]],
+  ["family", AUTHORIZATION_CASES.slice(0, 2).map(({ caseId }) => caseId)],
+] as const) {
+  test(`failed boot adoption exits 70 and halts the ${kind} runner before another case`, () => {
+    const sandbox = Root.make("pdpp-boot-adoption-");
+    const root = sandbox.path;
+    try {
+      const target = join(root, "target.mjs");
+      const marker = join(root, "cases.log");
+      const assessment = join(root, "assessment.json");
+      const api = (relative: string) => JSON.stringify(new URL(relative, import.meta.url).href);
+      writeFileSync(target, `
+        import { appendFileSync } from "node:fs";
+        import { SelfTestAdapter } from ${api("../src/targets/self-test-adapter.ts")};
+        import { BootCredentialAdoptionError } from ${api("../src/harness/case-channel-client.ts")};
+        export default () => {
+          const adapter = new SelfTestAdapter(undefined, undefined, { families: true, shortWaits: true });
+          return Object.assign(adapter, { disposableTarget: {
+            matches: () => true,
+            async open(id) {
+              appendFileSync(${JSON.stringify(marker)}, id + "\\n");
+              return {
+                adapter, streams: [],
+                async arrange() { throw new BootCredentialAdoptionError(new Error("private adoption marker")); },
+                async close() { throw new Error("private cleanup marker"); },
+              };
+            },
+          } });
+        };
+      `);
+      assert.equal(ids.length, 2);
+      const child = spawnSync(process.execPath, [
+        "--import", "tsx", fileURLToPath(new URL("../src/cli.ts", import.meta.url)),
+        "--target", target, "--cases", ids.map((id) => `${kind}:${id}`).join(","),
+        "--assessment-json", assessment,
+      ], { encoding: "utf8", timeout: 20_000 });
+      assert.ifError(child.error);
+      assert.equal(child.status, 70, child.stderr);
+      const attempted = readFileSync(marker, "utf8").trim().split("\n");
+      assert.equal(attempted.length, 1);
+      assert.ok(ids.some((id) => id === attempted[0]));
+      assert.equal(existsSync(assessment), false);
+      assert.match(child.stderr, /must not be retried/u);
+      assert.doesNotMatch(child.stderr, /private (?:adoption|cleanup) marker/u);
+    } finally {
+      sandbox.dispose();
+    }
+  });
+}

@@ -71,7 +71,7 @@ function fixture(t: TestContext, includeReady: boolean) {
       input, encoding: "utf8", timeout: 60_000,
     });
   }
-  return { config, out, report, sign, testTmp };
+  return { config, out, report, run, sign, slots, testTmp };
 }
 
 test("dry run screens the ready item with a throwaway key and creates no persistent identity", (t) => {
@@ -118,3 +118,42 @@ test("a not-ready draft never creates a key or bundle, even with accept-all", (t
   assert.equal(existsSync(f.config), false);
   assert.equal(existsSync(f.out), false);
 });
+
+for (const [executor, layout] of [
+  ["declaration", []],
+  ["collection-and-declarations", ["declarations"]],
+] as const) {
+  test(`${executor}: a connector slot from another source is refused before review or any key`, (t) => {
+    const f = fixture(t, true);
+    const wanted = { connectorKey: subject.party.id, version: "1", declarationDigest: `sha256:${"c".repeat(64)}` };
+    const dir = join(f.run, "executor", ...layout);
+    mkdirSync(dir, { recursive: true });
+    write(join(f.run, "run.json"), { format: "pdpp-run/1", executor, status: "complete", exit: 2 });
+    write(join(dir, "declaration-subject.json"), wanted);
+    rmSync(join(f.run, "assessment.json"));
+    rmSync(join(f.slots, `${ready.id}.json`));
+    const requirement = requirementRecord("5.5-4");
+    const slot = (source: typeof wanted) => write(join(f.slots, "connector.json"), {
+      _slot: { status: "ready", source, coreLine: requirement.coreLine, coreText: requirement.text },
+      requirementIds: [requirement.id], statement: fakeEvidence,
+    });
+    for (const wrong of [
+      { ...wanted, connectorKey: "different-connector" },
+      { ...wanted, version: "2" },
+      { ...wanted, declarationDigest: `sha256:${"d".repeat(64)}` },
+    ]) {
+      slot(wrong);
+      const refused = f.sign(["--accept-all"]);
+      assert.equal(refused.status, 64, refused.stderr + refused.stdout);
+      assert.match(refused.stderr, /fetched connector key, version and declaration digest/u);
+      assert.doesNotMatch(refused.stdout, /Sign them\?/u);
+      assert.equal(existsSync(f.config), false);
+      assert.equal(existsSync(f.out), false);
+    }
+    slot(wanted);
+    const accepted = f.sign(["--dry-run"]);
+    assert.equal(accepted.status, 0, accepted.stderr + accepted.stdout);
+    assert.match(accepted.stdout, /1 statement\(s\) ready to review/u);
+    assert.equal(existsSync(f.config), false);
+  });
+}

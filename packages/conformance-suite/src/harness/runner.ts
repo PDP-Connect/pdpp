@@ -198,6 +198,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
     // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
     const limit = startCaseTimeLimit(testCase.caseId, testCase.timeLimitMs, "family");
     let opened: Awaited<ReturnType<NonNullable<FamilyRunContext["disposableTarget"]>["open"]>> | undefined;
+    let adoptionFailed = false;
     try {
       return await limit.within(async () => {
         if (testCase.receiptOnly) {
@@ -225,9 +226,12 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
           : undefined;
         return await testCase.run(used, opened ? opened.adapter : context, disposableSelectionFixture);
       });
+    } catch (error) {
+      adoptionFailed = isBootCredentialAdoptionError(error);
+      throw error;
     } finally {
       limit.end();
-      await opened?.close();
+      await closeDisposable(opened, adoptionFailed);
     }
   };
   if (testCase.requirements.length === 1) {
@@ -312,6 +316,7 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
       .find((result) => isUndecidedOutcome(result) && outcome.outcome === "not-applicable");
     return refused ?? checkPassEvidence(caseId, outcome);
   } catch (error) {
+    if (isBootCredentialAdoptionError(error)) throw error;
     if (error instanceof ObservedConformanceFailure) {
       const witnessed = observedFailure(error);
       return witnessed &&
@@ -355,6 +360,7 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   try {
     outcome = await runRecordedFamilyCase(testCase, family, adapter);
   } catch (error) {
+    if (isBootCredentialAdoptionError(error)) throw error;
     if (error instanceof ObservedConformanceFailure) {
       const witnessed = observedFailure(error);
       const attributedId = error.recordId ?? onlyRecordId(testCase);
@@ -896,6 +902,15 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
   return { ...recorded, ...controlCallsOf(calls) };
 }
 
+async function closeDisposable(opened: { close: () => Promise<void> } | undefined, adoptionFailed: boolean): Promise<void> {
+  if (adoptionFailed) {
+    // Cleanup must not mask the original failed adoption.
+    await Promise.resolve().then(() => opened?.close()).catch(() => undefined);
+  } else {
+    await opened?.close();
+  }
+}
+
 const optionalEvidence = (evidence: readonly Evidence[] | undefined) => (evidence ? { evidence } : {});
 
 async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
@@ -925,6 +940,7 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
   // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
   const limit = startCaseTimeLimit(conformanceCase.caseId);
   let opened: Awaited<ReturnType<typeof disposable.open>> | undefined;
+  let adoptionFailed = false;
   try {
     let streams: readonly SeededStream[];
     try {
@@ -935,9 +951,12 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
       return unarranged(error);
     }
     return await runCaseOn(conformanceCase, { ...makeContext(opened.adapter, streams), observationScope: {} }, limit);
+  } catch (error) {
+    adoptionFailed = isBootCredentialAdoptionError(error);
+    throw error;
   } finally {
     limit.end();
-    await opened?.close();
+    await closeDisposable(opened, adoptionFailed);
   }
 }
 
@@ -1028,6 +1047,7 @@ const THROWN_STACK_LINES = 6;
  * `fail()` the case returns is the only way a case blames the target.
  */
 function verdictOfThrown(error: unknown, recordId?: string): CaseVerdict {
+  if (isBootCredentialAdoptionError(error)) throw error;
   if (error instanceof ObservedConformanceFailure) {
     const witnessed = observedFailure(error);
     if (!witnessed || (error.recordId !== undefined && error.recordId !== recordId)) {
