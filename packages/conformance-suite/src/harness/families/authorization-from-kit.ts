@@ -13,6 +13,7 @@ import { openRecovering } from "../kit/history-recovery.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { stop } from "../case-stop.ts";
 import { caseChannelFromEnv } from "../case-channel-client.ts";
+import { requireProductRepair } from "../case-time-limit.ts";
 import type { AuthorizationJourney, OwnerCallbackExpectation } from "../journey/authorization-journey.ts";
 import { enterByApi, sessionOfLocation } from "../journey/api-approval-entry.ts";
 import { productSourceId, sourceAliasOf, stageByApi } from "../journey/api-approval.ts";
@@ -337,10 +338,12 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       ...(shown !== undefined && { renderedHtml: shown }),
       // The terms the owner's retained consent record keeps for this approval, found through the owner's own routes.
       retained: async () => {
-        if (kit?.parameters.routes?.grantConsent === undefined || !digest || !read?.shown) return null;
-        const grantId = await grantOfReview(approvedCode, digest, read.sourceAlias);
+        // The exact approved artifact can bind a persisted read even if the page did not expose the same rendered terms.
+        const approved = read?.shown ?? read?.artifact;
+        if (kit?.parameters.routes?.grantConsent === undefined || !digest || !approved) return null;
+        const grantId = await grantOfReview(approvedCode, digest, read?.sourceAlias);
         if (!grantId) return null;
-        return retainedTermsOf(plainObject(plainObject(await retainedRecord(grantId, read.sourceAlias)).evidence), digest, read.shown);
+        return retainedTermsOf(plainObject(plainObject(await retainedRecord(grantId, read?.sourceAlias)).evidence), digest, approved);
       },
       ...(kit?.parameters.routes?.grantConsent !== undefined && {
         retainedBinding,
@@ -351,7 +354,10 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
           if (channel === undefined) {
             return null;
           }
+          // Registered before the stop: the case must hand back a server that answers its owner, so a later case never judges
+          // one this case left down. Without a way to prove that, the server is not stopped at all.
           try {
+            requireProductRepair();
             await channel.stopProduct();
             await channel.startAgain();
           } catch {

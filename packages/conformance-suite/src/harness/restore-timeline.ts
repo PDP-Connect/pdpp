@@ -23,6 +23,22 @@ type MutableRow = { stage: RestoreStage; start: number; end?: number; result: Re
 const timeline = new AsyncLocalStorage<{ start: number; rows: MutableRow[] }>();
 const elapsed = (n: number) => Math.max(0, Math.round(n));
 
+/** Keep the newest rows: the step a case reached last is the one a reader needs. */
+function keep(rows: MutableRow[], row: MutableRow): void {
+  if (rows.length >= MAX_STAGES) rows.shift();
+  rows.push(row);
+}
+
+/** A diagnostic reader must never replace the value of the step it describes. */
+function readStatus<T>(value: T, statusOf?: (value: T) => number | undefined): number | undefined {
+  try {
+    const status = statusOf?.(value);
+    return typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function activeRestoreStage(): RestoreStage | undefined {
   return timeline.getStore()?.rows.filter(({ result }) => result === "pending").at(-1)?.stage;
 }
@@ -49,13 +65,13 @@ export async function restoreStage<T>(
   statusOf?: (value: T) => number | undefined
 ): Promise<T> {
   const log = timeline.getStore();
-  if (!log || log.rows.length >= MAX_STAGES) return await run();
+  if (!log) return await run();
   const row: MutableRow = { stage, start: performance.now(), result: "pending" };
-  log.rows.push(row);
+  keep(log.rows, row);
   try {
     const value = await run();
-    const status = statusOf?.(value);
-    if (typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599) row.httpStatus = status;
+    const status = readStatus(value, statusOf);
+    if (status !== undefined) row.httpStatus = status;
     row.result = "returned";
     return value;
   } catch (error) {
@@ -68,9 +84,9 @@ export async function restoreStage<T>(
 
 export function recordRestoreCredential(source: RestoreCredentialSource, generation: number | undefined): void {
   const log = timeline.getStore();
-  if (!log || log.rows.length >= MAX_STAGES) return;
+  if (!log) return;
   const now = performance.now();
-  log.rows.push({
+  keep(log.rows, {
     stage: "owner-credential", start: now, end: now, result: "returned", credentialSource: source,
     ...(typeof generation === "number" && Number.isSafeInteger(generation) && generation >= 0 && { credentialGeneration: generation }),
   });

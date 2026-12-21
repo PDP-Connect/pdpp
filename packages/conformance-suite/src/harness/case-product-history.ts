@@ -7,6 +7,8 @@ import { CaseRecoveryError, caseEpoch } from "./case-lifecycle-fence.ts";
 import { restoreStage } from "./restore-timeline.ts";
 import { requireProductRepair } from "./case-time-limit.ts";
 
+const MAX_HISTORY_READS = 60;
+
 type HistoryReply = { readonly status: number; readonly body?: unknown };
 type HistoryRepair = {
   readonly readRestoreHistory?: () => Promise<HistoryReply>;
@@ -77,10 +79,11 @@ export async function restoreCaseHistory(fixture: HistoryRepair, pollMs = 250): 
     throw new CaseRecoveryError("history re-establish", "unavailable");
   }
   // A successful control response is not recovery. Re-read the same protected owner route.
-  for (let index = 0; index < 9; index += 1) {
+  // The product may need several seconds to rebuild it; the recovery budget still ends the wait.
+  for (let index = 0; index < MAX_HISTORY_READS; index += 1) {
     signal?.throwIfAborted();
     if (await readCurrent()) return;
-    if (index === 8) break;
+    if (index === MAX_HISTORY_READS - 1) break;
     await delay(pollMs, undefined, signal ? { signal } : {});
   }
   throw new CaseRecoveryError("history read", "still not current");

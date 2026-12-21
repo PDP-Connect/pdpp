@@ -2269,15 +2269,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const introspection = family.introspect;
     const rsGrant =
       issuedToken && introspection ? await decidingRun(async () => record(await introspection(issuedToken))) : undefined;
-    const links = grant && record(record(grant.client).client_display);
-    // A separate ordinary review that offered neither link, approved and redeemed: its grant must retain neither.
+    const issuedDisplay = (value: typeof grant) => {
+      const display = record(value?.client).client_display;
+      return typeof display === "object" && display !== null && !Array.isArray(display) ? record(display) : undefined;
+    };
+    const links = retained?.clientDisplay ?? issuedDisplay(grant);
+    // Observe the independent record for the separate no-links approval too. A missing record or display is not an empty map.
     const absentState = requiredObservation(await decorate(bare, false), noIdentity);
-    const absentFinished = await decidingRun(() => absentState.review.finish("approve", absentState.review.revision));
-    const absentCode = callback(absentFinished, absentState.family.client)?.get("code");
-    const absentReply = absentCode ? await decidingRun(() => absentState.client.redeem(absentCode)) : undefined;
+    const { reply: absentReply, retained: absentRetained } = await observeRetainedApproval(
+      absentState.review, absentState.family.client, (code) => absentState.client.redeem(code)
+    );
     const absentGrant =
       absentReply?.status === 200 ? dataAccessGrant(record(await absentReply.json()).authorization_details) : undefined;
-    const absentLinks = absentGrant ? record(record(absentGrant.client).client_display) : undefined;
+    const absentLinks = absentRetained?.clientDisplay ?? issuedDisplay(absentGrant);
     const absentShownDisplay = absentState.review.shown?.clientDisplay;
     const suppliedLinks = { policy_uri: policy, tos_uri: terms };
     const sampled = directionVerdict(

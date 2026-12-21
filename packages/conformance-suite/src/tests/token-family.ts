@@ -4553,7 +4553,7 @@ export async function ownerListedConnections(
     ids.length > 0 &&
     ids.every((id): id is string => typeof id === "string" && id !== "") &&
     new Set(ids).size === ids.length;
-  capture.ownerConnectionList(`GET ${url.pathname}${url.search}`, response?.status, valid, ids);
+  capture.ownerConnectionList(response?.status, valid, ids);
   return valid ? (ids as string[]) : undefined;
 }
 

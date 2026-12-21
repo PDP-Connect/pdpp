@@ -300,7 +300,7 @@ const serverDenyOf = (run: KitRun, owner: PushedOwner, url: string | undefined) 
  * page's own return control on an ineligible one), and the client's callback. Undefined when the owner's page did not get
  * as far as a decision: the fixture then leaves the pair out and the case keeps its reason.
  */
-async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, details: readonly unknown[]): Promise<{ readonly events: AuthorizationReviewEvent[]; readonly receipt: AuthorizationPrivacyTranscript; readonly callback?: AuthorizationPrivacyTranscript } | undefined> {
+async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, details: readonly unknown[], allowExplainedProductReturn = false): Promise<{ readonly events: AuthorizationReviewEvent[]; readonly receipt: AuthorizationPrivacyTranscript; readonly callback?: AuthorizationPrivacyTranscript } | undefined> {
   const client = owner.client();
   const { sent, values } = await push(run, client, state, details);
   const receipt = transcriptOf(sent, state);
@@ -312,8 +312,8 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   const expected = { state, redirectUri: client.redirectUri };
   const opened = await openRecovering(run, () => owner.openReview(entryOf(run, values, requestUri), undefined, expected));
   let arrivalUrl: string | undefined;
-  const chooseDeny = async (): Promise<PageEnding> => {
-    const decided = await owner.decideOpenReview("deny", opened).catch(() => undefined);
+  const chooseDeny = async (observeProductReturn = false): Promise<PageEnding> => {
+    const decided = await owner.decideOpenReview("deny", opened, undefined, { observeProductReturn }).catch(() => undefined);
     arrivalUrl = decided?.arrivalUrl;
     return pageEndingOf(decided);
   };
@@ -331,12 +331,14 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
       events.push({ kind: "owner-authenticated" });
       events.push({ kind: "owner-eligibility-explained", text: explainedEarly });
     }
-    // An early callback alone does not prove that the authenticated owner saw or completed a review.
+    // Only the ineligible branch can use an automatic return, and only after an owner-facing explanation was captured.
+    // The eligible comparison still requires a genuine owner's decline.
+    const observeProductReturn = allowExplainedProductReturn && explainedEarly !== undefined;
     const endedEarly = await endPairedReview(
       async (): Promise<PageEnding> => {
-        if (opened.outcome.kind !== "returned") return chooseDeny();
-        arrivalUrl = opened.arrivalUrl;
-        return opened.arrival === undefined
+        if (opened.outcome.kind !== "returned") return chooseDeny(observeProductReturn);
+        arrivalUrl = observeProductReturn ? opened.arrivalUrl : undefined;
+        return !observeProductReturn || opened.arrival === undefined
           ? { pageHasNoControl: true }
           : { arrival: opened.arrival, pageHasNoControl: false };
       },
@@ -358,7 +360,10 @@ async function reviewFlow(run: KitRun, owner: PushedOwner, state: string, detail
   // End through the owner's page first: the page's decline is what sends the client its callback carrying the
   // request's state (and iss), as in the signed run. The server deny route answers a redirect with the error
   // alone, so it is only the fallback for a page that offers no decision control.
-  const ended = await endPairedReview(chooseDeny, serverDenyOf(run, owner, opened.outcome.url));
+  const ended = await endPairedReview(
+    () => chooseDeny(allowExplainedProductReturn && explained !== undefined),
+    serverDenyOf(run, owner, opened.outcome.url)
+  );
   const callback = ended === undefined ? undefined : recordedReviewCallback(arrivalUrl, client.redirectUri, state);
   if (callback === undefined) return { events, receipt };
   events.push({ kind: "owner-interaction-completed" });
@@ -491,7 +496,7 @@ export function pushedPrivacyFixture(parts: PrivacyParts): (() => Promise<Author
       const state = randomBytes(12).toString("base64url");
       journey = await AuthorizationJourney.open(ineligibleRun);
       const eligible = await reviewFlow(run, owner, state, details);
-      const ineligible = await reviewFlow(ineligibleRun, journey, state, ineligibleRequest());
+      const ineligible = await reviewFlow(ineligibleRun, journey, state, ineligibleRequest(), true);
       const control = eligible?.callback && ineligible?.callback ? await controlPair(run, owner, state, details).catch(() => undefined) : undefined;
       // Both instances, before the second stops: the ineligible flow's redirect comes from the second instance's origin.
       const authorizationOrigins = [...new Set([...await authorizationOriginsOf(run.bases), ...await authorizationOriginsOf(ineligibleRun.bases)])];

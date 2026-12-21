@@ -2454,17 +2454,41 @@ export interface DeferralObservation {
  * 1228 and 1232 require. A probe that uses a capability its matched request does not (`capability`) is refused in public
  * legitimately when the target does not support it, so its refusal is a Fail only beside a valid request that uses it.
  */
+/** Judge only a real terminal redirect for this request: an owner-page/API error is not a client callback. */
+export function privateCallbackHasWrongError(response: Response, redirectUri: string, state: string): boolean {
+  const location = response.headers.get("location");
+  if (!location || !isRedirectStatus(response.status)) return false;
+  const callback = registeredCallback(location, redirectUri, response);
+  if (!callback || callback.searchParams.getAll("state").length !== 1 || callback.searchParams.get("state") !== state) return false;
+  const errors = callback.searchParams.getAll("error");
+  return errors.length > 0 && (errors.length !== 1 || errors[0] !== "access_denied");
+}
+
 export async function observeDeferral(
   family: AuthorizationFamily,
   probes: readonly Sent[],
   controls: readonly Sent[],
   label: string,
-  capability?: PublicCapability
+  capability?: PublicCapability,
+  options?: { readonly requireNeutralClientRefusal?: boolean }
 ): Promise<DeferralObservation> {
   const pairs: PairResult[] = [];
   for (const probe of probes) {
     const control = controls.find(({ entry }) => entry.name === probe.entry.name);
-    pairs.push(await judgePair(family, probe, control, label, capability));
+    const result = await judgePair(family, probe, control, label, capability);
+    if (options?.requireNeutralClientRefusal && result.state.kind !== "fail") {
+      const wrong = result.responses.find((response) =>
+        privateCallbackHasWrongError(response, probe.registeredRedirectUri ?? family.client.redirectUri, probe.state)
+      );
+      if (wrong) {
+        pairs.push(pair(probe, result.responses, {
+          kind: "fail",
+          detail: `${label} returned a client-visible error other than an ordinary owner decline after private declaration validation (Core 1222, 1228).`,
+        }));
+        continue;
+      }
+    }
+    pairs.push(result);
   }
   const failed = pairs.flatMap((each) => (each.state.kind === "fail" ? [{ ...each, detail: each.state.detail }] : []));
   if (failed.length > 0) {

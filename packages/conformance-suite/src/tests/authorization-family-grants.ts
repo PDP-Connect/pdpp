@@ -70,6 +70,25 @@ import { ENVELOPE_CARRIED, ENVELOPE_OMITTED } from "./review-duty-wording.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
+/** Every bracket-led resource sample is a string whose interpretation needs the retained primary key. */
+export async function resourceKeyDeferrals(
+  acceptance: AuthorizationFamily["declarationAcceptance"],
+  count: number,
+  observe: (index: number) => Promise<DeferralObservation>
+): Promise<Map<number, DeferralObservation | undefined>> {
+  const observations = new Map<number, DeferralObservation | undefined>();
+  for (let index = 0; index < count; index += 1) {
+    observations.set(
+      index,
+      acceptance?.scope === "owner"
+        ? // biome-ignore lint/performance/noAwaitInLoops: The owner browser carries one review at a time.
+          await observe(index)
+        : undefined
+    );
+  }
+  return observations;
+}
+
 const optional = { name: FIXTURE.optional, fields: ["*"] };
 const required = { ...plain, necessity: "required" };
 const continuous = { access_mode: "continuous" };
@@ -3279,24 +3298,14 @@ export const AUTHORIZATION_GRANT_CASES = [
               source: `An unauthenticated request for the source's declaration was answered HTTP ${publicAnswer.response?.status} and carried its primary_key, so the declaration is publicly obtainable and the type and arity checks do not depend on owner-only state`,
             }
           : declared;
-      // Key 0 is the noncanonical spelling of a valid key, and key 1 a key with a number component: Core 402 makes every key
-      // component a non-empty string for every declaration, so both are public invalidity (Core 1222) and the AS refuses
-      // them to the client whoever owns the declaration. Key 2 has one component: its arity is invalid only against the
-      // declared primary_key (Core 1190), so it follows the deferral to owner review.
-      const spellingOnly = (index: number) => index !== 2;
-      const dependent = new Map<number, DeferralObservation | undefined>();
-      for (const [index, row] of sentBad.entries()) {
-        if (spellingOnly(index)) {
-          continue;
-        }
-        dependent.set(
-          index,
-          acceptance?.scope === "owner"
-            ? // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
-              await observeDeferral(family, row, sentControl, `Resource key ${index + 1}`)
-            : undefined
-        );
-      }
+      // Core 402 defines canonical encoding once the primary key is compound. Core 1190 and 1222 make
+      // interpreting a string against an owner-private primary key an authenticated review decision.
+      // All seven are strings; none makes the compound-versus-simple question owner-independent.
+      const dependent = await resourceKeyDeferrals(acceptance, sentBad.length, (index) =>
+        observeDeferral(family, sentBad[index] ?? [], sentControl, `Resource key ${index + 1}`, undefined, {
+          requireNeutralClientRefusal: true,
+        })
+      );
       const {
         decisions,
         controlResponses,
@@ -3312,7 +3321,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       // A noncanonical spelling the AS lets reach review is approved and the issued grant read: Core 1403 gives the
       // resources in canonical key string encoding, so the issued key must be the canonical string. An AS that refuses it
       // at approval issues nothing, which is a refusal.
-      const approvedSpelling = decisions.probesRefused[0]
+      const approvedSpelling = acceptance?.scope !== "public" || decisions.probesRefused[0]
         ? undefined
         : await issue(family, withResource(noncanonical)).catch((error: unknown) => {
             if (stopOutcomeOf(error) !== undefined) {
@@ -3345,7 +3354,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       // The unauthenticated declaration request (publicAnswer) is a deciding exchange of its own: decidingRun recorded it, and
       // it is read from the declaration it returned, so it is not one of the authorization answers held to the callback rule.
       // The owner-review exchanges of a key only the declaration makes invalid (PAR, review page, owner decision, callback)
-      // bear on AS-11a alone, and only their answers that settle something (the callback's error or issued code) decide it;
+      // bear on AS-11a and AS-11c, and only their answers that settle something (the callback's error or issued code) decide it;
       // the intermediate page and decision responses decide nothing, so they are not held to the deciding-exchange rule.
       const reviewEvidence = (
         await exchangeEvidence(...[...dependent.values()].flatMap((observation) => observation?.responses ?? []))
@@ -3379,7 +3388,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                   outcome: "not-run" as const,
                   reason: reason.fixture("two-eligible-instances", TWO_HANDLES_NEEDED),
                 },
-          "AS-11c": withExchangeEvidence(refusedKeys([0, 3, 4, 5, 6]), evidence),
+          "AS-11c": withExchangeEvidence(refusedKeys([0, 3, 4, 5, 6]), [...evidence, ...reviewEvidence]),
           "4.6-7a": withExchangeEvidence(
             observed(
               "Issued resources for the canonical key and the percent-literal key",

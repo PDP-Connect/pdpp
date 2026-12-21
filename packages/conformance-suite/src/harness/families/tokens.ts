@@ -84,9 +84,8 @@ export class TokenFamilyCapture {
     });
   }
 
-  /** The suite's own request for the owner connection list: route, HTTP status and whether the body decoded. */
+  /** The suite's own request for the owner connection list: HTTP status and shape only. Never a source or connection id. */
   ownerConnectionList(
-    request: string,
     status: number | undefined,
     decoded: boolean,
     listed: readonly unknown[] | undefined
@@ -95,8 +94,9 @@ export class TokenFamilyCapture {
       route: "Owner connection list",
       decoded,
       observation:
-        `${request}, sent with the owner's token, answered ${status === undefined ? "nothing" : `status ${status}`}; ` +
-        `connection list ${decoded ? "read" : "not readable"}; connection_ids ${listed === undefined ? "none" : JSON.stringify(listed)}.`,
+        `The connection list for the fixture source, read with the owner's token, answered ${status === undefined ? "nothing" : `status ${status}`}; ` +
+        `connection list ${decoded ? "read" : "not readable"}; ` +
+        `connections listed=${listed === undefined ? "none" : listed.length}; distinct=${listed === undefined ? "none" : new Set(listed).size}.`,
     });
   }
 

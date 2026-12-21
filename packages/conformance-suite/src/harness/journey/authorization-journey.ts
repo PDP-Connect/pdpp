@@ -429,13 +429,26 @@ export class AuthorizationJourney {
   decideOpenReview(
     decision: PageDecision,
     opened: OpenedReview,
-    choice?: OwnerPageChoice
-  ): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams; readonly arrivalUrl?: string }> {
+    choice?: OwnerPageChoice,
+    options?: { readonly observeProductReturn?: boolean }
+  ): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams; readonly arrivalUrl?: string; readonly beforeDecision?: true }> {
     const next = this.queue.then(async () => {
       const expected = opened.callback;
-      if (expected && this.arrivalLog.slice(opened.arrivedBefore).some((url) => matchingOwnerCallback([url], 0, expected) !== undefined)) {
-        throw stop.control("owner-review", "The current request returned before the owner took the requested decision.");
-      }
+      const alreadyReturned = () => {
+        if (!expected) return undefined;
+        const prior = this.arrivalLog.slice(opened.arrivedBefore);
+        const observed = matchingOwnerCallback(prior, 0, expected);
+        if (observed && decision === "deny" && options?.observeProductReturn) {
+          recordProductExchange({ method: "GET", url: observed.href, status: 200 });
+          return { outcome: opened.outcome, arrival: observed.searchParams, arrivalUrl: observed.href, beforeDecision: true as const };
+        }
+        if (prior.some((url) => matchingOwnerCallback([url], 0, expected) !== undefined)) {
+          throw stop.control("owner-review", "The current request returned before the owner took the requested decision.");
+        }
+        return undefined;
+      };
+      const early = alreadyReturned();
+      if (early) return early;
       const reviewUrl = opened.outcome.kind === "awaiting-decision" ? opened.outcome.url : undefined;
       const page = await this.ownerPage();
       let here = "";
@@ -444,6 +457,8 @@ export class AuthorizationJourney {
       } catch {
         // A page that cannot say where it is is treated as elsewhere: the owner goes back to the review.
       }
+      const whileReading = alreadyReturned();
+      if (whileReading) return whileReading;
       // Do not reload a refused page with a potentially consumed request
       // URI or click a different transaction after the owner tab has moved.
       if (decision === "deny" && opened.outcome.kind === "stuck" && here !== opened.outcome.url) {

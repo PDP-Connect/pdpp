@@ -48,7 +48,12 @@ export interface PushedOwner {
   authorizationEndpoint(): string;
   ownerSession(): Promise<{ readonly cookie: string; readonly origin: string } | undefined>;
   openReview(location: string, instancePicks?: readonly InstancePick[], callback?: OwnerCallbackExpectation): Promise<OpenedReview>;
-  decideOpenReview(decision: OwnerDecision | PageDecision, opened: OpenedReview, choice?: OwnerPageChoice): Promise<Pick<OpenedReview, "outcome" | "arrival" | "arrivalUrl">>;
+  decideOpenReview(
+    decision: OwnerDecision | PageDecision,
+    opened: OpenedReview,
+    choice?: OwnerPageChoice,
+    options?: { readonly observeProductReturn?: boolean }
+  ): Promise<Pick<OpenedReview, "outcome" | "arrival" | "arrivalUrl"> & { readonly beforeDecision?: true }>;
   lastArrival(): URLSearchParams | undefined;
   shownRefusal(): Promise<OwnerPageNotice | Readonly<Record<string, unknown>> | undefined>;
   /**
