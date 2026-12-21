@@ -13,6 +13,7 @@ import { describe, it } from "node:test";
 import { CaseStop } from "../src/harness/case-stop.ts";
 import { AuthorizationJourney, grantedHandles } from "../src/harness/journey/authorization-journey.ts";
 import type { KitParameters } from "../src/harness/kit/kit-config.ts";
+import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { seedResourceCast } from "../src/harness/seed/cast-seed.ts";
 import { kitResourceControls } from "../src/harness/seed/record-writes.ts";
@@ -267,7 +268,7 @@ describe("the owner's approval, on the product's own pages", () => {
     try {
       await assert.rejects(
         journey.grant([{ name: "notes", fields: ["id"], instanceIds: [] }], { sourceId: SOURCE }),
-        (error: unknown) => error instanceof ProductAnswer && error.status === 400
+        (error: unknown) => error instanceof OwnerPageRefusal && /code invalid_authorization_details/u.test(error.message)
       );
     } finally {
       await journey.close();

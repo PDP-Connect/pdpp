@@ -16,6 +16,7 @@ import { CaseStop } from "../src/harness/case-stop.ts";
 import { authorizationFamilyFromKit } from "../src/harness/families/authorization-from-kit.ts";
 import type { AuthorizationJourney } from "../src/harness/journey/authorization-journey.ts";
 import type { KitRun } from "../src/harness/kit/kit-config.ts";
+import { OwnerPageRefusal } from "../src/harness/owner-page-notice.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { selectionDescriptors } from "../src/harness/seed/selection-seed.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
@@ -174,7 +175,7 @@ describe("the authorization family built from a product's parameters", () => {
     const review = await family.review?.("http://127.0.0.1:1/consent", { streams: { s: { instanceIds: ["a", "b"] } } });
     await assert.rejects(
       () => review?.finish("approve", "") ?? Promise.resolve(),
-      (error: unknown) => error instanceof ProductAnswer && error.status === 400 && error.errorCode === "invalid_request"
+      (error: unknown) => error instanceof OwnerPageRefusal && /code invalid_request/u.test(error.message)
     );
     const one = await family.review?.("http://127.0.0.1:1/consent", { streams: { s: { instanceIds: ["a"] } } });
     await assert.rejects(() => one?.finish("approve", "") ?? Promise.resolve(), (error: unknown) => error instanceof CaseStop, "one pick is not a fan-in refusal");
@@ -185,7 +186,7 @@ describe("the authorization family built from a product's parameters", () => {
     const family = authorizationFamilyFromKit({ journey, metadataUrl: "http://127.0.0.1:1/m" });
     await assert.rejects(
       () => family.review?.("http://127.0.0.1:1/consent") ?? Promise.resolve(),
-      (error: unknown) => error instanceof ProductAnswer && error.status === 400 && error.errorCode === "invalid_request"
+      (error: unknown) => error instanceof OwnerPageRefusal && /code invalid_request/u.test(error.message)
     );
   });
 
