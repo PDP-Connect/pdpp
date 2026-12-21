@@ -12,21 +12,18 @@ import { checkDeclaration } from "../src/source/declaration.ts";
 
 test("the selection declaration is valid and covers the stand-in and kit selection streams", () => {
   const { document, streams } = selectionDescriptors();
-  // The empty-floor stream requires no field on purpose (Core: a floor may be empty), so its primary key is not in `required`,
-  // which the declaration check's key rule would refuse. The rest of the document is checked as declared; that one stream is
-  // checked with its key required and must itself declare an empty `required`.
+  // The empty-floor probe is not part of the ordinary declaration: Core requires every primary key in `required`.
   const emptyName = KIT_SELECTION_FIXTURE.emptyFloor.stream;
-  const emptyStream = (document as { streams: { name: string; schema: { required: string[] } }[] }).streams.find(({ name }) => name === emptyName);
-  assert.deepEqual(emptyStream?.schema.required, [], "the empty-floor stream declares an empty required list");
-  const checkable = structuredClone(document) as typeof document & { streams: { name: string; schema: { required: string[] } }[] };
-  for (const row of checkable.streams) if (row.name === emptyName) row.schema.required = ["id"];
-  const result = checkDeclaration(checkable);
+  assert.ok(!(document as { streams: { name: string }[] }).streams.some(({ name }) => name === emptyName));
+  const result = checkDeclaration(document);
   assert.equal(result.status, "pass", JSON.stringify(result));
   if (result.status !== "pass") return;
   const expected = new Set([
     ...standInSource.streams.map(({ name }) => name),
     ...Object.values(DECLARATION_SELECTION_FIXTURE).map(({ stream }) => stream),
-    ...Object.values(KIT_SELECTION_FIXTURE).map(({ stream }) => stream),
+    ...Object.values(KIT_SELECTION_FIXTURE)
+      .map(({ stream }) => stream)
+      .filter((name) => name !== emptyName),
   ]);
   const names = result.streams.map(({ stream }) => stream.name);
   assert.equal(new Set(names).size, names.length);

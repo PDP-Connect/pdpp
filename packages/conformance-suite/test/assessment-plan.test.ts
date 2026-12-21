@@ -16,7 +16,7 @@ import {
 import type { AssertionResult, CaseResult, SignedStatement } from "../src/report/result.ts";
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
-import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
+import { registeredFamilyCaseList, registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -60,7 +60,7 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
   assert.equal(plan.outOfScope.length, CORE_RECORDS.length - inScope.length);
 
   const planned = new Set(plan.cases.map(({ caseId }) => caseId));
-  const results: AssertionResult[] = (
+  const ran: AssertionResult[] = (
     await Promise.all(
       registeredFamilyCaseList().map(async (testCase) => {
         const [first] = testCase.requirements;
@@ -71,6 +71,18 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
       })
     )
   ).flat();
+  // A case also reports the hosted-relay assertions it cites; a plan without a hosted client does not list them.
+  const hostedOnly = new Set(
+    registeredFamilyCases()
+      .filter((item) => item.hostedClientOnly)
+      .map(({ caseId }) => caseId)
+  );
+  const unplanned = ran.filter(({ caseId }) => !planned.has(caseId));
+  assert.deepEqual(
+    unplanned.filter(({ caseId }) => !hostedOnly.has(caseId)),
+    []
+  );
+  const results = ran.filter(({ caseId }) => planned.has(caseId));
   // The family results cover every planned family assertion; the plan's legacy
   // client items are decided by the same run's legacy results, not by a family.
   assert.equal(results.length, plan.cases.filter((item) => !item.legacy).length);
