@@ -62,9 +62,11 @@ test("both owner records carry the suite's own connection-list exchange as evide
     const rows = await runFamilyAssertions(CASE, { families: { tokens: peer.tokenLifecycle } });
     for (const id of ["8.L2002b", "8.L2006a"]) {
       const row = rows.find(({ caseId }) => caseId.endsWith(`@${id}`));
-      const shown = JSON.stringify(row);
-      assert.match(shown, /Owner connection list/u, id);
-      assert.match(shown, /GET \/pdpp\/connections\?source_id=stand-in-owner-source, sent with the owner's token, answered status 200; connection list read/u, id);
+      const shown = (row && "evidence" in row ? (row.evidence ?? []) : []).filter(({ source }) => source === "Owner connection list");
+      assert.equal(shown.length, 1, id);
+      assert.match(shown[0]?.observation ?? "", /answered status 200; connection list read; connections listed=2; distinct=2/u, id);
+      // The public evidence carries counts only: no connection, source or route value of the owner.
+      assert.doesNotMatch(JSON.stringify(shown), /stand-in-(?:connection|owner)/u, id);
     }
   } finally {
     await peer.close();
