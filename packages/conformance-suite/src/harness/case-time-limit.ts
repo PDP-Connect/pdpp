@@ -176,13 +176,17 @@ export function startCaseTimeLimit(
         return await Promise.race([work, timedOut]);
       } catch (error) {
         if (signal.aborted && channel) {
-          try {
-            if (!channel.recoverExpired) throw new Error("case-channel recovery is unavailable");
-            await channel.recoverExpired(id);
-            resetProductClock();
-          } catch {
-            quarantinedCaseChannel = process.env[CASE_CHANNEL_VARIABLE];
+          let recovered = false;
+          if (channel.recoverExpired) {
+            try {
+              await channel.recoverExpired(id);
+              resetProductClock();
+              recovered = true;
+            } catch {
+              // An unverified recovery quarantines the channel below.
+            }
           }
+          if (!recovered) quarantinedCaseChannel = process.env[CASE_CHANNEL_VARIABLE];
         }
         throw error;
       }
