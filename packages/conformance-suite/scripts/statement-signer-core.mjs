@@ -258,7 +258,7 @@ async function verifyDeclarationsCommand({ options, env, out, err, profile }) {
   // The suite that ties each test to its feature: --suite, PDPP_SUITE_DIR, or the one the run recorded. Without it nothing is tied.
   let testRecords;
   try {
-    testRecords = await loadTestRecords(loadSuite(resolveSuite(options, env, runDirs)));
+    testRecords = await loadTestRecords(loadSuite(resolveSuite(options, env, runDirs, profile)));
   } catch (error) {
     err.write(`tests cannot be tied to features, so no declaration closes anything: ${error.message}\n`);
   }
@@ -420,14 +420,15 @@ async function resolveIdentity({ options, configDir, keyboard, out, dryRun, defa
     if (complete) {
       out.write(`\nParty of record: ${identity.partyId}\nSigner: ${identity.name}, ${identity.title}, ${identity.organisation}\n`);
       if ((await keyboard.key("Confirm [Enter or c = keep, e = change]: ", ["c", "e", "\r", "\n"])) === "e") {
-        identity = {};
+        identity = Object.fromEntries(Object.entries(flagged).filter(([, value]) => value !== undefined));
       }
     }
-    if (!identity.partyId) {
-      identity.partyId = await keyboard.line("Party of record (the deploying organisation)", saved.partyId ?? defaultPartyId);
-      identity.name = await keyboard.line("Responsible person who signs for it: name", saved.name);
-      identity.title = await keyboard.line("Their title", saved.title);
-      identity.organisation = await keyboard.line("Their organisation", saved.organisation ?? (identity.partyId === defaultPartyId ? partyDisplayName ?? identity.partyId : identity.partyId));
+    if (!identity.partyId) identity.partyId = await keyboard.line("Party of record (the deploying organisation)", saved.partyId ?? defaultPartyId);
+    if (!identity.name) identity.name = await keyboard.line("Responsible person who signs for it: name", saved.name);
+    if (!identity.title) identity.title = await keyboard.line("Their title", saved.title);
+    if (!identity.organisation) {
+      const displayName = identity.partyId === defaultPartyId ? partyDisplayName : undefined;
+      identity.organisation = await keyboard.line("Their organisation", saved.organisation ?? displayName ?? identity.partyId);
     }
   }
   for (const key of ["partyId", "name", "title", "organisation"]) {
@@ -444,8 +445,8 @@ async function resolveIdentity({ options, configDir, keyboard, out, dryRun, defa
 
 // ---------------------------------------------------------------- suite
 
-function resolveSuite(options, env, runDirs) {
-  const explicit = options.suite ?? env.PDPP_SUITE_DIR;
+function resolveSuite(options, env, runDirs, profile) {
+  const explicit = options.suite ?? profile.suiteDir ?? env.PDPP_SUITE_DIR;
   if (explicit) return resolve(explicit);
   const provenance = join(runDirs[0], "provenance.json");
   const commit = existsSync(provenance) ? readJson(provenance).suite?.commit : undefined;
@@ -552,16 +553,23 @@ function readRunSubject(runDirs, options, profile) {
 
 function describeChange(oldPins, newPins, componentLabels) {
   if (!oldPins) return "the pins it was signed for are not on file";
-  const changed = Object.entries(componentLabels).filter(
+  const labels = componentLabels ?? Object.fromEntries(
+    [...new Set([...Object.keys(oldPins.components ?? {}), ...Object.keys(newPins.components ?? {})])].map((name) => [name, name]),
+  );
+  const changed = Object.entries(labels).filter(
     ([key]) => oldPins.components?.[key]?.sha256 !== newPins.components?.[key]?.sha256,
   );
   return changed.length === 0 ? "the pins differ" : `changed: ${changed.map(([, text]) => text).join(", ")}`;
 }
 
 function formatPins(pins, profile) {
-  const artifacts = pins.artifactSha256.map((digest, index) =>
-    `${profile.artifactLabels?.[index] ?? `artifact ${index + 1}`} ${digest.slice(0, 12)}`,
-  );
+  const artifacts = pins.artifactSha256.map((digest, index) => {
+    const names = Object.entries(pins.components ?? {}).filter(([name, component]) =>
+      name !== "config" && /^[a-z0-9_.-]+$/iu.test(name) && component?.sha256 === digest,
+    );
+    const label = profile.artifactLabels?.[index] ?? (names.length === 1 ? names[0][0] : `artifact ${index + 1}`);
+    return `${label} ${digest.slice(0, 12)}`;
+  });
   return [...artifacts, `${profile.configLabel ?? "configuration"} ${pins.configSha256.slice(0, 12)}`].join(", ");
 }
 
@@ -570,10 +578,10 @@ function formatPins(pins, profile) {
 /**
  * Run the statement signer with a kit profile and optional injected I/O.
  *
- * Profile: partyId, partyDisplayName, slotsDir, declarationsDir, artifactLabels
+ * Profile: suiteDir, partyId, partyDisplayName, slotsDir, declarationsDir, artifactLabels
  * (in receipt order), configLabel, componentLabels (by receipt component key),
  * voidDeclarationReason, pinsProductPath, expandRunDirectory(dir),
- * joinedReportPath(runDirs), and slotReaders(report) returning { slots, refused }.
+ * joinedReportPath(runDirs), and slotReaders (an array of readers returning { slots, refused }).
  * The profile names and locates inputs; it never replaces signing or screening.
  */
 export async function main(argv, profile = {}, io = {}) {
@@ -597,6 +605,7 @@ export async function main(argv, profile = {}, io = {}) {
       "accept-all": { type: "boolean" },
       report: { type: "string" },
       "party-id": { type: "string" },
+      "party-name": { type: "string" },
       "signer-name": { type: "string" },
       "signer-title": { type: "string" },
       "signer-org": { type: "string" },
@@ -611,11 +620,16 @@ export async function main(argv, profile = {}, io = {}) {
 
   if (options["verify-declarations"] !== undefined) return await verifyDeclarationsCommand({ options, env, out, err, profile });
 
+  const partyDisplayName = options["party-name"] ?? profile.partyDisplayName;
+  if (options["party-name"] !== undefined && (!partyDisplayName.trim() || /[\u0000-\u001f\u007f]/u.test(partyDisplayName))) {
+    throw new UsageError("--party-name needs a nonempty one-line display name.");
+  }
+
   // 1. The pins the run wrote. Several runs (shards) must agree.
   const { pins } = readPins(runDirs, profile);
   const runSubject = readRunSubject(runDirs, options, profile);
 
-  const suiteDir = resolveSuite(options, env, runDirs);
+  const suiteDir = resolveSuite(options, env, runDirs, profile);
   const load = loadSuite(suiteDir);
   const attestation = await load("src/report/attestation.ts");
   const publish = await load("src/report/publish.ts");
@@ -700,7 +714,7 @@ export async function main(argv, profile = {}, io = {}) {
   const keyboard = dryRun ? undefined : new Keyboard(io.stdin ?? process.stdin, out);
   try {
     // 3. Who signs.
-    const identity = await resolveIdentity({ options, configDir, keyboard, out, dryRun, defaultPartyId: profile.partyId ?? runSubject.subjectId, partyDisplayName: profile.partyDisplayName });
+    const identity = await resolveIdentity({ options, configDir, keyboard, out, dryRun, defaultPartyId: options["party-id"] ?? profile.partyId ?? runSubject.subjectId, partyDisplayName });
 
     // 4. Review. Items signed before for other pins whose shown text and evidence are byte-identical are offered for one
     // confirmation; everything else (changed or new) is shown one at a time.
@@ -947,7 +961,7 @@ async function verify({ out, report: realReport, reportFile, suiteLoad, publish,
 }
 
 export function runCli(entry) {
-  entry(process.argv.slice(2)).then(
+  return entry(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (error) => {
       process.stderr.write(`${error instanceof UsageError ? error.message : `sign-statements failed: ${error?.message ?? error}`}\n`);

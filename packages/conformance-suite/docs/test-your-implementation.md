@@ -39,3 +39,14 @@ Use the suite against a test deployment of your server, client, or connector. Th
 5. **Gate changes in CI.** Run the same pinned measurement on each change. Require complete receipts before publishing a new comparison. Commit a reviewed baseline from a trusted run and compare by role and record ID (also by connector for a collection of kits). Fail on a lost pass or a new fail; keep known failures and evidence gaps visible without calling them passes. Compare like suite pins and review a new baseline when the pin changes. See the [run and compare reference](run-command.md).
 
 6. **Ask or report a suite bug.** Use the [PDPP issue tracker](https://github.com/PDP-Connect/pdpp/issues). Include the suite and product commits, role and record ID, the command with private values removed, and the expected and observed result. Use a public assessment or minimal redacted excerpt. Do not attach credentials, private evidence packs, or the full run folder.
+
+## Sign your maker statements
+
+An accountable person reviews and signs drafts for one finished run and its exact subject pins. Put one JSON file per draft in a directory for that subject: `{"_slot":{"status":"ready","coreLine":802,"coreText":"Exact requirement text","reviewState":"Evidence location reviewed"},"requirementIds":["5.3-10"],"statement":"What the maker can substantiate from the cited evidence."}`. Only a nonempty statement with status `ready` is offered; keep unresolved evidence in `not-ready` files. Use the suite checkout pinned by that run.
+
+```sh
+node --import tsx src/cli.ts sign-statements --run "$OUT" --slots "$SLOTS" \
+  --party-id "$PARTY_ID" --party-name "$PARTY_NAME" --out "$SIGNED"
+```
+
+`--party-name` labels the signer’s organisation default; it does not replace the subject ID recorded by the run. Use `--dry-run` to preview with a discarded throwaway key and a dry-run bundle, or `--accept-all` to skip individual prompts while keeping the final confirmation. The key for real signing stays in the signer’s config directory (mode 0600); use `--config-dir` to choose a separate one. The command checks the bundle using the suite’s own screening. A verified maker statement is **Attested**, never **Pass**; it changes no measured result. Run again with `--statements-dir "$SIGNED"` using an executor that supports maker-statement screening.

@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 // Copyright The PDP-Connect Contributors
@@ -86,6 +86,7 @@ import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 
 const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
 pdpp-conformance print-selection-fixture
+pdpp-conformance sign-statements --help
 
 Options:
   --import-legacy <report.json> --subject <subject.json>
@@ -660,6 +661,23 @@ async function main(): Promise<number> {
   }
   if (process.argv[2] === "statement-list") {
     return writeStatementList(process.argv.slice(3));
+  }
+  if (process.argv[2] === "sign-statements") {
+    const args = process.argv.slice(3);
+    if (args.length === 1 && args[0] === "--help") {
+      process.stdout.write(
+        "pdpp-conformance sign-statements — sign reviewed maker statements for one finished run\n" +
+        "  --run RUNDIR [--run RUNDIR ...] --slots DIR --party-id ID --party-name NAME\n" +
+        "  [--declarations DIR] [--dry-run] [--accept-all] [--out DIR] [--config-dir DIR]\n" +
+        "  [--suite DIR] [--key FILE] [--days N] [--now TIME] [--report FILE]\n" +
+        "  [--signer-name NAME] [--signer-title TITLE] [--signer-org ORG]\n" +
+        "  --verify-declarations SIGNEDDIR --run RUNDIR [--suite DIR]\n",
+      );
+      return 0;
+    }
+    const { main: signStatements, runCli } = await import("../scripts/statement-signer-core.mjs");
+    const suiteDir = fileURLToPath(new URL("../", import.meta.url));
+    return await runCli(() => signStatements(args, { suiteDir }));
   }
   if (process.argv[2] === "init") {
     return await runGuidedStart(process.argv.slice(3));
