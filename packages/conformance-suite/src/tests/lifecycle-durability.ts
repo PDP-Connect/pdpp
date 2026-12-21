@@ -1869,12 +1869,12 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
 /** A failed prerequisite does not judge either child, and one child's result cannot decide the other. */
 export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict {
   // P2-1 and P2-2 are the two records of this case (case-judgements.ts), and each carries its own trigger: "subcases for
-  // each supported capability" (Core line 2660, capability packages). A record is Not applicable only when the AS's own
-  // captured answer to a package request is among the evidence; a declaration and the metadata alone leave both unobserved.
+  // each supported capability" (Core 2660, packages). The source-backed declaration and matching issuer metadata prove
+  // the optional non-offer; they do not establish a pass or decide shared lifecycle duties.
   if (verdict.outcome === "not-applicable") {
     const evidence = verdict.applicability?.evidence;
-    if (evidence?.some(({ observation }) => observation.startsWith("Measured: the AS answered a request for a package"))) {
-      const absent = notApplicable("Core line 2660: the AS answered a package request with a refusal, so it supports no grant packages and no package subcase applies.", {
+    if (evidence?.length && verdict.applicability?.declaredAbsentPath?.path === "package disconnect endpoint") {
+      const absent = notApplicable("Core line 2660: source-backed non-offer and issuer metadata agree that the package-only capability does not apply.", {
         condition: { coreLine: 2660, condition: "subcases for each supported capability" },
         evidence,
       });

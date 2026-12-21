@@ -3,6 +3,7 @@
 
 import { type CapturedRegion, fillSelector, isStreamRegion, type OwnerOutcome, PAGE_DID_NOT_MOVE } from "../browser/owner-pages.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
+import type { AuthorizationReview } from "./authorization.ts";
 import { reviewTermsOf } from "../journey/api-approval-review.ts";
 import { disclosureStatementsOf } from "./flip-auth-disclosure.ts";
 import { coreConditionsFromRegion, earlierStepsOf } from "../seed/consent-readback.ts";
@@ -11,6 +12,21 @@ import { plainObject, text } from "../kit/reply-reading.ts";
 import { callRoute, type RouteReply } from "../kit/route-template.ts";
 import type { SelectionReviewTerms } from "../selection-fixture.ts";
 import { sessionOfPage, type PushedOwner } from "./flip-auth-pushed-approval.ts";
+
+function accessModeOf(words: string | undefined): "continuous" | "single_use" | undefined {
+  const access = words?.trim().toLowerCase();
+  if (access === "continuous" || /^ongoing access\b/u.test(access ?? "")) return "continuous";
+  if (access === "single_use" || /^one-time access\b/u.test(access ?? "")) return "single_use";
+  return undefined;
+}
+
+export function displayedAccessModeOf(
+  region: CapturedRegion | undefined
+): AuthorizationReview["displayedAccessMode"] {
+  if (region?.found !== true || region.visible !== true) return undefined;
+  const mode = accessModeOf(region.text);
+  return mode === undefined ? undefined : { mode, language: region.lang ?? region.pageLang ?? null };
+}
 
 function retentionOf(words: string | undefined): SelectionReviewTerms["retention"] {
   // What follows the duration (a note on the same element) may run on with no separator: the text of a block child.
@@ -117,9 +133,8 @@ export async function readOpenReview(
   const purposeCode = get("purposeCode");
   const purpose = get("purposeDescription");
   const purposeDescription = purposeCode !== undefined ? purpose?.split(` ${purposeCode}`)[0] : purpose;
-  const access = get("accessMode")?.toLowerCase();
-  const accessMode = access === "continuous" || /^ongoing access\b/u.test(access ?? "") ? "continuous"
-    : access === "single_use" || /^one-time access\b/u.test(access ?? "") ? "single_use" : undefined;
+  const accessMode = accessModeOf(get("accessMode"));
+  const displayedAccessMode = displayedAccessModeOf(regions?.accessMode);
   const timeExplanation = get("timeExplanation");
   // The language the explanation is written in, as the page marks it (its own mark, else the document's).
   const timeExplanationLanguage = regions?.timeExplanation?.found === true ? regions.timeExplanation.lang ?? regions.timeExplanation.pageLang : undefined;
@@ -188,6 +203,22 @@ export async function readOpenReview(
   const logo = shownRegion("requesterLogo");
   // The links the page drew for the app (its privacy policy, terms and website), as written on the page.
   const linkOf = (key: string) => shownRegion(key)?.href;
+  const finalVisibleReview =
+    regions?.accessMode?.visible === true || regions?.purposeCode?.visible === true;
+  const observedLink = (key: string) => {
+    const region = regions?.[key];
+    if (region?.visible === true && region.href) return region.href;
+    if (region?.found === false && finalVisibleReview) return null;
+    return undefined;
+  };
+  const policyLink = observedLink("requesterPolicyLink");
+  const termsLink = observedLink("requesterTermsLink");
+  const requesterLinks = policyLink !== undefined || termsLink !== undefined
+    ? {
+        ...(policyLink !== undefined && { policy_uri: policyLink }),
+        ...(termsLink !== undefined && { tos_uri: termsLink }),
+      }
+    : undefined;
   // The client identifier the page falls back to when the client has no display name is not a display name the page rendered.
   const clientDisplay = requesterLabel && requesterLabel !== artifact?.clientId
     ? {
@@ -253,6 +284,8 @@ export async function readOpenReview(
     // A kit that names the region holding the link to an explanation: a read page that does not draw it offers none.
     offersNoExplanation: run.parameters.disclosure?.explanation !== undefined && onePage !== undefined && statements !== undefined && absent(run.parameters.disclosure.explanation),
     shown: reviewTermsOf({ ...terms, accessMode }),
+    ...(displayedAccessMode && { displayedAccessMode }),
+    ...(requesterLinks && { requesterLinks }),
     // The digest the owner approves with is the one of the review as narrowed (a product digests the narrowed selection).
     revision: approvalDigest(returned, narrowedRead?.reply.status === 200 ? narrowedRead.returned : undefined),
     // The display values the review route says it chose, with their languages: what the approval binds (AS-34).

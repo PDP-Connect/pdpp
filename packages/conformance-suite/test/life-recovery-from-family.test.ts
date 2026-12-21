@@ -14,7 +14,7 @@ import { LIFECYCLE_RECOVERY } from "../src/harness/client-selection.ts";
 import { ordinaryAuthorizationFromFamily, recoveryFromFamily } from "../src/harness/families/flip-life-recovery.ts";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 
-async function authorizationServer() {
+async function authorizationServer(refuseRecovery = false) {
   const tokenForms: Record<string, string>[] = [];
   let pushedState: string | null = null;
   let origin = "";
@@ -36,8 +36,8 @@ async function authorizationServer() {
       } else if (incoming.url === "/par") {
         const form = Object.fromEntries(new URLSearchParams(body));
         pushedState = form.state ?? null;
-        const details = JSON.parse(form.authorization_details ?? "[]") as { processing_permissions?: unknown }[];
-        if (details.some((detail) => "processing_permissions" in detail)) {
+        const details = JSON.parse(form.authorization_details ?? "[]") as { type?: string; processing_permissions?: unknown }[];
+        if (details.some((detail) => "processing_permissions" in detail || (refuseRecovery && detail.type === LIFECYCLE_RECOVERY))) {
           reply(400, { error: "invalid_authorization_details" });
         } else {
           reply(201, { request_uri: "urn:example:par:1" });
@@ -124,6 +124,24 @@ describe("lifecycle recovery over the token family", () => {
         { type: "data_access", marker: "narrow" },
       ]);
       assert.ok(reply?.request, "the exchange carries its request for the case to cite");
+    } finally {
+      await as.close();
+    }
+  });
+
+  it("records a real recovery PAR refusal without turning it into token issuance evidence", async () => {
+    const as = await authorizationServer(true);
+    try {
+      const pushed = { ...as.family, authorizationEntry: undefined } as unknown as TokenLifecycleFamily;
+      const members = recoveryFromFamily(pushed);
+      const reply = await members.recover("public-client", ["grt_1"]);
+      assert.equal(reply.status, 400);
+      assert.deepEqual(reply.body, { error: "invalid_authorization_details" });
+      assert.ok(reply.request);
+      assert.equal(as.asked.length, 0);
+      assert.equal(as.tokenForms.length, 0);
+      await assert.rejects(members.recoverWithCapture("public-client", ["grt_1"]), CaseStop);
+      assert.equal(as.tokenForms.length, 0);
     } finally {
       await as.close();
     }

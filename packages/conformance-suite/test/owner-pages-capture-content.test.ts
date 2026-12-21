@@ -8,10 +8,21 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { REGION_READER } from "../src/harness/browser/owner-pages.ts";
+import { displayedAccessModeOf } from "../src/harness/families/flip-auth-review-capture.ts";
 
 /** A page whose region has two list items; the second sits in a collapsed part that `innerText` leaves out. */
-function pageWith(visible: string, texts: readonly string[]) {
-  const element = { innerText: visible, textContent: texts.join(""), tagName: "DIV", querySelectorAll: () => [] };
+function pageWith(visible: string, texts: readonly string[], laidOut?: boolean) {
+  const element = {
+    innerText: visible,
+    textContent: texts.join(""),
+    tagName: "DIV",
+    querySelectorAll: () => [],
+    ...(laidOut !== undefined && {
+      checkVisibility: () => laidOut,
+      getClientRects: () => [1],
+      closest: () => ({ getAttribute: () => "en-GB" }),
+    }),
+  };
   const document = {
     querySelector: () => element,
     documentElement: { getAttribute: () => null },
@@ -33,4 +44,17 @@ describe("capturing a region's content", () => {
   it("reads only what a person sees in text mode", () => {
     assert.deepEqual(read("text"), { found: true, text: "You can ask for deletion at any time." });
   });
+});
+
+it("final owner access mode requires a visibly laid-out named region, not an artifact or hidden text", () => {
+  assert.deepEqual(
+    displayedAccessModeOf(pageWith("Ongoing access", ["Ongoing access"], true)("text")),
+    { mode: "continuous", language: "en-GB" }
+  );
+  assert.deepEqual(
+    displayedAccessModeOf(pageWith("One-time access", ["One-time access"], true)("text")),
+    { mode: "single_use", language: "en-GB" }
+  );
+  assert.equal(displayedAccessModeOf(pageWith("Ongoing access", ["Ongoing access"], false)("text")), undefined);
+  assert.equal(displayedAccessModeOf(pageWith("Offer pending", ["Offer pending"], true)("text")), undefined);
 });

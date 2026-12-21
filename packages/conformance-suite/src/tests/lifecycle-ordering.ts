@@ -6,8 +6,8 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
 import { judgeTerminalOrder, terminalGrantDigest } from "../harness/terminal-order-receipt.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario } from "./lifecycle-case.ts";
@@ -222,25 +222,27 @@ const observeStaleReplica: LifecycleScenario = async (fixture, query) => {
  * restore or failover) and D1-4 (Core 1820, a replica). Each has its own case, so a statement that the deployment keeps no
  * replica reaches only D1-4 and never the restore rules, which the restore cases decide.
  */
+export function staleReplicaOnlyVerdict(absence: CaseVerdict): CaseVerdict {
+  if (
+    absence.outcome !== "not-applicable" ||
+    absence.applicability?.declaredAbsentPath?.path !== "replica or failover of the authorization history"
+  ) return absence;
+  return notApplicable(
+    "Core 2660 and 2685: the source-backed non-offer and issuer discovery agree; this stale-replica-only variant is not offered.",
+    {
+      condition: { coreLine: 2685, condition: "In a variant, a stale replica holds an advance election for grant G." },
+      evidence: absence.applicability.evidence ?? [],
+      declaredAbsentPath: absence.applicability.declaredAbsentPath,
+    }
+  );
+}
+
 const staleReplicaScenario: LifecycleScenario = async (...inputs) => {
   const [fixture, , deployment] = inputs;
   const absent = await replicaAbsent(fixture, deployment);
   if (absent) {
-    // The deployment's word that it keeps no replica is not an observation, and no ordinary request can show that none
-    // exists. The measured absent path stays beside the cases that decide the restore half of the sentence (7.23-14,
-    // 7.23-16); D1-4 itself, a duty of the replica, is Not run until a replica is frozen or a signed declaration closes
-    // the test that cites it alone (the D1-4 case below).
-    return {
-      ...absent,
-      byRecord: {
-        "D1-4": notRun(
-          reason.input(
-            INPUT.capability("lifecycle-replica"),
-            "A replica of the authorization history to freeze and query. The deployment declares it keeps none and cites product code, and its AS metadata names no replica or failover endpoint; a declaration is not an observation and no request shows that no replica exists."
-          )
-        ),
-      },
-    };
+    // The replica-only verdict must not decide shared restore duties.
+    return { ...absent, byRecord: { "D1-4": staleReplicaOnlyVerdict(absent) } };
   }
   return observeStaleReplica(...inputs);
 };

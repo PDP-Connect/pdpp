@@ -1126,6 +1126,19 @@ function outcomeOf(results: Awaited<ReturnType<typeof outcomes>>, caseId: string
   return result.outcome;
 }
 
+it("names the missing passive evidence without confusing signed tokens and live passthrough", async () => {
+  const run = async (caseId: string) => {
+    const subject = PASSIVE_OPERATOR_EVIDENCE_CASES.find((item) => item.caseId === caseId);
+    assert.ok(subject);
+    return runCase(subject, makeContext(target("absent"), []));
+  };
+  const jwt = await run("RS-3/signed-token-refused-after-revocation-before-expiry");
+  const live = await run("3.0-1/live-passthrough-stays-within-upstream-grant");
+  assert.match(JSON.stringify(jwt), /fixture:passive-operator-records/u);
+  assert.doesNotMatch(JSON.stringify(jwt), /input:capability:live-passthrough/u);
+  assert.match(JSON.stringify(live), /input:capability:live-passthrough/u);
+});
+
 const RS_CASE = "RS-3/signed-token-refused-after-revocation-before-expiry";
 const AS_INTEGRITY_CASE = "AS-3/corrupted-grant-record-not-accepted-wider-than-original";
 const RS_INTEGRITY_CASE = "RS-2/corrupted-grant-record-discloses-nothing-beyond-original";

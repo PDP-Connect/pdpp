@@ -1041,9 +1041,10 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "A resource server MAY decide per record whether to deliver an item only when that decision is independent of hidden data.",
     trigger: {
-      kind: "core-condition",
-      coreLine: 457,
-      condition: "only when that decision is independent of hidden data",
+      kind: "optional-capability",
+      coreLine: 416,
+      condition: "MAY carry an `evidence` member",
+      capability: "record-evidence",
     },
   },
   {

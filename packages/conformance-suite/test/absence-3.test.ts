@@ -14,7 +14,16 @@ import type { AbsenceProbeAnswer } from "../src/harness/absence-probes.ts";
 import { kitFault } from "../src/harness/kit/route-template.ts";
 import { declProcedures } from "../src/run/flip-decl-procedures.ts";
 import { PROBE_ITEMS } from "../src/run/intake-3.ts";
-import { type ProbeWorld, PROBES_WRITTEN, decideAbsence, notRunReason } from "../src/run/absence-3.ts";
+import { type ProbeWorld, PROBES_WRITTEN, decideAbsence, notRunReason, recordsForItem } from "../src/run/absence-3.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+
+it("measured absence of record evidence applies to the optional delivery decision, not the global inventory", () => {
+  const matches = recordsForItem("evidence-profiles", CORE_RECORDS, new Set(["resource-server"]));
+  const ids = matches.map(({ id }) => id);
+  assert.ok(ids.includes("4.7-27"));
+  assert.ok(!ids.includes("4.7-8a"));
+  assert.ok(!ids.includes("RS-28b"));
+});
 
 const SOURCE = "repo:src/freshness.ts#L2-L3";
 const FILES: Readonly<Record<string, string>> = {

@@ -60,3 +60,50 @@ test("interrupted recovery quarantines the instance even if cleanup eventually r
   await fence.drain();
   await assert.rejects(fence.enqueue("next", async () => undefined), /fenced/);
 });
+
+test("the next recovery waits for an interrupted attempt and verifies independently", async () => {
+  const fence = caseLifecycleFence();
+  const cancelled = new AbortController();
+  const entered = gate();
+  const finish = gate();
+  const first = fence.recover("expired", cancelled.signal, async () => {
+    entered.open();
+    await finish.promise;
+  }, true);
+  await entered.promise;
+  const rejected = assert.rejects(first, /expired budget/u);
+  cancelled.abort(new Error("expired budget"));
+  let verified = 0;
+  const second = fence.recover("expired", new AbortController().signal, async () => {
+    verified++;
+  }, true);
+  await assert.rejects(fence.enqueue("next", async () => undefined), /fenced/u);
+  assert.equal(verified, 0);
+  finish.open();
+  await rejected;
+  assert.deepEqual(await second, { expiredEpoch: "expired", generation: 1 });
+  assert.equal(verified, 1);
+  await fence.enqueue("next", async () => undefined);
+});
+
+test("a concurrent retry replays a verified receipt, with independent cancellation", async () => {
+  const fence = caseLifecycleFence();
+  const entered = gate();
+  const finish = gate();
+  const first = fence.recover("expired", new AbortController().signal, async () => {
+    entered.open();
+    await finish.promise;
+  }, true);
+  await entered.promise;
+  const cancelled = new AbortController();
+  const waiter = fence.recover("expired", cancelled.signal, async () => {
+    assert.fail("cancelled waiter restarted the product");
+  }, true);
+  cancelled.abort(new Error("waiter budget"));
+  await assert.rejects(waiter, /waiter budget/u);
+  const retry = fence.recover("expired", new AbortController().signal, async () => {
+    assert.fail("already verified recovery should replay its receipt");
+  }, true);
+  finish.open();
+  assert.deepEqual(await retry, await first);
+});

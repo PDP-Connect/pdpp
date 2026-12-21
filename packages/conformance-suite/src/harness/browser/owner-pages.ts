@@ -49,6 +49,8 @@ export type PageCommand =
 /** What the suite read from one named region. `found: false` means the page had no such region. */
 export interface CapturedRegion {
   readonly found: boolean;
+  /** Observed on the rendered page; absent when the browser supplied no layout evidence. */
+  readonly visible?: boolean;
   /** How many elements the region contains: markup written as text has none, markup the page interpreted has some. */
   readonly childElements?: number;
   /** Element names inside the region, in document order: markup written as text has none. */
@@ -396,6 +398,14 @@ const literal = (value: string) => JSON.stringify(value);
 export const REGION_READER = (selector: string, mode: string) => `(() => {
   const el = document.querySelector(${JSON.stringify(selector)});
   if (el === null) return { found: false };
+  const owner = typeof el.closest === "function" ? el.closest("[lang]") : null;
+  const ownLang = owner !== null && owner !== document.documentElement ? owner.getAttribute("lang") : null;
+  const pageLang = document.documentElement.getAttribute("lang");
+  const visible = typeof el.checkVisibility === "function" && typeof el.getClientRects === "function"
+    ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true }) &&
+      el.getClientRects().length > 0
+    : undefined;
+  const mark = { ...(visible !== undefined && { visible }), ...(ownLang && { lang: ownLang }), ...(pageLang && { pageLang }) };
   if (${JSON.stringify(mode)} === "lines") {
     const text = Array.from(document.querySelectorAll(${JSON.stringify(selector)})).map((match) => (match.innerText || match.textContent || "").replace(/\\s+/g, " ").trim()).filter(Boolean).join("\\n");
     // The element can appear before its text; keep polling rather than sealing an empty observation.
@@ -410,13 +420,11 @@ export const REGION_READER = (selector: string, mode: string) => `(() => {
   const inner = el.innerText ?? el.textContent ?? "";
   const closed = inner === "" && typeof el.closest === "function" && el.closest("details:not([open])") !== null;
   const text = (${JSON.stringify(mode)} === "content" ? parts.join(" ") : closed ? el.textContent ?? "" : inner).replace(/\\s+/g, " ").trim();
-  if (${JSON.stringify(mode)} !== "render") return { found: true, text, ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
+  if (${JSON.stringify(mode)} !== "render") return { found: true, text, ...mark };
   const data = {};
   for (const attribute of Array.from(el.attributes)) if (attribute.name.startsWith("data-") && attribute.name !== "data-testid") data[attribute.name.slice(5)] = attribute.value;
-  const langOwner = el.closest("[lang]");
-  const ownLang = langOwner !== null && langOwner !== document.documentElement ? langOwner.getAttribute("lang") : null;
   const shape = (node) => node.tagName.toLowerCase() + "[" + Array.from(node.attributes).map((a) => a.name).sort().join(" ") + "](" + Array.from(node.children).map(shape).join("") + ")";
-  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length, elements: Array.from(el.querySelectorAll("*")).map((child) => child.tagName.toLowerCase()), structure: shape(el), ...(Object.keys(data).length > 0 && { data }), ...(ownLang && { lang: ownLang }), ...(document.documentElement.getAttribute("lang") && { pageLang: document.documentElement.getAttribute("lang") }) };
+  const region = { found: true, tag: el.tagName.toLowerCase(), text, childElements: el.querySelectorAll("*").length, elements: Array.from(el.querySelectorAll("*")).map((child) => child.tagName.toLowerCase()), structure: shape(el), ...(Object.keys(data).length > 0 && { data }), ...mark };
   const category = el.closest("[data-category]");
   if (category !== null) region.category = category.getAttribute("data-category");
   const items = Array.from(el.querySelectorAll("li")).map((item) => (item.innerText || item.textContent || "").replace(/\\s+/g, " ").trim());

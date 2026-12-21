@@ -85,7 +85,11 @@ function passiveCase<S extends Section>(
       const records = evidence?.[section];
       return records
         ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>, context))
-        : notRun(reason.input("capability:live-passthrough", `The operator supplied no ${section} records.`));
+        : notRun(
+            section === "liveUpstreamScope"
+              ? reason.input("capability:live-passthrough", "The operator supplied no liveUpstreamScope records.")
+              : reason.fixture("passive-operator-records", `The operator supplied no ${section} records.`)
+          );
     },
   };
 }

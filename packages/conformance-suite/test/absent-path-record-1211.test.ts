@@ -253,6 +253,7 @@ test("7.23-14: a declared-absent replica with no path stays an Error", () => {
 });
 
 import { replicaAbsent } from "../src/tests/lifecycle-absent-path.ts";
+import { staleReplicaOnlyVerdict } from "../src/tests/lifecycle-ordering.ts";
 
 const replicaDeployment = {
   capabilities: { "lifecycle-replica": { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:175-190 keeps no history copy (Core 1820)." } },
@@ -264,6 +265,11 @@ test("replicaAbsent: metadata that names no replica gives a declared absent path
     const verdict = await replicaAbsent(plain as never, replicaDeployment);
     assert.ok(verdict?.outcome === "not-applicable");
     assert.ok(verdict.outcome === "not-applicable" && verdict.applicability.declaredAbsentPath?.refusal.observation.startsWith("Declared, not observable"));
+    assert.ok(verdict.applicability.recordEvidenceGap, "the original shared verdict leaves the restore duty unobserved");
+    const only = staleReplicaOnlyVerdict(verdict);
+    assert.equal(only.outcome, "not-applicable");
+    assert.ok(only.outcome === "not-applicable" && only.applicability.condition?.coreLine === 2685);
+    assert.ok(only.outcome === "not-applicable" && !only.applicability.recordEvidenceGap);
   } finally {
     plain.close();
   }

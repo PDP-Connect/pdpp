@@ -57,11 +57,26 @@ export async function withRecoveryBudget<T>(
   }
 }
 
+/** A joining caller retains its own deadline while the prior recovery drains. */
+async function waitForRecovery(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  let cancel!: () => void;
+  const abort = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+  try {
+    await Promise.race([work, abort]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 /** Parent-side serialization and epoch checks. A queued action rechecks when it gets the lane. */
 export function caseLifecycleFence() {
   const expired = new Set<string>();
   let queued: Promise<unknown> = Promise.resolve();
-  let recovering = false;
+  let recovery: Promise<void> | undefined;
   // Unverified after a failed recovery: actions stay fenced, but recovery itself may be retried (by the next
   // case) and clears this on success. A failed recovery is never a permanent quarantine of the shared product.
   let quarantined = false;
@@ -77,13 +92,13 @@ export function caseLifecycleFence() {
   }
 
   function enqueue<T>(epoch: string | undefined, action: () => Promise<T>, mutates = true): Promise<T> {
-    if (closed || recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
+    if (closed || recovery !== undefined || quarantined || (epoch !== undefined && expired.has(epoch))) {
       return Promise.reject(new Error("case-channel epoch is fenced"));
     }
     const tracked = mutates && epoch !== undefined;
     if (tracked) pending.set(epoch, (pending.get(epoch) ?? 0) + 1);
     return append(async () => {
-      if (closed || recovering || quarantined || (epoch !== undefined && expired.has(epoch))) {
+      if (closed || recovery !== undefined || quarantined || (epoch !== undefined && expired.has(epoch))) {
         throw new Error("queued case-channel action belongs to a fenced epoch");
       }
       if (mutates) generation += 1;
@@ -104,15 +119,22 @@ export function caseLifecycleFence() {
     unadopted = false
   ): Promise<RecoveryReceipt> {
     expired.add(epoch);
+    // The previous launcher operation can still be draining after its public
+    // budget expired. Keep the fence held, then recheck the verified receipt.
+    while (recovery !== undefined && !closed) {
+      // biome-ignore lint/performance/noAwaitInLoops: Wait for the single operation holding the shared instance.
+      await waitForRecovery(recovery, signal);
+    }
     signal.throwIfAborted();
-    if (closed || recovering) throw new CaseRecoveryError("restart", "unavailable");
+    if (closed) throw new CaseRecoveryError("restart", "unavailable");
     const prior = verified.get(epoch);
     // A lost reply must replay the verified restart, not turn it into an apparent no-op.
     if (!quarantined && prior !== undefined && prior === generation && !pending.has(epoch)) return { expiredEpoch: epoch, generation: prior };
     if (!quarantined && prior === undefined && !unadopted && !pending.has(epoch)) {
       return { expiredEpoch: epoch, generation: null };
     }
-    recovering = true;
+    let release!: () => void;
+    recovery = new Promise<void>((resolve) => { release = resolve; });
     const quarantine = () => { quarantined = true; };
     signal.addEventListener("abort", quarantine, { once: true });
     try {
@@ -130,8 +152,9 @@ export function caseLifecycleFence() {
       quarantine();
       throw error;
     } finally {
-      recovering = false;
       signal.removeEventListener("abort", quarantine);
+      recovery = undefined;
+      release();
     }
   }
 

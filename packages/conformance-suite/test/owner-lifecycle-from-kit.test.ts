@@ -103,6 +103,38 @@ describe("the owner lifecycle fixture from a kit", () => {
     }
   });
 
+  it("binds each interactive review to its own declared scope and actual GET", async () => {
+    const p = await product({ listing: true, securityEnd: false });
+    try {
+      const run: KitRun = {
+        ...p.parts.run,
+        parameters: {
+          ...p.parts.run.parameters,
+          routes: {
+            ...p.parts.run.parameters.routes,
+            ownerOffer: { method: "GET", url: "{as}/affected/grant?grant_id={grantId}", as: "owner" },
+            ownerClientOffer: { method: "GET", url: "{as}/affected/client?client_id={client.id}", as: "owner" },
+            grantsEnd: { method: "POST", url: "{as}/ending", as: "owner" },
+          },
+        },
+      };
+      const surface = ownerHistoryFromKit({ ...p.parts, run }, {}).endingSurfaces.find(({ kind }) => kind === "interactive");
+      assert.ok(surface?.reviewEndpointFor && surface.review);
+      const byGrant = { grantId: "grt_1" };
+      const byClient = { clientId: "client-one" };
+      assert.equal(surface.reviewEndpointFor(byGrant), `${run.bases.as}/affected/grant?grant_id=grt_1`);
+      assert.equal(surface.reviewEndpointFor(byClient), `${run.bases.as}/affected/client?client_id=client-one`);
+      await surface.review(byGrant);
+      await surface.review(byClient);
+      assert.deepEqual(p.seen.slice(-2).map(({ method, url }) => [method, url]), [
+        ["GET", "/affected/grant?grant_id=grt_1"],
+        ["GET", "/affected/client?client_id=client-one"],
+      ]);
+    } finally {
+      await p.close();
+    }
+  });
+
   it("serves the owner's views and ending from the kit's routes, bound to the exact URL of each", async () => {
     const p = await product({ listing: true, securityEnd: true, decoder: true });
     try {

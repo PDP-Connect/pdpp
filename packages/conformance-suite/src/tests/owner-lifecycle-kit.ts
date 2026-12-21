@@ -240,8 +240,23 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
       return {
         ...surface,
         ...(review && {
-          review: (scope) =>
-            captured(review(scope), surface.endpoint, "GET", "owner ending review", { decodable: true }),
+          review: (scope) => {
+            if (!surface.reviewEndpointFor) {
+              return captured(review(scope), surface.endpoint, "GET", "owner ending review", { decodable: true });
+            }
+            const expected = URL.parse(surface.reviewEndpointFor(scope) ?? "");
+            const path = expected ? `${expected.origin}${expected.pathname}` : undefined;
+            return captured(review(scope), path, "GET", "owner ending review", {
+              decodable: true,
+              matches: (reply) => {
+                const actual = URL.parse(requestUrlOnWire(reply.evidence) ?? "");
+                if (!actual || !expected) return false;
+                expected.searchParams.sort();
+                actual.searchParams.sort();
+                return actual.search === expected.search;
+              },
+            });
+          },
         }),
         submit: (scope, choices) =>
           captured(

@@ -5705,12 +5705,6 @@ const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (fami
   return capturedTokenDigestStorage(storage);
 });
 
-const historyCompaction = defineCase("7.23-36b", "token-history-compaction", async () =>
-  needsInput(
-    "A control that compacts the AS's resolved history to terminal records, then a restore, replay or later issuance attempt against the compacted history"
-  )
-);
-
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
@@ -5752,7 +5746,6 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   changedRetry,
   perGrantResults,
   tokenDigests,
-  historyCompaction,
 ].map((testCase) => {
   const assessed = judged(testCase);
   const flagged = CONFIDENTIAL_CLIENT_RECORDS.has(assessed.requirements[0].id)

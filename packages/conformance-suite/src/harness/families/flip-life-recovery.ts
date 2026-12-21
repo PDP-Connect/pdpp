@@ -29,14 +29,31 @@ export function recoveryFromFamily(family: TokenLifecycleFamily): RecoveryMember
     if (family.expiryClient !== undefined && clientId === family.expiryClient.id) return family.expiryClient;
     throw stop.control("lifecycleDeployment.open.recover.client", `A recovery by a second separately provisioned client (parameters.clients); asked as ${clientId}, the family's client is ${family.client.id}, its second client is ${held}`);
   };
-  const exchange = async (details: readonly unknown[], client: TokenLifecycleFamily["client"]): Promise<PdppResponse> => {
-    const flow = await oauth({ ...family, capture: new TokenFamilyCapture() }, client);
-    return (await flow.exchange(details)) as PdppResponse;
+  const exchange = async (
+    details: readonly unknown[],
+    client: TokenLifecycleFamily["client"],
+    surfacePushedRefusal = false
+  ): Promise<PdppResponse> => {
+    const flow = await oauth(
+      { ...family, capture: new TokenFamilyCapture() },
+      client,
+      { surfaceRefusedRequest: surfacePushedRefusal }
+    );
+    return (await flow.exchange(details).catch((error: unknown) => {
+      if (surfacePushedRefusal && error instanceof PushedRequestRefused) return error.reply;
+      throw error;
+    })) as PdppResponse;
   };
   return {
     recover: async (clientId, grants, options) => {
       const client = holder(clientId);
-      const reply = await exchange([{ type: LIFECYCLE_RECOVERY, grant_ids: [...grants] }, ...(options?.mixed ? [family.ordinaryDetail] : [])], client);
+      // This member returns the actual refusal, including at PAR. The separate
+      // token-capture member below must still prove the token step took place.
+      const reply = await exchange(
+        [{ type: LIFECYCLE_RECOVERY, grant_ids: [...grants] }, ...(options?.mixed ? [family.ordinaryDetail] : [])],
+        client,
+        true
+      );
       return { status: reply.status, body: reply.json, ...(reply.evidence?.request && { request: reply.evidence.request }) };
     },
     recoverWithCapture: async (clientId, grants) => {

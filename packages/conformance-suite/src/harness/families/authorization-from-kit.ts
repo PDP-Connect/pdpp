@@ -330,6 +330,8 @@ export function authorizationFamilyFromKit(parts: KitAuthorizationParts): Author
       artifact: read?.artifact ?? null,
       revision: digest ?? "",
       shown: read?.shown ?? null,
+      ...(read?.displayedAccessMode && { displayedAccessMode: read.displayedAccessMode }),
+      ...(read?.requesterLinks && { requesterLinks: read.requesterLinks }),
       ...(statements !== undefined && { disclosureStatements: statements }),
       // Declaration wording the owner's steps before this review showed, from their own captures.
       ...(read !== undefined && read.earlierSteps.length > 0 && { earlierSteps: read.earlierSteps }),

@@ -155,6 +155,8 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // refused package request of two details the AS grants singly makes the record Not applicable on its own condition.
   "D1a-2": { caseIds: ["AS-44/D1a-package-request-refused-so-no-fan-out"] },
   "D1-4": { caseIds: ["AS-44/D1-4-stale-replica-returns-authoritative-instruction-or-unavailable"] },
+  // Only this record is about using optional compaction; the other Core 1829 duties still need their own proof.
+  "7.23-36b": { caseIds: ["AS-44/resolved-compaction-preserves-rollback-enforcement"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",

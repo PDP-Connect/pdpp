@@ -91,6 +91,8 @@ export interface OwnerEndingSurface {
   /** Identity and endpoint matching { interfaces: [{ id, kind }] } in the deployed inventory. */
   readonly id?: string;
   readonly kind: "interactive" | "programmatic";
+  /** Exact declared review address for this evaluated scope, including identifying query members. */
+  readonly reviewEndpointFor?: (scope: OwnerEndingScope) => string | undefined;
   /** Read the actual owner review. The target resolves the affected set from the scope. */
   review?: (scope: OwnerEndingScope) => Promise<PdppResponse>;
   /** Capture the actual confirmation view after the owner selects a disposition. */

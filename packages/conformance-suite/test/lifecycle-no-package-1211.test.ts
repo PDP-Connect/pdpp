@@ -59,7 +59,7 @@ it("no packages: the package scenario's Not applicable carries a declared absent
   assert.match(text, /Measured: the AS metadata advertises no pdpp_package_disconnect_endpoint/u);
 });
 
-// P2-1 and P2-2: with no packages declared, the case is Not applicable only from the AS's own captured answer to a package request.
+// P2-1 and P2-2 are optional; a captured answer must not contradict the claim and metadata.
 const withReply = (target: TargetAdapter, reply: (() => Promise<{ url: string; status: number; body: unknown } | null>) | undefined) => {
   const deployment = target.lifecycleDeployment as NonNullable<TargetAdapter["lifecycleDeployment"]>;
   return {
@@ -78,7 +78,7 @@ const withReply = (target: TargetAdapter, reply: (() => Promise<{ url: string; s
 const REFUSED = async () => ({ url: "https://as.example/par", status: 400, body: { error: "invalid_authorization_details" } });
 const P2 = "P2-package-sibling-remains-readable";
 
-it("no packages: P2-1 and P2-2 are Not applicable only with the AS's captured refusal of a package request", async () => {
+it("no packages: P2-1 and P2-2 retain an actual package refusal when captured", async () => {
   const result = await runWithWireEdit(find(P2), withReply(declared(lifecycleTarget(), NO_PACKAGES), REFUSED), noPackageEndpoint);
   const text = JSON.stringify(result);
   assert.equal(result.outcome, "not-applicable", result.detail ?? "");
@@ -89,8 +89,16 @@ it("no packages: P2-1 and P2-2 are Not applicable only with the AS's captured re
   assert.match(text, /P2-2/u);
 });
 
-it("no packages: a declaration and metadata alone, with no captured package reply, leave P2-1 and P2-2 Not run", async () => {
+it("no packages: source-backed absence and issuer metadata close only the optional P2 records", async () => {
   const result = await runWithWireEdit(find(P2), withReply(declared(lifecycleTarget(), NO_PACKAGES), undefined), noPackageEndpoint);
+  assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+  assert.match(JSON.stringify(result), /P2-1/u);
+  assert.match(JSON.stringify(result), /P2-2/u);
+});
+
+it("no packages: unrelated authorization failure does not supply a package refusal", async () => {
+  const unrelated = async () => ({ url: "https://as.example/par", status: 401, body: { error: "invalid_client" } });
+  const result = await runWithWireEdit(find(P2), withReply(declared(lifecycleTarget(), NO_PACKAGES), unrelated), noPackageEndpoint);
   assert.notEqual(result.outcome, "not-applicable", result.detail ?? "");
 });
 

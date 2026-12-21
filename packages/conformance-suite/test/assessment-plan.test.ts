@@ -18,6 +18,7 @@ import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { registeredFamilyCaseList, registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+
 import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import {
@@ -29,6 +30,13 @@ import {
   selectedRow,
 } from "./legacy-record-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
+
+test("resolved history compaction selects the rollback experiment, not a fixture placeholder", () => {
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const cases = plan.cases.filter(({ requirement }) => requirement.id === "7.23-36b");
+  assert.ok(cases.some(({ caseId }) => caseId.includes("resolved-compaction-preserves-rollback-enforcement")));
+  assert.ok(cases.every(({ caseId }) => !caseId.includes("token-history-compaction")));
+});
 
 // The plan now types its stops; these tests assert the label `legacy-view.ts` gives it.
 const legacyAssertionResults = (...args: Parameters<typeof typedAssertionResults>) =>

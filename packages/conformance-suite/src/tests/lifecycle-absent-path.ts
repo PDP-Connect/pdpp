@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { rfc8414Document } from "../harness/evidence-routes.ts";
 import { request } from "../harness/http.ts";
 import type { IssuancePath, LifecycleDeployment, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import { publishedBody, publishedCode } from "../harness/published-failure.ts";
@@ -142,7 +143,16 @@ export async function replicaAbsent(
       )
     );
   }
-  const advertised = Object.entries(object(metadata.json)).find(([key, value]) =>
+  const issuer = object(metadata.json).issuer;
+  const bound = rfc8414Document(typeof issuer === "string" ? issuer : undefined, fixture.metadataUrl, {
+    status: metadata.status,
+    headers: metadata.headers,
+    body: metadata.json,
+  });
+  if (!bound) {
+    return notRun(reason.input(INPUT.capability("lifecycle-replica"), "A source-backed replica non-offer needs matching issuer discovery, not an unreadable metadata body."));
+  }
+  const advertised = Object.entries(bound).find(([key, value]) =>
     /replica|failover/iu.test(`${key} ${typeof value === "string" ? value : ""}`)
   );
   if (advertised) {
@@ -178,7 +188,7 @@ export async function replicaAbsent(
 export async function packagesAbsentPath(
   fixture: LifecycleFixture,
   deployment: LifecycleDeployment,
-  /** `packageReply`: the absence is decided only with the AS's own captured answer to a package request (a client-error refusal). */
+  /** For P2, require issuer-bound metadata and check any available package request for contradictions. */
   options: { readonly packageReply?: boolean } = {}
 ): Promise<
   | undefined
@@ -201,15 +211,21 @@ export async function packagesAbsentPath(
       ),
     };
   }
-  if (options.packageReply && (typeof metadata.json !== "object" || metadata.json === null || Array.isArray(metadata.json))) {
-    return {
-      stopped: notRun(
-        reason.input(
+  if (options.packageReply) {
+    const issuer = object(metadata.json).issuer;
+    const bound = rfc8414Document(typeof issuer === "string" ? issuer : undefined, fixture.metadataUrl, {
+      status: metadata.status,
+      headers: metadata.headers,
+      body: metadata.json,
+    });
+    if (!bound) {
+      return {
+        stopped: notRun(reason.input(
           INPUT.capability("packages"),
-          `Packages are declared absent (${declared}), but the AS metadata is not a JSON object, so it does not show that no package endpoint is offered.`
-        )
-      ),
-    };
+          `Packages are declared absent (${declared}), but issuer-bound AS metadata did not establish that no package endpoint is offered.`
+        )),
+      };
+    }
   }
   if (typeof object(metadata.json).pdpp_package_disconnect_endpoint === "string") {
     return {
@@ -224,30 +240,22 @@ export async function packagesAbsentPath(
   let packageReply: AssertionEvidence | undefined;
   if (options.packageReply) {
     const reply = await fixture.packageRequestReply?.();
-    if (!reply) {
-      return {
-        stopped: notRun(
-          reason.fixture(
-            "package-request-reply",
-            `Packages are declared absent (${declared}); the AS's own answer to a package request was not captured.`
-          )
-        ),
-      };
-    }
-    if (reply.status < 400 || reply.status >= 500) {
+    if (reply && (reply.status !== 400 || object(reply.body).error !== "invalid_authorization_details")) {
       return {
         stopped: notRun(
           reason.input(
             INPUT.capability("packages"),
-            `Packages are declared absent (${declared}), but the AS answered a package request with HTTP ${reply.status}, not a client-error refusal.`
+            `Packages are declared absent (${declared}), but the AS answered a package request with HTTP ${reply.status}, not a decoded invalid_authorization_details refusal of the package request.`
           )
         ),
       };
     }
-    packageReply = {
-      source: reply.url,
-      observation: `Measured: the AS answered a request for a package (several grant details in one authorization) with HTTP ${reply.status} ${publishedBody("a package response body", reply.body)}.`,
-    };
+    if (reply) {
+      packageReply = {
+        source: reply.url,
+        observation: `Measured: the AS answered a request for a package (several grant details in one authorization) with HTTP ${reply.status} ${publishedBody("a package response body", reply.body)}.`,
+      };
+    }
   }
   return {
     declared,

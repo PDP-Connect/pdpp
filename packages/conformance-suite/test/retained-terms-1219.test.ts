@@ -15,6 +15,19 @@ const approved = {
 } as unknown as AuthorizationReviewTerms;
 
 describe("the terms a retained consent record keeps", () => {
+  it("does not infer retained claim attribution from the approved page", () => {
+    const shown = { ...approved, clientClaims: ["shown"], claimAttribution: "review requester" };
+    const sameDigest = { review_digest: "d-1", client_claims: { commitments: ["stored"] } };
+    const omitted = retainedTermsOf(sameDigest, "d-1", shown);
+    assert.deepEqual(omitted?.clientClaims, ["stored"]);
+    assert.equal(omitted?.claimAttribution, undefined);
+    const retained = retainedTermsOf(
+      { ...sameDigest, client_claims: { commitments: ["stored"], attributed_to: "stored requester" } },
+      "d-1",
+      shown
+    );
+    assert.equal(retained?.claimAttribution, "stored requester");
+  });
   it("is none for a record bound to another digest", () => {
     assert.equal(retainedTermsOf({ review_digest: "d-0" }, "d-1", approved), null);
   });

@@ -1891,44 +1891,43 @@ export function retainedLinksVerdict({
   retainedDisplay,
   absentDisplay,
   absentShownDisplay,
+  shownLinks,
+  absentLinks,
 }: {
   readonly html: string | undefined;
   readonly supplied: { readonly policy_uri: string; readonly tos_uri: string };
   readonly retainedDisplay: Readonly<Record<string, unknown>> | undefined;
   readonly absentDisplay: Readonly<Record<string, unknown>> | undefined;
   readonly absentShownDisplay: Readonly<Record<string, unknown>> | undefined;
+  readonly shownLinks?: { readonly policy_uri?: string | null; readonly tos_uri?: string | null };
+  readonly absentLinks?: { readonly policy_uri?: string | null; readonly tos_uri?: string | null };
 }): AssertionOutcome {
   const source = "Final owner review, its retained client display and an absent-link control";
   const members = ["policy_uri", "tos_uri"] as const;
-  const absentShownHasLink = members.some((member) => absentShownDisplay?.[member] !== undefined);
+  const confirmedAbsent = absentLinks
+    ? members.every((member) => absentLinks[member] === null)
+    : absentShownDisplay !== undefined && members.every((member) => absentShownDisplay[member] === undefined);
+  const presented = (member: (typeof members)[number]) => shownLinks
+    ? shownLinks[member] === supplied[member]
+    : html !== undefined && pagePresents(html, supplied[member]);
   if (
     members.some(
       (member) =>
         (retainedDisplay?.[member] !== undefined && retainedDisplay[member] !== supplied[member]) ||
-        (html !== undefined &&
-          pagePresents(html, supplied[member]) &&
-          retainedDisplay !== undefined &&
-          retainedDisplay[member] !== supplied[member])
+        (typeof shownLinks?.[member] === "string" && !presented(member)) ||
+        (presented(member) && retainedDisplay !== undefined && retainedDisplay[member] !== supplied[member])
     ) ||
-    (!absentShownHasLink &&
-      absentShownDisplay !== undefined &&
-      members.some((member) => absentDisplay?.[member] !== undefined))
+    (confirmedAbsent && members.some((member) => absentDisplay?.[member] !== undefined))
   ) {
     return observed(
       source,
       false,
       "",
-      "A retained policy or terms URI differed from the exact target presented, or the absent-link control retained a link it never presented."
+      "The presented or retained link differed from the exact target, or the absent-link control retained a link it never presented."
     );
   }
-  if (
-    !html?.trim() ||
-    retainedDisplay === undefined ||
-    absentDisplay === undefined ||
-    absentShownDisplay === undefined ||
-    absentShownHasLink ||
-    !members.every((member) => pagePresents(html, supplied[member]))
-  ) {
+  if (!html?.trim() || retainedDisplay === undefined || absentDisplay === undefined ||
+    !confirmedAbsent || !members.every(presented)) {
     return notRunFixture(
       "rendered-links-retained-display-and-absent-control",
       "The rendered policy and terms link targets, the exact retained client display for that approval, and a separate absent-link control review and grant that presented neither link."
@@ -2529,6 +2528,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
           retainedDisplay,
           absentDisplay: absentLinks,
           absentShownDisplay,
+          ...(review.requesterLinks && { shownLinks: review.requesterLinks }),
+          ...(absentState.review.requesterLinks && { absentLinks: absentState.review.requesterLinks }),
         }),
         // The client's logo and the trust indicator.
         // Core 2520 names four categories that stay semantically distinct. The data-container reading keeps the data
@@ -2558,6 +2559,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
           retainedDisplay: links || undefined,
           absentDisplay: absentLinks,
           absentShownDisplay,
+          ...(review.requesterLinks && { shownLinks: review.requesterLinks }),
+          ...(absentState.review.requesterLinks && { absentLinks: absentState.review.requesterLinks }),
         }),
         "7.2-10": claimBinding,
         "6.5-5": direction,

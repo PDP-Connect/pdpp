@@ -39,7 +39,10 @@ function membersTheRecordKeeps(evidence: Json): Partial<AuthorizationReviewTerms
 /** The persisted consent evidence as terms, for the approval whose digest is `approvedDigest`; null when the record is another's. */
 export function retainedTermsOf(evidence: Json, approvedDigest: string, approved: AuthorizationReviewTerms): AuthorizationReviewTerms | null {
   if (evidence.review_digest !== approvedDigest) return null;
-  const { clientClaims: _claims, clientDisplay: _display, declarationLabel: _label, ...digestBound } = approved;
+  const {
+    clientClaims: _claims, claimAttribution: _attribution,
+    clientDisplay: _display, declarationLabel: _label, ...digestBound
+  } = approved;
   const stored = rows(evidence.streams).map(object);
   const streams = rows(approved.streams).map(object).map((row) => {
     const kept = stored.find((entry) => entry.name === row.name);

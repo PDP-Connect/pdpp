@@ -64,6 +64,11 @@ export interface AuthorizationReview {
    * review came from.
    */
   readonly entryRefusals?: readonly { readonly entry: string; readonly errorCode?: string; readonly status: number }[];
+  /** Independent final-page regions; null is a captured absence, not an unread field. */
+  readonly requesterLinks?: {
+    readonly policy_uri?: string | null;
+    readonly tos_uri?: string | null;
+  };
   /**
    * Independently captured ordinary browser/asset trace for this review, with the configured logo policy branch.
    * `complete` is true only when the capture covers the whole review surface; `requestedUrls` is every asset the

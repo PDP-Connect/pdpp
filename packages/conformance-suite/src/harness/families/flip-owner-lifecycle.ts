@@ -84,6 +84,22 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
     introspection: endpointOf(run, routes.introspect),
     ...(run.parameters.ownerEndings && { inventory: ENDING_INVENTORY_URL }),
   };
+  const reviewBinding = {
+    reviewEndpointFor: (scope: Parameters<NonNullable<OwnerEndingSurface["review"]>>[0]) => {
+      const byGrant = "grantId" in scope;
+      const route = byGrant ? routes.ownerOffer : routes.ownerClientOffer;
+      if (!route) return undefined;
+      try {
+        return new URL(expandAddress(route.url, {
+          ...baseValues(run),
+          ...defaultOwnerSourceValues(run),
+          ...(byGrant ? { grantId: scope.grantId } : { client: { id: scope.clientId } }),
+        }, run.secrets)).href;
+      } catch {
+        return undefined;
+      }
+    },
+  };
   const submitUrl = endpointOf(run, routes.grantsEnd);
   const submitBinding = submitUrl === undefined ? {} : { submitEndpoint: submitUrl };
   const views = endings.ownerLifecycleView;
@@ -100,13 +116,13 @@ export function ownerHistoryFromKit(parts: OwnerLifecycleParts, fixture: Pick<Li
       const ending = endpointOf(run, routes.ownerClientEnd) ?? endpointOf(run, routes.grantEnd);
       return endings.programmatic && { ...endings.programmatic, id: entry.id, ...(ending !== undefined && { endpoint: ending }) };
     }
-    if (entry.use === "builtin-interactive") return endings.interactive && { ...endings.interactive, ...submitBinding, id: entry.id };
+    if (entry.use === "builtin-interactive") return endings.interactive && { ...endings.interactive, ...reviewBinding, ...submitBinding, id: entry.id };
     return endings.driven?.(entry.use, endpoint);
   };
   const listed = declared?.interfaces.map((entry) => ({ entry, surface: surfaceFor(entry) }));
   const endingSurfaces: readonly OwnerEndingSurface[] = listed
     ? listed.flatMap(({ surface }) => (surface ? [surface] : []))
-    : [endings.programmatic, endings.interactive && { ...endings.interactive, ...submitBinding }].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined);
+    : [endings.programmatic, endings.interactive && { ...endings.interactive, ...reviewBinding, ...submitBinding }].filter((surface): surface is NonNullable<typeof surface> => surface !== undefined);
   // The inventory names every interface the kit declares, drivable or not (`endingSurfaces` leaves out the ones the kit cannot
   // drive), so the case finds the inventory does not match what it was given to exercise.
   const pinned = (run.parameters as { readonly subject?: { readonly pins?: { readonly product?: unknown; readonly components?: Record<string, unknown> } } }).subject?.pins;
