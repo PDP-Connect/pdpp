@@ -8,7 +8,19 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { narrowsNothing } from "../src/harness/families/flip-auth-pushed-selection.ts";
+import { narrowsNothing, pushedOwnerCallback } from "../src/harness/families/flip-auth-pushed-selection.ts";
+
+it("a pushed refusal needs a real listener receipt for the registered path and exact fresh state", () => {
+  const uri = "http://127.0.0.1:32461/callback";
+  const valid = new URLSearchParams("state=current&error=access_denied");
+  const captured = pushedOwnerCallback(valid, uri, uri, "current");
+  assert.equal(captured?.redirect?.location, `${uri}?state=current&error=access_denied`);
+  assert.equal(pushedOwnerCallback(undefined, uri, uri, "current"), undefined);
+  assert.equal(pushedOwnerCallback(valid, uri, uri, "different"), undefined);
+  assert.equal(pushedOwnerCallback(valid, uri, `${uri}/other`, "current"), undefined);
+  valid.append("state", "current");
+  assert.equal(pushedOwnerCallback(valid, uri, uri, "current"), undefined);
+});
 
 const details = [{ type: "https://pdpp.dev/data-access", streams: [{ name: "items", fields: ["id", "ghost"] }, { name: "other" }] }];
 

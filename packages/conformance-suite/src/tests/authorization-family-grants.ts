@@ -780,26 +780,28 @@ function perRecordCase(
 
 type MinimumStep =
   | Awaited<ReturnType<Awaited<ReturnType<typeof stage>>["finish"]>>
-  | { readonly refused: ProductAnswer };
+  | { readonly refused: ProductAnswer; readonly concluded?: Response };
 
 /**
- * Stage a selection below a required stream's minimum and finish it. The product may refuse it where the owner edits the
- * selection: the owner review answers HTTP 400, an access_denied the case judges (Core 1250 lets the owner narrow, and an
- * unmet minimum is access_denied). Only that review's 400 `access_denied` or `invalid_request` is taken here, and only
- * when the request's translation is direct or verified; any other answer is attributed as before.
+ * An authenticated owner-review refusal is not the client's result.
+ * Take the refusal page's real decline path and retain the terminal reply.
  */
-async function refusedAtOwnerReview(begin: () => ReturnType<typeof stage>): Promise<MinimumStep> {
+async function refusedAtOwnerReview(
+  family: AuthorizationFamily,
+  begin: () => ReturnType<typeof stage>
+): Promise<MinimumStep> {
   try {
     return await (await begin()).finish();
   } catch (error) {
     if (
       error instanceof ProductAnswer &&
       error.member === "authorization.review" &&
-      error.status === 400 &&
-      (error.errorCode === "access_denied" || error.errorCode === "invalid_request") &&
-      (error.attribution?.translation.kind === "direct" || error.attribution?.translation.kind === "verified")
+      (error.status === 400 || error.status === 403) &&
+      (error.errorCode === "access_denied" || error.errorCode === "invalid_request")
     ) {
-      return { refused: error };
+      const concluded =
+        error.errorCode === "access_denied" ? await concludeRefusedReview(family, error) : undefined;
+      return { refused: error, ...(concluded && { concluded }) };
     }
     throw error;
   }
@@ -4948,12 +4950,12 @@ export const AUTHORIZATION_GRANT_CASES = [
     let denials: MinimumStep[];
     try {
       denials = await decidingRun(async () => [
-        await refusedAtOwnerReview(() =>
+        await refusedAtOwnerReview(family, () =>
           stage(family, detail, {
             streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
           })
         ),
-        await refusedAtOwnerReview(() =>
+        await refusedAtOwnerReview(family, () =>
           stage(family, detail, {
             streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
           })
@@ -4988,15 +4990,34 @@ export const AUTHORIZATION_GRANT_CASES = [
         return narrowingNotRun();
       }
     }
-    // The product may refuse the selection where the owner makes it (the review answers 400 access_denied) or when the
-    // owner approves it (the callback carries error=access_denied). Either is the refusal Core names.
+    // Core 1266 is the callback's OAuth result, not a code rendered on the owner page.
+    const callbacks = denials.map((step) =>
+      "refused" in step
+        ? step.concluded && callback(step.concluded, family.client)
+        : step.query
+    );
+    const outcome = callbacks.map((query) => {
+      if (!query) return "missing";
+      const errors = query.getAll("error");
+      return query.getAll("state").length === 1 && errors.length === 1 &&
+        errors[0] === "access_denied" && !query.has("code")
+        ? "denied"
+        : "wrong";
+    });
+    if (outcome.includes("missing") && !outcome.includes("wrong")) {
+      return {
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "minimum-refusal-callback",
+          "The registered callback for each below-minimum owner selection; a protected review response alone is not a client refusal."
+        ),
+      };
+    }
     return observed(
       "Owner selections below a required stream's minimum",
-      denials.every((step) =>
-        "refused" in step ? step.refused.errorCode === "access_denied" : step.query?.get("error") === "access_denied" && !step.code
-      ),
-      "Selections below the field and time minimum were refused as access_denied.",
-      "A selection below the required minimum was not reported as access_denied."
+      outcome.every((answer) => answer === "denied"),
+      "Both below-minimum callbacks carried access_denied and issued no code.",
+      "A below-minimum selection returned a callback without the required access_denied-only result."
     );
   })),
 

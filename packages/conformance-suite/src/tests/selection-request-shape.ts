@@ -138,6 +138,16 @@ function redirectRefusal(redirect: NonNullable<SelectionOutcome["redirect"]>, st
   );
 }
 
+/** A client-bound terminal refusal, not an owner decision route's redirect hint. */
+export function terminalSelectionRefusal(outcome: SelectionOutcome, code: string): boolean {
+  const observed = outcome.redirect;
+  if (!observed || observed.provenance === "owner-route" || !redirectRefusal(observed, outcome.status, code)) {
+    return false;
+  }
+  const states = URL.parse(observed.location)?.searchParams.getAll("state");
+  return states?.length === 1 && Boolean(states[0]);
+}
+
 /** A decoded refusal in a later OAuth/owner decision. */
 export function deniedOutcome(outcome: SelectionOutcome, code: string): boolean {
   if (outcome.redirect) {
@@ -180,6 +190,7 @@ export interface ShapeVariation {
   };
   readonly label: string;
   readonly withChange: readonly unknown[];
+  readonly ownerCallbackRequired?: boolean;
 }
 
 async function validateControl(
@@ -239,7 +250,13 @@ async function observeVariation(fixture: SelectionFixture, { withChange }: Shape
     return { kind: "unobserved" };
   }
   const { status, errorCode } = attempt.outcome;
-  // A redirect is not an answer: the owner's sign-in or review may sit behind it, so it is followed, not skipped.
+  if (attempt.ownerEntry === "callback" && attempt.outcome.redirect) {
+    return { kind: "refused-after-entry", decision: { outcome: attempt.outcome } };
+  }
+  if (attempt.ownerEntry === "pending") {
+    return { kind: "unobserved-entry", status, routeAbsent: false };
+  }
+  // An intermediate redirect is not an answer: the owner's sign-in or review may sit behind it, so it is followed, not skipped.
   const redirected = status >= 300 && status < 400;
   if (isNonDecision(status) && !redirected) {
     return { kind: "non-decision", status };
@@ -317,16 +334,23 @@ export function reviewOutcome(decision: SelectionDecision | null, variation: Sha
   }
   // Core 1222 and 2543 item 27: a check that depends on a privately accepted declaration reaches owner review and ends
   // for the client as an owner decline, never as a declaration-dependent validation error.
-  const answer = decisionAnswer(decision);
-  if (answer.kind === "terminal-error" && answer.code === "access_denied") {
+  const answer = variation.ownerCallbackRequired
+    ? (["access_denied", "invalid_authorization_details"] as const)
+      .find((code) => terminalSelectionRefusal(decision.outcome, code))
+    : undefined;
+  if (variation.ownerCallbackRequired && !answer) {
+    return inconclusive(`The owner interaction for ${variation.label} did not yield a matched OAuth refusal callback with no code.`);
+  }
+  const result = answer ? { kind: "terminal-error" as const, code: answer } : decisionAnswer(decision);
+  if (result.kind === "terminal-error" && result.code === "access_denied") {
     return pass();
   }
-  if (answer.kind === "terminal-error" && answer.code === "invalid_authorization_details") {
+  if (result.kind === "terminal-error" && result.code === "invalid_authorization_details") {
     return fail(
       `${variation.label} was deferred to owner review, which ended for the client in a client-visible invalid_authorization_details instead of an owner decline (Core 1222, 2543).`
     );
   }
-  return suiteError(`${privacyEquivalenceGap([FIXTURE_ENTRY])} ${endOfDecision(decision, answer)}`, undefined);
+  return suiteError(`${privacyEquivalenceGap([FIXTURE_ENTRY])} ${endOfDecision(decision, result)}`, undefined);
 }
 
 /** What the owner's decision ended in, so a stop that is not a verdict says what the product answered. */
@@ -789,9 +813,15 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
       variant("an empty minimum.fields", { minimum: { fields: [] } }),
       variant("a duplicate minimum field", { minimum: { fields: [FIXTURE.minimum, FIXTURE.minimum] } }),
       // Only the declaration says this field is undeclared, and acceptance of the declaration can be private owner state.
-      variant("an undeclared minimum field", { minimum: { fields: ["never_declared"] } }, control),
+      {
+        ...variant("an undeclared minimum field", { minimum: { fields: ["never_declared"] } }, control),
+        ownerCallbackRequired: true,
+      },
       // A target may check this in owner review too (Core 1218); its matched valid request is the control.
-      variant("a declared minimum field outside the request ceiling", { minimum: { fields: [FIXTURE.outside] } }, control),
+      {
+        ...variant("a declared minimum field outside the request ceiling", { minimum: { fields: [FIXTURE.outside] } }, control),
+        ownerCallbackRequired: true,
+      },
     ],
     [],
     // Each record keeps the variants that decide its own sentence (Core 6.15-1 to 6.15-3, 6.14-1, 6.15-16).
@@ -828,11 +858,14 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
       // The request's own range and its minimum are well-formed date-times of one format, so the grammar alone cannot refuse
       // them: only the retained consent_time_field, a date field in the declaration, makes their type wrong, and the
       // acceptance of that declaration can be private owner state. Its matched valid request is the date-bounded control.
-      variant(
-        `date-time bounds on a ${FIXTURE.timeFieldFormat} consent_time_field`,
-        { time_range: DATE_TIME_RANGE, minimum: { fields: [FIXTURE.minimum], time_range: DATE_TIME_MINIMUM_RANGE } },
-        control
-      ),
+      {
+        ...variant(
+          `date-time bounds on a ${FIXTURE.timeFieldFormat} consent_time_field`,
+          { time_range: DATE_TIME_RANGE, minimum: { fields: [FIXTURE.minimum], time_range: DATE_TIME_MINIMUM_RANGE } },
+          control
+        ),
+        ownerCallbackRequired: true,
+      },
     ],
     [],
     // The wrong-type bound in variant 2 mixes a date-time since with a date until, which no field type accepts: public grammar.
@@ -858,6 +891,7 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
           capability: { name: "a minimum time window", witness: control },
           control: [detail([optionalStream])],
         },
+        ownerCallbackRequired: true,
         label: "minimum window on a stream without consent_time_field",
         withChange: [detail([{ ...optionalStream, minimum: { time_range: MINIMUM_RANGE } }])],
       },

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
+import { CLIENT_REQUEST_STATE } from "../src/harness/client-selection.ts";
 import type { AuthorizationFault, AuthorizationOwnerChoice } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
@@ -1644,6 +1645,46 @@ for (const [behavior, expected] of [
     }
   });
 }
+
+test("AS-30d follows protected review refusals and judges only the matching callback", async () => {
+  for (const variant of ["missing", "denied", "domain", "code"] as const) {
+    const standIn = createAuthorizationStandIn();
+    const review = standIn.review;
+    assert.ok(review);
+    let conclusions = 0;
+    const authorization = {
+      ...standIn,
+      review: async (location: string, choice?: AuthorizationOwnerChoice) => {
+        const chosen = choice?.streams?.[SELECTION_FIXTURE.stream];
+        if (chosen && (chosen.timeRange?.since === "2026-01-11" ||
+          (chosen.fields?.includes(SELECTION_FIXTURE.removable) &&
+            !chosen.fields.includes(SELECTION_FIXTURE.minimum)))) {
+          throw new ProductAnswer("authorization.review", { status: 403, body: { error: "access_denied" } });
+        }
+        return review(location, choice);
+      },
+      observeReviewEntry: async () => {
+        conclusions++;
+        if (variant === "missing") return new Response("unresolved");
+        const location = new URL(standIn.client.redirectUri);
+        if (variant === "domain") location.hostname = "unexpected.invalid";
+        location.searchParams.set("state", CLIENT_REQUEST_STATE);
+        location.searchParams.set("error", "access_denied");
+        if (variant === "code") location.searchParams.set("code", "");
+        return new Response(null, { status: 302, headers: { location: location.href } });
+      },
+    };
+    const results = await runLegacyFamilyAssertions(caseNamed(UNMET_MINIMUM_CASE), {
+      families: { authorization },
+    });
+    assert.equal(conclusions, 2, variant);
+    const expected = variant === "denied" ? "pass" : variant === "code" ? "fail" : "not-verified";
+    assert.ok(results.length > 0);
+    for (const row of results) {
+      assert.equal(legacyOutcomeName(row.outcome), expected, JSON.stringify(row));
+    }
+  }
+});
 
 // The owner's narrowing is Core 1250 MAY. A product whose owner page does not carry the edit through still owes the
 // minimum duties on the plain review, and the records whose subject is the narrowing are not run rather than failed.

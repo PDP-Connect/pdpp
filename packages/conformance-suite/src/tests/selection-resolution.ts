@@ -50,6 +50,7 @@ import {
   PURPOSE_CODE,
   PURPOSE_DESCRIPTION,
   RETENTION,
+  terminalSelectionRefusal,
 } from "./selection-request-shape.ts";
 
 const optional = { name: FIXTURE.optional, fields: [FIXTURE.floor] };
@@ -220,6 +221,16 @@ export async function selectOrLocked(
   const body = object(staged.outcome.body);
   if (body?.authorization_details !== undefined || body?.access_token !== undefined) {
     return { verdict: fail("The staged client result exposed a grant or token before owner choices.") } as const;
+  }
+  if (staged.ownerEntry === "callback" && staged.outcome.redirect) {
+    return {
+      refusal: { outcome: staged.outcome },
+      streamChoices: undefined,
+      submitted: selectionSubmissionOutcome(staged),
+    } as const;
+  }
+  if (staged.ownerEntry === "pending") {
+    return { verdict: inconclusive("The owner review was refused, but no matched callback was captured.") } as const;
   }
   if (isNonDecision(staged.outcome.status)) {
     return {
@@ -526,22 +537,23 @@ function instanceBoundTo(
 function optionalIneligibleGrantVerdict(
   fixture: SelectionFixture,
   decision: SelectionDecision,
-  refusedRequired: SelectionOutcome
+  refusedRequired?: SelectionOutcome
 ): CaseVerdict {
   const grant = grantFrom(decision);
   if (!narrowedGrant(grant, fixture, oneInstanceHandle, DATE_RANGE, PLAIN_FIELDS)) {
     return fail("The optional result granted an ineligible stream or changed the approved disclosure.");
   }
+  const evidence = decisive(...(refusedRequired ? [refusedRequired] : []), decision.outcome);
   const observed = observedOwnerInstance(grant, fixture.clientId, decision.instanceBindings);
   if (observed === undefined) {
     // Core 1226 requires the stream with no eligible instance to be treated as unapproved: the client-visible result
     // omits it and the required arm is refused. Core does not require the AS to expose a handle-to-instance mapping, so
     // without one the grant's omission of the ineligible stream (checked by narrowedGrant above) decides the case.
     // A mapping, when supplied, still catches a grant that names a different instance.
-    return pass(decisive(refusedRequired, decision.outcome));
+    return pass(evidence);
   }
   return observed === fixture.instanceId
-    ? pass(decisive(refusedRequired, decision.outcome))
+    ? pass(evidence)
     : fail("The optional fallback grant authorizes a different instance than the fixture owner's selected instance.");
 }
 
@@ -2941,32 +2953,28 @@ export const SELECTION_RESOLUTION_CASES = [
       // character changed. Both are run and recorded; the real arm decides when the target supplies one.
       const arm = async (handle: string, label: string): Promise<CaseVerdict> => {
         const ineligible = { ...optional, instance_ids: [handle] };
-        const requiredStep = `required-ineligible arm (${label})`;
-        const afterStep = await stepped(requiredStep, async () =>
+        const afterStep = await stepped(`required-ineligible arm (${label})`, async () =>
           finish(await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), undefined))
         );
-        if ("refused" in afterStep) {
-          // The same product refusal as AS-53b: the review dead-ends, the client gets no answer (Core 53, 1220, 1226).
-          return fail(
-            `${refusedText(afterStep.refused)}, so the client received no answer and no access_denied (Core 53, 1220, 1226).`
-          );
-        }
-        const after = afterStep.value;
-        if ("verdict" in after) {
-          return after.verdict;
-        }
-        if (!refusedWithoutGrant(after.decision)) {
-          return fail("The required ineligible stream did not result in access_denied.");
-        }
-        // The owner keeps the ineligible optional stream selected, so its absence from the grant is the AS's own
-        // decision to treat it as unapproved, not the owner's omission.
+        // This is a separate client transaction. A missing or wrong required-arm
+        // result must never prevent observation of the optional fallback.
         const fallbackStep = await stepped(`optional fallback (${label})`, async () =>
           finish(await select(fixture, detail([required, ineligible]), undefined))
         );
+        const requiredResult = "refused" in afterStep ? undefined : afterStep.value;
+        const decision = requiredResult && "decision" in requiredResult ? requiredResult.decision : undefined;
+        const terminalDenial = decision && terminalSelectionRefusal(decision.outcome, "access_denied") &&
+          !hasObservedIssuance(decision);
+        const wrongRequired = decision && (
+          hasObservedIssuance(decision) ||
+          (decision.outcome.redirect && decision.outcome.redirect.provenance !== "owner-route" && !terminalDenial)
+        );
+        if (wrongRequired && decision) {
+          return fail("The required ineligible stream did not end in an access_denied-only callback.", decisive(decision.outcome));
+        }
+
         if ("refused" in fallbackStep) {
-          return fail(
-            `${refusedText(fallbackStep.refused)}, so the ineligible optional stream was not left out as unapproved and no grant was issued: the review dead-ends (Core 1220, 1226).`
-          );
+          return inconclusive(`${refusedText(fallbackStep.refused)}; no matched optional client answer was captured.`);
         }
         const optionalResult = fallbackStep.value;
         if ("verdict" in optionalResult) {
@@ -2976,11 +2984,26 @@ export const SELECTION_RESOLUTION_CASES = [
           return notRun(
             reason.productAnswered(
               "selectionFixture.submit",
-              "The required case was denied. The deployment did not issue a grant for the optional fallback."
+              "The deployment did not issue a grant for the matched optional fallback."
             )
           );
         }
-        return optionalIneligibleGrantVerdict(fixture, optionalResult.decision, after.decision.outcome);
+        const optionalVerdict = optionalIneligibleGrantVerdict(
+          fixture,
+          optionalResult.decision,
+          terminalDenial && decision ? decision.outcome : undefined
+        );
+        if (optionalVerdict.outcome !== "pass") {
+          return optionalVerdict;
+        }
+        if (!terminalDenial) {
+          return requiredResult && "verdict" in requiredResult
+            ? requiredResult.verdict
+            : inconclusive(
+                "The optional fallback was observed, but the required stream did not yield a matched client refusal callback."
+              );
+        }
+        return optionalVerdict;
       };
       const other = await fixture.otherSourceInstanceId?.();
       const ghost = await arm(ineligibleHandle(fixture.instanceId), "an issued handle with its last character changed");

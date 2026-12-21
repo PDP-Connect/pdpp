@@ -61,10 +61,16 @@ const PAR = { method: "POST", url: `${AS_ORIGIN}/par`, headerNames: ["content-ty
 const DECISION = { method: "POST", url: `${AS_ORIGIN}/authorize`, headerNames: ["content-type"] };
 const TOKEN = { method: "POST", url: `${AS_ORIGIN}/token`, headerNames: ["content-type"] };
 const INVALID = { status: 400, errorCode: "invalid_authorization_details", request: PAR };
-const REFUSED = {
-  outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" }, request: DECISION },
-};
 const CALLBACK = "https://client.invalid/callback";
+const REFUSED = {
+  outcome: {
+    status: 302,
+    errorCode: "access_denied",
+    body: { error: "access_denied" },
+    request: DECISION,
+    redirect: { registeredUri: CALLBACK, location: `${CALLBACK}?error=access_denied&state=synthetic-selection-state` },
+  },
+};
 /** The refusal as the OAuth redirect binding carries it: the Location holds the answer, the status is the redirect's. */
 const redirectRefusal = (query: string) => ({
   outcome: {
@@ -919,6 +925,69 @@ for (const testCase of SELECTION_RESOLUTION_CASES.filter(({ caseId }) => !RUN_EL
     assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
   });
 }
+
+it("AS-53 observes the optional fallback even without a required refusal callback", async () => {
+  const testCase = resolutionCase("required-ineligible-stream-denies-and-optional-is-unapproved");
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  for (const callback of [false, true]) {
+    const normal = fixture();
+    let fallbacks = 0;
+    adapter.selectionFixture = async () => ({
+      ...normal,
+      async submit(details, options) {
+        const rows = (details[0] as { streams: readonly Json[] }).streams;
+        const optionalRow = rows.find(({ name }) => name === FIXTURE.optional);
+        if (optionalRow && Array.isArray(optionalRow.instance_ids)) {
+          if (optionalRow.necessity === "required") {
+            return callback
+              ? { outcome: REFUSED.outcome, ownerEntry: "callback" }
+              : { outcome: STAGED, ownerEntry: "pending" };
+          }
+          fallbacks++;
+        }
+        return normal.submit(details, options);
+      },
+    });
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.ok(fallbacks > 0);
+    assert.equal(legacyOutcomeName(result.outcome) === "pass", callback, legacyDetail(result));
+  }
+});
+
+it("AS-53 private minimum refusal needs the actual owner callback", async () => {
+  const testCase = SELECTION_REQUEST_SHAPE_CASES.find(
+    ({ caseId }) => caseId === "AS-53/minimum-time-window-requires-declared-time-field"
+  );
+  assert.ok(testCase);
+  for (const [kind, expected] of [
+    ["owner-body", "not-verified"],
+    ["listen-no-code", "pass"],
+    ["listen-with-code", "not-verified"],
+    ["public-code-in-callback", "fail"],
+  ] as const) {
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    const normal = fixture();
+    adapter.selectionFixture = async () => ({
+      ...normal,
+      declarationAcceptance: { scope: "owner", source: "Fixture test" },
+      async submit(details, options) {
+        const rows = (details[0] as { streams: readonly Json[] }).streams;
+        if (!rows.some(({ name, minimum }) => name === FIXTURE.optional && minimum)) {
+          return normal.submit(details, options);
+        }
+        if (kind === "owner-body") return { outcome: { status: 400, errorCode: "access_denied" } };
+        const error = kind === "public-code-in-callback" ? "invalid_authorization_details" : "access_denied";
+        const code = kind === "listen-with-code" ? "&code=" : "";
+        return {
+          ownerEntry: "callback",
+          outcome: redirectRefusal(`state=synthetic-selection-state&error=${error}${code}`).outcome,
+        };
+      },
+    });
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
+  }
+});
 
 it("a required-stream refusal passes on the access_denied exchange it rests on, and the issued-choice fault still fails", async () => {
   const testCase = resolutionCase("declining-required-stream-refuses-detail");

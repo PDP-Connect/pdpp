@@ -849,7 +849,12 @@ export interface SelectionOutcome {
    * redirect_uri the client registered. The suite reads the error from the Location itself; `errorCode` is only a
    * convenience copy and is not trusted for a redirect.
    */
-  readonly redirect?: { readonly location: string; readonly registeredUri: string };
+  readonly redirect?: {
+    readonly location: string;
+    readonly registeredUri: string;
+    /** Owner-route JSON names a redirect but does not prove the client received it. */
+    readonly provenance?: "owner-route";
+  };
   /**
    * The adapter's own, independently observed attribution of a refusal, for the
    * one clause (AS item 6) where WHY a request was refused is the whole oracle.

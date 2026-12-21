@@ -98,26 +98,38 @@ export interface RefusedAuthorization {
 }
 
 /**
- * Bind the suite's client listener. A kit that names a listener `CALLBACK` gave the product that port before it started, so
- * the product could register `http://127.0.0.1:<port>/callback` as a redirect URI of the clients it holds (a redirect URI
- * is matched exactly). A second listener of the same run, or a port someone else took, binds any free port.
+ * A named kit callback was registered before the run. Never replace that
+ * exact loopback address with a dynamically assigned listener.
  */
 export async function listenOnCallbackPort(listener: Server, callback: string | undefined): Promise<void> {
-  const named = callback === undefined ? 0 : Number(new URL(callback).port);
-  const bind = (port: number) =>
-    new Promise<void>((resolve, reject) => {
-      const failed = (error: Error) => reject(error);
-      listener.once("error", failed);
-      listener.listen(port, "127.0.0.1", () => {
-        listener.off("error", failed);
-        resolve();
-      });
-    });
+  const configured = callback === undefined ? undefined : URL.parse(callback);
+  const named = configured?.port ? Number(configured.port) : undefined;
+  if (
+    callback !== undefined &&
+    (!configured || configured.protocol !== "http:" || configured.hostname !== "127.0.0.1" || !named)
+  ) {
+    throw stop.control("client-callback", "The kit's registered callback must name an explicit IPv4 loopback port.");
+  }
   try {
-    await bind(Number.isInteger(named) ? named : 0);
+    await new Promise<void>((resolve, reject) => {
+      const failed = (error: Error) => {
+        listener.off("error", failed);
+        reject(error);
+      };
+      listener.once("error", failed);
+      try {
+        listener.listen(named ?? 0, "127.0.0.1", () => {
+          listener.off("error", failed);
+          resolve();
+        });
+      } catch (error) {
+        listener.off("error", failed);
+        reject(error);
+      }
+    });
   } catch (error) {
-    if (named === 0 || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-    await bind(0);
+    if (named === undefined) throw error;
+    throw stop.control("client-callback", `The kit's registered callback listener could not bind port ${named}.`);
   }
 }
 
@@ -181,11 +193,12 @@ export class AuthorizationJourney {
     }
     const listener = createServer((incoming, outgoing) => {
       const url = new URL(incoming.url ?? "/", "http://127.0.0.1");
-      const state = url.searchParams.get("state");
-      if (state !== null) {
-        arrivals.set(state, url.searchParams);
-      }
       if (url.pathname === "/callback") {
+        const states = url.searchParams.getAll("state");
+        const [state] = states;
+        if (states.length === 1 && state !== undefined) {
+          arrivals.set(state, url.searchParams);
+        }
         arrivalLog.push(url.searchParams);
       }
       outgoing.writeHead(200, { "content-type": "text/plain" }).end("Conformance suite client: authorization received.");
@@ -405,6 +418,11 @@ export class AuthorizationJourney {
         here = await page.url();
       } catch {
         // A page that cannot say where it is is treated as elsewhere: the owner goes back to the review.
+      }
+      // Do not reload a refused page with a potentially consumed request
+      // URI or click a different transaction after the owner tab has moved.
+      if (decision === "deny" && opened.outcome.kind === "stuck" && here !== opened.outcome.url) {
+        return { outcome: opened.outcome };
       }
       // Redirects that came back since the review was opened answered other requests, not this one.
       const arrivedBefore = this.arrivalLog.length;

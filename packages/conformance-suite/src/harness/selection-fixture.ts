@@ -533,6 +533,9 @@ export interface SelectionSubmission {
    */
   readonly chooseRouted?: (choice?: OwnerSelection) => Promise<OwnerSelectionResult | null>;
   readonly outcome: SelectionOutcome;
+  /** After the signed-in owner entry was actually followed. A callback is a listener receipt for the same state;
+   * pending is a review refusal with no captured terminal client answer, not a synthetic HTTP refusal. */
+  readonly ownerEntry?: "callback" | "pending";
   /** The request actually observed at submission, when captured. Never include request header values. */
   readonly sent?: CapturedRequest;
   /** Label text as shown, including any visible group label applying to each stream. */

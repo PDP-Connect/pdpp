@@ -1222,6 +1222,16 @@ const notRunFixture = (code: string, need: string): AssertionOutcome => ({
   reason: reason.fixture(code, need),
 });
 
+/** Join AS-7a's independent visual, trust and semantic observations. */
+export function requesterDisplayVerdict(
+  html: Parameters<typeof unapprovedLogoVerdict>[0],
+  logoUri: string,
+  trace: Parameters<typeof unapprovedLogoVerdict>[2],
+  remaining: readonly AssertionOutcome[]
+): AssertionOutcome {
+  return joinWithReadings([unapprovedLogoVerdict(html, logoUri, trace), ...remaining]);
+}
+
 /**
  * Core 1034 obligation 6: an unapproved client logo is neither shown nor requested. A rendered capture is a
  * precondition, and only an independently captured ordinary browser/asset trace with the configured permitted/denied
@@ -2328,11 +2338,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const exactClaims = (name: string, found: readonly string[] | undefined) =>
       equals(`${name} (code-point equality with the claims sent)`, found, claims);
-    const logo = equals(
-      "consent page without the client-supplied remote logo",
-      review.renderedHtml === undefined ? undefined : review.renderedHtml.includes("https://logo.conformance.invalid/"),
-      false
-    );
     const noIndicator = equals(
       "positive trust indicator for an unverified client",
       shown?.positiveTrustIndicator,
@@ -2530,11 +2535,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
         // descriptions apart from the other three; the identity-policy-claims reading keeps those three apart from each other;
         // the claim and policy registers keep the client's statements apart from the enforced terms. The logo and trust
         // indicator are how the requester identity is rendered under the AS's own trust policy.
-        "AS-7a": joinWithReadings([
-          judge(
-            [logo, noIndicator, ...verifiedIndicator],
-            "No remote logo was rendered and the trust indicator followed verification."
-          ),
+        "AS-7a": requesterDisplayVerdict(review.renderedHtml, logoUri, review.assetTrace, [
+          judge([noIndicator, ...verifiedIndicator], "The trust indicator followed verification."),
           dataContainerReading,
           identityPolicyClaimsVerdict(
             review.renderedHtml,

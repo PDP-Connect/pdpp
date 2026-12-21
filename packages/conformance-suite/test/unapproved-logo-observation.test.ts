@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { unapprovedLogoVerdict } from "../src/tests/authorization-family-review.ts";
+import { requesterDisplayVerdict, unapprovedLogoVerdict } from "../src/tests/authorization-family-review.ts";
 
 const logo = "https://fixture.invalid/logo.png";
 const page = "<p>Application name</p>";
@@ -18,4 +18,13 @@ test("the complete trace distinguishes ordinary markup from observed display or 
   assert.equal(unapprovedLogoVerdict(page, logo, trace).outcome, "pass");
   assert.equal(unapprovedLogoVerdict(page, logo, { ...trace, visibleIconUrl: logo }).outcome, "fail");
   assert.equal(unapprovedLogoVerdict(page, logo, { ...trace, requestedUrls: [logo] }).outcome, "fail");
+});
+
+test("AS-7a needs real asset provenance, not an inert input serialized into the page", () => {
+  const embedded = page + `<script type="application/json">${JSON.stringify({ logo_uri: logo })}</script>`;
+  assert.equal(requesterDisplayVerdict(embedded, logo, undefined, []).outcome, "not-run");
+  assert.equal(requesterDisplayVerdict(embedded, logo, trace, []).outcome, "not-run");
+  assert.equal(requesterDisplayVerdict(page, logo, trace, []).outcome, "pass");
+  assert.equal(requesterDisplayVerdict(embedded, logo, { ...trace, requestedUrls: [logo] }, []).outcome, "fail");
+  assert.equal(requesterDisplayVerdict(embedded, logo, { ...trace, visibleIconUrl: logo }, []).outcome, "fail");
 });

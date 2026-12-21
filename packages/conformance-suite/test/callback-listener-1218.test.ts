@@ -8,10 +8,12 @@
 
 import assert from "node:assert/strict";
 import { createServer, type AddressInfo } from "node:net";
-import { createServer as http } from "node:http";
+import { EventEmitter } from "node:events";
+import { createServer as http, type Server } from "node:http";
 import { describe, it } from "node:test";
 import { listenOnCallbackPort } from "../src/harness/journey/authorization-journey.ts";
 import { declaredOrigins } from "../src/harness/kit/kit-config.ts";
+import { CaseStop } from "../src/harness/case-stop.ts";
 
 const freePort = async (): Promise<number> => {
   const probe = createServer();
@@ -35,15 +37,23 @@ describe("listenOnCallbackPort", () => {
     assert.ok((listener.address() as AddressInfo).port > 0);
     listener.close();
   });
-  it("binds any free port when the named one is taken", async () => {
-    const first = http();
-    await listenOnCallbackPort(first, undefined);
-    const taken = (first.address() as AddressInfo).port;
-    const second = http();
-    await listenOnCallbackPort(second, `http://127.0.0.1:${taken}`);
-    assert.notEqual((second.address() as AddressInfo).port, taken);
-    first.close();
-    second.close();
+  it("reports the occupied registered port and never requests an alternate listener", async () => {
+    const ports: number[] = [];
+    class Taken extends EventEmitter {
+      listen(port: number) {
+        ports.push(port);
+        this.emit("error", Object.assign(new Error("already bound"), { code: "EADDRINUSE" }));
+      }
+    }
+    await assert.rejects(
+      listenOnCallbackPort(new Taken() as unknown as Server, "http://127.0.0.1:31210"),
+      (error: unknown) => error instanceof CaseStop && /31210/u.test(error.message)
+    );
+    assert.deepEqual(ports, [31210]);
+  });
+
+  it("never opens a listener for a configured callback without an explicit port", async () => {
+    await assert.rejects(listenOnCallbackPort(http(), "http://127.0.0.1"), CaseStop);
   });
 });
 

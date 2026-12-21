@@ -40,7 +40,7 @@ import { routeCarries } from "../journey/api-approval-members.ts";
 import { choiceOf, instanceBindingsOf, type SelectionSourceRead, selectionDetail } from "../journey/selection-members.ts";
 import type { PushedOwner } from "./flip-auth-pushed-approval.ts";
 import { identityClientMember } from "./authorization-kit-members.ts";
-import { refusedReviewNote, sessionOfPage } from "./flip-auth-pushed-approval.ts";
+import { refusedReviewNote } from "./flip-auth-pushed-approval.ts";
 import { answerOfRoute, arrivalFromRoute, decideOnRoute, grantOfToken, pageCannotCarryChoice, pageOfferedNoDecision, readOpenReview, revisionWithChoice } from "./flip-auth-review-capture.ts";
 
 export interface PushedSelectionParts {
@@ -67,6 +67,34 @@ const outcomeOf = (sent: RouteReply): SelectionOutcome => {
   const errorCode = text(plainObject(sent.reply.json).error);
   return { status: sent.reply.status, body: sent.reply.json, request: sentRequestOf(sent), ...(errorCode !== undefined && { errorCode }) };
 };
+
+/**
+ * Normalize an actual listener receipt, never redirect parameters supplied by
+ * an owner route. Bind it to the same registered endpoint and pushed state.
+ */
+export function pushedOwnerCallback(
+  arrival: URLSearchParams | undefined,
+  redirectUri: string,
+  listenerUri: string,
+  state: string
+): SelectionOutcome | undefined {
+  const registered = URL.parse(redirectUri);
+  const listener = URL.parse(listenerUri);
+  if (
+    !arrival || arrival.getAll("state").length !== 1 || arrival.get("state") !== state ||
+    !registered || !listener || registered.origin !== listener.origin || registered.pathname !== listener.pathname
+  ) return undefined;
+  registered.search = arrival.toString();
+  const error = arrival.get("error");
+  return {
+    // Normalize the listener receipt to the suite's redirect-answer shape.
+    // The 302 here is not the status of a page response.
+    status: 302,
+    body: Object.fromEntries(arrival),
+    ...(error !== null && { errorCode: error }),
+    redirect: { location: registered.href, registeredUri: redirectUri },
+  };
+}
 
 /** What the owner's page did with the decision, in words: the kind of end, where it ended and why. */
 export const describeDecision = (outcome: { readonly kind: string; readonly url?: string; readonly reason?: string }): string =>
@@ -244,31 +272,22 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
     const start = declaredAddress(expandAddress(entry, { ...values, requestUri }, run.secrets), declaredOrigins(run), "consent entry address");
     const opened = await owner.openReview(start);
     onOpened?.(opened.outcome);
+    const capturedCallback = (arrival: URLSearchParams | undefined): SelectionSubmission => {
+      const outcome = pushedOwnerCallback(arrival, values.redirectUri, client.redirectUri, state);
+      return outcome
+        ? { ...submission, ownerEntry: "callback", outcome }
+        : { ...submission, ownerEntry: "pending" };
+    };
     if (opened.outcome.kind === "returned") {
-      const arrival = owner.lastArrival();
-      const error = arrival?.get("error") ?? undefined;
-      if (arrival?.get("state") === state && error !== undefined) {
-        const description = arrival.get("error_description") ?? undefined;
-        return { ...submission, outcome: { status: 302, body: { error, ...(description && { error_description: description }) }, errorCode: error, redirect: redirectOf(values.redirectUri, arrival) } };
-      }
+      return capturedCallback(owner.lastArrival());
     }
-    if (opened.outcome.kind !== "returned") {
-      const refusal = await owner.shownRefusal();
-      const errorCode = text(refusal?.error);
-      if (refusal !== undefined && errorCode !== undefined) {
-        lastRefusedReview = await refusedReviewNote(run, owner, opened.outcome.url);
-        // The review the owner was refused offers the owner one action, declining it on the same session (the signed run did):
-        // the client then sees the owner's decline, not the product's refusal of the review.
-        const sessionId = opened.outcome.kind === "stuck" ? await sessionOfPage(run, owner, opened.outcome.url) : undefined;
-        const declined = sessionId === undefined ? undefined : await decideOnRoute(run, owner, { sessionId, revision: undefined, sourceAlias: text(plainObject(plainObject(details[0]).source).id) }, "deny");
-        const arrival = arrivalFromRoute(declined?.arrival, state);
-        const declinedError = arrival?.get("error") ?? undefined;
-        if (arrival !== undefined && declinedError !== undefined) {
-          const description = arrival.get("error_description") ?? undefined;
-          return { ...submission, outcome: { status: 302, body: { error: declinedError, ...(description && { error_description: description }) }, errorCode: declinedError, redirect: redirectOf(values.redirectUri, arrival) } };
-        }
-        return { ...submission, outcome: { status: 400, body: refusal, errorCode } };
-      }
+    const refusal = await owner.shownRefusal();
+    if (text(refusal?.error) !== undefined) {
+      lastRefusedReview = await refusedReviewNote(run, owner, opened.outcome.url);
+      // The owner page has refused the review. Follow its real Return/deny
+      // action; no synthetic status or decision-route JSON stands for a receipt.
+      const declined = await owner.decideOpenReview("deny", opened).catch(() => undefined);
+      return capturedCallback(declined?.arrival);
     }
     const outcome = opened.outcome;
     if (outcome.kind !== "awaiting-decision" || !outcome.ran.some(({ task }) => task === "show") || tokenExchange === undefined) return submission;
@@ -350,7 +369,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 (conditioned?.arrival !== undefined
                   ? { outcome: { kind: "stuck", captures: [], url: "", finalOrigin: "", ran: [], reason: "The decision route answered the owner's proposed condition" }, arrival: conditioned.arrival }
                   : await owner.decideOpenReview(plan?.decision ?? "approve", opened, plan?.choice));
-              let callback = narrowed === undefined && conditioned === undefined ? decided.arrival : arrivalFromRoute(decided.arrival, state);
+              let routeOnly = narrowed !== undefined || conditioned !== undefined;
+              let callback = routeOnly ? arrivalFromRoute(decided.arrival, state) : decided.arrival;
               let routedNote = "";
               const pageCannotCarry = plan !== undefined && routeChoice !== undefined && pageCannotCarryChoice(decided.outcome);
               if (callback === undefined && ((plan === undefined && pageOfferedNoDecision(decided.outcome)) || pageCannotCarry)) {
@@ -360,7 +380,8 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
                 if (viaRoute !== undefined && viaRoute.arrival === undefined) {
                   return { outcome: answerOfRoute(viaRoute.reply.reply, run.parameters.ownerTermRefusal), ...(await pairedIssuanceReads(issuedBefore, listing)) };
                 }
-                callback = arrivalFromRoute(viaRoute?.arrival, state);
+                routeOnly = true;
+                 callback = arrivalFromRoute(viaRoute?.arrival, state);
                 routedNote = viaRoute === undefined ? "; the product's decision route was not available" : `; the product's decision route answered ${viaRoute.reply.reply.status}${callback === undefined ? " with no redirect" : ` with a redirect carrying ${[...callback.keys()].join(", ") || "no parameters"}`}`;
               }
               if (callback?.get("state") !== state) {
@@ -371,7 +392,15 @@ export function pushedSelectionMembers(parts: PushedSelectionParts) {
               if (code === null || error !== null) {
                 const refusalConditions = coreConditionsOf(Object.fromEntries(callback));
                 return {
-                  outcome: { status: 302, body: Object.fromEntries(callback), ...(error !== null && { errorCode: error }), redirect: redirectOf(values.redirectUri, callback) },
+                  outcome: {
+                    status: 302,
+                    body: Object.fromEntries(callback),
+                    ...(error !== null && { errorCode: error }),
+                    redirect: {
+                      ...redirectOf(values.redirectUri, callback),
+                      ...(routeOnly && { provenance: "owner-route" as const }),
+                    },
+                  },
                   ...(await pairedIssuanceReads(issuedBefore, listing)),
                   ...(refusalConditions && { refusalCoreConditions: refusalConditions }),
                 };
