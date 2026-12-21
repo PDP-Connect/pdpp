@@ -50,16 +50,29 @@ export function isCollectOnlyKit(declaration: unknown): boolean {
   return roles.includes(ROLE) && !roles.some((role) => (CORE_ROLES as readonly unknown[]).includes(role));
 }
 
-/** The executor for a collect-only kit, or undefined. An operator's `--target` or `--executor session` is never overridden. */
-export function collectExecutorFor(input: { readonly declarationFile: string; readonly executor?: string | undefined; readonly target?: string | undefined }): Executor | undefined {
-  if (input.target !== undefined || input.executor === "session") {
-    return undefined;
+/** Choose only from the kit's declared roles; an explicit target or session keeps its old path. */
+export function collectionMode(declaration: unknown, executor?: string, target?: string): "collect" | "mixed" | undefined {
+  if (target !== undefined || executor === "session") return undefined;
+  const roles = list(obj(declaration).roles);
+  if (executor === "collect") return roles.includes(ROLE) ? "collect" : undefined;
+  if (!isCollectOnlyKit(declaration)) return undefined;
+  if (roles.some((role) => role === "source-declaration" || role === "declaration-publisher")) {
+    return "mixed";
   }
+  return "collect";
+}
+
+export function collectionModeFor(input: { readonly declarationFile: string; readonly executor?: string | undefined; readonly target?: string | undefined }): ReturnType<typeof collectionMode> {
   try {
-    return isCollectOnlyKit(JSON.parse(readFileSync(input.declarationFile, "utf8"))) ? collectExecutor() : undefined;
+    return collectionMode(JSON.parse(readFileSync(input.declarationFile, "utf8")), input.executor, input.target);
   } catch {
     return undefined;
   }
+}
+
+/** Unmixed collection only. The run command composes the mixed path with its own suite options. */
+export function collectExecutorFor(input: Parameters<typeof collectionModeFor>[0]): Executor | undefined {
+  return collectionModeFor(input) === "collect" ? collectExecutor() : undefined;
 }
 
 /** What one `launcher collect` call came to. */
