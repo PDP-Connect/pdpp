@@ -42,14 +42,15 @@ export function recoveryTimeLeft(deadlineAt: number | undefined): number {
 
 export async function withRecoveryBudget<T>(
   run: (signal: AbortSignal) => Promise<T>,
-  budgetMs = recoveryBudgetMs
+  budgetMs = recoveryBudgetMs,
+  timeoutStage: () => CaseRecoveryError["stage"] = () => "budget"
 ): Promise<T> {
   if (budgetMs <= 0) throw new CaseRecoveryError("budget", "unavailable");
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      const error = new CaseRecoveryError("budget", "timed out");
+      const error = new CaseRecoveryError(timeoutStage(), "timed out");
       controller.abort(error);
       reject(error);
     }, budgetMs);

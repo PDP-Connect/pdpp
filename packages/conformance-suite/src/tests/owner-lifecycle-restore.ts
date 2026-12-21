@@ -137,7 +137,7 @@ interface Restored {
   /** Processing authority, from the issuer's own advertisement of the processing permissions it can grant. */
   readonly processing: AssertionOutcome;
   /** The owner's history read right after the restore: whether it says the history is not current, with its reason. */
-  readonly history: { readonly status: number; readonly notCurrent: boolean; readonly reason: string | undefined };
+  readonly history: { readonly status: number; readonly decoded: boolean; readonly current: boolean; readonly notCurrent: boolean; readonly reason: string | undefined };
 }
 
 async function readHistory(fixture: OwnerLifecycleFixture) {
@@ -145,6 +145,7 @@ async function readHistory(fixture: OwnerLifecycleFixture) {
   const body = object(answer.body);
   return {
     status: answer.status,
+    decoded: answer.status === 200 && typeof body.current === "boolean",
     notCurrent: answer.status === 200 && body.current === false && typeof body.reason === "string" && body.reason.trim() !== "",
     current: answer.status === 200 && body.current === true,
     reason: typeof body.reason === "string" ? body.reason : undefined,
@@ -311,10 +312,27 @@ const worst = (...parts: readonly AssertionOutcome[]): AssertionOutcome =>
 const worstWithReadings = (...parts: readonly AssertionOutcome[]): AssertionOutcome =>
   parts.some(waitsForReading) ? joinWithReadings(parts) : worst(...parts);
 
-const historyNotCurrent = (restored: Restored): AssertionOutcome =>
-  restored.history.notCurrent
-    ? pass(`After the restore the owner's history read answered 200 with current=false and ${textClass("a history reason", restored.history.reason)}.`)
-    : fail(`After the restore the owner's history read did not say the history is not current (HTTP ${restored.history.status}).`);
+/** Only a decoded, authenticated owner response can decide the restore rule. */
+export function restoredHistoryVerdict(history: Restored["history"]): AssertionOutcome {
+  if (history.status === 401 || history.status === 403) {
+    return {
+      outcome: "error",
+      reason: reason.suiteError(`The protected owner history read did not accept the fixture's owner credential (HTTP ${history.status}).`),
+    };
+  }
+  if (history.status !== 200 || !history.decoded) {
+    return {
+      outcome: "error",
+      reason: reason.suiteError(`The protected owner history read returned no decoded current state (HTTP ${history.status}).`),
+    };
+  }
+  if (history.notCurrent) {
+    return pass(`After the restore the owner's history read answered 200 with current=false and ${textClass("a history reason", history.reason)}.`);
+  }
+  return fail(history.current ? "After the restore the owner's history read said the history is current." : "After the restore the owner's history read gave current=false without a reason.");
+}
+
+const historyNotCurrent = (restored: Restored): AssertionOutcome => restoredHistoryVerdict(restored.history);
 
 const DURABILITY = "durability-statement";
 
@@ -389,6 +407,12 @@ export function judgeUndetectedRestore(
       "whole-directory-restore-declared-detected",
       "The deployment declares the whole-directory restore detected, and the product's history read did not show it."
     );
+  }
+  if (history.status === 401 || history.status === 403) {
+    return {
+      outcome: "error",
+      reason: reason.suiteError(`The protected owner history read did not accept the fixture's owner credential (HTTP ${history.status}).`),
+    };
   }
   if (!history.current) {
     return notRun(
@@ -684,10 +708,15 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
   if (tokenDecision(after.status, after.body) === "issued") {
     return fail("The consumed grant or redeemed code opened another read window after restoration.");
   }
-  // A fail-closed 503 at probe time is not a terminal refusal: the restored history must also not reopen the window once
-  // it is current again. The second redemption is retried after the owner's recovery (the deployment's own path, which
-  // re-establishes the history); here the history must read current, and both arms are decided on that server.
+  // A fail-closed 503 at probe time is not a terminal refusal. Without a bound recovery there is no
+  // post-recovery decision to measure; a bound control is not evidence that recovery actually occurred.
   if (after.status === 503) {
+    if (!(fixture.reestablishHistory || fixture.restoreAuthoritativeHistory)) {
+      return { outcome: "not-run", reason: control("reestablishHistory", "A declared, protected owner recovery before the post-recovery single-use check") };
+    }
+    if (!fixture.readRestoreHistory) {
+      return { outcome: "not-run", reason: control("readRestoreHistory", "A protected current-history read after the declared recovery") };
+    }
     return undecided(
       `The second redemption after the restore answered HTTP 503 ${publishedCode(object(after.body).error)}: the history was not re-established, so no post-recovery answer decides the single-use window.`
     );
@@ -696,6 +725,12 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
     return undecided(`The second redemption after the restore gave no decoded refusal (HTTP ${after.status}).`);
   }
   const history = await readHistory(fixture);
+  if (history.status === 401 || history.status === 403) {
+    return {
+      outcome: "error",
+      reason: reason.suiteError(`The protected owner history read did not accept the fixture's owner credential (HTTP ${history.status}).`),
+    };
+  }
   if (!history.current) {
     return undecided(
       `After the second redemption the owner's history read did not answer current=true (HTTP ${history.status}), so the refusal was not observed on a recovered server.`

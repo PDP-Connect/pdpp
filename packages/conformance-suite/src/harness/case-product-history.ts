@@ -33,6 +33,12 @@ export async function preflightCaseHistory(fixture: HistoryRepair): Promise<stri
   try {
     const reply = await fixture.readRestoreHistory?.();
     if (reply && current(reply) === true) return undefined;
+    if (reply?.status === 401 || reply?.status === 403) {
+      return `An accepted fixture owner credential for the protected history read (HTTP ${reply.status}).`;
+    }
+    if (reply && current(reply) === false) {
+      return "A protected owner history read reporting current=true before the destructive control; the product reported current=false.";
+    }
   } catch (error) {
     if (isBootCredentialAdoptionError(error)) throw error;
   }

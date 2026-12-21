@@ -299,6 +299,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
       const unadopted = repair?.force === true || abandonedCalls.has(id);
       const budget = recoveryTimeLeft(deadlineAt);
       const expiresAt = Date.now() + budget;
+      let stage: CaseRecoveryError["stage"] = "transport";
       await withRecoveryBudget(async (signal) => {
         const result = await call("recover-expired", { expiredEpoch: id, deadlineAt, unadopted }, signal).catch((error: unknown) => {
           if (error instanceof CaseChannelError && error.publicCode === "restart-not-ready") {
@@ -319,6 +320,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
           throw new CaseRecoveryError("transport", "invalid receipt");
         }
         unverifiedRecoveries.set(id, generation);
+        stage = "adopt";
         await Promise.allSettled([...bootTransitions.keys()]);
         signal.throwIfAborted();
         await caseEpoch.run({ id: `recovery-${id}`, signal, deadlineAt: expiresAt }, async () => {
@@ -326,8 +328,12 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
           signal.throwIfAborted();
           // Case-local history recovery must precede the fresh owner proof; the product can legitimately
           // refuse minting until its own history is current. Never repair an unmarked case this way.
-          if (repair) await repair.beforeOwnerProof();
+          if (repair) {
+            stage = "history re-establish";
+            await repair.beforeOwnerProof();
+          }
           signal.throwIfAborted();
+          stage = "owner verification";
           let ownerProved = false;
           for (const [verify, providesProof] of recoveryListeners) {
             try {
@@ -346,7 +352,7 @@ export function caseChannelClient(address: string, token: string): CaseChannelCl
         signal.throwIfAborted();
         unverifiedRecoveries.delete(id);
         abandonedCalls.delete(id);
-      }, budget);
+      }, budget, () => stage);
     },
     abilities: async () => {
       const said = await call("abilities");
