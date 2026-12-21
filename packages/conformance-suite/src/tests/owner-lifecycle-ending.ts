@@ -161,6 +161,16 @@ const needsClosedWindow = {
 /** The access-token lifetime the owner-disconnect case asks its deployment to start with. */
 const OWNER_CHOICES_TOKEN_SECONDS = 120;
 
+/**
+ * P1-1: the disconnect review lists each named grant and offers keep and delete, neither preselected, on every row it
+ * lists. Other grants of the same client (made by earlier cases on a shared server) belong in the affected set too, so the
+ * row count is not fixed.
+ */
+export function offersEveryChoice(response: PdppResponse, grantIds: readonly string[]): boolean {
+  const rows = list(body(response).grants);
+  return grantIds.every((id) => hasChoices(ownerRow(response, id))) && rows.every(hasChoices);
+}
+
 const ownerChoices = ownerCase(
   "owner-disconnect-shows-complete-affected-set",
   ["P1-1", "7.15-11", "7.15-12", "AS-41b"],
@@ -192,7 +202,7 @@ const ownerChoices = ownerCase(
     const response = await review({ clientId: active.clientId });
     const a = ownerRow(response, active.grantId);
     const b = ownerRow(response, consumed.grantId);
-    const allPresent = list(body(response).grants).length === 2 && hasChoices(a) && hasChoices(b);
+    const allPresent = offersEveryChoice(response, [active.grantId, consumed.grantId]);
     const observedRoster = observed(
       allPresent,
       "Disconnect review offers both grants with no preselected choice",
